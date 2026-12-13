@@ -12,11 +12,11 @@ import 'package:path/path.dart' as p;
 final class FileVideoMetadataCachePersistence
     implements VideoMetadataCachePersistence {
   FileVideoMetadataCachePersistence(this.directory);
-
   final Directory? directory;
+  Future<void> _writeQueue = Future<void>.value();
+  int _writeNonce = 0;
 
   static const _filename = 'video_metadata_v1.json';
-
   @override
   Future<Map<String, ResolvedVideoMedia>> loadAll() async {
     final dir = directory;
@@ -47,25 +47,30 @@ final class FileVideoMetadataCachePersistence
   }
 
   @override
-  Future<void> saveAll(Map<String, ResolvedVideoMedia> entries) async {
+  Future<void> saveAll(Map<String, ResolvedVideoMedia> entries) {
     final dir = directory;
-    if (dir == null) return;
-    try {
-      await dir.create(recursive: true);
-      final encoded = <String, Object?>{};
-      for (final entry in entries.entries) {
-        if (entry.value.kind == ResolvedMediaKind.unavailable ||
-            entry.value.isLiveKind) {
-          continue;
+    if (dir == null) return Future<void>.value();
+    final snapshot = Map<String, ResolvedVideoMedia>.of(entries);
+    final next = _writeQueue.then((_) async {
+      try {
+        await dir.create(recursive: true);
+        final encoded = <String, Object?>{};
+        for (final entry in snapshot.entries) {
+          if (entry.value.kind == ResolvedMediaKind.unavailable ||
+              entry.value.isLiveKind) {
+            continue;
+          }
+          encoded[entry.key] = entry.value.toMetadataJson();
         }
-        encoded[entry.key] = entry.value.toMetadataJson();
+        final target = File(p.join(dir.path, _filename));
+        final tmp = File('${target.path}.${++_writeNonce}.tmp');
+        await tmp.writeAsString(jsonEncode(encoded), flush: true);
+        await tmp.rename(target.path);
+      } catch (_) {
+        // Cache persistence is best-effort and never blocks UI.
       }
-      final target = File(p.join(dir.path, _filename));
-      final tmp = File('${target.path}.tmp');
-      await tmp.writeAsString(jsonEncode(encoded), flush: true);
-      await tmp.rename(target.path);
-    } catch (_) {
-      // Cache persistence is best-effort and never blocks UI.
-    }
+    });
+    _writeQueue = next.catchError((_) {});
+    return next;
   }
 }

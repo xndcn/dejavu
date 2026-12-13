@@ -286,19 +286,37 @@ final class DioVideoHttpTransport implements VideoHttpTransport {
   void _captureCookies(Uri uri, Headers responseHeaders) {
     final setCookies = responseHeaders['set-cookie'];
     if (setCookies == null || setCookies.isEmpty) return;
+    final bucketKey = _cookieBucketKey(uri);
     final bucket = _sessionCookies.putIfAbsent(
-      _cookieBucketKey(uri),
+      bucketKey,
       () => <String, String>{},
     );
     for (final raw in setCookies) {
-      final firstPart = raw.split(';').first.trim();
+      final parts = raw.split(';');
+      final firstPart = parts.first.trim();
       final eq = firstPart.indexOf('=');
       if (eq <= 0) continue;
       final name = firstPart.substring(0, eq).trim();
       final value = firstPart.substring(eq + 1).trim();
-      if (name.isNotEmpty) {
+      if (name.isEmpty) continue;
+      final expired =
+          value.isEmpty ||
+          parts.skip(1).any((attr) {
+            final lower = attr.trim().toLowerCase();
+            return lower == 'max-age=0' || lower.startsWith('max-age=-');
+          });
+      if (expired) {
+        bucket.remove(name);
+      } else {
         bucket[name] = value;
+        // Keep per-origin cookie jar bounded.
+        while (bucket.length > 32) {
+          bucket.remove(bucket.keys.first);
+        }
       }
+    }
+    while (_sessionCookies.length > 32) {
+      _sessionCookies.remove(_sessionCookies.keys.first);
     }
   }
 
@@ -338,16 +356,27 @@ final class DioVideoHttpTransport implements VideoHttpTransport {
     });
     try {
       var currentUri = uri;
+      final initialBucket = _cookieBucketKey(uri);
       final maxHops = followRedirects ? 6 : 0;
       for (var hop = 0; hop <= maxHops; hop++) {
         if (cancellation?.isCancelled ?? false) {
           throw const VideoResolutionCancelledException();
         }
-        final reqHeaders = Map<String, String>.of(headers);
-        final mergedCookie = _mergedCookieHeader(
-          currentUri,
-          reqHeaders['Cookie'] ?? reqHeaders['cookie'],
-        );
+        final reqHeaders = <String, String>{};
+        String? explicitCookie;
+        final sameOriginBucket = _cookieBucketKey(currentUri) == initialBucket;
+        for (final entry in headers.entries) {
+          final lower = entry.key.toLowerCase();
+          if (lower == 'cookie') {
+            if (sameOriginBucket) explicitCookie = entry.value;
+            continue;
+          }
+          if (!sameOriginBucket && lower == 'origin') {
+            continue;
+          }
+          reqHeaders[entry.key] = entry.value;
+        }
+        final mergedCookie = _mergedCookieHeader(currentUri, explicitCookie);
         if (mergedCookie != null && mergedCookie.isNotEmpty) {
           reqHeaders['Cookie'] = mergedCookie;
         }
@@ -467,11 +496,10 @@ class VideoMediaResolver {
   final VideoMetadataCachePersistence? _persistence;
   Timer? _persistDebounce;
   final Map<String, ResolvedVideoMedia> _cache = <String, ResolvedVideoMedia>{};
-  final Map<String, Future<ResolvedVideoMedia>> _inFlightMeta =
-      <String, Future<ResolvedVideoMedia>>{};
-  final Map<String, Future<ResolvedVideoMedia>> _inFlightStream =
-      <String, Future<ResolvedVideoMedia>>{};
-
+  final Map<String, _SharedInFlightResolution> _inFlightMeta =
+      <String, _SharedInFlightResolution>{};
+  final Map<String, _SharedInFlightResolution> _inFlightStream =
+      <String, _SharedInFlightResolution>{};
   String? _biliCookieHeader;
   Future<String?>? _biliCookieFuture;
 
@@ -540,29 +568,38 @@ class VideoMediaResolver {
       }
     }
     final map = resolveStream ? _inFlightStream : _inFlightMeta;
-    final existing = map[key];
-    if (existing != null) {
-      return existing;
+    if (!forceRefresh) {
+      final existing = map[key];
+      if (existing != null) {
+        return existing.attach(cancellation);
+      }
     }
 
-    final future = _resolveUncached(
-      share,
-      resolveStream: resolveStream,
-      cachedMeta: cached,
-      cancellation: cancellation,
-    );
-    map[key] = future;
-    try {
-      final result = await future;
-      if (result.kind != ResolvedMediaKind.unavailable) {
-        _putCache(key, result);
+    final sharedToken = VideoCancellationToken();
+    late final _SharedInFlightResolution entry;
+    final future = () async {
+      try {
+        final result = await _resolveUncached(
+          share,
+          resolveStream: resolveStream,
+          cachedMeta: cached,
+          cancellation: sharedToken,
+        );
+        if (result.kind != ResolvedMediaKind.unavailable) {
+          _putCache(key, result);
+        }
+        return result;
+      } finally {
+        if (identical(map[key], entry)) {
+          map.remove(key);
+        }
       }
-      return result;
-    } finally {
-      if (identical(map[key], future)) {
-        unawaited(map.remove(key));
-      }
+    }();
+    entry = _SharedInFlightResolution(future, sharedToken);
+    if (!forceRefresh) {
+      map[key] = entry;
     }
+    return entry.attach(cancellation);
   }
 
   Future<ResolvedVideoMedia> _resolveUncached(
@@ -728,11 +765,7 @@ class VideoMediaResolver {
         ? (data['owner']! as Map<String, Object?>)['name'] as String?
         : null;
     final rawPic = (data['pic'] as String?)?.trim();
-    final coverUrl = rawPic == null || rawPic.isEmpty
-        ? null
-        : rawPic.startsWith('http://')
-        ? rawPic.replaceFirst('http://', 'https://')
-        : rawPic;
+    final coverUrl = _normalizeHttpsUrl(rawPic);
     final duration = (data['duration'] as num?)?.toInt();
     final dim = data['dimension'] is Map<String, Object?>
         ? data['dimension']! as Map<String, Object?>
@@ -746,13 +779,26 @@ class VideoMediaResolver {
         ? 'https://www.bilibili.com/video/$resolvedBvid'
         : canonicalUri.toString();
 
-    String? streamUrl = cachedMeta?.isStreamFresh == true
-        ? cachedMeta!.streamUrl
-        : ssrStreamUrl;
-    var streamHeaders = const <String, String>{
-      'User-Agent': desktopUserAgent,
-      'Referer': 'https://www.bilibili.com/',
-    };
+    final canReuseCachedStream =
+        cachedMeta != null && cachedMeta.isStreamFreshAt(_clock());
+    String? streamUrl = canReuseCachedStream
+        ? cachedMeta.streamUrl
+        : _normalizeHttpsUrl(ssrStreamUrl);
+    final backupUrls = <String>[
+      if (canReuseCachedStream) ...cachedMeta.backupStreamUrls,
+    ];
+    var streamHeaders =
+        canReuseCachedStream && cachedMeta.streamHeaders.isNotEmpty
+        ? cachedMeta.streamHeaders
+        : (streamUrl != null && ssrStreamUrl != null)
+        ? const <String, String>{
+            'User-Agent': mobileUserAgent,
+            'Referer': 'https://m.bilibili.com/',
+          }
+        : const <String, String>{
+            'User-Agent': desktopUserAgent,
+            'Referer': 'https://www.bilibili.com/',
+          };
 
     if (resolveStream &&
         streamUrl == null &&
@@ -793,9 +839,23 @@ class VideoMediaResolver {
             if (durl is List<Object?> && durl.isNotEmpty) {
               final first = durl.first;
               if (first is Map<String, Object?>) {
-                final u = first['url'] as String?;
+                final u = _normalizeHttpsUrl(first['url'] as String?);
                 if (u != null && u.isNotEmpty) {
                   streamUrl = u;
+                  final backups = first['backup_url'];
+                  if (backups is List<Object?>) {
+                    for (final b in backups) {
+                      if (b is String) {
+                        final norm = _normalizeHttpsUrl(b);
+                        if (norm != null &&
+                            norm.isNotEmpty &&
+                            norm != streamUrl &&
+                            !backupUrls.contains(norm)) {
+                          backupUrls.add(norm);
+                        }
+                      }
+                    }
+                  }
                   break;
                 }
               }
@@ -813,8 +873,9 @@ class VideoMediaResolver {
           resolvedBvid,
           cancellation: cancellation,
         );
-        if (ssr?.streamUrl != null) {
-          streamUrl = ssr!.streamUrl;
+        final normalizedSsr = _normalizeHttpsUrl(ssr?.streamUrl);
+        if (normalizedSsr != null) {
+          streamUrl = normalizedSsr;
           streamHeaders = const <String, String>{
             'User-Agent': mobileUserAgent,
             'Referer': 'https://m.bilibili.com/',
@@ -836,15 +897,24 @@ class VideoMediaResolver {
       width: width,
       height: height,
       streamUrl: streamUrl,
+      backupStreamUrls: backupUrls.isEmpty
+          ? const <String>[]
+          : List<String>.unmodifiable(backupUrls),
       streamHeaders: streamHeaders,
       mediaId: resolvedBvid,
     );
   }
 
   Future<String?> _ensureBiliCookie(ForumCancellation? cancellation) async {
+    if (cancellation?.isCancelled ?? false) {
+      throw const VideoResolutionCancelledException();
+    }
     if (_biliCookieHeader != null) return _biliCookieHeader;
     final pending = _biliCookieFuture;
-    if (pending != null) return pending;
+    if (pending != null) {
+      return _awaitWithCancellation(pending, cancellation);
+    }
+    // Do not tie the shared singleton cookie probe to one caller's cancel token.
     final future = () async {
       try {
         final resp = await _transport.get(
@@ -853,7 +923,6 @@ class VideoMediaResolver {
             'User-Agent': desktopUserAgent,
             'Referer': 'https://www.bilibili.com/',
           },
-          cancellation: cancellation,
         );
         final jsonMap = _tryDecodeJsonMap(resp.body);
         final d = jsonMap?['data'];
@@ -866,21 +935,61 @@ class VideoMediaResolver {
                 : 'buvid3=$b3';
           }
         }
-      } on VideoResolutionCancelledException {
-        rethrow;
       } catch (_) {
         // Best-effort; proceed without cookie.
       }
       return _biliCookieHeader;
     }();
     _biliCookieFuture = future;
-    try {
-      return await future;
-    } finally {
-      if (identical(_biliCookieFuture, future)) {
-        _biliCookieFuture = null;
-      }
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_biliCookieFuture, future)) {
+          _biliCookieFuture = null;
+        }
+      }),
+    );
+    return _awaitWithCancellation(future, cancellation);
+  }
+
+  static Future<T> _awaitWithCancellation<T>(
+    Future<T> future,
+    ForumCancellation? cancellation,
+  ) {
+    if (cancellation == null) return future;
+    if (cancellation.isCancelled) {
+      return Future<T>.error(const VideoResolutionCancelledException());
     }
+    final completer = Completer<T>();
+    final remove = cancellation.addListener(() {
+      if (!completer.isCompleted) {
+        completer.completeError(const VideoResolutionCancelledException());
+      }
+    });
+    future.then(
+      (value) {
+        remove();
+        if (!completer.isCompleted) completer.complete(value);
+      },
+      onError: (Object error, StackTrace st) {
+        remove();
+        if (!completer.isCompleted) completer.completeError(error, st);
+      },
+    );
+    return completer.future;
+  }
+
+  static String? _normalizeHttpsUrl(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (trimmed.startsWith('http://')) {
+      final uri = Uri.tryParse(trimmed);
+      final host = uri?.host.toLowerCase();
+      if (host == '127.0.0.1' || host == 'localhost' || host == '::1') {
+        return trimmed;
+      }
+      return trimmed.replaceFirst('http://', 'https://');
+    }
+    return trimmed;
   }
 
   Future<({Map<String, Object?> viewInfo, String? streamUrl})?>
@@ -1066,7 +1175,7 @@ class VideoMediaResolver {
         if (first is Map<String, Object?>) {
           final urls = first['url_list'];
           if (urls is List<Object?> && urls.isNotEmpty && urls.last is String) {
-            firstImg = urls.last! as String;
+            firstImg = _normalizeHttpsUrl(urls.last! as String);
           }
         }
       }
@@ -1091,10 +1200,11 @@ class VideoMediaResolver {
     final durationSec = durationMs == null ? null : (durationMs / 1000).round();
     final width = (video['width'] as num?)?.toInt();
     final height = (video['height'] as num?)?.toInt();
-    final coverUrl =
-        _firstUrlListEntry(video['origin_cover']) ??
-        _firstUrlListEntry(video['cover']);
-    final streamUrl = _pickBestDouyinStream(video);
+    final coverUrl = _normalizeHttpsUrl(
+      _firstUrlListEntry(video['origin_cover']) ??
+          _firstUrlListEntry(video['cover']),
+    );
+    final streamUrl = _normalizeHttpsUrl(_pickBestDouyinStream(video));
 
     return ResolvedVideoMedia(
       sourceUrl: sourceUrl,
@@ -1312,11 +1422,7 @@ class VideoMediaResolver {
       if (first is Map<String, Object?>) {
         final rawCover =
             (first['url'] as String?) ?? (first['urlDefault'] as String?);
-        if (rawCover != null && rawCover.isNotEmpty) {
-          coverUrl = rawCover.startsWith('http://')
-              ? rawCover.replaceFirst('http://', 'https://')
-              : rawCover;
-        }
+        coverUrl = _normalizeHttpsUrl(rawCover);
         width = (first['width'] as num?)?.toInt();
         height = (first['height'] as num?)?.toInt();
       }
@@ -1608,9 +1714,7 @@ class VideoMediaResolver {
     final title = (data['title'] as String?)?.trim();
     final rawCover =
         (data['user_cover'] as String?) ?? (data['keyframe'] as String?);
-    final coverUrl = rawCover != null && rawCover.startsWith('http://')
-        ? rawCover.replaceFirst('http://', 'https://')
-        : (rawCover != null && rawCover.isNotEmpty ? rawCover : null);
+    final coverUrl = _normalizeHttpsUrl(rawCover);
     final viewers = (data['online'] as num?)?.toInt();
     final isLive = liveStatus == 1;
     final cleanCanonical = 'https://live.bilibili.com/$realRoomId';
@@ -1717,9 +1821,10 @@ class VideoMediaResolver {
                 if (baseUrl.isEmpty || urlInfos is! List<Object?>) continue;
                 for (final info in urlInfos) {
                   if (info is! Map<String, Object?>) continue;
-                  final host = info['host'] as String? ?? '';
+                  final rawHost = info['host'] as String? ?? '';
                   final extra = info['extra'] as String? ?? '';
-                  if (host.isEmpty) continue;
+                  if (rawHost.isEmpty) continue;
+                  final host = _normalizeHttpsUrl(rawHost) ?? rawHost;
                   final full = '$host$baseUrl$extra';
                   if (proto == 'http_hls' && codecName == 'avc') {
                     if (!hlsAvc.contains(full)) hlsAvc.add(full);
@@ -1791,45 +1896,90 @@ class VideoMediaResolver {
       );
     }
 
-    // Mobile reflow room info endpoint works without login cookies when given
-    // room_id (and optional sec_user_id from short-link redirect).
-    final reflowUri = Uri.https(
-      'webcast.amemv.com',
-      '/webcast/room/reflow/info/',
-      <String, String>{
-        'type_id': '0',
-        'live_id': '1',
-        'room_id': roomId,
-        if (secUserId.isNotEmpty) 'sec_user_id': secUserId,
-        'version_code': '99.99.99',
-        'app_id': '1128',
-      },
-    );
-    final resp = await _transport.get(
-      reflowUri,
-      headers: const <String, String>{
-        'User-Agent': mobileUserAgent,
-        'Accept-Language': 'zh-CN,zh;q=0.9',
-      },
-      cancellation: cancellation,
-    );
-    final jsonMap = _tryDecodeJsonMap(resp.body);
-    final data = jsonMap?['data'];
-    final room = data is Map<String, Object?> ? data['room'] : null;
-    if (room is! Map<String, Object?>) {
+    // Distinguish web_rid URLs (`live.douyin.com/<web_rid>`, typically 6–12
+    // digits) from reflow room_id URLs (`webcast.amemv.com/.../reflow/<room_id>`,
+    // 19 digits): the reflow API requires a real room_id, whereas web_rid needs
+    // the web enter API (which may require ttwid cookie).
+    final isWebRidUrl =
+        landingUri.host.toLowerCase() == 'live.douyin.com' &&
+        roomId.length < 15;
+    Map<String, Object?>? room;
+    if (isWebRidUrl) {
+      final enterUri = Uri.https(
+        'live.douyin.com',
+        '/webcast/room/web/enter/',
+        <String, String>{
+          'aid': '6383',
+          'app_name': 'douyin_web',
+          'live_id': '1',
+          'device_platform': 'web',
+          'enter_from': 'web_live',
+          'web_rid': roomId,
+        },
+      );
+      final enterResp = await _transport.get(
+        enterUri,
+        headers: const <String, String>{
+          'User-Agent': desktopUserAgent,
+          'Referer': 'https://live.douyin.com/',
+        },
+        cancellation: cancellation,
+      );
+      final enterJson = _tryDecodeJsonMap(enterResp.body);
+      final enterData = enterJson?['data'];
+      final roomList = enterData is Map<String, Object?>
+          ? enterData['data']
+          : null;
+      if (roomList is List<Object?> &&
+          roomList.isNotEmpty &&
+          roomList.first is Map<String, Object?>) {
+        room = roomList.first! as Map<String, Object?>;
+      }
+    } else {
+      // Mobile reflow room info endpoint works without login cookies when given
+      // room_id (and optional sec_user_id from short-link redirect).
+      final reflowUri = Uri.https(
+        'webcast.amemv.com',
+        '/webcast/room/reflow/info/',
+        <String, String>{
+          'type_id': '0',
+          'live_id': '1',
+          'room_id': roomId,
+          if (secUserId.isNotEmpty) 'sec_user_id': secUserId,
+          'version_code': '99.99.99',
+          'app_id': '1128',
+        },
+      );
+      final resp = await _transport.get(
+        reflowUri,
+        headers: const <String, String>{
+          'User-Agent': mobileUserAgent,
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+        },
+        cancellation: cancellation,
+      );
+      final jsonMap = _tryDecodeJsonMap(resp.body);
+      final data = jsonMap?['data'];
+      if (data is Map<String, Object?> &&
+          data['room'] is Map<String, Object?>) {
+        room = data['room']! as Map<String, Object?>;
+      }
+    }
+    if (room == null) {
       return ResolvedVideoMedia(
         sourceUrl: sourceUrl,
         canonicalUrl: fallbackCanonical,
         platform: ResolvedVideoPlatform.douyin,
-        kind: ResolvedMediaKind.liveOffline,
+        kind: isWebRidUrl
+            ? ResolvedMediaKind.unavailable
+            : ResolvedMediaKind.liveOffline,
         resolvedAt: _clock(),
         title: share.fallbackTitle ?? '抖音直播间',
         author: share.fallbackAuthor,
         mediaId: roomId,
-        noteReason: '直播已结束或房间暂不可访问',
+        noteReason: isWebRidUrl ? '抖音网页直链需原站验证，请点击原站打开' : '直播已结束或房间暂不可访问',
       );
     }
-
     final status = (room['status'] as num?)?.toInt() ?? 0;
     final title = (room['title'] as String?)?.trim();
     final owner = room['owner'] is Map<String, Object?>
@@ -1840,9 +1990,10 @@ class VideoMediaResolver {
     final canonical = (webRid != null && webRid.isNotEmpty)
         ? 'https://live.douyin.com/$webRid'
         : fallbackCanonical;
-    final coverUrl =
-        _firstUrlListEntry(room['cover']) ??
-        _firstUrlListEntry(owner?['avatar_large']);
+    final coverUrl = _normalizeHttpsUrl(
+      _firstUrlListEntry(room['cover']) ??
+          _firstUrlListEntry(owner?['avatar_large']),
+    );
     final viewers = (room['user_count'] as num?)?.toInt();
     final isLive = status == 2;
 
@@ -1978,8 +2129,9 @@ class VideoMediaResolver {
       );
     }
 
-    final resp = await _transport.get(
-      Uri.parse(canonical),
+    var targetUri = Uri.parse(canonical);
+    var resp = await _transport.get(
+      targetUri,
       headers: const <String, String>{
         'User-Agent': mobileUserAgent,
         'Accept':
@@ -1990,6 +2142,36 @@ class VideoMediaResolver {
       followRedirects: false,
       cancellation: cancellation,
     );
+    // Follow same-room redirect hops (e.g. canonical trailing slash or query)
+    // while refusing redirects to another room ID or login wall.
+    for (var hop = 0; hop < 2; hop++) {
+      if (resp.statusCode < 300 ||
+          resp.statusCode >= 400 ||
+          resp.location == null ||
+          resp.location!.isEmpty) {
+        break;
+      }
+      final nextUri = targetUri.resolve(resp.location!);
+      final nextHost = nextUri.host.toLowerCase();
+      final sameRoom =
+          (nextHost == 'www.xiaohongshu.com' ||
+              nextHost == 'xiaohongshu.com') &&
+          nextUri.path.contains('/livestream/$requestedRoomId');
+      if (!sameRoom) break;
+      targetUri = nextUri;
+      resp = await _transport.get(
+        targetUri,
+        headers: const <String, String>{
+          'User-Agent': mobileUserAgent,
+          'Accept':
+              'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'zh-CN,zh;q=0.9',
+          'Referer': 'https://www.xiaohongshu.com/',
+        },
+        followRedirects: false,
+        cancellation: cancellation,
+      );
+    }
     final state = extractInitialStateJson(resp.body);
     final liveStreamState = state?['liveStream'] is Map<String, Object?>
         ? state!['liveStream']! as Map<String, Object?>
@@ -2033,9 +2215,7 @@ class VideoMediaResolver {
         (roomInfo['roomCover'] as String?) ??
         (roomInfo['cover'] as String?) ??
         (hostInfo?['avatar'] as String?);
-    final coverUrl = rawCover != null && rawCover.startsWith('http://')
-        ? rawCover.replaceFirst('http://', 'https://')
-        : (rawCover != null && rawCover.isNotEmpty ? rawCover : null);
+    final coverUrl = _normalizeHttpsUrl(rawCover);
     final liveViewerCount =
         (roomInfo['onlineCount'] as num?)?.toInt() ??
         (roomInfo['viewerCount'] as num?)?.toInt();
@@ -2226,5 +2406,64 @@ class VideoMediaResolver {
     _inFlightMeta.clear();
     _inFlightStream.clear();
     _transport.close();
+  }
+}
+
+/// Reference-counted shared in-flight resolution so cancelling one caller
+/// never aborts another active caller sharing the same request; the underlying
+/// transport token is cancelled only once all attached callers have cancelled.
+final class _SharedInFlightResolution {
+  _SharedInFlightResolution(this._future, this._sharedToken) {
+    unawaited(
+      _future.then<void>(
+        (_) => _completed = true,
+        onError: (Object _, StackTrace _) => _completed = true,
+      ),
+    );
+  }
+
+  final Future<ResolvedVideoMedia> _future;
+  final VideoCancellationToken _sharedToken;
+  int _activeCallers = 0;
+  bool _completed = false;
+
+  Future<ResolvedVideoMedia> attach(ForumCancellation? cancellation) {
+    if (cancellation?.isCancelled ?? false) {
+      return Future<ResolvedVideoMedia>.error(
+        const VideoResolutionCancelledException(),
+      );
+    }
+    _activeCallers++;
+    final completer = Completer<ResolvedVideoMedia>();
+    var detached = false;
+    void detach({required bool cancelled}) {
+      if (detached) return;
+      detached = true;
+      _activeCallers--;
+      if (cancelled && _activeCallers <= 0 && !_completed) {
+        _sharedToken.cancel();
+      }
+    }
+
+    final remove = cancellation?.addListener(() {
+      detach(cancelled: true);
+      if (!completer.isCompleted) {
+        completer.completeError(const VideoResolutionCancelledException());
+      }
+    });
+
+    _future.then(
+      (value) {
+        remove?.call();
+        detach(cancelled: false);
+        if (!completer.isCompleted) completer.complete(value);
+      },
+      onError: (Object error, StackTrace st) {
+        remove?.call();
+        detach(cancelled: false);
+        if (!completer.isCompleted) completer.completeError(error, st);
+      },
+    );
+    return completer.future;
   }
 }

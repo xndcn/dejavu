@@ -503,9 +503,24 @@ abstract final class VideoShareRecognizer {
     final full = line.plainText;
     final trimmedFull = full.trim();
 
-    // Multiple shares in a single line: keep line commentary as-is and emit
-    // compact projections for each share.
+    // Multiple shares in a single line: preserve surrounding prose unless
+    // removing the matched URLs leaves only punctuation/separators.
     if (matches.length > 1) {
+      final leftoverBuf = StringBuffer();
+      var cursor = 0;
+      for (final m in matches) {
+        if (m.start > cursor) {
+          leftoverBuf.write(full.substring(cursor, m.start));
+        }
+        cursor = m.end;
+      }
+      if (cursor < full.length) {
+        leftoverBuf.write(full.substring(cursor));
+      }
+      final leftover = leftoverBuf
+          .toString()
+          .replaceAll(RegExp(r'[\s,，、;；|/\-]+'), '')
+          .trim();
       return (
         projected: [
           for (final m in matches)
@@ -516,7 +531,7 @@ abstract final class VideoShareRecognizer {
               rawShareText: trimmedFull,
             ),
         ],
-        commentary: null,
+        commentary: leftover.isNotEmpty ? trimmedFull : null,
       );
     }
 
@@ -658,7 +673,16 @@ abstract final class VideoShareRecognizer {
       // Even if tail is on the next line (handled by caller), a short title
       // immediately preceding `xhslink.com/o/...` with empty `after` is a
       // standard XHS share line.
-      if (after.isEmpty && before.isNotEmpty && before.length <= 120) {
+      // Only strip `before` without a tail when the link is an app short share
+      // (`xhslink.com` / `xhslink.cn`); full web URLs with leading prose keep
+      // the user's sentence intact so commentary is never lost after metadata
+      // resolves and replaces fallbackTitle.
+      final isShortXhs =
+          m.share.uri.host == 'xhslink.com' || m.share.uri.host == 'xhslink.cn';
+      if (isShortXhs &&
+          after.isEmpty &&
+          before.isNotEmpty &&
+          before.length <= 120) {
         return (
           projected: [
             ProjectedVideoShare(

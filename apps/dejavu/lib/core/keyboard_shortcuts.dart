@@ -82,21 +82,26 @@ class _DejavuKeyboardShortcutsLayerState
     final onWorkspace = widget.isOnWorkspace?.call() ?? true;
     final modalOpen = widget.hasModalOverlay?.call() ?? false;
 
-    // Ctrl+K / Meta+K always toggles Command Palette on workspace (even from inputs).
-    if (onWorkspace && ctrlOrMeta && key == LogicalKeyboardKey.keyK) {
+    // Ctrl+K / Meta+K toggles Command Palette on workspace unless a fullscreen
+    // modal (e.g. image gallery / video darkroom) is open above it.
+    if (onWorkspace &&
+        !modalOpen &&
+        ctrlOrMeta &&
+        key == LogicalKeyboardKey.keyK) {
       widget.onOpenCommandPalette();
       return true;
     }
 
-    // Ctrl+Shift+F / Meta+Shift+F always opens/toggles Unified Search.
-    if (ctrlOrMeta &&
+    // Ctrl+Shift+F / Meta+Shift+F opens/toggles Unified Search unless a
+    // fullscreen modal is open above it.
+    if (!modalOpen &&
+        ctrlOrMeta &&
         shift &&
         key == LogicalKeyboardKey.keyF &&
         widget.onOpenUnifiedSearch != null) {
       widget.onOpenUnifiedSearch!();
       return true;
     }
-
     // Ctrl+F / Meta+F (without Shift) opens contextual in-page find bar on
     // Reader, Collections, or Footprint; falls back to Unified Search otherwise.
     if (ctrlOrMeta && !shift && key == LogicalKeyboardKey.keyF && !modalOpen) {

@@ -333,16 +333,30 @@ final class VideoPlayerEditorialSession extends EditorialVideoSession {
   ValueListenable<VideoPlaybackSnapshot> get state => _state;
   Duration _computeBufferedEnd(VideoPlayerValue v) {
     if (v.buffered.isEmpty) return v.position;
-    var best = v.position;
-    for (final range in v.buffered) {
-      if (range.end > best) {
-        best = range.end;
+    // Find the contiguous buffered range covering v.position (allowing a
+    // small 500ms tolerance for decoder timestamp jitter) so stale ranges
+    // ahead of a gap after seeking back are never mistaken for buffered lead.
+    final sorted = List<DurationRange>.of(v.buffered)
+      ..sort((a, b) => a.start.compareTo(b.start));
+    const tolerance = Duration(milliseconds: 500);
+    var contiguousEnd = v.position;
+    var matched = false;
+    for (final range in sorted) {
+      if (!matched) {
+        if (range.start <= v.position + tolerance && range.end >= v.position) {
+          matched = true;
+          if (range.end > contiguousEnd) contiguousEnd = range.end;
+        }
+      } else if (range.start <= contiguousEnd + tolerance) {
+        if (range.end > contiguousEnd) contiguousEnd = range.end;
+      } else {
+        break;
       }
     }
-    if (v.duration > Duration.zero && best > v.duration) {
+    if (v.duration > Duration.zero && contiguousEnd > v.duration) {
       return v.duration;
     }
-    return best;
+    return contiguousEnd;
   }
 
   void _refreshBitRateIfNeeded() {
@@ -353,8 +367,7 @@ final class VideoPlayerEditorialSession extends EditorialVideoSession {
         _mediaBitRateBps = info.bitRate;
       }
     } catch (_) {
-      // Fallback heuristic if fvp platform is not active (e.g. default Android backend).
-      _mediaBitRateBps = 1400000;
+      // Leave bitrate unknown (0) rather than fabricating speed from a guess.
     }
   }
 
@@ -366,11 +379,10 @@ final class VideoPlayerEditorialSession extends EditorialVideoSession {
       final dtMs = now.difference(prevAt).inMilliseconds;
       if (dtMs >= 350) {
         final deltaBufMs = bufferedEnd.inMilliseconds - prevEnd.inMilliseconds;
-        if (deltaBufMs > 0) {
-          final effectiveBitRate = _mediaBitRateBps > 0
-              ? _mediaBitRateBps
-              : 1400000;
-          final bytesDelta = (deltaBufMs / 1000.0) * (effectiveBitRate / 8.0);
+        // Require a real container/stream bitrate from libmdk and ignore
+        // discontinuous jumps (> 15s of buffer in one sample window, e.g. seek).
+        if (deltaBufMs > 0 && deltaBufMs <= 15000 && _mediaBitRateBps > 0) {
+          final bytesDelta = (deltaBufMs / 1000.0) * (_mediaBitRateBps / 8.0);
           final instBps = bytesDelta / (dtMs / 1000.0);
           _smoothedBps = _smoothedBps == null
               ? instBps
@@ -505,6 +517,9 @@ final class VideoPlayerEditorialSession extends EditorialVideoSession {
   @override
   Future<void> seekTo(Duration position) async {
     if (_disposed) return;
+    _lastSampleAt = null;
+    _lastBufferedEnd = null;
+    _smoothedBps = null;
     await _controller.seekTo(position);
   }
 

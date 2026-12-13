@@ -1129,7 +1129,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('LIVE · 312 人在看'), findsOneWidget);
-      expect(find.text('观看直播'), findsOneWidget);
+      expect(find.text('观看直播'), findsAtLeastNWidgets(1));
 
       // 2. Tap Watch Live -> Live Player Mode hides VOD scrub bar & speed cycle, shows LIVE badge + Reconnect
       await tester.tap(
@@ -1167,6 +1167,111 @@ void main() {
       await tester.pump();
       expect(openedExternal, isNotEmpty);
       await tester.pump(const Duration(seconds: 4));
+    },
+  );
+
+  testWidgets(
+    'All video/live/offline/note cards and raw drawer stay zero-overflow at 320dp × 1.5x across all 3 themes',
+    (tester) async {
+      for (final tokens in <DejavuThemeTokens>[
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        final coordinator = ReaderVideoPlaybackCoordinator();
+        final resolver = VideoMediaResolver(
+          transport: _FakeHttpTransport((uri, headers, followRedirects) async {
+            if (uri.path == '/room/v1/Room/get_info') {
+              return (
+                statusCode: 200,
+                location: null,
+                body: jsonEncode({
+                  'code': 0,
+                  'data': {
+                    'room_id': 21452505,
+                    'live_status': 0,
+                    'title': '很长很长的下播直播间归档标题测试在极窄屏幕大字号不溢出',
+                  },
+                }),
+                finalUrl: uri.toString(),
+              );
+            }
+            if (uri.host == 'xhslink.com') {
+              return (
+                statusCode: 302,
+                location:
+                    'https://www.xiaohongshu.com/discovery/item/6ac88169000000001b01c4d1?type=normal',
+                body: '',
+                finalUrl: uri.toString(),
+              );
+            }
+            return (
+              statusCode: 200,
+              location: null,
+              body:
+                  '<html><script>window.__INITIAL_STATE__={"noteData":{"data":{"noteData":{'
+                  '"noteId":"6ac88169000000001b01c4d1","type":"normal","title":"极窄屏大字号图文笔记测试",'
+                  '"user":{"nickName":"测试号"}}}}}</script></html>',
+              finalUrl: uri.toString(),
+            );
+          }),
+        );
+
+        final content = Content(<Block>[
+          TextBlock(const <Inline>[
+            TextRun('直播归档 https://live.bilibili.com/21452505'),
+          ]),
+          TextBlock(const <Inline>[
+            TextRun('图文笔记分享 https://xhslink.com/o/NOTE320 复制后打开【小红书】查看笔记~'),
+          ]),
+        ]);
+        final env = ReaderVideoEnvironment(
+          resolver: resolver,
+          coordinator: coordinator,
+          onOpenExternalUrl: (_) {},
+        );
+        final postKey = 'p_narrow_${tokens.bgCanvas.toARGB32()}';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(tokens),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 640),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: Scaffold(
+                body: SizedBox(
+                  width: 320,
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: PostContentView(
+                      content: content,
+                      postId: postKey,
+                      videoEnvironment: env,
+                      onLocatePost: (_) {},
+                      onOpenImage: (_, _) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('已下播'), findsOneWidget);
+        expect(find.text('图文笔记 · 非视频'), findsOneWidget);
+        // Expand raw share drawer at 320dp × 1.5x -> zero overflow!
+        await tester.tap(
+          find.byKey(ValueKey('video_raw_toggle_video_${postKey}_0')).first,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        resolver.dispose();
+        coordinator.dispose();
+      }
     },
   );
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:discuz7_adapter/discuz7_adapter.dart';
@@ -1101,6 +1102,157 @@ void main() {
         'https://live-hls.xhscdn.com/live/569824910003.m3u8',
       );
       expect(publicLive.liveViewerCount, 89);
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'shared in-flight cancellation never aborts other active callers and forceRefresh bypasses in-flight cache',
+    () async {
+      final gate1 = Completer<void>();
+      var calls = 0;
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path == '/x/frontend/finger/spi') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {'b_3': 'B3', 'b_4': 'B4'},
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        calls++;
+        final thisCall = calls;
+        if (thisCall == 1) {
+          await gate1.future;
+        }
+        return (
+          statusCode: 200,
+          location: null,
+          body: jsonEncode({
+            'code': 0,
+            'data': {
+              'bvid': 'BV1xx411c7mD',
+              'cid': 100,
+              'title': '并发标题 #$thisCall',
+              'duration': 42,
+              'dimension': {'width': 1920, 'height': 1080, 'rotate': 0},
+            },
+          }),
+          finalUrl: uri.toString(),
+        );
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://www.bilibili.com/video/BV1xx411c7mD',
+        )!,
+        sourceBlockIndex: 0,
+      );
+
+      final cancelA = VideoCancellationToken();
+      final cancelB = VideoCancellationToken();
+      final fA = resolver.resolve(share, cancellation: cancelA);
+      final fB = resolver.resolve(share, cancellation: cancelB);
+      final expectCancelA = expectLater(
+        fA,
+        throwsA(isA<VideoResolutionCancelledException>()),
+      );
+      // Cancel caller A while caller B is still active -> shared HTTP must continue!
+      cancelA.cancel();
+      await expectCancelA;
+
+      // Meanwhile forceRefresh starts a fresh request without joining the gated one.
+      final fresh = await resolver.resolve(share, forceRefresh: true);
+      expect(fresh.title, '并发标题 #2');
+
+      gate1.complete();
+      final resB = await fB;
+      expect(resB.title, '并发标题 #1');
+      expect(calls, 2);
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'Bilibili playurl normalizes http:// to https:// and collects backup_url nodes',
+    () async {
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path == '/x/frontend/finger/spi') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {'b_3': 'B3', 'b_4': 'B4'},
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        if (uri.path == '/x/web-interface/view') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'bvid': 'BV1xx411c7mZ',
+                'cid': 999,
+                'title': 'HTTPS 规范化测试',
+                'pic': 'http://i0.hdslb.com/bfs/archive/test.jpg',
+                'duration': 30,
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        return (
+          statusCode: 200,
+          location: null,
+          body: jsonEncode({
+            'code': 0,
+            'data': {
+              'durl': [
+                {
+                  'url': 'http://upos-sz-mirrorcos.bilivideo.com/main.mp4',
+                  'backup_url': [
+                    'http://upos-sz-mirrorhw.bilivideo.com/bak1.mp4',
+                    'https://upos-sz-mirrorali.bilivideo.com/bak2.mp4',
+                  ],
+                },
+              ],
+            },
+          }),
+          finalUrl: uri.toString(),
+        );
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://www.bilibili.com/video/BV1xx411c7mZ',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      final media = await resolver.resolve(share, resolveStream: true);
+      expect(media.coverUrl, 'https://i0.hdslb.com/bfs/archive/test.jpg');
+      expect(
+        media.streamUrl,
+        'https://upos-sz-mirrorcos.bilivideo.com/main.mp4',
+      );
+      expect(media.backupStreamUrls, const <String>[
+        'https://upos-sz-mirrorhw.bilivideo.com/bak1.mp4',
+        'https://upos-sz-mirrorali.bilivideo.com/bak2.mp4',
+      ]);
       resolver.dispose();
     },
   );

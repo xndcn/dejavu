@@ -1374,6 +1374,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   bool _handleVideoEscape() {
+    if (_videoCoordinator.hasFullscreen) {
+      return false;
+    }
     if (_videoCoordinator.activeKey != null) {
       unawaited(_videoCoordinator.stop());
       return true;

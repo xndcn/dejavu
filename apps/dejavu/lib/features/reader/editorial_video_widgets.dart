@@ -5,7 +5,7 @@ import 'dart:math' as math;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:extended_image/extended_image.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show ValueListenable, kIsWeb;
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
@@ -168,7 +168,10 @@ class EditorialVideoCard extends StatefulWidget {
 class _EditorialVideoCardState extends State<EditorialVideoCard> {
   final _rootKey = GlobalKey();
   final _endKey = GlobalKey();
-  ResolvedVideoMedia? _resolved;
+  final ValueNotifier<ResolvedVideoMedia?> _resolvedNotifier =
+      ValueNotifier<ResolvedVideoMedia?>(null);
+  ResolvedVideoMedia? get _resolved => _resolvedNotifier.value;
+  set _resolved(ResolvedVideoMedia? value) => _resolvedNotifier.value = value;
   bool _resolvingMeta = false;
   bool _resolvingPlay = false;
   String? _playError;
@@ -188,7 +191,9 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     if (_resolved == null && widget.environment.autoResolveMetadata) {
       unawaited(_loadMetadataSilently());
     }
-    if (widget.autoStartPlayback) {
+    if (widget.autoStartPlayback &&
+        _resolved?.kind != ResolvedMediaKind.liveOffline &&
+        _resolved?.kind != ResolvedMediaKind.imageNote) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(_startInlinePlayback());
       });
@@ -218,6 +223,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       _metaCancel?.cancel();
       _playCancel?.cancel();
       _playError = null;
+      _resolvingMeta = false;
       _resolvingPlay = false;
       _rawDrawerOpen = false;
       _resolved =
@@ -226,21 +232,34 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       if (_resolved == null && widget.environment.autoResolveMetadata) {
         unawaited(_loadMetadataSilently());
       }
-      if (widget.autoStartPlayback) {
+      if (widget.autoStartPlayback &&
+          _resolved?.kind != ResolvedMediaKind.liveOffline &&
+          _resolved?.kind != ResolvedMediaKind.imageNote) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) unawaited(_startInlinePlayback());
         });
       }
-    } else if (widget.initialResolved != null &&
-        widget.initialResolved != _resolved) {
-      _resolved = widget.initialResolved;
+    } else if (widget.initialResolved != null) {
+      final incoming = widget.initialResolved!;
+      final current = _resolved;
+      final wouldDowngradeStream =
+          current != null &&
+          current.isStreamFresh &&
+          (incoming.streamUrl == null || incoming.streamUrl!.isEmpty);
+      if (current == null ||
+          (!wouldDowngradeStream &&
+              incoming.resolvedAt.isAfter(current.resolvedAt))) {
+        _resolved = incoming;
+      }
     }
   }
 
   @override
   void dispose() {
     _metaCancel?.cancel();
-    _playCancel?.cancel();
+    if (widget.environment.coordinator.fullscreenKey != widget.playerKey) {
+      _playCancel?.cancel();
+    }
     _scrollPosition?.removeListener(_onScrollCheckVisibility);
     widget.environment.coordinator.removeListener(_onCoordinatorChanged);
     if (widget.environment.coordinator.isActive(widget.playerKey) &&
@@ -249,6 +268,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       final coord = widget.environment.coordinator;
       scheduleMicrotask(() => unawaited(coord.stop(keyToStop)));
     }
+    _resolvedNotifier.dispose();
     super.dispose();
   }
 
@@ -293,7 +313,7 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
   }
 
   Future<void> _loadMetadataSilently({bool forceRefresh = false}) async {
-    if (_resolvingMeta) return;
+    if (_resolvingMeta && !forceRefresh) return;
     _metaCancel?.cancel();
     final cancel = VideoCancellationToken();
     _metaCancel = cancel;
@@ -314,13 +334,15 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       _preserveAboveViewport();
       setState(() {
         _resolved = result;
-        _resolvingMeta = false;
       });
     } on VideoResolutionCancelledException {
       // Silently aborted on dispose / switch.
     } catch (_) {
-      if (!mounted || cancel.isCancelled) return;
-      setState(() => _resolvingMeta = false);
+      // Keep fallback state on transient network failure.
+    } finally {
+      if (mounted && identical(_metaCancel, cancel)) {
+        setState(() => _resolvingMeta = false);
+      }
     }
   }
 
@@ -328,14 +350,16 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     bool immediateSurface = true,
     bool forceRefresh = false,
   }) async {
-    if (_resolvingPlay) return;
+    if (_resolvingPlay && !forceRefresh) return;
     _playCancel?.cancel();
     final cancel = VideoCancellationToken();
     _playCancel = cancel;
-    setState(() {
-      _resolvingPlay = true;
-      _playError = null;
-    });
+    if (mounted) {
+      setState(() {
+        _resolvingPlay = true;
+        _playError = null;
+      });
+    }
 
     final existingMedia = _resolved;
     final hasFreshStream =
@@ -361,14 +385,17 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         forceRefresh: forceRefresh,
         cancellation: cancel,
       );
-      if (!mounted ||
+      final inFullscreen =
+          widget.environment.coordinator.fullscreenKey == widget.playerKey;
+      if ((!mounted && !inFullscreen) ||
           cancel.isCancelled ||
           (deferred != null && deferred.isDisposed)) {
         return;
       }
-      _preserveAboveViewport();
-      setState(() => _resolved = media);
-
+      if (mounted) {
+        _preserveAboveViewport();
+        setState(() => _resolved = media);
+      }
       if (media.kind == ResolvedMediaKind.imageNote) {
         if (deferred != null) {
           await widget.environment.coordinator.stop(widget.playerKey);
@@ -389,7 +416,6 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         }
         if (mounted) {
           setState(() {
-            _resolvingPlay = false;
             _playError = offlineMsg;
           });
         }
@@ -404,7 +430,6 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         deferred?.reportError(msg);
         if (mounted) {
           setState(() {
-            _resolvingPlay = false;
             _playError = msg;
           });
         }
@@ -413,7 +438,9 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       EditorialVideoSession? initializedSession;
       Object? lastError;
       for (var i = 0; i < candidateUris.length; i++) {
-        if (!mounted ||
+        final activeInFullscreen =
+            widget.environment.coordinator.fullscreenKey == widget.playerKey;
+        if ((!mounted && !activeInFullscreen) ||
             cancel.isCancelled ||
             (deferred != null && deferred.isDisposed) ||
             !widget.environment.coordinator.isActive(widget.playerKey)) {
@@ -430,7 +457,9 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         );
         try {
           await attempt.initialize();
-          if (!mounted ||
+          final stillInFullscreen =
+              widget.environment.coordinator.fullscreenKey == widget.playerKey;
+          if ((!mounted && !stillInFullscreen) ||
               cancel.isCancelled ||
               (deferred != null && deferred.isDisposed) ||
               !widget.environment.coordinator.isActive(widget.playerKey)) {
@@ -458,19 +487,19 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         );
       }
       await initializedSession.play();
-      if (mounted) {
-        setState(() => _resolvingPlay = false);
-      }
     } on VideoResolutionCancelledException {
-      if (mounted) setState(() => _resolvingPlay = false);
+      // Cancelled by stop / switch / dispose.
     } catch (_) {
       const msg = '视频流加载失败，可重试或原站打开';
       deferred?.reportError(msg);
       if (mounted) {
         setState(() {
-          _resolvingPlay = false;
           _playError = msg;
         });
+      }
+    } finally {
+      if (mounted && identical(_playCancel, cancel)) {
+        setState(() => _resolvingPlay = false);
       }
     }
   }
@@ -481,7 +510,9 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       // Enter the unified player immediately (deferred session) and push
       // fullscreen darkroom without waiting for stream init, so loading happens
       // once inside the fullscreen player surface itself.
-      unawaited(_startInlinePlayback(immediateSurface: true));
+      unawaited(
+        _startInlinePlayback(immediateSurface: true, forceRefresh: false),
+      );
     }
     if (!mounted || !coord.isActive(widget.playerKey)) return;
     final session = coord.activeSession;
@@ -499,8 +530,11 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     final aspect = session.state.value.aspectRatio > 0.1
         ? session.state.value.aspectRatio
         : (media?.aspectRatio ?? defaultAspectRatioForShare(widget.share));
+    final hasKnownAspect =
+        session.state.value.initialized || media?.aspectRatio != null;
     final isLive = media?.isLiveStream ?? widget.share.isExplicitLive;
-    coord.setFullscreenKey(widget.playerKey);
+    final playerKey = widget.playerKey;
+    coord.setFullscreenKey(playerKey);
     try {
       await Navigator.of(context, rootNavigator: true).push<void>(
         PageRouteBuilder<void>(
@@ -509,22 +543,31 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
           pageBuilder: (_, _, _) => EditorialVideoDarkroomPage(
             session: session,
             coordinator: coord,
-            playerKey: widget.playerKey,
+            playerKey: playerKey,
+            mediaListenable: _resolvedNotifier,
             platformLabel: _platformLabel(widget.share, media),
             title: _displayTitle,
             aspectRatio: aspect,
+            hasKnownAspectRatio: hasKnownAspect,
             canonicalUrl: media?.canonicalUrl ?? widget.share.cacheKey,
             posterBackdrop: backdrop,
             isLive: isLive,
             liveViewerCount: media?.liveViewerCount,
-            onReconnectLive: isLive
-                ? () => unawaited(
-                    _startInlinePlayback(
-                      immediateSurface: true,
-                      forceRefresh: true,
-                    ),
-                  )
-                : null,
+            onReconnectLive: () {
+              if (mounted) {
+                unawaited(
+                  _startInlinePlayback(
+                    immediateSurface: true,
+                    forceRefresh: true,
+                  ),
+                );
+              }
+            },
+            onLiveEndedCheck: () {
+              if (mounted) {
+                unawaited(_loadMetadataSilently(forceRefresh: true));
+              }
+            },
             onOpenExternalUrl: widget.environment.onOpenExternalUrl,
           ),
           transitionsBuilder: (_, anim, _, child) =>
@@ -532,8 +575,15 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         ),
       );
     } finally {
-      if (coord.fullscreenKey == widget.playerKey) {
+      if (coord.fullscreenKey == playerKey) {
         coord.setFullscreenKey(null);
+      }
+      // If the originating card unmounted while fullscreen was open (e.g.
+      // thread switch/filter change), stop playback cleanly so no orphaned
+      // decoder keeps playing offscreen.
+      if (!mounted && coord.isActive(playerKey)) {
+        _playCancel?.cancel();
+        unawaited(coord.stop(playerKey));
       }
     }
   }
@@ -642,8 +692,10 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     final author = _displayAuthor;
     final platform = _platformLabel(widget.share, _resolved);
     final ratioLabel = _effectiveAspectRatio <= 0.65 ? '9:16 竖屏' : '3:4 竖屏';
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final splitHeight = math.max(348.0, 348.0 * textScale.clamp(1.0, 1.6));
     return SizedBox(
-      height: 348,
+      height: splitHeight,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -664,94 +716,131 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Text(
-                        platform,
-                        style: type.microCaps.copyWith(
-                          fontSize: 10,
-                          color: tokens.accentPrimary,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        ratioLabel,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    _displayTitle,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      height: 1.4,
-                    ),
-                  ),
-                  if (author != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      '@$author',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.metaMono.copyWith(
-                        fontSize: 11.5,
-                        color: tokens.inkSecondary,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
-                  const SizedBox(height: 8),
-                  Text(
-                    _playError ??
-                        (_resolvingMeta
-                            ? '正在静默补齐封面与画幅…'
-                            : _resolved?.noteReason ??
-                                  (_resolved?.durationSeconds != null
-                                      ? '时长 ${formatVideoDuration(_resolved!.durationSeconds)} · 应用内直播'
-                                      : '应用内直连播放')),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.metaMono.copyWith(
-                      fontSize: 11,
-                      color: _playError != null
-                          ? tokens.semanticDanger
-                          : tokens.inkMuted,
-                    ),
-                  ),
-                  const Spacer(),
-                  Divider(height: 1, thickness: 1, color: tokens.borderSubtle),
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      _InlineActionChip(
-                        icon: isPlayingHere
-                            ? FLucideIcons.square
-                            : FLucideIcons.play,
-                        label: isPlayingHere ? '停止' : '原位播放',
-                        emphasized: true,
-                        onTap: () {
-                          if (isPlayingHere) {
-                            unawaited(
-                              widget.environment.coordinator.stop(
-                                widget.playerKey,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                platform,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.microCaps.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.accentPrimary,
+                                ),
                               ),
-                            );
-                          } else {
-                            unawaited(_startInlinePlayback());
-                          }
-                        },
-                      ),
-                      const Spacer(),
-                      _buildActionIcons(tokens, type),
-                    ],
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              ratioLabel,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _displayTitle,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            height: 1.4,
+                          ),
+                        ),
+                        if (author != null) ...[
+                          const SizedBox(height: 6),
+                          Text(
+                            '@$author',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.metaMono.copyWith(
+                              fontSize: 11.5,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 10),
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: tokens.borderSubtle,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _playError ??
+                              (_resolvingMeta
+                                  ? '正在静默补齐封面与画幅…'
+                                  : _resolved?.noteReason ??
+                                        (_resolved?.isLiveStream == true
+                                            ? '正在直播 · 应用内直连播放'
+                                            : _resolved?.durationSeconds != null
+                                            ? '时长 ${formatVideoDuration(_resolved!.durationSeconds)} · 应用内直连播放'
+                                            : '应用内直连播放')),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            color: _playError != null
+                                ? tokens.semanticDanger
+                                : tokens.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Divider(
+                          height: 1,
+                          thickness: 1,
+                          color: tokens.borderSubtle,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _InlineActionChip(
+                              icon: isPlayingHere
+                                  ? FLucideIcons.square
+                                  : FLucideIcons.play,
+                              label: isPlayingHere
+                                  ? '停止'
+                                  : (_resolved?.isLiveStream == true
+                                        ? '观看直播'
+                                        : '原位播放'),
+                              emphasized: true,
+                              onTap: () {
+                                if (isPlayingHere) {
+                                  unawaited(
+                                    widget.environment.coordinator.stop(
+                                      widget.playerKey,
+                                    ),
+                                  );
+                                } else {
+                                  unawaited(_startInlinePlayback());
+                                }
+                              },
+                            ),
+                            _buildActionIcons(tokens, type),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
@@ -959,66 +1048,90 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       ?_playError,
     ];
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final stackActions =
+            constraints.maxWidth < 340 ||
+            MediaQuery.textScalerOf(context).scale(1.0) > 1.25;
+        final metaColumn = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Text(
-                      platform,
-                      style: type.microCaps.copyWith(
-                        fontSize: 10,
-                        color: tokens.accentPrimary,
+                Text(
+                  platform,
+                  style: type.microCaps.copyWith(
+                    fontSize: 10,
+                    color: tokens.accentPrimary,
+                  ),
+                ),
+                if (subParts.isNotEmpty) ...[
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      subParts.join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        color: _playError != null
+                            ? tokens.semanticDanger
+                            : tokens.inkMuted,
                       ),
                     ),
-                    if (subParts.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          subParts.join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type.metaMono.copyWith(
-                            fontSize: 10.5,
-                            color: _playError != null
-                                ? tokens.semanticDanger
-                                : tokens.inkMuted,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  _displayTitle,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: type.uiLabel.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.35,
                   ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              _displayTitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: type.uiLabel.copyWith(
+                fontWeight: FontWeight.w600,
+                height: 1.35,
+              ),
+            ),
+          ],
+        );
+        if (stackActions) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                metaColumn,
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: _buildActionIcons(tokens, type),
                 ),
               ],
             ),
+          );
+        }
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          child: Row(
+            children: [
+              Expanded(child: metaColumn),
+              const SizedBox(width: 8),
+              _buildActionIcons(tokens, type),
+            ],
           ),
-          const SizedBox(width: 8),
-          _buildActionIcons(tokens, type),
-        ],
-      ),
+        );
+      },
     );
   }
 
   Widget _buildActionIcons(DejavuThemeTokens tokens, DejavuTypography type) {
     final hasRaw = (widget.share.rawShareText?.trim().isNotEmpty ?? false);
     final canonical = _resolved?.canonicalUrl ?? widget.share.cacheKey;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      spacing: 2,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (hasRaw)
           _CardCompactIconButton(
@@ -1073,14 +1186,18 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         children: [
           Row(
             children: [
-              Text(
-                'ORIGINAL SHARE TEXT · 原始分享口令',
-                style: type.microCaps.copyWith(
-                  fontSize: 9.5,
-                  color: tokens.inkMuted,
+              Expanded(
+                child: Text(
+                  'ORIGINAL SHARE TEXT · 原始分享口令',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.microCaps.copyWith(
+                    fontSize: 9.5,
+                    color: tokens.inkMuted,
+                  ),
                 ),
               ),
-              const Spacer(),
+              const SizedBox(width: 8),
               _CardCompactIconButton(
                 icon: _copiedRaw ? FLucideIcons.check : FLucideIcons.copy,
                 label: _copiedRaw ? '已复制' : '复制',
@@ -1126,91 +1243,12 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
             InkWell(
               onTap: () =>
                   widget.environment.onOpenExternalUrl(media.canonicalUrl),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      child: SizedBox(
-                        width: 52,
-                        height: 52,
-                        child: _VideoPosterBackdrop(
-                          coverUrl: media.coverUrl,
-                          platform: _platformLabel(widget.share, media),
-                          dimInDarkMode: widget.dimImagesInDarkMode,
-                          imageStore: widget.environment.imageStore,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                _platformLabel(widget.share, media),
-                                style: type.microCaps.copyWith(
-                                  fontSize: 10,
-                                  color: tokens.inkSecondary,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.semanticWarningSoft,
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(
-                                    color: tokens.semanticWarningBorder,
-                                  ),
-                                ),
-                                child: Text(
-                                  '图文笔记 · 非视频',
-                                  style: type.uiLabel.copyWith(
-                                    fontSize: 10,
-                                    color: tokens.semanticWarning,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: type.uiLabel.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (media.noteReason != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              media.noteReason!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10.5,
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compactActions =
+                      constraints.maxWidth < 380 ||
+                      MediaQuery.textScalerOf(context).scale(1.0) > 1.25;
+                  final actions = <Widget>[
                     if (hasRaw)
                       _CardCompactIconButton(
                         key: ValueKey('video_raw_toggle_${widget.playerKey}'),
@@ -1228,8 +1266,119 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
                         media.canonicalUrl,
                       ),
                     ),
-                  ],
-                ),
+                  ];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              child: SizedBox(
+                                width: 52,
+                                height: 52,
+                                child: _VideoPosterBackdrop(
+                                  coverUrl: media.coverUrl,
+                                  platform: _platformLabel(widget.share, media),
+                                  dimInDarkMode: widget.dimImagesInDarkMode,
+                                  imageStore: widget.environment.imageStore,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        _platformLabel(widget.share, media),
+                                        style: type.microCaps.copyWith(
+                                          fontSize: 10,
+                                          color: tokens.inkSecondary,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.semanticWarningSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(
+                                            color: tokens.semanticWarningBorder,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          '图文笔记 · 非视频',
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 10,
+                                            color: tokens.semanticWarning,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _displayTitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.uiLabel.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (media.noteReason != null) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      media.noteReason!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10.5,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (!compactActions) ...[
+                              const SizedBox(width: 6),
+                              ...actions,
+                            ],
+                          ],
+                        ),
+                        if (compactActions) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.end,
+                            children: actions,
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
             if (_rawDrawerOpen) _buildRawShareDrawer(context, tokens, type),
@@ -1259,119 +1408,12 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
             InkWell(
               onTap: () =>
                   widget.environment.onOpenExternalUrl(media.canonicalUrl),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      child: SizedBox(
-                        width: 52,
-                        height: 52,
-                        child: _VideoPosterBackdrop(
-                          coverUrl: media.coverUrl,
-                          platform: _platformLabel(widget.share, media),
-                          dimInDarkMode: widget.dimImagesInDarkMode,
-                          imageStore: widget.environment.imageStore,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 11),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Text(
-                                _platformLabel(widget.share, media),
-                                style: type.microCaps.copyWith(
-                                  fontSize: 10,
-                                  color: tokens.inkSecondary,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.bgSubtle,
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(
-                                    color: tokens.borderSubtle,
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
-                                        color: tokens.inkMuted,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      '已下播',
-                                      style: type.uiLabel.copyWith(
-                                        fontSize: 10,
-                                        color: tokens.inkSecondary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (author != null) ...[
-                                const SizedBox(width: 6),
-                                Flexible(
-                                  child: Text(
-                                    '@$author',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: type.metaMono.copyWith(
-                                      fontSize: 10,
-                                      color: tokens.inkMuted,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                          const SizedBox(height: 3),
-                          Text(
-                            _displayTitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: type.uiLabel.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          if (media.noteReason != null) ...[
-                            const SizedBox(height: 2),
-                            Text(
-                              media.noteReason!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.metaMono.copyWith(
-                                fontSize: 10.5,
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final compactActions =
+                      constraints.maxWidth < 410 ||
+                      MediaQuery.textScalerOf(context).scale(1.0) > 1.25;
+                  final actions = <Widget>[
                     _CardCompactIconButton(
                       key: ValueKey('video_live_refresh_${widget.playerKey}'),
                       icon: FLucideIcons.refreshCw,
@@ -1397,8 +1439,143 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
                         media.canonicalUrl,
                       ),
                     ),
-                  ],
-                ),
+                  ];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rSm,
+                              ),
+                              child: SizedBox(
+                                width: 52,
+                                height: 52,
+                                child: _VideoPosterBackdrop(
+                                  coverUrl: media.coverUrl,
+                                  platform: _platformLabel(widget.share, media),
+                                  dimInDarkMode: widget.dimImagesInDarkMode,
+                                  imageStore: widget.environment.imageStore,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        _platformLabel(widget.share, media),
+                                        style: type.microCaps.copyWith(
+                                          fontSize: 10,
+                                          color: tokens.inkSecondary,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 5,
+                                          vertical: 1,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.bgSubtle,
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
+                                          border: Border.all(
+                                            color: tokens.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 5,
+                                              height: 5,
+                                              decoration: BoxDecoration(
+                                                color: tokens.inkMuted,
+                                                shape: BoxShape.circle,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '已下播',
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 10,
+                                                color: tokens.inkSecondary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      if (author != null)
+                                        Text(
+                                          '@$author',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: type.metaMono.copyWith(
+                                            fontSize: 10,
+                                            color: tokens.inkMuted,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    _displayTitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.uiLabel.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (media.noteReason != null) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      media.noteReason!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10.5,
+                                        color: tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (!compactActions) ...[
+                              const SizedBox(width: 6),
+                              ...actions,
+                            ],
+                          ],
+                        ),
+                        if (compactActions) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            alignment: WrapAlignment.end,
+                            children: actions,
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
             if (_rawDrawerOpen) _buildRawShareDrawer(context, tokens, type),
@@ -1437,10 +1614,10 @@ class EditorialVideoRun extends StatefulWidget {
 class _EditorialVideoRunState extends State<EditorialVideoRun> {
   final _endKey = GlobalKey();
   late List<ResolvedVideoMedia?> _resolved;
+  late List<bool> _metaPending;
   final List<VideoCancellationToken> _cancels = <VideoCancellationToken>[];
   _VideoGroupDisplayMode _mode = _VideoGroupDisplayMode.foldedPlate;
   int? _dockedIndex;
-
   @override
   void initState() {
     super.initState();
@@ -1503,6 +1680,10 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
       widget.shares.length,
       (i) => widget.environment.resolver.peekCached(widget.shares[i].cacheKey),
     );
+    _metaPending = List<bool>.generate(
+      widget.shares.length,
+      (i) => widget.environment.autoResolveMetadata && _resolved[i] == null,
+    );
     if (!widget.environment.autoResolveMetadata) return;
     for (var i = 0; i < widget.shares.length; i++) {
       if (_resolved[i] != null) continue;
@@ -1523,11 +1704,17 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
       _preserveAboveViewport();
       setState(() {
         _resolved[index] = result;
+        _metaPending[index] = false;
       });
     } on VideoResolutionCancelledException {
       // Aborted on dispose.
     } catch (_) {
-      // Keep fallback metadata on network error.
+      if (!mounted || cancel.isCancelled || index >= _metaPending.length) {
+        return;
+      }
+      setState(() {
+        _metaPending[index] = false;
+      });
     }
   }
 
@@ -1780,7 +1967,8 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
                   dimInDarkMode: widget.dimImagesInDarkMode,
                   imageStore: widget.environment.imageStore,
                   showTransferProgress: true,
-                  resolvingMetadata: resolved == null,
+                  resolvingMetadata:
+                      idx < _metaPending.length && _metaPending[idx],
                 ),
                 const Positioned(
                   left: 0,
@@ -1894,10 +2082,13 @@ class EditorialVideoDarkroomPage extends StatefulWidget {
     required this.onOpenExternalUrl,
     this.coordinator,
     this.playerKey,
+    this.mediaListenable,
+    this.hasKnownAspectRatio = true,
     this.posterBackdrop,
     this.isLive = false,
     this.liveViewerCount,
     this.onReconnectLive,
+    this.onLiveEndedCheck,
     this.orientationHandler,
     super.key,
   });
@@ -1905,6 +2096,8 @@ class EditorialVideoDarkroomPage extends StatefulWidget {
   final EditorialVideoSession session;
   final ReaderVideoPlaybackCoordinator? coordinator;
   final String? playerKey;
+  final ValueListenable<ResolvedVideoMedia?>? mediaListenable;
+  final bool hasKnownAspectRatio;
   final String platformLabel;
   final String title;
   final double aspectRatio;
@@ -1914,7 +2107,9 @@ class EditorialVideoDarkroomPage extends StatefulWidget {
   final bool isLive;
   final int? liveViewerCount;
   final VoidCallback? onReconnectLive;
+  final VoidCallback? onLiveEndedCheck;
 
+  /// Optional override for testing orientation lock/restore without platform
   /// channels. Defaults to [SystemChrome.setPreferredOrientations].
   final Future<void> Function(List<DeviceOrientation> orientations)?
   orientationHandler;
@@ -1928,20 +2123,52 @@ class _EditorialVideoDarkroomPageState
     extends State<EditorialVideoDarkroomPage> {
   final _focusNode = FocusNode();
   late EditorialVideoSession _currentSession;
+  bool _sessionDetached = false;
+  VideoPlaybackSnapshot _lastSnapshot = const VideoPlaybackSnapshot();
+  ResolvedVideoMedia? _liveMedia;
   bool _chromeVisible = true;
   bool _lockedLandscape = false;
+  bool _immersiveActive = false;
 
   bool get _isMobilePlatform {
     if (kIsWeb) return false;
     return Platform.isAndroid || Platform.isIOS;
   }
 
+  bool get _effectiveIsLive => _liveMedia?.isLiveStream ?? widget.isLive;
+
+  int? get _effectiveLiveViewerCount =>
+      _liveMedia?.liveViewerCount ?? widget.liveViewerCount;
+
+  String get _effectiveTitle {
+    final t = _liveMedia?.title?.trim();
+    return (t != null && t.isNotEmpty) ? t : widget.title;
+  }
+
+  String get _effectiveCanonicalUrl =>
+      _liveMedia?.canonicalUrl ?? widget.canonicalUrl;
+
+  String get _effectivePlatformLabel {
+    final m = _liveMedia;
+    if (m == null) return widget.platformLabel;
+    return switch (m.platform) {
+      ResolvedVideoPlatform.bilibili => 'BILIBILI',
+      ResolvedVideoPlatform.douyin => 'DOUYIN',
+      ResolvedVideoPlatform.xiaohongshu => 'XIAOHONGSHU',
+      ResolvedVideoPlatform.directVideo => 'VIDEO',
+    };
+  }
+
   @override
   void initState() {
     super.initState();
+    _liveMedia = widget.mediaListenable?.value;
+    widget.mediaListenable?.addListener(_onMediaChanged);
     _currentSession = _resolveCurrentSession();
+    _lastSnapshot = _currentSession.state.value;
     _currentSession.state.addListener(_onSessionStateChanged);
     widget.coordinator?.addListener(_onCoordinatorChanged);
+    _enterImmersiveIfMobile();
     _applyLandscapeIfNeeded();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusNode.requestFocus();
@@ -1950,11 +2177,21 @@ class _EditorialVideoDarkroomPageState
 
   @override
   void dispose() {
+    widget.mediaListenable?.removeListener(_onMediaChanged);
     widget.coordinator?.removeListener(_onCoordinatorChanged);
-    _currentSession.state.removeListener(_onSessionStateChanged);
-    _restoreOrientation();
+    if (!_sessionDetached) {
+      _currentSession.state.removeListener(_onSessionStateChanged);
+    }
+    _restoreOrientationAndChrome();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  void _onMediaChanged() {
+    final next = widget.mediaListenable?.value;
+    if (!mounted) return;
+    setState(() => _liveMedia = next);
+    _applyLandscapeIfNeeded();
   }
 
   EditorialVideoSession _resolveCurrentSession() {
@@ -1970,25 +2207,66 @@ class _EditorialVideoDarkroomPageState
   }
 
   void _onCoordinatorChanged() {
+    final coord = widget.coordinator;
+    final key = widget.playerKey;
+    if (coord != null && key != null) {
+      if (!coord.isActive(key) || coord.activeSession == null) {
+        if (!_sessionDetached) {
+          _sessionDetached = true;
+          _currentSession.state.removeListener(_onSessionStateChanged);
+        }
+        if (mounted) {
+          setState(() {});
+          Navigator.of(context).maybePop();
+        }
+        return;
+      }
+    }
     final next = _resolveCurrentSession();
-    if (identical(next, _currentSession)) return;
-    _currentSession.state.removeListener(_onSessionStateChanged);
+    if (identical(next, _currentSession) && !_sessionDetached) return;
+    if (!_sessionDetached) {
+      _currentSession.state.removeListener(_onSessionStateChanged);
+    }
+    _sessionDetached = false;
     _currentSession = next;
+    _lastSnapshot = _currentSession.state.value;
     _currentSession.state.addListener(_onSessionStateChanged);
     if (mounted) setState(() {});
+    _applyLandscapeIfNeeded();
   }
 
   void _onSessionStateChanged() {
+    if (_sessionDetached) return;
+    _lastSnapshot = _currentSession.state.value;
     if (!_lockedLandscape) {
       _applyLandscapeIfNeeded();
     }
   }
 
+  void _enterImmersiveIfMobile() {
+    if (_immersiveActive || !_isMobilePlatform) return;
+    _immersiveActive = true;
+    unawaited(
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
+    );
+  }
+
   void _applyLandscapeIfNeeded() {
-    if (_lockedLandscape) return;
+    if (_lockedLandscape || _sessionDetached) return;
     if (!_isMobilePlatform && widget.orientationHandler == null) return;
-    final snapRatio = _currentSession.state.value.aspectRatio;
-    final effectiveRatio = snapRatio > 0.1 ? snapRatio : widget.aspectRatio;
+    final snap = _currentSession.state.value;
+    final resolvedAspect = _liveMedia?.aspectRatio;
+    final hasRealAspect =
+        snap.initialized ||
+        resolvedAspect != null ||
+        widget.hasKnownAspectRatio;
+    // Avoid prematurely locking landscape while a short link's true dimensions
+    // (e.g. vertical 9:16 b23.tv clip) are still unknown.
+    if (!hasRealAspect) return;
+    final effectiveRatio = (snap.initialized && snap.aspectRatio > 0.1)
+        ? snap.aspectRatio
+        : (resolvedAspect ??
+              (snap.aspectRatio > 0.1 ? snap.aspectRatio : widget.aspectRatio));
     if (effectiveRatio < 1.05) return;
     _lockedLandscape = true;
     final setOrientations =
@@ -1999,25 +2277,23 @@ class _EditorialVideoDarkroomPageState
         DeviceOrientation.landscapeRight,
       ]),
     );
-    if (_isMobilePlatform) {
-      unawaited(
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky),
-      );
-    }
   }
 
-  void _restoreOrientation() {
-    if (!_lockedLandscape) return;
-    _lockedLandscape = false;
-    final setOrientations =
-        widget.orientationHandler ?? SystemChrome.setPreferredOrientations;
-    unawaited(setOrientations(const <DeviceOrientation>[]));
-    if (_isMobilePlatform) {
+  void _restoreOrientationAndChrome() {
+    if (_lockedLandscape) {
+      _lockedLandscape = false;
+      final setOrientations =
+          widget.orientationHandler ?? SystemChrome.setPreferredOrientations;
+      unawaited(setOrientations(const <DeviceOrientation>[]));
+    }
+    if (_immersiveActive) {
+      _immersiveActive = false;
       unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
     }
   }
 
   void _seekRelative(Duration delta) {
+    if (_sessionDetached) return;
     final snap = _currentSession.state.value;
     if (snap.duration <= Duration.zero) return;
     final nextMs = (snap.position + delta).inMilliseconds.clamp(
@@ -2034,22 +2310,23 @@ class _EditorialVideoDarkroomPageState
       Navigator.of(context).maybePop();
       return KeyEventResult.handled;
     }
+    if (_sessionDetached) return KeyEventResult.ignored;
     if (key == LogicalKeyboardKey.space || key == LogicalKeyboardKey.keyK) {
       final playing = _currentSession.state.value.playing;
-      if (!playing && widget.isLive && widget.onReconnectLive != null) {
+      if (!playing && _effectiveIsLive && widget.onReconnectLive != null) {
         widget.onReconnectLive!();
       } else {
         unawaited(playing ? _currentSession.pause() : _currentSession.play());
       }
       return KeyEventResult.handled;
     }
-    if (!widget.isLive &&
+    if (!_effectiveIsLive &&
         (key == LogicalKeyboardKey.arrowLeft ||
             key == LogicalKeyboardKey.keyJ)) {
       _seekRelative(const Duration(seconds: -5));
       return KeyEventResult.handled;
     }
-    if (!widget.isLive &&
+    if (!_effectiveIsLive &&
         (key == LogicalKeyboardKey.arrowRight ||
             key == LogicalKeyboardKey.keyL)) {
       _seekRelative(const Duration(seconds: 5));
@@ -2077,36 +2354,49 @@ class _EditorialVideoDarkroomPageState
           fit: StackFit.expand,
           children: [
             Center(
-              child: ValueListenableBuilder<VideoPlaybackSnapshot>(
-                valueListenable: _currentSession.state,
-                builder: (context, snap, _) {
-                  final ratio = snap.aspectRatio > 0.1
-                      ? snap.aspectRatio
-                      : widget.aspectRatio;
-                  return AspectRatio(
-                    aspectRatio: ratio.clamp(0.45, 2.4),
-                    child: _InlineVideoPlayerSurface(
-                      session: _currentSession,
-                      compact: false,
-                      posterBackdrop: widget.posterBackdrop,
-                      isLive: widget.isLive,
-                      liveViewerCount: widget.liveViewerCount,
-                      onReconnectLive: widget.onReconnectLive,
-                      showFullscreenButton: false,
-                      isFullscreenDarkroom: true,
-                      onStop: () => Navigator.of(context).maybePop(),
-                      onFullscreen: () {},
-                      onChromeVisibilityChanged: (visible) {
-                        if (mounted && _chromeVisible != visible) {
-                          setState(() => _chromeVisible = visible);
-                        }
+              child: _sessionDetached
+                  ? AspectRatio(
+                      aspectRatio:
+                          (_lastSnapshot.aspectRatio > 0.1
+                                  ? _lastSnapshot.aspectRatio
+                                  : widget.aspectRatio)
+                              .clamp(0.45, 2.4),
+                      child: ColoredBox(color: dark.bgCanvas),
+                    )
+                  : ValueListenableBuilder<VideoPlaybackSnapshot>(
+                      valueListenable: _currentSession.state,
+                      builder: (context, snap, _) {
+                        final ratio = snap.aspectRatio > 0.1
+                            ? snap.aspectRatio
+                            : (_liveMedia?.aspectRatio ?? widget.aspectRatio);
+                        return AspectRatio(
+                          aspectRatio: ratio.clamp(0.45, 2.4),
+                          child: _InlineVideoPlayerSurface(
+                            session: _currentSession,
+                            compact: false,
+                            posterBackdrop: widget.posterBackdrop,
+                            isLive: _effectiveIsLive,
+                            liveViewerCount: _effectiveLiveViewerCount,
+                            onReconnectLive: _effectiveIsLive
+                                ? widget.onReconnectLive
+                                : null,
+                            onLiveEndedCheck: _effectiveIsLive
+                                ? widget.onLiveEndedCheck
+                                : null,
+                            showFullscreenButton: false,
+                            isFullscreenDarkroom: true,
+                            onStop: () => Navigator.of(context).maybePop(),
+                            onFullscreen: () {},
+                            onChromeVisibilityChanged: (visible) {
+                              if (mounted && _chromeVisible != visible) {
+                                setState(() => _chromeVisible = visible);
+                              }
+                            },
+                          ),
+                        );
                       },
                     ),
-                  );
-                },
-              ),
             ),
-            // Floating darkroom header bar synced with player chrome visibility
             Positioned(
               left: 0,
               right: 0,
@@ -2144,7 +2434,7 @@ class _EditorialVideoDarkroomPageState
                               ),
                               const SizedBox(width: 6),
                               Text(
-                                widget.platformLabel,
+                                _effectivePlatformLabel,
                                 style: type.microCaps.copyWith(
                                   fontSize: 10.5,
                                   color: dark.accentPrimary,
@@ -2153,7 +2443,7 @@ class _EditorialVideoDarkroomPageState
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  widget.title,
+                                  _effectiveTitle,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: type.uiLabel.copyWith(
@@ -2167,7 +2457,7 @@ class _EditorialVideoDarkroomPageState
                                 icon: FLucideIcons.externalLink,
                                 label: '原站打开',
                                 onTap: () => widget.onOpenExternalUrl(
-                                  widget.canonicalUrl,
+                                  _effectiveCanonicalUrl,
                                 ),
                               ),
                             ],
@@ -2245,6 +2535,7 @@ class _InlineVideoPlayerSurfaceState extends State<_InlineVideoPlayerSurface> {
     if (oldWidget.session != widget.session) {
       oldWidget.session.state.removeListener(_onPlaybackStateChanged);
       widget.session.state.addListener(_onPlaybackStateChanged);
+      _notifiedLiveEnd = false;
     }
   }
 
@@ -3257,8 +3548,11 @@ class _BottomRightPlayPill extends StatelessWidget {
     final dark = DejavuThemeTokens.xuanQi;
     final type = DejavuTypography.of(context);
     return Container(
-      height: mini ? 24 : 28,
-      padding: EdgeInsets.symmetric(horizontal: mini ? 7 : 9),
+      constraints: BoxConstraints(minHeight: mini ? 24 : 28),
+      padding: EdgeInsets.symmetric(
+        horizontal: mini ? 7 : 9,
+        vertical: mini ? 3 : 4,
+      ),
       decoration: BoxDecoration(
         color: dark.bgCanvas.withValues(alpha: 0.80),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
@@ -3369,10 +3663,13 @@ class _VideoPosterBackdrop extends StatefulWidget {
 }
 
 class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
+  ForumImageSource? _visibleSource;
+  ForumImageStore? _visibleStore;
+
   @override
   void initState() {
     super.initState();
-    _ensureStoreFetch();
+    _syncStoreVisibility();
   }
 
   @override
@@ -3381,8 +3678,14 @@ class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
     if (oldWidget.coverUrl != widget.coverUrl ||
         oldWidget.imageStore != widget.imageStore ||
         oldWidget.platform != widget.platform) {
-      _ensureStoreFetch();
+      _syncStoreVisibility();
     }
+  }
+
+  @override
+  void dispose() {
+    _releaseStoreVisibility();
+    super.dispose();
   }
 
   Uri? _refererForPlatform() => switch (widget.platform) {
@@ -3391,7 +3694,18 @@ class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
     _ => null,
   };
 
-  void _ensureStoreFetch() {
+  void _releaseStoreVisibility() {
+    final prevStore = _visibleStore;
+    final prevSource = _visibleSource;
+    _visibleStore = null;
+    _visibleSource = null;
+    if (prevStore != null && prevSource != null) {
+      prevStore.setVisible(prevSource, this, false);
+    }
+  }
+
+  void _syncStoreVisibility() {
+    _releaseStoreVisibility();
     final store = widget.imageStore;
     final url = widget.coverUrl;
     if (store == null ||
@@ -3402,6 +3716,9 @@ class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
     }
     final source = ForumImageSource(url, referer: _refererForPlatform());
     store.register(source);
+    _visibleStore = store;
+    _visibleSource = source;
+    store.setVisible(source, this, true);
     if (store.cached(url) == null) {
       unawaited(store.ensureFullImage(source, priority: ImagePriority.visible));
     }
@@ -3432,9 +3749,24 @@ class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
       return ValueListenableBuilder<ImageTransfer>(
         valueListenable: store.watch(url),
         builder: (context, transfer, _) {
+          final cachedImg = transfer.image;
           final file = transfer.file;
           Widget visual;
-          if (file != null) {
+          if (cachedImg != null) {
+            store.touch(cachedImg);
+            visual = Image(
+              image: store.provider(cachedImg, width: 720),
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => placeholder,
+            );
+            if (tokens.isDark && widget.dimInDarkMode) {
+              visual = ColorFiltered(
+                colorFilter: DejavuThemeTokens.darkPhotoFilter,
+                child: visual,
+              );
+            }
+          } else if (file != null) {
             visual = Image.file(
               file,
               fit: BoxFit.cover,
@@ -3451,7 +3783,6 @@ class _VideoPosterBackdropState extends State<_VideoPosterBackdrop> {
           } else {
             visual = placeholder;
           }
-
           final showBar =
               widget.showTransferProgress &&
               file == null &&
@@ -3718,9 +4049,10 @@ class _CardCompactIconButtonState extends State<_CardCompactIconButton> {
           behavior: HitTestBehavior.opaque,
           onTap: widget.onTap,
           child: Container(
-            height: 26,
+            constraints: const BoxConstraints(minHeight: 26),
             padding: EdgeInsets.symmetric(
               horizontal: widget.label != null ? 7 : 6,
+              vertical: 4,
             ),
             decoration: BoxDecoration(
               color: bg,
