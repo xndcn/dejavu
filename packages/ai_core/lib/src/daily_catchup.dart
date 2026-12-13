@@ -856,6 +856,7 @@ final class BriefThreadRef {
     required this.boardId,
     required this.title,
     this.windowReplies = 0,
+    this.coveredMaxFloor,
     this.postIdByFloor = const <int, String>{},
   });
 
@@ -864,6 +865,10 @@ final class BriefThreadRef {
   final String boardId;
   final String title;
   final int windowReplies;
+
+  /// Highest floor number covered by this edition for [threadId], used by
+  /// subsequent same-day incremental catchup runs to avoid re-feeding old floors.
+  final int? coveredMaxFloor;
   final Map<int, String> postIdByFloor;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -872,6 +877,8 @@ final class BriefThreadRef {
     'boardId': boardId,
     'title': title,
     if (windowReplies > 0) 'windowReplies': windowReplies,
+    if (coveredMaxFloor != null && coveredMaxFloor! > 0)
+      'coveredMaxFloor': coveredMaxFloor,
     if (postIdByFloor.isNotEmpty)
       'postIdByFloor': <String, String>{
         for (final e in postIdByFloor.entries) '${e.key}': e.value,
@@ -884,6 +891,7 @@ final class BriefThreadRef {
     boardId: json['boardId']?.toString() ?? '',
     title: json['title']?.toString() ?? '',
     windowReplies: (json['windowReplies'] as num?)?.toInt() ?? 0,
+    coveredMaxFloor: (json['coveredMaxFloor'] as num?)?.toInt(),
     postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
   );
 }
@@ -999,6 +1007,7 @@ final class BriefLeadStory {
     required this.headline,
     this.kicker = '',
     required this.tag,
+    this.isUpdate = false,
     required this.threadRefs,
     required this.threadIds,
     required this.prose,
@@ -1010,6 +1019,10 @@ final class BriefLeadStory {
   final String headline;
   final String kicker;
   final String tag;
+
+  /// Whether this lead story is a same-day follow-up (`update`) to an earlier
+  /// edition's story with material new facts, reversals, or OP updates.
+  final bool isUpdate;
   final List<String> threadRefs;
   final List<String> threadIds;
   final String prose;
@@ -1021,6 +1034,7 @@ final class BriefLeadStory {
     'headline': headline,
     if (kicker.isNotEmpty) 'kicker': kicker,
     'tag': tag,
+    if (isUpdate) 'isUpdate': true,
     'threadRefs': threadRefs,
     'threadIds': threadIds,
     'prose': prose,
@@ -1033,6 +1047,7 @@ final class BriefLeadStory {
     headline: json['headline']?.toString() ?? '',
     kicker: json['kicker']?.toString() ?? '',
     tag: json['tag']?.toString() ?? '议题聚合',
+    isUpdate: json['isUpdate'] == true || json['is_update'] == true,
     threadRefs:
         (json['threadRefs'] as List?)
             ?.map((e) => e.toString())
@@ -1158,6 +1173,7 @@ final class BriefSerendipityItem {
 final class CatchupBriefEdition {
   const CatchupBriefEdition({
     required this.pulse,
+    this.isDelta = false,
     this.followUpdates = const <BriefFollowUpdate>[],
     this.quietFollowRefs = const <BriefThreadRef>[],
     this.leadStories = const <BriefLeadStory>[],
@@ -1169,6 +1185,10 @@ final class CatchupBriefEdition {
   });
 
   final String pulse;
+
+  /// `false` for the first brief edition of the day ("今日气象"), `true` for
+  /// subsequent same-day incremental catchup runs ("本窗变化" / delta triage).
+  final bool isDelta;
   final List<BriefFollowUpdate> followUpdates;
   final List<BriefThreadRef> quietFollowRefs;
   final List<BriefLeadStory> leadStories;
@@ -1180,6 +1200,7 @@ final class CatchupBriefEdition {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'pulse': pulse,
+    if (isDelta) 'isDelta': true,
     if (followUpdates.isNotEmpty)
       'followUpdates': followUpdates.map((e) => e.toJson()).toList(),
     if (quietFollowRefs.isNotEmpty)
@@ -1212,6 +1233,7 @@ final class CatchupBriefEdition {
     }
     return CatchupBriefEdition(
       pulse: json['pulse']?.toString() ?? '',
+      isDelta: json['isDelta'] == true || json['is_delta'] == true,
       followUpdates:
           (json['followUpdates'] as List?)
               ?.whereType<Map<dynamic, dynamic>>()

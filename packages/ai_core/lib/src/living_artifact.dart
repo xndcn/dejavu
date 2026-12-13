@@ -823,6 +823,7 @@ final class LivingArtifact {
                 headline: s.headline,
                 kicker: s.kicker,
                 tag: s.tag,
+                isUpdate: s.isUpdate,
                 threadRefs: keptRefs,
                 threadIds: keptIds,
                 prose: s.prose,
@@ -838,17 +839,23 @@ final class LivingArtifact {
           final serens = b.serendipity
               .where((sr) => matchesBoard(sr.boardId))
               .toList(growable: false);
+          final keptThreadRefs = <String, BriefThreadRef>{
+            for (final e in b.threadRefs.entries)
+              if (matchesBoard(e.value.boardId)) e.key: e.value,
+          };
+          final keepDeltaPulseOnly =
+              b.isDelta &&
+              b.pulse.trim().isNotEmpty &&
+              (keptThreadRefs.isNotEmpty || rest.isNotEmpty);
           if (follows.isNotEmpty ||
               quietFollows.isNotEmpty ||
               leads.isNotEmpty ||
               quicks.isNotEmpty ||
-              serens.isNotEmpty) {
-            final keptThreadRefs = <String, BriefThreadRef>{
-              for (final e in b.threadRefs.entries)
-                if (matchesBoard(e.value.boardId)) e.key: e.value,
-            };
+              serens.isNotEmpty ||
+              keepDeltaPulseOnly) {
             filteredBrief = CatchupBriefEdition(
               pulse: b.pulse,
+              isDelta: b.isDelta,
               followUpdates: follows,
               quietFollowRefs: quietFollows,
               leadStories: leads,

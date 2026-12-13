@@ -145,7 +145,7 @@ class DailyRailPanel extends StatelessWidget {
             _MetricRow(
               label: '编排模式',
               value: latestEdition!.brief != null
-                  ? '总编通览简报'
+                  ? (latestEdition!.brief!.isDelta ? '增量续刊简报' : '总编通览简报')
                   : (latestEdition!.triageFellBack ? '本地规则降级' : '逐帖追平卡'),
               highlight: latestEdition!.triageFellBack,
             ),

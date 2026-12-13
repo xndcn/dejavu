@@ -577,10 +577,322 @@ void main() {
         expect(ed.brief!.leadStories.single.threadIds, contains('t5'));
         expect(ed.brief!.quickScan.single.threadId, 't3');
         expect(ed.brief!.serendipity.single.threadId, 't2');
+        expect(ed.brief!.isDelta, isFalse);
         expect(art.brief, '实操工具与社区争论同步升温。');
       },
     );
 
+    test(
+      'same-day incremental catchup injects prior story ledger, cuts off covered floors, and prioritizes fresh threads',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final ed1To = DateTime(2026, 12, 12, 10, 0);
+        final now = DateTime(2026, 12, 12, 14, 0);
+        final todayKey = localDateKey(now);
+
+        // Seed Edition 1 already saved earlier today covering t_old up to #5.
+        await store.save(
+          LivingArtifact(
+            siteId: '4d4y',
+            id: LivingArtifact.dailyId(todayKey),
+            kind: LivingArtifactKind.daily,
+            dateKey: todayKey,
+            title: '$todayKey 日报',
+            watermarkMs: ed1To.toUtc().millisecondsSinceEpoch,
+            payload: LivingArtifactPayload(
+              catchup: DailyCatchupPayload(
+                editions: <CatchupEdition>[
+                  CatchupEdition(
+                    id: 'catchup_${todayKey}_1',
+                    fromMs: DateTime(
+                      2026,
+                      12,
+                      12,
+                      0,
+                      0,
+                    ).toUtc().millisecondsSinceEpoch,
+                    toMs: ed1To.toUtc().millisecondsSinceEpoch,
+                    createdAtMs: ed1To.toUtc().millisecondsSinceEpoch,
+                    kind: 'brief',
+                    brief: const CatchupBriefEdition(
+                      pulse: '早盘聊本地显卡和墨水屏实测。',
+                      leadStories: <BriefLeadStory>[
+                        BriefLeadStory(
+                          kicker: '硬件',
+                          headline: '老显卡跑量化模型初测',
+                          tag: '深度实测',
+                          threadRefs: <String>['T1'],
+                          threadIds: <String>['t_old'],
+                          prose: '楼主称 1070Ti 跑出 50 token/s [T1#1]。',
+                          takeaway: '短任务流畅但长任务待测',
+                        ),
+                      ],
+                      threadRefs: <String, BriefThreadRef>{
+                        'T1': BriefThreadRef(
+                          ref: 'T1',
+                          threadId: 't_old',
+                          boardId: '2',
+                          title: '老显卡跑模型实测帖',
+                          coveredMaxFloor: 5,
+                          postIdByFloor: <int, String>{1: 'p1', 5: 'p5'},
+                        ),
+                        // Unfeatured thread that was hydrated in Edition 1 but dropped to rest:
+                        // MUST NOT be treated as covered in Edition 2!
+                        'T2': BriefThreadRef(
+                          ref: 'T2',
+                          threadId: 't_fresh_1',
+                          boardId: '2',
+                          title: '新冒头：联通免费流量包已下架避坑',
+                          coveredMaxFloor: 3,
+                          postIdByFloor: <int, String>{1: 'f1', 3: 'f3'},
+                        ),
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            createdAtMs: ed1To.toUtc().millisecondsSinceEpoch,
+            updatedAtMs: ed1To.toUtc().millisecondsSinceEpoch,
+          ),
+        );
+
+        // Edition 2 window (10:00 -> 14:00):
+        // - t_old (already covered to #5) gets 2 new replies (#6, #7) -> lower priority than fresh threads
+        // - t_fresh_1, t_fresh_2 are genuinely new uncovered threads in this window
+        Post makeOldPost(String id, int floor, DateTime at, String text) =>
+            Post(
+              id: id,
+              sortKey: floor,
+              floor: floor,
+              authorName: floor == 1 ? 'op' : 'u$floor',
+              authorId: floor == 1 ? 'u_op' : 'u$floor',
+              postedAt: at,
+              content: Content(<Block>[
+                TextBlock(<Inline>[TextRun(text)]),
+              ]),
+              rawHtml: text,
+              contentHash: 'hash_$id',
+            );
+        final tOldPosts = <Post>[
+          for (var i = 1; i <= 5; i++)
+            makeOldPost(
+              'old_p$i',
+              i,
+              ed1To.subtract(Duration(minutes: 60 - i * 5)),
+              '早盘旧楼内容_$i',
+            ),
+          makeOldPost(
+            'old_p6',
+            6,
+            ed1To.add(const Duration(hours: 1)),
+            '下午新测长上下文掉速到 12 token/s',
+          ),
+          makeOldPost(
+            'old_p7',
+            7,
+            ed1To.add(const Duration(hours: 2)),
+            '楼主补充 32K 上下文 OOM 截图',
+          ),
+        ];
+        final forum =
+            _FakeForum(
+                activeThreads: <ThreadSummary>[
+                  _t(
+                    't_old',
+                    boardId: '2',
+                    title: '老显卡跑模型实测帖',
+                    createdDate: ed1To.subtract(const Duration(hours: 2)),
+                    lastPostAt: ed1To.add(const Duration(hours: 2)),
+                    replyCount: 7,
+                  ),
+                  _t(
+                    't_fresh_1',
+                    boardId: '2',
+                    title: '新冒头：联通免费流量包已下架避坑',
+                    createdDate: ed1To.add(const Duration(minutes: 30)),
+                    lastPostAt: ed1To.add(const Duration(hours: 1)),
+                    replyCount: 4,
+                  ),
+                  _t(
+                    't_fresh_2',
+                    boardId: '2',
+                    title: '新冒头：自建离线 RSS 同步脚本开源',
+                    createdDate: ed1To.add(const Duration(minutes: 45)),
+                    lastPostAt: ed1To.add(
+                      const Duration(hours: 1, minutes: 30),
+                    ),
+                    replyCount: 3,
+                  ),
+                ],
+                postsByTid: <String, List<Post>>{
+                  't_old': tOldPosts,
+                  't_fresh_1': _makePosts(
+                    't_fresh_1',
+                    count: 4,
+                    baseTime: ed1To.add(const Duration(minutes: 30)),
+                  ),
+                  't_fresh_2': _makePosts(
+                    't_fresh_2',
+                    count: 3,
+                    baseTime: ed1To.add(const Duration(minutes: 45)),
+                  ),
+                },
+              )
+              ..snapshots = <String, List<ThreadReplySnapshot>>{
+                't_old': <ThreadReplySnapshot>[
+                  ThreadReplySnapshot(
+                    tsMs: ed1To.toUtc().millisecondsSinceEpoch,
+                    replyCount: 5,
+                  ),
+                ],
+              };
+
+        String capturedUser = '';
+        final provider = _FakeProvider((messages, cancel) async {
+          capturedUser = messages.last.content;
+          return LlmChunk(
+            text: jsonEncode(<String, Object?>{
+              'pulse': '新冒出联通优惠下架避坑；显卡帖下午补测长上下文掉速。',
+              'follow_updates': const <Object?>[],
+              'quiet_follows': const <String>[],
+              'lead_stories': <Object?>[
+                <String, Object?>{
+                  'kicker': '避坑',
+                  'headline': '联通免费流量包业务已下线',
+                  'tag': '社区热点',
+                  'is_update': false,
+                  'threads': <String>['T1'],
+                  'prose': '多名网友实测客服确认该流量包已下架 [T1#2]。',
+                  'takeaway': '勿再跑单办理',
+                  'picks': <Object?>[
+                    <String, Object?>{
+                      'ref': 'T1',
+                      'label': '看客服回复',
+                      'jump_floor': 2,
+                    },
+                  ],
+                },
+                <String, Object?>{
+                  'kicker': '硬件续报',
+                  'headline': '老显卡长上下文实测掉速并 OOM',
+                  'tag': '深度实测',
+                  'is_update': true,
+                  'threads': <String>['T3'],
+                  'prose': '下午新增实测 32K 上下文掉速至 12 token/s [T3#6]。',
+                  'takeaway': '长上下文受显存带宽限制',
+                  'picks': <Object?>[
+                    <String, Object?>{
+                      'ref': 'T3',
+                      'label': '看长文本实测',
+                      'jump_floor': 6,
+                    },
+                  ],
+                },
+              ],
+              'quick_scan': <Object?>[
+                <String, Object?>{
+                  'ref': 'T2',
+                  'tag': '干货',
+                  'one_liner': '自建离线 RSS 同步脚本开源 [T2#1]',
+                  'jump_floor': 1,
+                },
+              ],
+              'serendipity': const <Object?>[],
+            }),
+          );
+        });
+
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'test-model',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDailyCatchup();
+        expect(art.payload.catchup!.editions, hasLength(2));
+        final ed2 = art.payload.catchup!.editions.last;
+        expect(ed2.brief, isNotNull);
+        expect(ed2.brief!.isDelta, isTrue);
+        expect(ed2.brief!.leadStories, hasLength(2));
+        expect(ed2.brief!.leadStories[0].isUpdate, isFalse);
+        expect(ed2.brief!.leadStories[1].isUpdate, isTrue);
+        expect(ed2.brief!.threadRefs['T3']?.coveredMaxFloor, 7);
+
+        // Verify prompt carries same-day prior story ledger, prioritizes fresh threads (T1/T2 before T3),
+        // and strictly cuts off old covered floors #1..#5 for t_old while feeding #6/#7!
+        expect(capturedUser, contains('刊期模式：增量续刊（今日第 2 期'));
+        expect(capturedUser, contains('今日前期已报台账'));
+        expect(capturedUser, contains('老显卡跑量化模型初测'));
+        // Unfeatured t_fresh_1 from Ed1's threadRefs is NOT treated as covered, so it stays Tier 0 (T1) with full OP!
+        expect(capturedUser, contains('[T1] tid=t_fresh_1 | 新帖 | 本窗新冒头'));
+        expect(capturedUser, contains('[T2] tid=t_fresh_2'));
+        expect(capturedUser, contains('[T3] tid=t_old'));
+        expect(capturedUser, contains('今日已报过（至 #5）'));
+        expect(capturedUser, contains('今日上期已报结论，勿复述'));
+        expect(capturedUser, isNot(contains('早盘旧楼内容_2')));
+        expect(capturedUser, isNot(contains('早盘旧楼内容_5')));
+        expect(capturedUser, contains('下午新测长上下文掉速到 12 token/s'));
+        expect(capturedUser, contains('楼主补充 32K 上下文 OOM 截图'));
+
+        // Legacy board filtering preserves pulse-only fail-closed delta edition.
+        final pulseOnlyArt = LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(todayKey),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '$todayKey 日报',
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed_delta_silent',
+                  fromMs: ed1To.toUtc().millisecondsSinceEpoch,
+                  toMs: now.toUtc().millisecondsSinceEpoch,
+                  createdAtMs: now.toUtc().millisecondsSinceEpoch,
+                  kind: 'brief',
+                  brief: const CatchupBriefEdition(
+                    pulse: '本时段以旧帖续聊为主，暂无新的实质反转。',
+                    isDelta: true,
+                    threadRefs: <String, BriefThreadRef>{
+                      'T1': BriefThreadRef(
+                        ref: 'T1',
+                        threadId: 't_old',
+                        boardId: '2',
+                        title: '老显卡跑模型实测帖',
+                      ),
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: now.toUtc().millisecondsSinceEpoch,
+          updatedAtMs: now.toUtc().millisecondsSinceEpoch,
+        );
+        final filtered = pulseOnlyArt.filterLegacyDailyForBoard(
+          '2',
+          forum.catalog,
+        );
+        expect(filtered, isNotNull);
+        expect(filtered!.payload.catchup!.editions, hasLength(1));
+        expect(
+          filtered.payload.catchup!.editions.single.brief!.isDelta,
+          isTrue,
+        );
+        expect(
+          filtered.payload.catchup!.editions.single.brief!.pulse,
+          contains('暂无新的实质反转'),
+        );
+      },
+    );
     test(
       'dreaming consolidation, semi-auto recap proposals, and memory injection work end-to-end',
       () async {

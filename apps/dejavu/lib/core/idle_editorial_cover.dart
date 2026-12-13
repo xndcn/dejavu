@@ -92,11 +92,17 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
     final todayCatchup = todayDaily?.payload.catchup;
     if (todayCatchup != null && todayCatchup.editions.isNotEmpty) {
       final latest = todayCatchup.editions.last;
+      final latestPulse = latest.brief?.pulse
+          .replaceAll(RegExp(r'\[T\d+(?:#\d+楼?)?\]'), '')
+          .replaceAll(RegExp(r'\s{2,}'), ' ')
+          .trim();
       lead = latest.isQuiet
           ? latest.statusLine
-          : (latest.cards.firstOrNull?.gist ??
-                '今日已追平 ${latest.cards.length} 篇讨论');
-      kicker = 'TODAY CATCHUP';
+          : (latestPulse != null && latestPulse.isNotEmpty
+                ? latestPulse
+                : (latest.cards.firstOrNull?.gist ??
+                      '今日已追平 ${latest.cards.length} 篇讨论'));
+      kicker = latest.brief?.isDelta == true ? 'TODAY DELTA' : 'TODAY CATCHUP';
     } else if (todayDaily != null &&
         todayDaily.payload.timelineEntries.isNotEmpty) {
       lead = ThreadSummaryService.extractLeadBrief(

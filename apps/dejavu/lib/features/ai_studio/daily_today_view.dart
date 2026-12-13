@@ -321,7 +321,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     final summary = edition.brief != null
         ? (rawPulse.isNotEmpty
               ? rawPulse
-              : '${edition.brief!.leadStories.length} 条头条 · ${edition.brief!.quickScan.length} 条速览')
+              : (edition.brief!.isDelta &&
+                        edition.brief!.leadStories.isEmpty &&
+                        edition.brief!.quickScan.isEmpty
+                    ? '增量续刊 · 本时段无新增实质反转'
+                    : '${edition.brief!.leadStories.length} 条头条 · ${edition.brief!.quickScan.length} 条速览'))
         : 'AI 精读 ${edition.cards.length} 帖${edition.partial ? ' · 部分完成' : ''}';
     return Material(
       key: Key('catchup_edition_collapsed_${edition.id}'),
@@ -346,6 +350,28 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                   color: tokens.inkSecondary,
                 ),
               ),
+              if (edition.brief?.isDelta == true) ...<Widget>[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.bgSubtle,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: Text(
+                    '续刊',
+                    style: type.metaMono.copyWith(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -423,10 +449,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
 
     final headerSummary = edition.brief != null
         ? '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
-              ' · $totalActive 帖活跃 · ${edition.brief!.leadStories.length} 条头条'
+              '${edition.brief!.isDelta ? ' · 增量续刊' : ''}'
+              ' · $totalActive 帖活跃'
+              '${edition.brief!.leadStories.isNotEmpty ? ' · ${edition.brief!.leadStories.length} 条头条' : ''}'
         : '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
               ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖';
-
     // Partition cards into: following, topics, standalone (for legacy card editions).
     final cardByTid = <String, CatchupCard>{
       for (final c in edition.cards) c.threadId: c,

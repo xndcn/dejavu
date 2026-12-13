@@ -1326,14 +1326,18 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
         }
         if (ed.brief != null) {
           final br = ed.brief!;
+          final mdHeader = br.isDelta
+              ? (br.leadStories.isEmpty && br.quickScan.isEmpty
+                    ? '## 增量续刊简报'
+                    : '## 增量续刊简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览')
+              : '## 总编追平简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览';
           buf
-            ..writeln(
-              '## 总编追平简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览',
-            )
+            ..writeln(mdHeader)
             ..writeln();
           if (br.pulse.isNotEmpty) {
+            final pulseTitle = br.isDelta ? '✦ 本窗变化' : '✦ 今日气象';
             buf
-              ..writeln('> ✦ 本期气象：${br.pulse}')
+              ..writeln('> $pulseTitle：${br.pulse}')
               ..writeln();
           }
           if (br.followUpdates.isNotEmpty) {
@@ -1349,8 +1353,9 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
           if (br.leadStories.isNotEmpty) {
             buf.writeln('### 头条深读');
             for (final s in br.leadStories) {
+              final prefix = s.isUpdate ? '[续报] ' : '';
               buf
-                ..writeln('#### ${s.headline}')
+                ..writeln('#### $prefix${s.headline}')
                 ..writeln(s.prose);
               if (s.takeaway.isNotEmpty) buf.writeln('\n> 要点：${s.takeaway}');
               for (final side in s.sides) {

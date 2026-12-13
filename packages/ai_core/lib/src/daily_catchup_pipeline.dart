@@ -340,16 +340,45 @@ final class DailyCatchupPipeline {
         return saved;
       }
 
-      // ── Stage 1 · Hydrate Core Active Threads & Compose Editorial Brief ───
+      // ── Stage 1 · Same-Day Story Ledger, Incremental Hydrate & Brief ─────
       final hydratedWatch = Stopwatch()..start();
       final hydratedStarted = DateTime.now().toUtc();
+      final priorContext = _buildSameDayPriorContext(prevCatchup.editions);
+      final isDeltaEdition = priorContext.hasPriorBriefOrCards;
+
       final followingAll = candidates.where((c) => c.following).toList();
       final followingSelected = followingAll.take(kMaxFollowCards).toList();
       final selectedIds = <String>{
         for (final c in followingSelected) c.thread.id,
       };
+
+      // For non-following candidates in subsequent same-day runs, prioritize
+      // genuinely uncovered threads over already-covered threads that only
+      // accumulated light chatter (novelty beats Nth angle on covered topics).
+      final nonFollowing = candidates.where((c) => !c.following).toList();
+      if (isDeltaEdition && priorContext.coveredByTid.isNotEmpty) {
+        nonFollowing.sort((a, b) {
+          final aCov = priorContext.coveredByTid[a.thread.id];
+          final bCov = priorContext.coveredByTid[b.thread.id];
+          final aIsNew = aCov == null;
+          final bIsNew = bCov == null;
+          final ra = a.windowReplies ?? 0;
+          final rb = b.windowReplies ?? 0;
+          // An already-covered thread only competes on par with fresh threads
+          // when it has a substantial surge of new replies in this window.
+          final aPriorityTier = aIsNew ? 0 : (ra >= 15 ? 1 : 2);
+          final bPriorityTier = bIsNew ? 0 : (rb >= 15 ? 1 : 2);
+          if (aPriorityTier != bPriorityTier) {
+            return aPriorityTier.compareTo(bPriorityTier);
+          }
+          final rCmp = (b.windowReplies ?? -1).compareTo(a.windowReplies ?? -1);
+          if (rCmp != 0) return rCmp;
+          return b.thread.lastPostAt.compareTo(a.thread.lastPostAt);
+        });
+      }
+
       final briefTargets = <_CatchupCandidate>[...followingSelected];
-      for (final c in candidates) {
+      for (final c in nonFollowing) {
         if (briefTargets.length >= kBriefMaxHydratedThreads) break;
         if (selectedIds.add(c.thread.id)) {
           briefTargets.add(c);
@@ -374,10 +403,18 @@ final class DailyCatchupPipeline {
         cancelToken: token,
         (cand) async {
           token.check();
+          final prevFloor = _maxNullableInt(
+            priorContext.coveredByTid[cand.thread.id]?.coveredMaxFloor,
+            priorContext.quietFloorByTid[cand.thread.id],
+          );
+          final effectiveSinceFloor = _maxNullableInt(
+            cand.readCursorFloor,
+            prevFloor,
+          );
           try {
             final posts = await forum.ensureThreadPostsForRange(
               cand.thread.id,
-              sinceFloor: cand.readCursorFloor,
+              sinceFloor: effectiveSinceFloor,
               allowNetwork: true,
               cancelToken: token,
             );
@@ -415,6 +452,8 @@ final class DailyCatchupPipeline {
 
       final threadsByRef = <String, BriefThreadInputMeta>{};
       final hydratedBlocks = <String>[];
+      var freshTargetCount = 0;
+      var deltaTargetCount = 0;
       for (var i = 0; i < briefTargets.length; i++) {
         final cand = briefTargets[i];
         final ref = 'T${i + 1}';
@@ -433,36 +472,68 @@ final class DailyCatchupPipeline {
         final readCursorFloor =
             cand.readCursorFloor ??
             _resolveReadCursorFloor(cand.readCursor, rawPosts);
+        final priorRec = priorContext.coveredByTid[cand.thread.id];
+        final priorCoveredFloor = priorRec?.coveredMaxFloor;
+        final quietFloor = priorContext.quietFloorByTid[cand.thread.id];
+        final floorLowerBound = _maxNullableInt(
+          readCursorFloor,
+          _maxNullableInt(priorCoveredFloor, quietFloor),
+        );
 
-        final allUnreadPosts = <({int floor, Post post})>[
+        // Hard incremental floor cutoff: for threads already covered earlier
+        // today (or already triaged as quiet follow chatter), only feed replies
+        // strictly after the covered/quiet floor ceiling and read cursor.
+        final allAfterFloor = <({int floor, Post post})>[
           for (final e in resolved)
             if (e.floor > 1 &&
-                (readCursorFloor == null || e.floor > readCursorFloor))
+                (floorLowerBound == null || e.floor > floorLowerBound))
               e,
         ];
         final windowPosts = <({int floor, Post post})>[
-          for (final e in allUnreadPosts)
+          for (final e in allAfterFloor)
             if (e.post.postedAt.toUtc().millisecondsSinceEpoch >
                     finalWindow.fromMs &&
                 e.post.postedAt.toUtc().millisecondsSinceEpoch <=
                     finalWindow.toMs)
               e,
         ];
-        final candPosts = windowPosts.isNotEmpty ? windowPosts : allUnreadPosts;
+        final candPosts = windowPosts.isNotEmpty ? windowPosts : allAfterFloor;
+
         final sampled = selectCardFloors(
           candPosts,
           maxFloors: 10,
           headCount: 3,
           tailCount: 4,
         );
+        final maxObservedFloor = resolved.isNotEmpty
+            ? resolved.last.floor
+            : (priorCoveredFloor ?? quietFloor ?? (opEntry?.floor ?? 1));
+        final coveredMaxFloor = math.max(
+          priorCoveredFloor ?? quietFloor ?? 0,
+          sampled.isNotEmpty
+              ? sampled.map((e) => e.floor).reduce(math.max)
+              : maxObservedFloor,
+        );
+        // Include #1 in validFloors only when OP is actually fed to the model
+        // (or when no replies exist at all on a fresh thread), preventing
+        // hallucinated [T#1] citations when OP was replaced by a prior summary.
+        final fedOp = priorRec == null
+            ? opEntry != null
+            : (priorRec.priorSummary.isEmpty && opEntry != null);
         final validFloors = <int>{
-          if (opEntry != null) 1,
+          if (fedOp || (priorRec == null && sampled.isEmpty && opEntry != null))
+            1,
           for (final e in sampled) e.floor,
         };
         final fallbackJump = sampled.isNotEmpty
             ? sampled.first.floor
-            : (opEntry?.floor ?? 1);
+            : (priorCoveredFloor ?? quietFloor ?? (opEntry?.floor ?? 1));
 
+        if (priorRec != null) {
+          deltaTargetCount++;
+        } else {
+          freshTargetCount++;
+        }
         threadsByRef[ref] = BriefThreadInputMeta(
           ref: ref,
           threadId: cand.thread.id,
@@ -471,6 +542,8 @@ final class DailyCatchupPipeline {
           following: cand.following,
           readCursorFloor: readCursorFloor,
           windowReplies: cand.windowReplies ?? candPosts.length,
+          coveredMaxFloor: coveredMaxFloor > 0 ? coveredMaxFloor : null,
+          previouslyCoveredToday: priorRec != null,
           validFloors: validFloors,
           fallbackJumpFloor: fallbackJump,
           postIdByFloor: postIdByFloor,
@@ -479,14 +552,31 @@ final class DailyCatchupPipeline {
         final statusLabel = cand.following
             ? '追更（读到 #${readCursorFloor ?? 1}）'
             : _bucketLabelFor(cand, finalWindow);
+        final priorTag = priorRec != null
+            ? ' | 今日已报过（至 #${priorCoveredFloor ?? '?'}）'
+            : (isDeltaEdition ? ' | 本窗新冒头' : '');
         final deltaStr = cand.windowReplies != null && cand.windowReplies! > 0
             ? ' · 窗内+${cand.windowReplies}回'
             : '';
         final buf = StringBuffer()
           ..writeln(
-            '[$ref] tid=${cand.thread.id} | $statusLabel | ${forum.catalog.label(cand.thread.boardId)} | 共${cand.thread.replyCount}回$deltaStr | ${cand.thread.title}',
+            '[$ref] tid=${cand.thread.id} | $statusLabel$priorTag | ${forum.catalog.label(cand.thread.boardId)} | 共${cand.thread.replyCount}回$deltaStr | ${cand.thread.title}',
           );
-        if (opEntry != null) {
+        if (priorRec != null) {
+          // Compact anchor instead of re-feeding full OP text on already-covered threads.
+          if (priorRec.priorSummary.isNotEmpty) {
+            buf.writeln('  〔今日上期已报结论，勿复述〕：${priorRec.priorSummary}');
+          } else if (opEntry != null) {
+            buf.writeln(
+              '  #1【楼主背景摘要】：${formatCatchupPostBody(opEntry.post, floorByPostId: floorByPostId, headRunes: 60, tailRunes: 0)}',
+            );
+          }
+          if (sampled.isEmpty) {
+            buf.writeln(
+              '  〔本窗无超出 #${priorCoveredFloor ?? 1} 的实质新楼层，若无新事实请跳过或归静默〕',
+            );
+          }
+        } else if (opEntry != null) {
           buf.writeln(
             '  #1【楼主】：${formatCatchupPostBody(opEntry.post, floorByPostId: floorByPostId, headRunes: 180, tailRunes: 60)}',
           );
@@ -505,10 +595,13 @@ final class DailyCatchupPipeline {
         durationMs: hydratedWatch.elapsedMilliseconds,
         startedAt: hydratedStarted,
         summary:
-            '已抓取 ${briefTargets.length} 帖正文（追更 ${followingSelected.length}）',
+            '已抓取 ${briefTargets.length} 帖正文（追更 ${followingSelected.length} · 新帖 $freshTargetCount · 续看 $deltaTargetCount）',
         metrics: <String, Object?>{
           'hydratedCount': briefTargets.length,
           'followingCount': followingSelected.length,
+          'freshCount': freshTargetCount,
+          'deltaCount': deltaTargetCount,
+          'isDeltaEdition': isDeltaEdition,
         },
       );
 
@@ -519,8 +612,10 @@ final class DailyCatchupPipeline {
           stepIndex: 3,
           totalSteps: 3,
           fraction: 0.65,
-          title: '总编通览编排简报',
-          detail: '聚合 ${briefTargets.length} 帖正文 · 兼顾破茧视野',
+          title: isDeltaEdition ? '对比今日已报台账并编排增量简报' : '总编通览编排简报',
+          detail: isDeltaEdition
+              ? '新帖 $freshTargetCount · 续看 $deltaTargetCount · 仅报实质变化'
+              : '聚合 ${briefTargets.length} 帖正文 · 兼顾破茧视野',
         ),
       );
       final stage2Watch = Stopwatch()..start();
@@ -536,13 +631,18 @@ final class DailyCatchupPipeline {
       final boardHeader = boards
           .map((id) => '${forum.catalog.label(id)}(fid=$id)')
           .join('、');
-      final prevPulseHint = prevCatchup.editions.isNotEmpty
-          ? (prevCatchup.editions.last.brief?.pulse ?? '')
-          : '';
+      final modeHeader = isDeltaEdition
+          ? '刊期模式：增量续刊（今日第 ${priorContext.priorEditionCount + 1} 期 · 接续今日前情，只写本窗新变化/新冒头/真实反转，严禁复述已报旧结论）'
+          : '刊期模式：今日首期（撰写今日一句气象与完整头版导读）';
       final userMsg = <String>[
         '刊期：$targetDate　时间窗：${_hm(fromLocal)} → ${_hm(nowLocal)}　版块：$boardHeader',
-        '本窗活跃 ${candidates.length} 帖，已抓取前 ${briefTargets.length} 帖正文（其中追更 ${followingSelected.length} 帖）',
-        if (prevPulseHint.isNotEmpty) '上一期气象（避免重复复述已报旧进展）：$prevPulseHint',
+        modeHeader,
+        '本窗活跃 ${candidates.length} 帖，已抓取前 ${briefTargets.length} 帖正文（其中追更 ${followingSelected.length} 帖；本窗未报新帖 $freshTargetCount 帖、今日已报续看 $deltaTargetCount 帖）',
+        if (priorContext.ledgerBlock.isNotEmpty) ...<String>[
+          '',
+          '=== 今日前期已报台账（严格防复述：repeat 直接跳过，仅 update 标 is_update:true 且标题直写新变化） ===',
+          priorContext.ledgerBlock,
+        ],
         '',
         '=== 已抓取正文的核心活跃帖 ===',
         hydratedBlocks.join('\n\n'),
@@ -559,7 +659,7 @@ final class DailyCatchupPipeline {
         streaming: false,
         temperature: 0.2,
         runTraceController: runTrace,
-        stageLabel: 'Stage 2 · 总编通览简报',
+        stageLabel: isDeltaEdition ? 'Stage 2 · 增量简报成稿' : 'Stage 2 · 总编通览简报',
       );
       totalPromptTokens += res.usage.promptTokens;
       totalCompletionTokens += res.usage.completionTokens;
@@ -567,6 +667,7 @@ final class DailyCatchupPipeline {
       final validated = validateDailyBriefOutput(
         rawText: res.text,
         threadsByRef: threadsByRef,
+        isDelta: isDeltaEdition,
       );
       if (!validated.ok || validated.brief == null) {
         throw StateError('追平简报输出校验失败：${validated.error}');
@@ -2112,6 +2213,183 @@ final class DailyCatchupPipeline {
       List<Future<void>>.generate(limit, (_) => runWorker()),
     );
   }
+
+  static int? _maxNullableInt(int? a, int? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return math.max(a, b);
+  }
+
+  /// Deterministic same-day story ledger derived from earlier non-quiet
+  /// editions of today's artifact (zero extra LLM calls, survives discard/rerun).
+  static _SameDayPriorContext _buildSameDayPriorContext(
+    List<CatchupEdition> editions,
+  ) {
+    final nonQuiet = editions.where((e) => !e.isQuiet).toList();
+    if (nonQuiet.isEmpty) return const _SameDayPriorContext.empty();
+
+    final coveredByTid = <String, _PriorThreadRecord>{};
+    final quietFloorByTid = <String, int>{};
+    void recordTid(String tid, {int? floor, String? summary}) {
+      if (tid.isEmpty) return;
+      final prev = coveredByTid[tid];
+      final mergedFloor = _maxNullableInt(prev?.coveredMaxFloor, floor);
+      final cleanSummary = summary?.trim() ?? '';
+      final mergedSummary = cleanSummary.isNotEmpty
+          ? cleanSummary
+          : (prev?.priorSummary ?? '');
+      coveredByTid[tid] = _PriorThreadRecord(
+        threadId: tid,
+        coveredMaxFloor: mergedFloor,
+        priorSummary: mergedSummary,
+      );
+    }
+
+    void recordQuietFloor(String tid, int? floor) {
+      if (tid.isEmpty || floor == null || floor <= 0) return;
+      final prev = quietFloorByTid[tid];
+      quietFloorByTid[tid] = prev == null ? floor : math.max(prev, floor);
+    }
+
+    final editionBlocks = <List<String>>[];
+    for (var idx = 0; idx < nonQuiet.length; idx++) {
+      final ed = nonQuiet[idx];
+      final fromDt = DateTime.fromMillisecondsSinceEpoch(
+        ed.fromMs,
+        isUtc: true,
+      ).toLocal();
+      final toDt = DateTime.fromMillisecondsSinceEpoch(
+        ed.toMs,
+        isUtc: true,
+      ).toLocal();
+      final span = '${_hm(fromDt)}–${_hm(toDt)}';
+      final br = ed.brief;
+      if (br != null) {
+        final block = <String>['【第 ${idx + 1} 期 $span】${br.pulse}'];
+        // Build lookup for authoritative coveredMaxFloor by tid from threadRefs
+        // WITHOUT marking unfeatured/rest threads as covered stories.
+        final refFloorByTid = <String, int>{};
+        for (final refMeta in br.threadRefs.values) {
+          final inferredFloor =
+              refMeta.coveredMaxFloor ??
+              (refMeta.postIdByFloor.isNotEmpty
+                  ? refMeta.postIdByFloor.keys.reduce(math.max)
+                  : null);
+          if (inferredFloor != null && inferredFloor > 0) {
+            final prev = refFloorByTid[refMeta.threadId];
+            refFloorByTid[refMeta.threadId] = prev == null
+                ? inferredFloor
+                : math.max(prev, inferredFloor);
+          }
+        }
+        // Quiet follow threads record floor ceiling only (so already-seen water
+        // chatter isn't re-fed) without marking them as previously reported stories.
+        for (final qf in br.quietFollowRefs) {
+          final floor = _maxNullableInt(
+            qf.coveredMaxFloor,
+            refFloorByTid[qf.threadId],
+          );
+          recordQuietFloor(qf.threadId, floor);
+        }
+        for (final s in br.leadStories) {
+          final takeawayText = s.takeaway.isNotEmpty ? s.takeaway : s.headline;
+          final tidsStr = s.threadIds.join(',');
+          block.add('  - 头条「${s.headline}」($tidsStr)：$takeawayText');
+          for (final tid in s.threadIds) {
+            int? pickFloor;
+            for (final p in s.picks) {
+              if (p.threadId == tid) {
+                pickFloor = _maxNullableInt(pickFloor, p.jumpFloor);
+              }
+            }
+            recordTid(
+              tid,
+              floor: _maxNullableInt(refFloorByTid[tid], pickFloor),
+              summary: '头条「${s.headline}」— $takeawayText',
+            );
+          }
+        }
+        for (final f in br.followUpdates) {
+          block.add('  - 追更 ${f.title} (${f.threadId})：${f.update}');
+          recordTid(
+            f.threadId,
+            floor: _maxNullableInt(refFloorByTid[f.threadId], f.jumpFloor),
+            summary: '追更已报：${f.update}',
+          );
+        }
+        for (final q in br.quickScan) {
+          block.add(
+            '  - 速览 [${q.tag}] ${q.title} (${q.threadId})：${q.oneLiner}',
+          );
+          recordTid(
+            q.threadId,
+            floor: _maxNullableInt(refFloorByTid[q.threadId], q.jumpFloor),
+            summary: '速览已报：${q.oneLiner}',
+          );
+        }
+        for (final sr in br.serendipity) {
+          block.add('  - 破茧 ${sr.title} (${sr.threadId})：${sr.angle}');
+          recordTid(
+            sr.threadId,
+            floor: _maxNullableInt(refFloorByTid[sr.threadId], sr.jumpFloor),
+            summary: '破茧已报：${sr.angle}',
+          );
+        }
+        editionBlocks.add(block);
+      } else if (ed.cards.isNotEmpty) {
+        final block = <String>[
+          '【第 ${idx + 1} 期 $span】逐帖卡 ${ed.cards.length} 张',
+        ];
+        for (final c in ed.cards) {
+          block.add(
+            '  - 卡片 ${c.title} (${c.threadId} 至 #${c.toFloor})：${c.gist}',
+          );
+          recordTid(c.threadId, floor: c.toFloor, summary: c.gist);
+        }
+        editionBlocks.add(block);
+      }
+    }
+
+    // Keep whole edition blocks (newest editions first, plus earliest pulse
+    // header when needed) so truncation never leaves orphan bullet lines.
+    const maxLedgerLines = 36;
+    final totalLines = editionBlocks.fold<int>(0, (sum, b) => sum + b.length);
+    final finalLines = <String>[];
+    if (totalLines <= maxLedgerLines) {
+      for (final b in editionBlocks) {
+        finalLines.addAll(b);
+      }
+    } else {
+      final keptTail = <List<String>>[];
+      var used = 0;
+      for (var i = editionBlocks.length - 1; i >= 0; i--) {
+        final block = editionBlocks[i];
+        if (used + block.length <= maxLedgerLines - 2 || keptTail.isEmpty) {
+          keptTail.add(block);
+          used += block.length;
+        } else {
+          break;
+        }
+      }
+      final omittedCount = editionBlocks.length - keptTail.length;
+      if (omittedCount > 0) {
+        finalLines.add(editionBlocks.first.first);
+        if (omittedCount > 1) {
+          finalLines.add('  …（更早 $omittedCount 期细目已折叠）');
+        }
+      }
+      for (final b in keptTail.reversed) {
+        finalLines.addAll(b);
+      }
+    }
+
+    return _SameDayPriorContext(
+      priorEditionCount: nonQuiet.length,
+      coveredByTid: coveredByTid,
+      quietFloorByTid: quietFloorByTid,
+      ledgerBlock: finalLines.join('\n'),
+    );
+  }
 }
 
 final class _CatchupCandidate {
@@ -2138,4 +2416,38 @@ final class _CatchupCandidate {
     following: following,
     readCursorFloor: readCursorFloor,
   );
+}
+
+final class _PriorThreadRecord {
+  const _PriorThreadRecord({
+    required this.threadId,
+    this.coveredMaxFloor,
+    this.priorSummary = '',
+  });
+
+  final String threadId;
+  final int? coveredMaxFloor;
+  final String priorSummary;
+}
+
+final class _SameDayPriorContext {
+  const _SameDayPriorContext({
+    required this.priorEditionCount,
+    required this.coveredByTid,
+    required this.quietFloorByTid,
+    required this.ledgerBlock,
+  });
+
+  const _SameDayPriorContext.empty()
+    : priorEditionCount = 0,
+      coveredByTid = const <String, _PriorThreadRecord>{},
+      quietFloorByTid = const <String, int>{},
+      ledgerBlock = '';
+
+  final int priorEditionCount;
+  final Map<String, _PriorThreadRecord> coveredByTid;
+  final Map<String, int> quietFloorByTid;
+  final String ledgerBlock;
+
+  bool get hasPriorBriefOrCards => priorEditionCount > 0;
 }

@@ -906,6 +906,8 @@ final class BriefThreadInputMeta {
     required this.following,
     this.readCursorFloor,
     this.windowReplies = 0,
+    this.coveredMaxFloor,
+    this.previouslyCoveredToday = false,
     this.validFloors = const <int>{},
     this.fallbackJumpFloor = 1,
     this.postIdByFloor = const <int, String>{},
@@ -918,6 +920,8 @@ final class BriefThreadInputMeta {
   final bool following;
   final int? readCursorFloor;
   final int windowReplies;
+  final int? coveredMaxFloor;
+  final bool previouslyCoveredToday;
   final Set<int> validFloors;
   final int fallbackJumpFloor;
   final Map<int, String> postIdByFloor;
@@ -948,6 +952,7 @@ final RegExp _briefRefRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
 ValidatedBriefResult validateDailyBriefOutput({
   required String rawText,
   required Map<String, BriefThreadInputMeta> threadsByRef,
+  bool isDelta = false,
 }) {
   final parsed = parseStrictJsonObject(rawText);
   if (parsed.map == null) {
@@ -1072,6 +1077,7 @@ ValidatedBriefResult validateDailyBriefOutput({
             boardId: meta.boardId,
             title: meta.title,
             windowReplies: meta.windowReplies,
+            coveredMaxFloor: meta.coveredMaxFloor,
             postIdByFloor: meta.postIdByFloor,
           ),
         );
@@ -1100,11 +1106,15 @@ ValidatedBriefResult validateDailyBriefOutput({
       }
       final kicker = item['kicker']?.toString().trim() ?? '';
       final tag = item['tag']?.toString().trim() ?? '议题聚合';
+      final rawStatus = (item['status'] ?? '').toString().trim().toLowerCase();
+      final rawIsUpdate =
+          item['is_update'] == true ||
+          item['isUpdate'] == true ||
+          rawStatus == 'update';
       final takeaway = cleanRefs(
         item['takeaway']?.toString().trim() ?? '',
         'lead.takeaway',
       );
-
       final tRefs = <String>[];
       final tIds = <String>[];
       final seenLeadT = <String>{};
@@ -1188,11 +1198,19 @@ ValidatedBriefResult validateDailyBriefOutput({
         );
       }
 
+      final inferredUpdate =
+          isDelta &&
+          (rawIsUpdate ||
+              (tRefs.isNotEmpty &&
+                  tRefs.every(
+                    (r) => threadsByRef[r]?.previouslyCoveredToday == true,
+                  )));
       leadStories.add(
         BriefLeadStory(
           headline: headline,
           kicker: kicker,
           tag: tag,
+          isUpdate: inferredUpdate,
           threadRefs: tRefs,
           threadIds: tIds,
           prose: prose,
@@ -1281,7 +1299,8 @@ ValidatedBriefResult validateDailyBriefOutput({
     }
   }
 
-  if (followUpdates.isEmpty &&
+  if (!isDelta &&
+      followUpdates.isEmpty &&
       quietFollowRefs.isEmpty &&
       leadStories.isEmpty &&
       quickScan.isEmpty &&
@@ -1289,6 +1308,20 @@ ValidatedBriefResult validateDailyBriefOutput({
     return ValidatedBriefResult(
       ok: false,
       error: '总编简报未产出任何有效条目',
+      droppedClaims: dropped,
+      droppedReasons: reasons,
+    );
+  }
+  if (isDelta &&
+      pulse.isEmpty &&
+      followUpdates.isEmpty &&
+      quietFollowRefs.isEmpty &&
+      leadStories.isEmpty &&
+      quickScan.isEmpty &&
+      serendipity.isEmpty) {
+    return ValidatedBriefResult(
+      ok: false,
+      error: '增量追平简报未产出任何有效内容',
       droppedClaims: dropped,
       droppedReasons: reasons,
     );
@@ -1302,6 +1335,7 @@ ValidatedBriefResult validateDailyBriefOutput({
         boardId: e.value.boardId,
         title: e.value.title,
         windowReplies: e.value.windowReplies,
+        coveredMaxFloor: e.value.coveredMaxFloor,
         postIdByFloor: e.value.postIdByFloor,
       ),
   };
@@ -1309,7 +1343,10 @@ ValidatedBriefResult validateDailyBriefOutput({
   return ValidatedBriefResult(
     ok: true,
     brief: CatchupBriefEdition(
-      pulse: pulse.isNotEmpty ? pulse : '本时段社区更新已整理完毕。',
+      pulse: pulse.isNotEmpty
+          ? pulse
+          : (isDelta ? '本时段以旧帖续聊为主，暂无新的实质反转。' : '本时段社区更新已整理完毕。'),
+      isDelta: isDelta,
       followUpdates: followUpdates,
       quietFollowRefs: quietFollowRefs,
       leadStories: leadStories,

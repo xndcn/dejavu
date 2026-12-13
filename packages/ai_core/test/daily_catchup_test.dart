@@ -722,6 +722,7 @@ void main() {
           kind: 'brief',
           brief: CatchupBriefEdition(
             pulse: '社区聚焦工具实测与数据边界',
+            isDelta: true,
             followUpdates: <BriefFollowUpdate>[
               BriefFollowUpdate(
                 ref: 'T1',
@@ -740,6 +741,7 @@ void main() {
                 threadId: 't2',
                 boardId: '2',
                 title: '静默追更帖',
+                coveredMaxFloor: 14,
               ),
             ],
             leadStories: <BriefLeadStory>[
@@ -747,6 +749,7 @@ void main() {
                 headline: '跨帖聚合头条',
                 kicker: 'AI与工具',
                 tag: '议题聚合',
+                isUpdate: true,
                 threadRefs: <String>['T3'],
                 threadIds: <String>['t3'],
                 prose: '两帖对比了工作流 [T3#2]。',
@@ -794,9 +797,12 @@ void main() {
           jsonDecode(jsonEncode(ed.toJson())) as Map<String, dynamic>,
         );
         expect(decoded.isBrief, isTrue);
+        expect(decoded.brief!.isDelta, isTrue);
         expect(decoded.brief!.pulse, '社区聚焦工具实测与数据边界');
         expect(decoded.brief!.followUpdates.single.jumpPostId, 'pid5');
         expect(decoded.brief!.quietFollowRefs.single.threadId, 't2');
+        expect(decoded.brief!.quietFollowRefs.single.coveredMaxFloor, 14);
+        expect(decoded.brief!.leadStories.single.isUpdate, isTrue);
         expect(decoded.brief!.leadStories.single.sides.single.label, '支持');
         expect(decoded.brief!.serendipity.single.whyOutside, contains('法律边界'));
       },

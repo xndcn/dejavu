@@ -551,5 +551,87 @@ void main() {
         expect(dedup.profile!.stableInterests, hasLength(1));
       },
     );
+
+    test(
+      'delta brief accepts pulse-only fail-closed silence, propagates coveredMaxFloor & infers isUpdate',
+      () {
+        final refs = <String, BriefThreadInputMeta>{
+          'T1': const BriefThreadInputMeta(
+            ref: 'T1',
+            threadId: 't_old',
+            boardId: '2',
+            title: '早盘已报老帖',
+            following: false,
+            coveredMaxFloor: 24,
+            previouslyCoveredToday: true,
+            validFloors: <int>{1, 22, 24},
+            fallbackJumpFloor: 22,
+          ),
+        };
+        // 1. Fail-closed quiet delta edition (no leads/quickScan/serendipity, pulse only)
+        final quietDelta = validateDailyBriefOutput(
+          rawText: jsonEncode(<String, Object?>{
+            'pulse': '本窗以旧帖续聊为主，暂无新的实质反转。',
+            'follow_updates': const <Object?>[],
+            'quiet_follows': const <String>[],
+            'lead_stories': const <Object?>[],
+            'quick_scan': const <Object?>[],
+            'serendipity': const <Object?>[],
+          }),
+          threadsByRef: refs,
+          isDelta: true,
+        );
+        expect(quietDelta.ok, isTrue);
+        expect(quietDelta.brief!.isDelta, isTrue);
+        expect(quietDelta.brief!.leadStories, isEmpty);
+        expect(quietDelta.brief!.threadRefs['T1']?.coveredMaxFloor, 24);
+
+        // 2. Previously covered thread promoted in delta edition auto-marks isUpdate=true
+        final updateDelta = validateDailyBriefOutput(
+          rawText: jsonEncode(<String, Object?>{
+            'pulse': '早盘帖楼主补测了长任务掉速数据。',
+            'lead_stories': <Object?>[
+              <String, Object?>{
+                'kicker': '硬件实测',
+                'headline': '老显卡长上下文实测掉速补报',
+                'tag': '深度实测',
+                'threads': <String>['T1'],
+                'prose': '下午新增实测显示长任务吞吐减半 [T1#22]。',
+                'takeaway': '长上下文仍受显存带宽限制',
+              },
+            ],
+          }),
+          threadsByRef: refs,
+          isDelta: true,
+        );
+        expect(updateDelta.ok, isTrue);
+        expect(updateDelta.brief!.leadStories.single.isUpdate, isTrue);
+
+        // 3. First edition of the day (isDelta=false) MUST NOT pass through is_update: true
+        final firstEdWithHallucinatedUpdate = validateDailyBriefOutput(
+          rawText: jsonEncode(<String, Object?>{
+            'pulse': '今日早盘实测与讨论并行。',
+            'lead_stories': <Object?>[
+              <String, Object?>{
+                'kicker': '硬件实测',
+                'headline': '首期头条不应标续报',
+                'tag': '深度实测',
+                'is_update': true,
+                'threads': <String>['T1'],
+                'prose': '早盘实测结果已发布 [T1#22]。',
+                'takeaway': '首期结论',
+              },
+            ],
+          }),
+          threadsByRef: refs,
+          isDelta: false,
+        );
+        expect(firstEdWithHallucinatedUpdate.ok, isTrue);
+        expect(
+          firstEdWithHallucinatedUpdate.brief!.leadStories.single.isUpdate,
+          isFalse,
+        );
+      },
+    );
   });
 }

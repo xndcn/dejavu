@@ -1054,6 +1054,7 @@ void main() {
                   kind: 'brief',
                   brief: const CatchupBriefEdition(
                     pulse: '自动化玩法加速落地，数据边界引热议。',
+                    isDelta: true,
                     followUpdates: <BriefFollowUpdate>[
                       BriefFollowUpdate(
                         ref: 'T1',
@@ -1084,6 +1085,7 @@ void main() {
                         kicker: 'AI与工具',
                         headline: 'Muse 从助手走向移动开发台',
                         tag: '议题聚合',
+                        isUpdate: true,
                         threadRefs: <String>['T1', 'T2'],
                         threadIds: <String>['t_follow_1', 't_lead_2'],
                         prose: '两帖合议移动开发部署链与数据授权边界 [T2#1]。',
@@ -1284,8 +1286,13 @@ void main() {
       );
       await _settle(tester);
 
-      // Latest brief edition expanded on top, older edition auto-collapsed to single row
+      // Latest brief edition expanded on top (delta edition renders "✦ 本窗变化" + "续报" badge), older edition auto-collapsed to single row
       expect(find.byKey(const Key('daily_brief_pulse')), findsOneWidget);
+      expect(find.text('✦ 本窗变化'), findsOneWidget);
+      expect(
+        find.byKey(const Key('brief_lead_update_badge_0')),
+        findsOneWidget,
+      );
       expect(
         find.byKey(const Key('daily_brief_quiet_follows')),
         findsOneWidget,
@@ -1416,13 +1423,18 @@ void main() {
           ),
         );
         await _settle(tester);
+        await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
+        await _settle(tester);
         expect(tester.takeException(), isNull);
+        // Verify lead headline retains full card width (> 180dp) instead of squashing next to badges at 320dp × 1.5x.
+        final leadHeadlineFinder = find.text('Muse 从助手走向移动开发台');
+        expect(leadHeadlineFinder, findsOneWidget);
+        expect(tester.getRect(leadHeadlineFinder).width, greaterThan(180));
         // Also audit Yesterday Recap view at 320dp × 1.5x.
         await tester.tap(find.byKey(Key('date_ruler_$yestKey')));
         await _settle(tester);
         expect(tester.takeException(), isNull);
       }
-
       // Expanded Desktop 1280dp: right rail brief metrics + Desktop Dialog framing
       await tester.binding.setSurfaceSize(const Size(1280, 860));
       await tester.pumpWidget(
@@ -1441,8 +1453,11 @@ void main() {
         ),
       );
       await _settle(tester);
+      await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
+      await _settle(tester);
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('daily_rail_panel')), findsOneWidget);
+      expect(find.text('增量续刊简报'), findsOneWidget);
       await tester.tap(find.byKey(const Key('hub_reader_memory_btn')));
       await _settle(tester);
       expect(find.text('✦ 阅读记忆档案'), findsOneWidget);

@@ -46,7 +46,7 @@ class DailyBriefEditionView extends StatelessWidget {
       key: const Key('daily_brief_edition_view'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 1. Pulse ("一句气象")
+        // 1. Pulse ("今日气象" for first edition of day, "本窗变化" for same-day delta editions)
         if (brief.pulse.trim().isNotEmpty) ...<Widget>[
           Container(
             key: const Key('daily_brief_pulse'),
@@ -60,7 +60,7 @@ class DailyBriefEditionView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: <Widget>[
                 Text(
-                  '✦ 本期气象',
+                  brief.isDelta ? '✦ 本窗变化' : '✦ 今日气象',
                   style: type.metaMono.copyWith(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w700,
@@ -263,6 +263,30 @@ class DailyBriefEditionView extends StatelessWidget {
           ],
           const SizedBox(height: 12),
         ],
+        if (brief.isDelta &&
+            brief.followUpdates.isEmpty &&
+            brief.quietFollowRefs.isEmpty &&
+            brief.leadStories.isEmpty &&
+            brief.quickScan.isEmpty &&
+            brief.serendipity.isEmpty) ...<Widget>[
+          Container(
+            key: const Key('daily_brief_delta_quiet_note'),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Text(
+              '本时段暂无新增头条或实质反转，已避开重复复述今日前期内容。',
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+        ],
       ],
     );
   }
@@ -382,36 +406,41 @@ class DailyBriefEditionView extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Wrap(
+            spacing: 6,
+            runSpacing: 5,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    if (story.kicker.isNotEmpty) ...<Widget>[
-                      Text(
-                        story.kicker,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.accentAi,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                    ],
-                    Text(
-                      story.headline,
-                      style: type.feedTitle.copyWith(
-                        fontSize: 16,
-                        height: 1.35,
-                        color: tokens.inkPrimary,
-                      ),
-                    ),
-                  ],
+              if (story.kicker.isNotEmpty)
+                Text(
+                  story.kicker,
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.accentAi,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
+              if (story.isUpdate)
+                Container(
+                  key: Key('brief_lead_update_badge_$index'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentPrimarySoft,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                    border: Border.all(color: tokens.accentPrimaryBorder),
+                  ),
+                  child: Text(
+                    '续报',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentPrimary,
+                    ),
+                  ),
+                ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
@@ -431,6 +460,15 @@ class DailyBriefEditionView extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            story.headline,
+            style: type.feedTitle.copyWith(
+              fontSize: 16,
+              height: 1.35,
+              color: tokens.inkPrimary,
+            ),
           ),
           if (sourceRefs.isNotEmpty) ...<Widget>[
             const SizedBox(height: 6),
