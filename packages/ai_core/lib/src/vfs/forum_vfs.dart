@@ -216,7 +216,7 @@ name: dejavu-forum-vfs
   - `v_favorites(tid,board_id,board_name,title,reply_count,last_post_at,last_poster,synced_at)`
   - `v_notes(post_id,tid,floor,board_id,board_name,thread_title,author_id,author_name,is_op,explicit_bookmark,note_text,plain_text,saved_at)`
   - `v_highlights(id,tid,post_id,color,exact_text,prefix,suffix,note_text,created_at)`
-  - `v_reading_log(date_key,tid,title,board_id,last_seen_replies,current_replies,reply_delta,last_opened_at)`
+  - `v_reading_log(date_key,tid,title,board_id,last_seen_replies,current_replies,reply_delta,last_opened_at,active_seconds)`
   - `v_summaries(tid,title,mode,covered_posts,summary_md,created_at)`
   - `v_artifacts(id,kind,title,brief,pinned,board_scope,updated_at,body_excerpt)`
 - Rules: `sql`/`sh` are pure-local; avoid redundant `ls`/`cat` after SQL already returned needed text; call `forum_sync` only when cache is missing/stale; cite exact `[T#]`/`[n]`/`[P#]` tags.

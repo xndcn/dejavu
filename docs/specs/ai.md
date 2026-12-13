@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
-> 状态：M2 & v3.0 & v5.4 AI 日报「追平卡 + 议题折叠 + 日终回顾」重构 + 5 工具 VFS/SQL/Shell 统一架构 + Run 级全链路调试追踪已规格化并实现  
-> 核对日期：2026-12-11
+> 状态：M2 & v3.0 & v5.4 & v6.0 AI 日报「总编金字塔混排简报 + 昨日手账/真结局/实据补看 + 半自动做梦记忆与破茧」+ 5 工具 VFS/SQL/Shell 统一架构 + Run 级全链路调试追踪已规格化并实现  
+> 核对日期：2026-12-13
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -109,3 +109,11 @@
 
 - **零迁移按版存储与兼容（[living_artifact.dart](../../packages/ai_core/lib/src/living_artifact.dart)、[ai_stores.dart](../../packages/forum_store/lib/src/ai_stores.dart)）**：`LivingArtifact.dailyId(dateKey, {boardId})` 在传入 `boardId` 时生成 `'daily:$dateKey:b:$boardId'` 并写入 `BoardScope.only([boardId])`（缺省仍为 `'daily:$dateKey'`），新增 `LivingArtifact.parseDailyId` 与 `filterLegacyDailyForBoard` 只读历史兼容过滤；`LivingArtifactStore.loadDaily` 同步扩展可选 `boardId`。
 - **管线单版精准隔离（[daily_catchup_pipeline.dart](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)、[forum_research_agent.dart](../../packages/ai_core/lib/src/forum_research_agent.dart)）**：`runDailyCatchup` 与 `runDayRecap` 新增可选 `List<String>? boardIds`，Stage 0 仅同步与扫描目标版块及其子版、进度标题直报目标版块名、`runDayRecap` 将足迹与 `missedCandidates` 严格限定在目标版块内；`regenerateCatchupCard` 与 `discardCatchupEdition` 同步支持可选 `boardId`。
+## AI 日报 v6.0 总编金字塔混排、昨日手账与半自动做梦记忆（Dreaming）
+
+- **单次总编通览追平简报（[daily_catchup.dart](../../packages/ai_core/lib/src/daily_catchup.dart)、[daily_catchup_validator.dart](../../packages/ai_core/lib/src/daily_catchup_validator.dart)、[daily_catchup_pipeline.dart](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)、[prompt_registry.dart](../../packages/ai_core/lib/src/prompt_registry.dart)）**：
+  - Stage 1 预抓前 `kBriefMaxHydratedThreads = 18` 篇活跃帖（追更优先，自动剔除单帖停留 `< 15s` 秒关噪声）正文与关键楼层；Stage 2 单次调用 `dailyCatchupBrief` 产出结构化 `CatchupBriefEdition`（`kind: 'brief'`）：① 一句气象 `pulse`（方案 A）→ ② 精简追更条 `followUpdates` + 静默折叠 `quietFollowRefs`（方案 B）→ ③ 跨帖叙事头条深读 `leadStories`（方案 A + C 混排，含眉标、标题、80–150 字跨帖短报、要点、正反分歧与直达楼层 `picks`）→ ④ 单行速览电报 `quickScan`（方案 A）→ ⑤ 破茧一隅 `serendipity`（方案 A，硬配额 1–2 篇避开主轴的跨界好帖）。通过 `validateDailyBriefOutput` 严格校验 `[T#]`/`[T#楼]` 真实性与楼层回退，完全兼容旧版 `cards` / `timelineEntries`。
+- **昨日手账 + 真结局 + 实据补看 + 半自动做梦提议（`dailyDayRecap` / `DayRecap`）**：
+  - 将单帖有效停留时长（`< 15s` 标为秒关噪声自动归入 `quietReads` 并计入 `bouncedReadCount`，`≥ 120s` 或有划线/笔记/收藏计入 `deepReadCount`）与划线/笔记/收藏上下文注入提示词，并将错过帖正文摘录上限提升至 `kRecapMaxMissedExcerpts = 10`；输出扩展 `journalTitle` / `journalProse`（方案 2 昨日手账）、`closures`（方案 1 真正结局，附 `badge`）、`worth_picking_up`（方案 1 值得补看，含 `slot: related|serendipity` 破茧槽与直达楼层）以及 `dreamProposals`（0–2 条半自动做梦轻提议）。
+- **本地透明阅读记忆档案（[reader_memory.dart](../../packages/ai_core/lib/src/reader_memory.dart)、[forum_research_agent.dart](../../packages/ai_core/lib/src/forum_research_agent.dart)）**：
+  - `LivingArtifactKind.readerMemory`（ID `'reader_memory:profile'`，零表迁移）持久化 `ReaderMemoryProfile`（`stableInterests` 长期关注、`activeQuests` 默认 7 天 TTL 自动衰减、`explorationEdges` 破茧邻接地带、`muteSignals` `< 15s` 秒关噪声隔离）；支持随日终回顾点击「记住/忽略」调用 `resolveDreamProposal` 半自动写入，也支持显式调用 `runMemoryDreamConsolidation`（`readerMemoryDream` 提示词）基于近 14 天收藏、回帖、划线笔记与单帖有效时长整理记忆；追平与回顾自动注入 `ReaderMemoryProfile.toPromptBlock` 且手动填写的 `user_interests` 始终保持最高优先级。`PromptRegistry` 总数更新为 **29 项**（关闭交易扩展 **28 项**）。[单测与管线回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [校验器回归](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [模型回归](../../packages/ai_core/test/daily_catchup_test.dart)

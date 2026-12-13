@@ -123,6 +123,7 @@ class ReadStateTable extends Table {
   IntColumn get lastReadSortKey => integer().nullable()();
   IntColumn get lastOpenedAtMs => integer()();
   IntColumn get lastReadReplyCount => integer().nullable()();
+  IntColumn get activeSeconds => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, threadId};
@@ -275,6 +276,7 @@ class DailyReadLogTable extends Table {
   IntColumn get lastOpenedAtMs => integer()();
   IntColumn get lastReplyCountSeen => integer().nullable()();
   TextColumn get lastReadPostId => text().nullable()();
+  IntColumn get activeSeconds => integer().withDefault(const Constant(0))();
   @override
   Set<Column<Object>> get primaryKey => {siteId, dateKey, threadId};
 }

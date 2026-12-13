@@ -365,9 +365,11 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   // with buildAgentToolSystemPrompt.
   if (scenarioKey == AiPromptKey.threadQaFollowups ||
       scenarioKey == AiPromptKey.floorExplainQuestion ||
+      scenarioKey == AiPromptKey.dailyCatchupBrief ||
       scenarioKey == AiPromptKey.dailyCatchupTriage ||
       scenarioKey == AiPromptKey.dailyCatchupCard ||
-      scenarioKey == AiPromptKey.dailyDayRecap) {
+      scenarioKey == AiPromptKey.dailyDayRecap ||
+      scenarioKey == AiPromptKey.readerMemoryDream) {
     return FullSystemPromptPreview(
       scenarioKey: scenarioKey,
       scenarioTitle: def.title,

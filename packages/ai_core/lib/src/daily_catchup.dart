@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:forum_core/forum_core.dart';
 
 import 'intelligence_source.dart' show localDateKey;
+import 'reader_memory.dart';
 
 const int kFollowLookbackDays = 7;
 const int kCardMaxFloors = 40;
@@ -19,9 +20,13 @@ const int kMaxModelPickedCards = 10;
 const int kMaxFollowCards = 8;
 const int kMinCardFloors = 3;
 const int kRecapMaxMissedToModel = 30;
-const int kRecapMaxMissedExcerpts = 6;
+const int kRecapMaxMissedExcerpts = 10;
 const int kRecapMaxMissedExcerptFloors = 10;
 const int kRecapNetworkLookbackDays = 7;
+const int kBriefMaxHydratedThreads = 18;
+const int kBriefMaxLeadStories = 4;
+const int kBriefMaxQuickScan = 6;
+const int kBriefMaxSerendipity = 2;
 
 /// Local-calendar catchup time window `[fromMs, toMs]` (strictly `(fromMs, toMs]` for activity).
 final class CatchupWindow {
@@ -173,6 +178,7 @@ final class ThreadReadCursor {
     this.lastReadSortKey,
     this.lastReadReplyCount,
     this.lastReadFloor,
+    this.activeSeconds = 0,
   });
 
   final int lastOpenedAtMs;
@@ -180,6 +186,7 @@ final class ThreadReadCursor {
   final int? lastReadSortKey;
   final int? lastReadReplyCount;
   final int? lastReadFloor;
+  final int activeSeconds;
 }
 
 /// §3.3: Thread is in "following" (你在追的) iff:
@@ -194,12 +201,16 @@ bool isFollowingCandidate({
   int lookbackDays = kFollowLookbackDays,
 }) {
   if (readCursor == null) return false;
+  // Bounce filter: threads closed in <15s (when duration is tracked) are not genuine follows.
+  if (readCursor.activeSeconds > 0 &&
+      readCursor.activeSeconds < kBounceReadSecondsThreshold) {
+    return false;
+  }
   if (!isActiveInWindow(thread, window)) return false;
 
   final lookbackMs = Duration(days: lookbackDays).inMilliseconds;
   final ageMs = window.toMs - readCursor.lastOpenedAtMs;
   if (ageMs < 0 || ageMs > lookbackMs) return false;
-
   // If cached posts are available, check directly for any post in window after read cursor.
   final livePosts = cachedPosts.where((p) => !p.isDeleted).toList();
   if (livePosts.isNotEmpty) {
@@ -611,13 +622,19 @@ final class DailyCatchupPayload {
     return null;
   }
 
-  /// Set of all thread IDs that appeared as a card in any edition of this day.
+  /// Set of all thread IDs that appeared as a card or brief lead/follow in any edition of this day.
   Set<String> get cardSeenThreadIds => <String>{
-    for (final ed in editions)
+    for (final ed in editions) ...<String>[
       for (final c in ed.cards)
         if (c.status == 'ok') c.threadId,
+      if (ed.brief != null) ...<String>[
+        for (final f in ed.brief!.followUpdates) f.threadId,
+        for (final s in ed.brief!.leadStories) ...s.threadIds,
+        for (final q in ed.brief!.quickScan) q.threadId,
+        for (final sr in ed.brief!.serendipity) sr.threadId,
+      ],
+    ],
   };
-
   DailyCatchupPayload copyWith({
     int? schema,
     int? seenUpToMs,
@@ -679,6 +696,7 @@ final class CatchupEdition {
     this.topics = const <CatchupTopic>[],
     this.cards = const <CatchupCard>[],
     this.rest = const <CatchupRestRow>[],
+    this.brief,
     this.triageFellBack = false,
     this.runId,
     this.model = '',
@@ -694,13 +712,14 @@ final class CatchupEdition {
   final int toMs;
   final int createdAtMs;
 
-  /// `'cards'` | `'quiet'`
+  /// `'brief'` | `'cards'` | `'quiet'`
   final String kind;
   final bool partial;
   final String? statusLine;
   final List<CatchupTopic> topics;
   final List<CatchupCard> cards;
   final List<CatchupRestRow> rest;
+  final CatchupBriefEdition? brief;
   final bool triageFellBack;
   final String? runId;
   final String model;
@@ -711,6 +730,7 @@ final class CatchupEdition {
   final int completionTokens;
 
   bool get isQuiet => kind == 'quiet';
+  bool get isBrief => brief != null;
 
   CatchupEdition copyWith({
     String? id,
@@ -724,6 +744,8 @@ final class CatchupEdition {
     List<CatchupTopic>? topics,
     List<CatchupCard>? cards,
     List<CatchupRestRow>? rest,
+    CatchupBriefEdition? brief,
+    bool clearBrief = false,
     bool? triageFellBack,
     String? runId,
     String? model,
@@ -743,6 +765,7 @@ final class CatchupEdition {
     topics: topics ?? this.topics,
     cards: cards ?? this.cards,
     rest: rest ?? this.rest,
+    brief: clearBrief ? null : (brief ?? this.brief),
     triageFellBack: triageFellBack ?? this.triageFellBack,
     runId: runId ?? this.runId,
     model: model ?? this.model,
@@ -764,6 +787,7 @@ final class CatchupEdition {
     if (topics.isNotEmpty) 'topics': topics.map((t) => t.toJson()).toList(),
     if (cards.isNotEmpty) 'cards': cards.map((c) => c.toJson()).toList(),
     if (rest.isNotEmpty) 'rest': rest.map((r) => r.toJson()).toList(),
+    if (brief != null) 'brief': brief!.toJson(),
     if (triageFellBack) 'triageFellBack': triageFellBack,
     if (runId != null && runId!.isNotEmpty) 'runId': runId,
     if (model.isNotEmpty) 'model': model,
@@ -800,6 +824,11 @@ final class CatchupEdition {
             .map((m) => CatchupRestRow.fromJson(m.cast<String, dynamic>()))
             .toList() ??
         const <CatchupRestRow>[],
+    brief: json['brief'] is Map
+        ? CatchupBriefEdition.fromJson(
+            (json['brief'] as Map).cast<String, dynamic>(),
+          )
+        : null,
     triageFellBack: json['triageFellBack'] == true,
     runId: json['runId']?.toString(),
     model: json['model']?.toString() ?? '',
@@ -814,6 +843,419 @@ final class CatchupEdition {
     promptTokens: (json['promptTokens'] as num?)?.toInt() ?? 0,
     completionTokens: (json['completionTokens'] as num?)?.toInt() ?? 0,
   );
+}
+
+// ── Unified Editorial Brief Models (v6.0 Pyramid + Narrative + Serendipity) ──
+
+/// Thread reference metadata resolved for inline `[T#]` / `[T#楼]` chips in a
+/// [CatchupBriefEdition].
+final class BriefThreadRef {
+  const BriefThreadRef({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    this.windowReplies = 0,
+    this.postIdByFloor = const <int, String>{},
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final int windowReplies;
+  final Map<int, String> postIdByFloor;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    if (windowReplies > 0) 'windowReplies': windowReplies,
+    if (postIdByFloor.isNotEmpty)
+      'postIdByFloor': <String, String>{
+        for (final e in postIdByFloor.entries) '${e.key}': e.value,
+      },
+  };
+
+  factory BriefThreadRef.fromJson(Map<String, dynamic> json) => BriefThreadRef(
+    ref: json['ref']?.toString() ?? '',
+    threadId: json['threadId']?.toString() ?? '',
+    boardId: json['boardId']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    windowReplies: (json['windowReplies'] as num?)?.toInt() ?? 0,
+    postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
+  );
+}
+
+final class BriefFollowUpdate {
+  const BriefFollowUpdate({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.update,
+    required this.jumpFloor,
+    this.jumpPostId,
+    this.readCursorFloor,
+    this.windowReplies = 0,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String update;
+  final int jumpFloor;
+  final String? jumpPostId;
+  final int? readCursorFloor;
+  final int windowReplies;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'update': update,
+    'jumpFloor': jumpFloor,
+    if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+    if (windowReplies > 0) 'windowReplies': windowReplies,
+  };
+
+  factory BriefFollowUpdate.fromJson(Map<String, dynamic> json) =>
+      BriefFollowUpdate(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        update: json['update']?.toString() ?? '',
+        jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
+        jumpPostId: json['jumpPostId']?.toString(),
+        readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
+        windowReplies: (json['windowReplies'] as num?)?.toInt() ?? 0,
+      );
+}
+
+final class BriefLeadSide {
+  const BriefLeadSide({required this.label, required this.view});
+
+  final String label;
+  final String view;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'label': label,
+    'view': view,
+  };
+
+  factory BriefLeadSide.fromJson(Map<String, dynamic> json) => BriefLeadSide(
+    label: json['label']?.toString() ?? '',
+    view: json['view']?.toString() ?? '',
+  );
+}
+
+final class BriefLeadPick {
+  const BriefLeadPick({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.label,
+    required this.jumpFloor,
+    this.jumpPostId,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String label;
+  final int jumpFloor;
+  final String? jumpPostId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'label': label,
+    'jumpFloor': jumpFloor,
+    if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
+  };
+
+  factory BriefLeadPick.fromJson(Map<String, dynamic> json) => BriefLeadPick(
+    ref: json['ref']?.toString() ?? '',
+    threadId: json['threadId']?.toString() ?? '',
+    boardId: json['boardId']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    label: json['label']?.toString() ?? '',
+    jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
+    jumpPostId: json['jumpPostId']?.toString(),
+  );
+}
+
+final class BriefLeadStory {
+  const BriefLeadStory({
+    required this.headline,
+    this.kicker = '',
+    required this.tag,
+    required this.threadRefs,
+    required this.threadIds,
+    required this.prose,
+    this.takeaway = '',
+    this.sides = const <BriefLeadSide>[],
+    this.picks = const <BriefLeadPick>[],
+  });
+
+  final String headline;
+  final String kicker;
+  final String tag;
+  final List<String> threadRefs;
+  final List<String> threadIds;
+  final String prose;
+  final String takeaway;
+  final List<BriefLeadSide> sides;
+  final List<BriefLeadPick> picks;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'headline': headline,
+    if (kicker.isNotEmpty) 'kicker': kicker,
+    'tag': tag,
+    'threadRefs': threadRefs,
+    'threadIds': threadIds,
+    'prose': prose,
+    if (takeaway.isNotEmpty) 'takeaway': takeaway,
+    if (sides.isNotEmpty) 'sides': sides.map((s) => s.toJson()).toList(),
+    if (picks.isNotEmpty) 'picks': picks.map((p) => p.toJson()).toList(),
+  };
+
+  factory BriefLeadStory.fromJson(Map<String, dynamic> json) => BriefLeadStory(
+    headline: json['headline']?.toString() ?? '',
+    kicker: json['kicker']?.toString() ?? '',
+    tag: json['tag']?.toString() ?? '议题聚合',
+    threadRefs:
+        (json['threadRefs'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+    threadIds:
+        (json['threadIds'] as List?)
+            ?.map((e) => e.toString())
+            .where((s) => s.isNotEmpty)
+            .toList() ??
+        const <String>[],
+    prose: json['prose']?.toString() ?? '',
+    takeaway: json['takeaway']?.toString() ?? '',
+    sides:
+        (json['sides'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => BriefLeadSide.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <BriefLeadSide>[],
+    picks:
+        (json['picks'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => BriefLeadPick.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <BriefLeadPick>[],
+  );
+}
+
+final class BriefQuickScanItem {
+  const BriefQuickScanItem({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.tag,
+    required this.oneLiner,
+    required this.jumpFloor,
+    this.jumpPostId,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String tag;
+  final String oneLiner;
+  final int jumpFloor;
+  final String? jumpPostId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'tag': tag,
+    'oneLiner': oneLiner,
+    'jumpFloor': jumpFloor,
+    if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
+  };
+
+  factory BriefQuickScanItem.fromJson(Map<String, dynamic> json) =>
+      BriefQuickScanItem(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        tag: json['tag']?.toString() ?? '讨论',
+        oneLiner: json['oneLiner']?.toString() ?? '',
+        jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
+        jumpPostId: json['jumpPostId']?.toString(),
+      );
+}
+
+final class BriefSerendipityItem {
+  const BriefSerendipityItem({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.angle,
+    required this.whyOutside,
+    required this.jumpFloor,
+    this.jumpPostId,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String angle;
+  final String whyOutside;
+  final int jumpFloor;
+  final String? jumpPostId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'angle': angle,
+    'whyOutside': whyOutside,
+    'jumpFloor': jumpFloor,
+    if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
+  };
+
+  factory BriefSerendipityItem.fromJson(Map<String, dynamic> json) =>
+      BriefSerendipityItem(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        angle: json['angle']?.toString() ?? '',
+        whyOutside: json['whyOutside']?.toString() ?? '',
+        jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
+        jumpPostId: json['jumpPostId']?.toString(),
+      );
+}
+
+/// Structured hybrid front-page brief for a single catchup edition:
+/// Pulse + Follow strip (with quiet follows) + Narrative Lead Stories +
+/// Single-line Quick Scan + Serendipity ("破茧一隅").
+final class CatchupBriefEdition {
+  const CatchupBriefEdition({
+    required this.pulse,
+    this.followUpdates = const <BriefFollowUpdate>[],
+    this.quietFollowRefs = const <BriefThreadRef>[],
+    this.leadStories = const <BriefLeadStory>[],
+    this.quickScan = const <BriefQuickScanItem>[],
+    this.serendipity = const <BriefSerendipityItem>[],
+    this.threadRefs = const <String, BriefThreadRef>{},
+    this.droppedClaims = 0,
+    this.droppedReasons = const <String>[],
+  });
+
+  final String pulse;
+  final List<BriefFollowUpdate> followUpdates;
+  final List<BriefThreadRef> quietFollowRefs;
+  final List<BriefLeadStory> leadStories;
+  final List<BriefQuickScanItem> quickScan;
+  final List<BriefSerendipityItem> serendipity;
+  final Map<String, BriefThreadRef> threadRefs;
+  final int droppedClaims;
+  final List<String> droppedReasons;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'pulse': pulse,
+    if (followUpdates.isNotEmpty)
+      'followUpdates': followUpdates.map((e) => e.toJson()).toList(),
+    if (quietFollowRefs.isNotEmpty)
+      'quietFollowRefs': quietFollowRefs.map((e) => e.toJson()).toList(),
+    if (leadStories.isNotEmpty)
+      'leadStories': leadStories.map((e) => e.toJson()).toList(),
+    if (quickScan.isNotEmpty)
+      'quickScan': quickScan.map((e) => e.toJson()).toList(),
+    if (serendipity.isNotEmpty)
+      'serendipity': serendipity.map((e) => e.toJson()).toList(),
+    if (threadRefs.isNotEmpty)
+      'threadRefs': <String, Object?>{
+        for (final e in threadRefs.entries) e.key: e.value.toJson(),
+      },
+    if (droppedClaims > 0) 'droppedClaims': droppedClaims,
+    if (droppedReasons.isNotEmpty) 'droppedReasons': droppedReasons,
+  };
+
+  factory CatchupBriefEdition.fromJson(Map<String, dynamic> json) {
+    final rawRefs = json['threadRefs'];
+    final parsedRefs = <String, BriefThreadRef>{};
+    if (rawRefs is Map) {
+      for (final e in rawRefs.entries) {
+        if (e.value is Map) {
+          parsedRefs[e.key.toString()] = BriefThreadRef.fromJson(
+            (e.value as Map).cast<String, dynamic>(),
+          );
+        }
+      }
+    }
+    return CatchupBriefEdition(
+      pulse: json['pulse']?.toString() ?? '',
+      followUpdates:
+          (json['followUpdates'] as List?)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map((m) => BriefFollowUpdate.fromJson(m.cast<String, dynamic>()))
+              .toList() ??
+          const <BriefFollowUpdate>[],
+      quietFollowRefs:
+          (json['quietFollowRefs'] as List?)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map((m) => BriefThreadRef.fromJson(m.cast<String, dynamic>()))
+              .toList() ??
+          const <BriefThreadRef>[],
+      leadStories:
+          (json['leadStories'] as List?)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map((m) => BriefLeadStory.fromJson(m.cast<String, dynamic>()))
+              .toList() ??
+          const <BriefLeadStory>[],
+      quickScan:
+          (json['quickScan'] as List?)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map(
+                (m) => BriefQuickScanItem.fromJson(m.cast<String, dynamic>()),
+              )
+              .toList() ??
+          const <BriefQuickScanItem>[],
+      serendipity:
+          (json['serendipity'] as List?)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map(
+                (m) => BriefSerendipityItem.fromJson(m.cast<String, dynamic>()),
+              )
+              .toList() ??
+          const <BriefSerendipityItem>[],
+      threadRefs: parsedRefs,
+      droppedClaims: (json['droppedClaims'] as num?)?.toInt() ?? 0,
+      droppedReasons:
+          (json['droppedReasons'] as List?)
+              ?.map((e) => e.toString())
+              .where((s) => s.isNotEmpty)
+              .toList() ??
+          const <String>[],
+    );
+  }
 }
 
 final class CatchupTopic {
@@ -1202,6 +1644,7 @@ final class RecapReadUpdate {
     required this.title,
     required this.verdict,
     required this.after,
+    this.badge = '',
     this.jumpToFloor,
     this.afterReplies = 0,
     this.readCursorFloor,
@@ -1216,6 +1659,9 @@ final class RecapReadUpdate {
   /// `'substantive'` | `'minor'`
   final String verdict;
   final String after;
+
+  /// Optional closure tag e.g. `'有结论'` | `'楼主更新'` | `'关键方案'`.
+  final String badge;
   final int? jumpToFloor;
   final int afterReplies;
   final int? readCursorFloor;
@@ -1228,6 +1674,7 @@ final class RecapReadUpdate {
     String? title,
     String? verdict,
     String? after,
+    String? badge,
     int? jumpToFloor,
     int? afterReplies,
     int? readCursorFloor,
@@ -1239,6 +1686,7 @@ final class RecapReadUpdate {
     title: title ?? this.title,
     verdict: verdict ?? this.verdict,
     after: after ?? this.after,
+    badge: badge ?? this.badge,
     jumpToFloor: jumpToFloor ?? this.jumpToFloor,
     afterReplies: afterReplies ?? this.afterReplies,
     readCursorFloor: readCursorFloor ?? this.readCursorFloor,
@@ -1252,6 +1700,7 @@ final class RecapReadUpdate {
     'title': title,
     'verdict': verdict,
     'after': after,
+    if (badge.isNotEmpty) 'badge': badge,
     if (jumpToFloor != null) 'jumpToFloor': jumpToFloor,
     if (afterReplies > 0) 'afterReplies': afterReplies,
     if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
@@ -1269,6 +1718,7 @@ final class RecapReadUpdate {
         title: json['title']?.toString() ?? '',
         verdict: json['verdict']?.toString() ?? 'minor',
         after: json['after']?.toString() ?? '',
+        badge: json['badge']?.toString() ?? '',
         jumpToFloor: (json['jumpToFloor'] as num?)?.toInt(),
         afterReplies: (json['afterReplies'] as num?)?.toInt() ?? 0,
         readCursorFloor: (json['readCursorFloor'] as num?)?.toInt(),
@@ -1278,6 +1728,7 @@ final class RecapReadUpdate {
 
 final class RecapQuietRead {
   const RecapQuietRead({
+    this.ref = '',
     required this.threadId,
     required this.boardId,
     required this.title,
@@ -1287,6 +1738,7 @@ final class RecapQuietRead {
     this.lastReadPostId,
   });
 
+  final String ref;
   final String threadId;
   final String boardId;
   final String title;
@@ -1296,6 +1748,7 @@ final class RecapQuietRead {
   final String? lastReadPostId;
 
   RecapQuietRead copyWith({
+    String? ref,
     String? threadId,
     String? boardId,
     String? title,
@@ -1304,6 +1757,7 @@ final class RecapQuietRead {
     int? firstOpenedAtMs,
     String? lastReadPostId,
   }) => RecapQuietRead(
+    ref: ref ?? this.ref,
     threadId: threadId ?? this.threadId,
     boardId: boardId ?? this.boardId,
     title: title ?? this.title,
@@ -1314,6 +1768,7 @@ final class RecapQuietRead {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (ref.isNotEmpty) 'ref': ref,
     'threadId': threadId,
     'boardId': boardId,
     'title': title,
@@ -1324,6 +1779,7 @@ final class RecapQuietRead {
   };
 
   factory RecapQuietRead.fromJson(Map<String, dynamic> json) => RecapQuietRead(
+    ref: json['ref']?.toString() ?? '',
     threadId: json['threadId']?.toString() ?? '',
     boardId: json['boardId']?.toString() ?? '',
     title: json['title']?.toString() ?? '',
@@ -1346,6 +1802,9 @@ final class RecapMissedItem {
     required this.why,
     required this.angle,
     this.cardSeen = false,
+    this.slot = 'related',
+    this.jumpToFloor,
+    this.postIdByFloor = const <int, String>{},
   });
 
   final String ref;
@@ -1361,6 +1820,13 @@ final class RecapMissedItem {
   final String angle;
   final bool cardSeen;
 
+  /// `'related'` | `'serendipity'`
+  final String slot;
+  final int? jumpToFloor;
+  final Map<int, String> postIdByFloor;
+
+  bool get isSerendipity => slot == 'serendipity';
+
   RecapMissedItem copyWith({
     String? ref,
     String? threadId,
@@ -1372,6 +1838,9 @@ final class RecapMissedItem {
     String? why,
     String? angle,
     bool? cardSeen,
+    String? slot,
+    int? jumpToFloor,
+    Map<int, String>? postIdByFloor,
   }) => RecapMissedItem(
     ref: ref ?? this.ref,
     threadId: threadId ?? this.threadId,
@@ -1383,6 +1852,9 @@ final class RecapMissedItem {
     why: why ?? this.why,
     angle: angle ?? this.angle,
     cardSeen: cardSeen ?? this.cardSeen,
+    slot: slot ?? this.slot,
+    jumpToFloor: jumpToFloor ?? this.jumpToFloor,
+    postIdByFloor: postIdByFloor ?? this.postIdByFloor,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -1396,6 +1868,12 @@ final class RecapMissedItem {
     'why': why,
     'angle': angle,
     if (cardSeen) 'cardSeen': cardSeen,
+    if (slot != 'related') 'slot': slot,
+    if (jumpToFloor != null) 'jumpToFloor': jumpToFloor,
+    if (postIdByFloor.isNotEmpty)
+      'postIdByFloor': <String, String>{
+        for (final e in postIdByFloor.entries) '${e.key}': e.value,
+      },
   };
 
   factory RecapMissedItem.fromJson(Map<String, dynamic> json) =>
@@ -1410,6 +1888,9 @@ final class RecapMissedItem {
         why: json['why']?.toString() ?? '',
         angle: json['angle']?.toString() ?? '',
         cardSeen: json['cardSeen'] == true,
+        slot: json['slot']?.toString() ?? 'related',
+        jumpToFloor: (json['jumpToFloor'] as num?)?.toInt(),
+        postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
       );
 }
 
@@ -1478,10 +1959,15 @@ final class RecapTomorrowItem {
 final class DayRecap {
   const DayRecap({
     required this.dayLine,
+    this.journalTitle = '',
+    this.journalProse = '',
+    this.deepReadCount = 0,
+    this.bouncedReadCount = 0,
     this.readUpdates = const <RecapReadUpdate>[],
     this.quietReads = const <RecapQuietRead>[],
     this.missed = const <RecapMissedItem>[],
     this.tomorrow = const <RecapTomorrowItem>[],
+    this.dreamProposals = const <MemoryDreamProposal>[],
     required this.generatedAtMs,
     this.runId,
     this.model = '',
@@ -1494,10 +1980,15 @@ final class DayRecap {
   });
 
   final String dayLine;
+  final String journalTitle;
+  final String journalProse;
+  final int deepReadCount;
+  final int bouncedReadCount;
   final List<RecapReadUpdate> readUpdates;
   final List<RecapQuietRead> quietReads;
   final List<RecapMissedItem> missed;
   final List<RecapTomorrowItem> tomorrow;
+  final List<MemoryDreamProposal> dreamProposals;
   final int generatedAtMs;
   final String? runId;
   final String model;
@@ -1508,12 +1999,19 @@ final class DayRecap {
   final int droppedClaims;
   final List<String> droppedReasons;
 
+  bool get hasJournal => journalProse.trim().isNotEmpty;
+
   DayRecap copyWith({
     String? dayLine,
+    String? journalTitle,
+    String? journalProse,
+    int? deepReadCount,
+    int? bouncedReadCount,
     List<RecapReadUpdate>? readUpdates,
     List<RecapQuietRead>? quietReads,
     List<RecapMissedItem>? missed,
     List<RecapTomorrowItem>? tomorrow,
+    List<MemoryDreamProposal>? dreamProposals,
     int? generatedAtMs,
     String? runId,
     String? model,
@@ -1525,10 +2023,15 @@ final class DayRecap {
     List<String>? droppedReasons,
   }) => DayRecap(
     dayLine: dayLine ?? this.dayLine,
+    journalTitle: journalTitle ?? this.journalTitle,
+    journalProse: journalProse ?? this.journalProse,
+    deepReadCount: deepReadCount ?? this.deepReadCount,
+    bouncedReadCount: bouncedReadCount ?? this.bouncedReadCount,
     readUpdates: readUpdates ?? this.readUpdates,
     quietReads: quietReads ?? this.quietReads,
     missed: missed ?? this.missed,
     tomorrow: tomorrow ?? this.tomorrow,
+    dreamProposals: dreamProposals ?? this.dreamProposals,
     generatedAtMs: generatedAtMs ?? this.generatedAtMs,
     runId: runId ?? this.runId,
     model: model ?? this.model,
@@ -1542,6 +2045,10 @@ final class DayRecap {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'dayLine': dayLine,
+    if (journalTitle.isNotEmpty) 'journalTitle': journalTitle,
+    if (journalProse.isNotEmpty) 'journalProse': journalProse,
+    if (deepReadCount > 0) 'deepReadCount': deepReadCount,
+    if (bouncedReadCount > 0) 'bouncedReadCount': bouncedReadCount,
     if (readUpdates.isNotEmpty)
       'readUpdates': readUpdates.map((u) => u.toJson()).toList(),
     if (quietReads.isNotEmpty)
@@ -1549,6 +2056,8 @@ final class DayRecap {
     if (missed.isNotEmpty) 'missed': missed.map((m) => m.toJson()).toList(),
     if (tomorrow.isNotEmpty)
       'tomorrow': tomorrow.map((t) => t.toJson()).toList(),
+    if (dreamProposals.isNotEmpty)
+      'dreamProposals': dreamProposals.map((p) => p.toJson()).toList(),
     'generatedAtMs': generatedAtMs,
     if (runId != null && runId!.isNotEmpty) 'runId': runId,
     if (model.isNotEmpty) 'model': model,
@@ -1562,6 +2071,10 @@ final class DayRecap {
 
   factory DayRecap.fromJson(Map<String, dynamic> json) => DayRecap(
     dayLine: json['dayLine']?.toString() ?? '',
+    journalTitle: json['journalTitle']?.toString() ?? '',
+    journalProse: json['journalProse']?.toString() ?? '',
+    deepReadCount: (json['deepReadCount'] as num?)?.toInt() ?? 0,
+    bouncedReadCount: (json['bouncedReadCount'] as num?)?.toInt() ?? 0,
     readUpdates:
         (json['readUpdates'] as List?)
             ?.whereType<Map<dynamic, dynamic>>()
@@ -1586,6 +2099,12 @@ final class DayRecap {
             .map((m) => RecapTomorrowItem.fromJson(m.cast<String, dynamic>()))
             .toList() ??
         const <RecapTomorrowItem>[],
+    dreamProposals:
+        (json['dreamProposals'] as List?)
+            ?.whereType<Map<dynamic, dynamic>>()
+            .map((m) => MemoryDreamProposal.fromJson(m.cast<String, dynamic>()))
+            .toList() ??
+        const <MemoryDreamProposal>[],
     generatedAtMs: (json['generatedAtMs'] as num?)?.toInt() ?? 0,
     runId: json['runId']?.toString(),
     model: json['model']?.toString() ?? '',

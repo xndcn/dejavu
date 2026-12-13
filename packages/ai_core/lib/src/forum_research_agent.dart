@@ -10,6 +10,7 @@ import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
 import 'intelligence_source.dart';
 import 'living_artifact.dart';
+import 'reader_memory.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
@@ -117,6 +118,40 @@ class ForumResearchAgent {
   }) => _catchupPipeline.runDayRecap(
     dateKey: dateKey,
     boardIds: boardIds,
+    cancelToken: cancelToken,
+    onProgress: onProgress,
+  );
+
+  /// Loads the local consolidated [ReaderMemoryProfile] (expired quests pruned).
+  Future<ReaderMemoryProfile> loadReaderMemoryProfile() =>
+      _catchupPipeline.loadReaderMemoryProfile();
+
+  /// Persists edits to the local [ReaderMemoryProfile].
+  Future<ReaderMemoryProfile> saveReaderMemoryProfile(
+    ReaderMemoryProfile profile,
+  ) => _catchupPipeline.saveReaderMemoryProfile(profile);
+
+  /// Accepts or dismisses a semi-automatic dreaming proposal on a past-day recap.
+  Future<({LivingArtifact? dailyArtifact, ReaderMemoryProfile profile})>
+  resolveDreamProposal({
+    required String dateKey,
+    String? boardId,
+    required String proposalId,
+    required bool accept,
+  }) => _catchupPipeline.resolveDreamProposal(
+    dateKey: dateKey,
+    boardId: boardId,
+    proposalId: proposalId,
+    accept: accept,
+  );
+
+  /// Runs an explicit Dreaming / Memory Consolidation pass over recent user signals.
+  Future<ReaderMemoryProfile> runMemoryDreamConsolidation({
+    int lookbackDays = 14,
+    LlmCancelToken? cancelToken,
+    ProgressCallback? onProgress,
+  }) => _catchupPipeline.runMemoryDreamConsolidation(
+    lookbackDays: lookbackDays,
     cancelToken: cancelToken,
     onProgress: onProgress,
   );
@@ -237,7 +272,11 @@ class ForumResearchAgent {
       final parts = <String>[];
       if (catchup.recap != null) {
         final r = catchup.recap!;
-        if (r.dayLine.isNotEmpty) parts.add('【日终回顾】${r.dayLine}');
+        if (r.hasJournal) {
+          parts.add('【昨日手账】${r.journalTitle}：${r.journalProse}');
+        } else if (r.dayLine.isNotEmpty) {
+          parts.add('【日终回顾】${r.dayLine}');
+        }
         for (final u in r.readUpdates.take(6)) {
           parts.add('- ${u.title}：${u.after}');
         }
@@ -247,9 +286,26 @@ class ForumResearchAgent {
       }
       if (catchup.editions.isNotEmpty) {
         final ed = catchup.editions.last;
-        parts.add('【最新追平】共 ${ed.cards.length} 张卡片');
-        for (final c in ed.cards.take(10)) {
-          parts.add('- ${c.title}：${c.gist ?? ''}');
+        if (ed.brief != null) {
+          final b = ed.brief!;
+          parts.add('【最新追平简报】${b.pulse}');
+          for (final f in b.followUpdates.take(4)) {
+            parts.add('- 追更 ${f.title}：${f.update}');
+          }
+          for (final s in b.leadStories.take(4)) {
+            parts.add('- 头条 ${s.headline}：${s.prose}');
+          }
+          for (final q in b.quickScan.take(6)) {
+            parts.add('- 速览 ${q.title}：${q.oneLiner}');
+          }
+          for (final sr in b.serendipity.take(2)) {
+            parts.add('- 破茧 ${sr.title}：${sr.angle}');
+          }
+        } else {
+          parts.add('【最新追平】共 ${ed.cards.length} 张卡片');
+          for (final c in ed.cards.take(10)) {
+            parts.add('- ${c.title}：${c.gist ?? ''}');
+          }
         }
       }
       if (parts.isNotEmpty) return _clip(parts.join('\n'), 1800);
@@ -1228,6 +1284,7 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
     LivingArtifactKind.daily => 'daily-chronicle',
     LivingArtifactKind.adHocQa => 'ai-search-qa',
     LivingArtifactKind.memberProfile => 'member-profile',
+    LivingArtifactKind.readerMemory => 'reader-memory',
   };
   final tags = <String>['dejavu', artifact.siteId, typeStr];
   final model = artifact.payload.model.isNotEmpty
@@ -1267,35 +1324,98 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
             ..writeln();
           continue;
         }
-        buf
-          ..writeln('## 追平 · ${ed.cards.length} 张卡')
-          ..writeln();
-        for (final card in ed.cards) {
-          final uri = adapter.threadWebUri(card.threadId);
-          buf.writeln('### [${card.title}]($uri) (+${card.windowReplies} 回)');
-          if (card.gist != null && card.gist!.isNotEmpty) {
-            buf.writeln(card.gist);
+        if (ed.brief != null) {
+          final br = ed.brief!;
+          buf
+            ..writeln(
+              '## 总编追平简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览',
+            )
+            ..writeln();
+          if (br.pulse.isNotEmpty) {
+            buf
+              ..writeln('> ✦ 本期气象：${br.pulse}')
+              ..writeln();
           }
-          for (final pt in card.points) {
-            buf.writeln(
-              '- ${pt.text} (${pt.floors.map((f) => '#$f').join(', ')})',
-            );
+          if (br.followUpdates.isNotEmpty) {
+            buf.writeln('### 你在追的');
+            for (final f in br.followUpdates) {
+              final uri = adapter.threadWebUri(f.threadId);
+              buf.writeln(
+                '- **[${f.title}]($uri)**：${f.update} (#${f.jumpFloor})',
+              );
+            }
+            buf.writeln();
           }
-          buf.writeln();
+          if (br.leadStories.isNotEmpty) {
+            buf.writeln('### 头条深读');
+            for (final s in br.leadStories) {
+              buf
+                ..writeln('#### ${s.headline}')
+                ..writeln(s.prose);
+              if (s.takeaway.isNotEmpty) buf.writeln('\n> 要点：${s.takeaway}');
+              for (final side in s.sides) {
+                buf.writeln('- **${side.label}**：${side.view}');
+              }
+              buf.writeln();
+            }
+          }
+          if (br.quickScan.isNotEmpty) {
+            buf.writeln('### 速览电报');
+            for (final q in br.quickScan) {
+              final uri = adapter.threadWebUri(q.threadId);
+              buf.writeln('- [${q.tag}] ${q.oneLiner} ([原帖]($uri))');
+            }
+            buf.writeln();
+          }
+          if (br.serendipity.isNotEmpty) {
+            buf.writeln('### 破茧一隅');
+            for (final sr in br.serendipity) {
+              final uri = adapter.threadWebUri(sr.threadId);
+              buf.writeln('- **[${sr.title}]($uri)**：${sr.angle}');
+            }
+            buf.writeln();
+          }
+        } else {
+          buf
+            ..writeln('## 追平 · ${ed.cards.length} 张卡')
+            ..writeln();
+          for (final card in ed.cards) {
+            final uri = adapter.threadWebUri(card.threadId);
+            buf.writeln('### [${card.title}]($uri) (+${card.windowReplies} 回)');
+            if (card.gist != null && card.gist!.isNotEmpty) {
+              buf.writeln(card.gist);
+            }
+            for (final pt in card.points) {
+              buf.writeln(
+                '- ${pt.text} (${pt.floors.map((f) => '#$f').join(', ')})',
+              );
+            }
+            buf.writeln();
+          }
         }
       }
       final dayRecap = catchup.recap;
       if (dayRecap != null) {
         buf
           ..writeln('## 日终回顾')
-          ..writeln()
-          ..writeln(dayRecap.dayLine)
           ..writeln();
+        if (dayRecap.hasJournal) {
+          if (dayRecap.journalTitle.isNotEmpty) {
+            buf.writeln('### ${dayRecap.journalTitle}');
+          }
+          buf
+            ..writeln(dayRecap.journalProse)
+            ..writeln();
+        } else {
+          buf
+            ..writeln(dayRecap.dayLine)
+            ..writeln();
+        }
         for (final u in dayRecap.readUpdates) {
           buf.writeln('- **${u.title}**：${u.after}');
         }
         for (final m in dayRecap.missed) {
-          buf.writeln('- 错过：**${m.title}** — ${m.why}（${m.angle}）');
+          buf.writeln('- 值得补看：**${m.title}** — ${m.why}（${m.angle}）');
         }
         buf.writeln();
       }
@@ -1327,6 +1447,36 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
             postId: fp.lastReadPostId,
           );
           buf.writeln('- [${fp.title}]($uri)');
+        }
+        buf.writeln();
+      }
+    }
+  } else if (artifact.kind == LivingArtifactKind.readerMemory) {
+    final mem = artifact.payload.readerMemory;
+    if (mem != null) {
+      if (mem.summaryLine.isNotEmpty) {
+        buf
+          ..writeln('> ${mem.summaryLine}')
+          ..writeln();
+      }
+      if (mem.stableInterests.isNotEmpty) {
+        buf.writeln('## 长期稳定关注');
+        for (final s in mem.stableInterests) {
+          buf.writeln('- **${s.topic}**（${s.why}）');
+        }
+        buf.writeln();
+      }
+      if (mem.activeQuests.isNotEmpty) {
+        buf.writeln('## 近期课题');
+        for (final q in mem.activeQuests) {
+          buf.writeln('- ${q.quest}');
+        }
+        buf.writeln();
+      }
+      if (mem.explorationEdges.isNotEmpty) {
+        buf.writeln('## 破茧邻接地带');
+        for (final e in mem.explorationEdges) {
+          buf.writeln('- **${e.direction}**：${e.bridge}');
         }
         buf.writeln();
       }

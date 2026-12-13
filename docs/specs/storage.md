@@ -1,14 +1,14 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v19（v19 将 `ai_summary` 主键升级为 `(site_id, thread_id, mode)` 支持单帖多视角独立缓存且支持 v1–v18 无损升级）
-> 核对日期：2026-12-11
+> 状态：Schema v20（v20 为 `read_state` 与 `daily_read_log` 新增单帖有效阅读秒数列 `active_seconds`，支撑 15s 秒关噪声过滤、深读权重与做梦记忆整理；支持 v1–v19 无损升级）
+> 核对日期：2026-12-13
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 27 表定义与数据库（Schema v19，支持 v1–v18 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 27 表定义与数据库（Schema v20，支持 v1–v19 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -127,3 +127,4 @@
 
 - Schema v18 为 `post_cache` 无损新增 `can_edit` 列（默认 `false`），并新增 3 张受保护表：`my_thread_mirror`（主键 `(site_id, thread_id)`）、`my_post_mirror`（主键 `(site_id, post_id)`）与 `authored_post_source`（主键 `(site_id, post_id)`）；均列入 `kProtectedTables` 免疫容量淘汰，并在登出时经 `clearRemoteActivityMirror(siteId)` 清理用户远端发言镜像防串号；`ComposeDraftKind` 扩展 `editPost` 支持编辑中草稿持久化。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart) · [my_activity_store.dart](../../packages/forum_store/lib/src/my_activity_store.dart) · [回归测试](../../packages/forum_store/test/compose_draft_store_test.dart)
 - `ai_living_artifact`（`kind = daily`，`id = daily:<dateKey>`）零 schema 迁移在 `payload_json` 顶层新增 `catchup` 字段（`DailyCatchupPayload`：`schema = 1`、`seenUpToMs` 来访游标、升序 `editions` 列表、冻结 `recap`、`dismissedCardIds`），`watermarkMs` 写入 `lastEditionToMs`；完全向后兼容老版本 `timelineEntries` / Markdown payload；`ForumRepository` 新增零网络窗口查询 `loadThreadsActiveInWindow`、`countLocalActiveThreadsInWindow`、`loadReadStatesForThreads` 与支持 `sinceMs` 的 `loadStatSnapshots`。[daily_catchup.dart](../../packages/ai_core/lib/src/daily_catchup.dart) · [forum_repository.dart](../../packages/forum_store/lib/src/forum_repository.dart) · [回归测试](../../packages/forum_store/test/ai_stores_test.dart)
+- Schema v20 为 `read_state` 与 `daily_read_log` 新增 `active_seconds` 列（默认 0，无损升级并在 `beforeOpen` 防御性补列）；`ForumRepository.saveReadProgress` 新增可选 `activeSecondsDelta` 参数在单事务内同时累加 `read_state.active_seconds` 与当日 `daily_read_log.active_seconds`，`v_reading_log` 只读语义视图同步暴露 `active_seconds`；新增 `ForumRepository.loadRecentMyReplies` 供做梦记忆整理读取本地镜像回帖。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart) · [forum_repository.dart](../../packages/forum_store/lib/src/forum_repository.dart) · [agent_sql_executor.dart](../../packages/forum_store/lib/src/agent_sql_executor.dart) · [回归测试](../../packages/forum_store/test/forum_store_test.dart)

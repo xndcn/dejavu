@@ -437,7 +437,7 @@ void main() {
     );
 
     test(
-      'forces following threads into cards, falls back on triage parse error, caps concurrency at 2, and handles single-card failure',
+      'composes single-pass unified editorial brief with pulse, follows, lead stories, quick scan, serendipity, and bounce (<15s) filtering',
       () async {
         final store = _MemStore();
         final ledger = _MemLedger();
@@ -471,24 +471,87 @@ void main() {
               ).toUtc().millisecondsSinceEpoch,
               lastReadReplyCount: 1,
               lastReadFloor: 2,
+              activeSeconds: 150,
+            ),
+            // t2 was closed in 10s (< 15s bounce threshold) -> MUST NOT be treated as following!
+            't2': ThreadReadCursor(
+              lastOpenedAtMs: DateTime(
+                2026,
+                12,
+                11,
+                9,
+                5,
+              ).toUtc().millisecondsSinceEpoch,
+              lastReadReplyCount: 1,
+              lastReadFloor: 2,
+              activeSeconds: 10,
             ),
           },
         );
 
+        String? capturedSystem;
+        String? capturedUser;
         final provider = _FakeProvider((messages, cancel) async {
-          final userText = messages.last.content;
-          if (userText.contains('max_cards：')) {
-            // Malformed triage -> should fall back deterministically!
-            return const LlmChunk(text: 'NOT VALID JSON');
-          }
-          await Future<void>.delayed(const Duration(milliseconds: 15));
-          if (userText.contains('讨论帖 3')) {
-            return const LlmChunk(text: 'BROKEN CARD JSON');
-          }
-          return LlmChunk(text: _validCardJson(3, 4));
+          capturedSystem = messages.first.content;
+          capturedUser = messages.last.content;
+          return LlmChunk(
+            text: jsonEncode(<String, Object?>{
+              'pulse': '实操工具与社区争论同步升温。',
+              'follow_updates': <Object?>[
+                <String, Object?>{
+                  'ref': 'T1',
+                  'update': '有楼给出最新实测数据并形成结论。[T1#4]',
+                  'jump_floor': 4,
+                },
+              ],
+              'quiet_follows': <Object?>[],
+              'lead_stories': <Object?>[
+                <String, Object?>{
+                  'kicker': '核心议题',
+                  'headline': '跨帖聚合主题进展',
+                  'tag': '议题聚合',
+                  'threads': <String>['T2', 'T3'],
+                  'prose': '多帖围绕同一主题展开讨论，有人给出方案也有人质疑边界。[T2#3][T3#4]',
+                  'takeaway': '先验证适用场景再落地。',
+                  'sides': <Object?>[
+                    <String, Object?>{
+                      'label': '支持',
+                      'view': '有楼称效率提升明显。[T2#3]',
+                    },
+                    <String, Object?>{
+                      'label': '顾虑',
+                      'view': '也有楼提醒注意边界风险。[T3#4]',
+                    },
+                  ],
+                  'picks': <Object?>[
+                    <String, Object?>{
+                      'ref': 'T2',
+                      'label': '实测细节',
+                      'jump_floor': 3,
+                    },
+                  ],
+                },
+              ],
+              'quick_scan': <Object?>[
+                <String, Object?>{
+                  'ref': 'T4',
+                  'tag': '干货',
+                  'one_liner': '整理出可直接复用的步骤清单。[T4#3]',
+                  'jump_floor': 3,
+                },
+              ],
+              'serendipity': <Object?>[
+                <String, Object?>{
+                  'ref': 'T5',
+                  'angle': '跨领域高密度案例引发责任边界讨论。[T5#4]',
+                  'why_outside': '跳出日常主轴看真实案例',
+                  'jump_floor': 4,
+                },
+              ],
+            }),
+          );
         });
 
-        final streamedEditions = <CatchupEdition>[];
         final agent = ForumResearchAgent(
           request: EditorialRequest(
             provider: provider,
@@ -501,165 +564,140 @@ void main() {
           clock: () => now,
         );
 
-        final art = await agent.runDailyCatchup(
-          onEditionUpdate: streamedEditions.add,
-        );
+        final art = await agent.runDailyCatchup();
+        expect(provider.callCount, 1);
+        expect(capturedSystem, contains('Dejavu 追平报'));
+        // T1 is following (150s), T2 bounced (<15s) so only 1 following thread!
+        expect(capturedUser, contains('其中追更 1 帖'));
         final ed = art.payload.catchup!.editions.single;
-        expect(ed.triageFellBack, isTrue);
-        expect(provider.maxConcurrentCalls, lessThanOrEqualTo(2));
-        expect(ed.cards.length, 5);
-        // Following thread t1 is first and starts from floor 3 (after readCursorFloor 2)
-        expect(ed.cards.first.threadId, 't1');
-        expect(ed.cards.first.following, isTrue);
-        expect(ed.cards.first.fromFloor, 3);
-        // Single card failure does not abort the rest
-        final failed = ed.cards.firstWhere((c) => c.threadId == 't3');
-        expect(failed.status, 'failed');
-        expect(ed.cards.where((c) => c.status == 'ok').length, 4);
-        // Streamed incrementally as cards finished
-        expect(streamedEditions.length, 5);
+        expect(ed.kind, 'brief');
+        expect(ed.brief, isNotNull);
+        expect(ed.brief!.pulse, '实操工具与社区争论同步升温。');
+        expect(ed.brief!.followUpdates.single.threadId, 't1');
+        expect(ed.brief!.leadStories.single.threadIds, contains('t5'));
+        expect(ed.brief!.quickScan.single.threadId, 't3');
+        expect(ed.brief!.serendipity.single.threadId, 't2');
+        expect(art.brief, '实操工具与社区争论同步升温。');
       },
     );
 
-    test('reuses cached card with zero LLM calls on cache key hit', () async {
-      final store = _MemStore();
-      final ledger = _MemLedger();
-      final base = DateTime(2026, 12, 11, 10, 0);
-      final posts = _makePosts('t1', count: 5, baseTime: base);
-
-      final promptResolved = await const PromptRegistry().resolve(
-        AiPromptKey.dailyCatchupCard,
-      );
-      final expectedKey = computeCardCacheKey(
-        siteId: '4d4y',
-        threadId: 't1',
-        fromFloor: 1,
-        toFloor: 5,
-        floorHashes: <({int floor, String contentHash})>[
-          for (final p in posts) (floor: p.floor!, contentHash: p.contentHash),
-        ],
-        promptHash: promptResolved.promptHash,
-      );
-
-      // Pre-seed store with an edition containing a cached card with that key
-      // (using an earlier window so the new run processes t1 again with same range/hashes)
-      final earlierMs = DateTime(
-        2026,
-        12,
-        11,
-        9,
-        0,
-      ).toUtc().millisecondsSinceEpoch;
-      await store.save(
-        LivingArtifact(
-          siteId: '4d4y',
-          id: LivingArtifact.dailyId('2026-12-11'),
-          kind: LivingArtifactKind.daily,
-          dateKey: '2026-12-11',
-          title: '2026-12-11 日报',
-          watermarkMs: earlierMs,
-          payload: LivingArtifactPayload(
-            catchup: DailyCatchupPayload(
-              editions: <CatchupEdition>[
-                CatchupEdition(
-                  id: 'old_ed',
-                  fromMs: earlierMs - 3600000,
-                  toMs: earlierMs,
-                  createdAtMs: earlierMs,
-                  kind: 'cards',
-                  cards: <CatchupCard>[
-                    CatchupCard(
-                      id: 'other:1-5',
-                      threadId: 'other_tid',
-                      boardId: '2',
-                      title: 'cached',
-                      fromFloor: 1,
-                      toFloor: 5,
-                      windowReplies: 5,
-                      cacheKey: expectedKey,
-                      status: 'ok',
-                      verdict: 'substantive',
-                      gist: '命中缓存的旧要点',
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          createdAtMs: earlierMs,
-          updatedAtMs: earlierMs,
-        ),
-      );
-
-      final forum = _FakeForum(
-        activeThreads: <ThreadSummary>[
-          _t(
-            't1',
-            createdDate: base,
-            lastPostAt: DateTime(2026, 12, 11, 14, 0),
-            replyCount:
-                40, // >= 30 passes threshold with 1 candidate (skips triage!)
-          ),
-        ],
-        postsByTid: <String, List<Post>>{'t1': posts},
-      );
-      final provider = _FakeProvider(
-        (m, _) async => LlmChunk(text: _validCardJson(1, 2)),
-      );
-      final agent = ForumResearchAgent(
-        request: EditorialRequest(
-          provider: provider,
-          usageLedger: ledger,
-          model: 'test-model',
-          clock: () => now,
-        ),
-        store: store,
-        forum: forum,
-        clock: () => now,
-      );
-
-      final art = await agent.runDailyCatchup();
-      expect(provider.callCount, 0);
-      final newEd = art.payload.catchup!.editions.last;
-      expect(newEd.cacheHits, 1);
-      expect(newEd.cards.single.gist, '命中缓存的旧要点');
-    });
-
     test(
-      'preserves partial edition on Stage 2 cancellation and discard rolls back watermark',
+      'dreaming consolidation, semi-auto recap proposals, and memory injection work end-to-end',
       () async {
         final store = _MemStore();
         final ledger = _MemLedger();
-        final base = DateTime(2026, 12, 11, 10, 0);
-        final token = LlmCancelToken();
+        final base = DateTime(2026, 12, 10, 10, 0);
+        const pastDate = '2026-12-10';
+        final dayWin = dayWindowMsForDateKey(pastDate);
 
-        final threads = <ThreadSummary>[
-          for (var i = 1; i <= 3; i++)
-            _t(
-              't$i',
-              title: '帖 $i',
-              createdDate: base,
-              lastPostAt: DateTime(2026, 12, 11, 14, i),
-              replyCount: 35,
-            ),
-        ];
         final forum = _FakeForum(
-          activeThreads: threads,
+          footprints: <AgentDailyFootprintDetail>[
+            AgentDailyFootprintDetail(
+              threadId: 'fp_deep',
+              boardId: '2',
+              title: 'Rust 离线阅读器实测',
+              firstOpenedAtMs: dayWin.startMs + 3600000,
+              lastOpenedAtMs: dayWin.startMs + 3900000,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 10,
+              activeSeconds: 260,
+            ),
+            AgentDailyFootprintDetail(
+              threadId: 'fp_bounce',
+              boardId: '2',
+              title: '标题党水帖',
+              firstOpenedAtMs: dayWin.startMs + 4200000,
+              lastOpenedAtMs: dayWin.startMs + 4210000,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 15,
+              activeSeconds: 9,
+            ),
+          ],
+          activeThreads: <ThreadSummary>[
+            _t(
+              'm_seren',
+              boardId: '2',
+              title: '手机被公司远程格式化案',
+              createdDate: base,
+              lastPostAt: base.add(const Duration(hours: 2)),
+              replyCount: 38,
+            ),
+          ],
           postsByTid: <String, List<Post>>{
-            for (var i = 1; i <= 3; i++)
-              't$i': _makePosts('t$i', count: 5, baseTime: base),
+            'fp_deep': _makePosts('fp_deep', count: 6, baseTime: base),
+            'fp_bounce': _makePosts('fp_bounce', count: 6, baseTime: base),
+            'm_seren': _makePosts('m_seren', count: 5, baseTime: base),
           },
         );
 
-        var cardCalls = 0;
-        final provider = _FakeProvider((m, cancel) async {
-          cardCalls++;
-          if (cardCalls == 1) {
-            return LlmChunk(text: _validCardJson(2, 3));
+        final provider = _FakeProvider((msgs, _) async {
+          final sys = msgs.first.content;
+          if (sys.contains('阅读记忆整理器')) {
+            return LlmChunk(
+              text: jsonEncode(<String, Object?>{
+                'summary_line': '关注本地工具与软件工程实测',
+                'stable_interests': <Object?>[
+                  <String, Object?>{
+                    'topic': '本地软件工具',
+                    'why': '多次深读客户端与阅读器帖子',
+                    'confidence': 'high',
+                    'evidence': <String>['深读 4分20秒：Rust 离线阅读器实测'],
+                  },
+                ],
+                'active_quests': <Object?>[
+                  <String, Object?>{
+                    'quest': 'EPUB 阅读器选型',
+                    'ttl_days': 7,
+                    'evidence': <String>['深读 Rust 离线阅读器实测'],
+                  },
+                ],
+                'exploration_edges': <Object?>[
+                  <String, Object?>{
+                    'direction': '数字隐私与设备边界',
+                    'bridge': '从工具使用延伸到个人设备权责',
+                  },
+                ],
+                'mute_signals': <Object?>[
+                  <String, Object?>{'pattern': '标题党水帖', 'reason': '停留 9 秒即退出'},
+                ],
+              }),
+            );
           }
-          await Future<void>.delayed(const Duration(milliseconds: 60));
-          if (cancel?.isCancelled == true) throw const LlmCancelledException();
-          return LlmChunk(text: _validCardJson(2, 3));
+          return LlmChunk(
+            text: jsonEncode(<String, Object?>{
+              'journal_title': '本地工具的深度一天',
+              'journal_prose': '昨天花 4 分多钟深读了 Rust 离线阅读器实测，离开后楼主补充了新安装包 [R1#4]。',
+              'day_line': '聚焦本地工具与阅读器实测',
+              'closures': <Object?>[
+                <String, Object?>{
+                  'ref': 'R1',
+                  'badge': '楼主更新',
+                  'verdict': 'substantive',
+                  'conclusion': '楼主放出了新版安装包。[R1#4]',
+                  'jump_floor': 4,
+                },
+              ],
+              'worth_picking_up': <Object?>[
+                <String, Object?>{
+                  'ref': 'M1',
+                  'slot': 'serendipity',
+                  'evidence': 'read',
+                  'reason': '跳出工具线看个人数据边界',
+                  'hook': '公司远程清除个人手机被判赔并道歉。[M1#2]',
+                  'jump_floor': 2,
+                },
+              ],
+              'tomorrow': <Object?>[],
+              'dream_proposals': <Object?>[
+                <String, Object?>{
+                  'action': 'add_quest',
+                  'label': 'Rust 桌面阅读器',
+                  'because': '昨天深读超过 4 分钟',
+                  'ttl_days': 7,
+                },
+              ],
+            }),
+          );
         });
 
         final agent = ForumResearchAgent(
@@ -674,24 +712,40 @@ void main() {
           clock: () => now,
         );
 
-        final partialArt = await agent.runDailyCatchup(
-          cancelToken: token,
-          onEditionUpdate: (partialEd) {
-            if (partialEd.cards.length == 1) {
-              token.cancel();
-            }
-          },
+        final recapArt = await agent.runDayRecap(dateKey: pastDate);
+        final recap = recapArt.payload.catchup!.recap!;
+        expect(recap.hasJournal, isTrue);
+        expect(recap.journalTitle, '本地工具的深度一天');
+        expect(recap.deepReadCount, 1);
+        expect(recap.bouncedReadCount, 1);
+        expect(recap.quietReads.map((q) => q.threadId), contains('fp_bounce'));
+        expect(recap.missed.single.isSerendipity, isTrue);
+        expect(recap.dreamProposals.single.label, 'Rust 桌面阅读器');
+
+        // Accept semi-auto proposal -> mutates ReaderMemoryProfile
+        final resolved = await agent.resolveDreamProposal(
+          dateKey: pastDate,
+          proposalId: recap.dreamProposals.single.id,
+          accept: true,
         );
-        final ed = partialArt.payload.catchup!.editions.single;
-        expect(ed.partial, isTrue);
-        expect(ed.cards.length, 1);
-        expect(ed.rest.length, 2);
-        final afterDiscard = await agent.discardCatchupEdition(
-          dateKey: '2026-12-11',
-          editionId: ed.id,
+        expect(resolved.profile.activeQuests.single.quest, 'Rust 桌面阅读器');
+        expect(
+          resolved
+              .dailyArtifact!
+              .payload
+              .catchup!
+              .recap!
+              .dreamProposals
+              .single
+              .isAccepted,
+          isTrue,
         );
-        expect(afterDiscard?.payload.catchup?.editions, isEmpty);
-        expect(afterDiscard?.watermarkMs, 0);
+
+        // Full Dream consolidation pass
+        final dreamed = await agent.runMemoryDreamConsolidation();
+        expect(dreamed.stableInterests.single.topic, '本地软件工具');
+        expect(dreamed.explorationEdges.single.direction, '数字隐私与设备边界');
+        expect(dreamed.muteSignals.single.pattern, '标题党水帖');
       },
     );
 
@@ -951,24 +1005,61 @@ void main() {
   });
 
   test(
-    'zeroToken card (< 3 new floors) and regenerateCatchupCard work end-to-end',
+    'regenerateCatchupCard works end-to-end on legacy card editions',
     () async {
       final store = _MemStore();
       final ledger = _MemLedger();
       final base = DateTime(2026, 12, 11, 10, 0);
+      final baseMs = base.toUtc().millisecondsSinceEpoch;
       final forum = _FakeForum(
         activeThreads: <ThreadSummary>[
           _t(
             't_few',
-            title: '只有两楼新回复的帖',
+            title: '旧版卡片帖',
             createdDate: base,
             lastPostAt: DateTime(2026, 12, 11, 14, 0),
             replyCount: 35,
           ),
         ],
         postsByTid: <String, List<Post>>{
-          't_few': _makePosts('t_few', count: 2, baseTime: base),
+          't_few': _makePosts('t_few', count: 5, baseTime: base),
         },
+      );
+      await store.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId('2026-12-11'),
+          kind: LivingArtifactKind.daily,
+          dateKey: '2026-12-11',
+          title: '2026-12-11 日报',
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed_legacy',
+                  fromMs: baseMs,
+                  toMs: baseMs + 3600000,
+                  createdAtMs: baseMs + 3600000,
+                  kind: 'cards',
+                  cards: const <CatchupCard>[
+                    CatchupCard(
+                      id: 't_few:1-2',
+                      threadId: 't_few',
+                      boardId: '2',
+                      title: '旧版卡片帖',
+                      fromFloor: 1,
+                      toFloor: 2,
+                      windowReplies: 2,
+                      status: 'zeroToken',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: baseMs,
+          updatedAtMs: baseMs,
+        ),
       );
       final provider = _FakeProvider(
         (m, _) async => LlmChunk(text: _validCardJson(1, 2)),
@@ -985,20 +1076,20 @@ void main() {
         clock: () => now,
       );
 
-      final art = await agent.runDailyCatchup();
-      expect(provider.callCount, 0);
-      final ed = art.payload.catchup!.editions.single;
-      expect(ed.cards.single.status, 'zeroToken');
-
-      // Add more posts so regenerateCatchupCard produces an 'ok' card.
-      forum.postsByTid['t_few'] = _makePosts('t_few', count: 5, baseTime: base);
       final regen = await agent.regenerateCatchupCard(
         dateKey: '2026-12-11',
-        editionId: ed.id,
-        cardId: ed.cards.single.id,
+        editionId: 'ed_legacy',
+        cardId: 't_few:1-2',
       );
       expect(provider.callCount, 1);
       expect(regen.payload.catchup!.editions.single.cards.single.status, 'ok');
+
+      final afterDiscard = await agent.discardCatchupEdition(
+        dateKey: '2026-12-11',
+        editionId: 'ed_legacy',
+      );
+      expect(afterDiscard?.payload.catchup?.editions, isEmpty);
+      expect(afterDiscard?.watermarkMs, 0);
     },
   );
 
@@ -1115,7 +1206,33 @@ void main() {
           },
         );
         final provider = _FakeProvider(
-          (m, _) async => LlmChunk(text: _validCardJson(1, 5)),
+          (m, _) async => LlmChunk(
+            text: jsonEncode(<String, Object?>{
+              'pulse': 'Discovery 单版讨论平稳推进。',
+              'follow_updates': <Object?>[],
+              'quiet_follows': <Object?>[],
+              'lead_stories': <Object?>[
+                <String, Object?>{
+                  'kicker': 'D版焦点',
+                  'headline': 'Discovery 热帖汇总',
+                  'tag': '社区热点',
+                  'threads': <String>['T1'],
+                  'prose': '楼内分享了最新实测与讨论。[T1#2]',
+                  'takeaway': '值得进一步跟进。',
+                  'sides': <Object?>[],
+                  'picks': <Object?>[
+                    <String, Object?>{
+                      'ref': 'T1',
+                      'label': '直达实测',
+                      'jump_floor': 2,
+                    },
+                  ],
+                },
+              ],
+              'quick_scan': <Object?>[],
+              'serendipity': <Object?>[],
+            }),
+          ),
         );
         final agent = ForumResearchAgent(
           request: EditorialRequest(
@@ -1134,9 +1251,8 @@ void main() {
         expect(art.id, 'daily:2026-12-11:b:2');
         expect(art.boardScope.ids, const <String>{'2'});
         final ed = art.payload.catchup!.editions.single;
-        expect(ed.cards.map((c) => c.threadId).toList(), const <String>[
-          't_d1',
-        ]);
+        expect(ed.brief, isNotNull);
+        expect(ed.brief!.leadStories.single.threadIds, const <String>['t_d1']);
         expect(
           await store.loadDaily('4d4y', '2026-12-11', boardId: '6'),
           isNull,

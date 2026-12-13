@@ -1460,6 +1460,34 @@ void main() {
           );
         },
       );
+
+      test(
+        'saveReadProgress accumulates per-thread activeSeconds in read_state and daily_read_log',
+        () async {
+          await repo.saveReadProgress(
+            threadId: 't_dwell',
+            lastReadPostId: 'p1',
+            lastReadSortKey: 1,
+            lastReadReplyCount: 10,
+            activeSecondsDelta: 12,
+          );
+          await repo.saveReadProgress(
+            threadId: 't_dwell',
+            lastReadPostId: 'p5',
+            lastReadSortKey: 5,
+            lastReadReplyCount: 10,
+            activeSecondsDelta: 138,
+          );
+          final states = await repo.loadReadStatesForThreads(const <String>[
+            't_dwell',
+          ]);
+          expect(states['t_dwell']?.activeSeconds, 150);
+          final dateKey = now.toLocal().toIso8601String().substring(0, 10);
+          final daily = await repo.loadDailyReads(dateKey);
+          final row = daily.firstWhere((r) => r.threadId == 't_dwell');
+          expect(row.activeSeconds, 150);
+        },
+      );
     },
   );
 }

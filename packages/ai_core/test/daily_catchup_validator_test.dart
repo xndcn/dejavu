@@ -384,4 +384,172 @@ void main() {
       expect(res.droppedClaims, greaterThanOrEqualTo(1));
     });
   });
+
+  group('validateDailyBriefOutput & validateDreamMemoryOutput', () {
+    test(
+      'validates hybrid brief refs/floors, strips fabricated citations, and falls back jump_floor',
+      () {
+        final refs = <String, BriefThreadInputMeta>{
+          'T1': const BriefThreadInputMeta(
+            ref: 'T1',
+            threadId: 't1',
+            boardId: '2',
+            title: '追更帖',
+            following: true,
+            validFloors: <int>{1, 4, 5},
+            fallbackJumpFloor: 4,
+            postIdByFloor: <int, String>{4: 'pid4'},
+          ),
+          'T2': const BriefThreadInputMeta(
+            ref: 'T2',
+            threadId: 't2',
+            boardId: '2',
+            title: '头条帖',
+            following: false,
+            validFloors: <int>{1, 2, 3},
+            fallbackJumpFloor: 2,
+          ),
+          'T3': const BriefThreadInputMeta(
+            ref: 'T3',
+            threadId: 't3',
+            boardId: '2',
+            title: '破茧帖',
+            following: false,
+            validFloors: <int>{1, 6},
+            fallbackJumpFloor: 1,
+          ),
+        };
+        final raw = jsonEncode(<String, Object?>{
+          'pulse': '今天关注实测与 [T99] 虚构编号。',
+          'follow_updates': <Object?>[
+            <String, Object?>{
+              'ref': 'T1',
+              'update': '新结论出炉 [T1#4] 与假楼 [T1#99]',
+              'jump_floor': 99,
+            },
+          ],
+          'lead_stories': <Object?>[
+            <String, Object?>{
+              'headline': '实测汇总',
+              'threads': <String>['T2', 'T88'],
+              'prose': '楼内分享了实测细节 [T2#2]。',
+              'takeaway': '可参考',
+              'sides': <Object?>[],
+              'picks': <Object?>[],
+            },
+          ],
+          'quick_scan': <Object?>[
+            <String, Object?>{
+              'ref': 'T2',
+              'tag': '干货',
+              'one_liner': '单行速览 [T2#3]',
+              'jump_floor': 3,
+            },
+          ],
+          'serendipity': <Object?>[
+            <String, Object?>{
+              'ref': 'T3',
+              'angle': '跨领域好帖 [T3#6]',
+              'why_outside': '拓宽视野',
+              'jump_floor': 6,
+            },
+          ],
+        });
+        final res = validateDailyBriefOutput(rawText: raw, threadsByRef: refs);
+        expect(res.ok, isTrue);
+        expect(res.brief!.pulse, isNot(contains('[T99]')));
+        expect(res.brief!.followUpdates.single.jumpFloor, 4);
+        expect(res.brief!.followUpdates.single.jumpPostId, 'pid4');
+        expect(res.brief!.followUpdates.single.update, isNot(contains('#99')));
+        expect(res.brief!.leadStories.single.threadIds, const <String>['t2']);
+        expect(res.brief!.leadStories.single.picks.single.jumpFloor, 2);
+        expect(res.brief!.serendipity.single.threadId, 't3');
+        expect(res.droppedClaims, greaterThanOrEqualTo(3));
+      },
+    );
+
+    test('validates dreaming memory consolidation JSON cleanly', () {
+      final res = validateDreamMemoryOutput(
+        rawText: jsonEncode(<String, Object?>{
+          'summary_line': '聚焦工程工具',
+          'stable_interests': <Object?>[
+            <String, Object?>{
+              'topic': '本地工具',
+              'why': '深读多篇',
+              'confidence': 'high',
+              'evidence': <String>['划线笔记'],
+            },
+          ],
+          'active_quests': <Object?>[
+            <String, Object?>{'quest': 'Rust 阅读器', 'ttl_days': 7},
+          ],
+          'exploration_edges': <Object?>[
+            <String, Object?>{'direction': '法律边界', 'bridge': '延伸思考'},
+          ],
+          'mute_signals': <Object?>[
+            <String, Object?>{'pattern': '水帖', 'reason': '停留 6 秒'},
+          ],
+        }),
+        nowMs: 1700000000000,
+        dateKey: '2026-12-12',
+      );
+      expect(res.ok, isTrue);
+      expect(res.profile!.stableInterests.single.topic, '本地工具');
+      expect(res.profile!.activeQuests.single.quest, 'Rust 阅读器');
+      expect(res.profile!.explorationEdges.single.direction, '法律边界');
+      expect(res.profile!.muteSignals.single.pattern, '水帖');
+    });
+
+    test('accepts quiet_follows-only brief and normalizes [T#楼] suffix', () {
+      final refs = <String, BriefThreadInputMeta>{
+        'T1': const BriefThreadInputMeta(
+          ref: 'T1',
+          threadId: 't1',
+          boardId: '2',
+          title: '安静追更帖',
+          following: true,
+          validFloors: <int>{1, 2},
+          fallbackJumpFloor: 2,
+        ),
+      };
+      final res = validateDailyBriefOutput(
+        rawText: jsonEncode(<String, Object?>{
+          'pulse': '社区风平浪静 [T1#2楼]',
+          'follow_updates': const <Object?>[],
+          'quiet_follows': const <String>['T1'],
+          'lead_stories': const <Object?>[],
+          'quick_scan': const <Object?>[],
+          'serendipity': const <Object?>[],
+        }),
+        threadsByRef: refs,
+      );
+      expect(res.ok, isTrue);
+      expect(res.brief!.quietFollowRefs.single.threadId, 't1');
+      expect(res.brief!.pulse, contains('[T1#2]'));
+    });
+
+    test(
+      'rejects empty JSON object in validateDreamMemoryOutput and deduplicates topics',
+      () {
+        final empty = validateDreamMemoryOutput(
+          rawText: '{}',
+          nowMs: 1700000000000,
+        );
+        expect(empty.ok, isFalse);
+
+        final dedup = validateDreamMemoryOutput(
+          rawText: jsonEncode(<String, Object?>{
+            'summary_line': '聚焦工具',
+            'stable_interests': <Object?>[
+              <String, Object?>{'topic': 'Rust 工具', 'why': '深读'},
+              <String, Object?>{'topic': 'rust工具', 'why': '重复'},
+            ],
+          }),
+          nowMs: 1700000000000,
+        );
+        expect(dedup.ok, isTrue);
+        expect(dedup.profile!.stableInterests, hasLength(1));
+      },
+    );
+  });
 }

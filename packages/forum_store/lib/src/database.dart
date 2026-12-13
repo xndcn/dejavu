@@ -41,7 +41,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 19;
+  int get schemaVersion => 20;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -78,7 +78,10 @@ class DejavuDatabase extends _$DejavuDatabase {
         await m.createTable(aiWatchlistBriefingTable);
         await m.createIndex(dailyReadLogDateIdx);
         await customStatement("""
-          INSERT INTO daily_read_log
+          INSERT INTO daily_read_log(
+            site_id, date_key, thread_id, first_opened_at_ms,
+            last_opened_at_ms, last_reply_count_seen, last_read_post_id
+          )
           SELECT site_id, date(last_opened_at_ms / 1000, 'unixepoch','localtime'),
                  thread_id, last_opened_at_ms, last_opened_at_ms,
                  last_read_reply_count, last_read_post_id FROM read_state
@@ -302,6 +305,29 @@ class DejavuDatabase extends _$DejavuDatabase {
       if (from < 19) {
         await _migrateAiSummaryToCompositePk(m);
       }
+      if (from < 20) {
+        final tables = (await customSelect(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        ).get()).map((r) => r.read<String>('name')).toSet();
+        if (tables.contains('read_state')) {
+          await _addColumnIfMissing(
+            m,
+            'read_state',
+            readStateTable,
+            readStateTable.activeSeconds,
+            'active_seconds',
+          );
+        }
+        if (tables.contains('daily_read_log')) {
+          await _addColumnIfMissing(
+            m,
+            'daily_read_log',
+            dailyReadLogTable,
+            dailyReadLogTable.activeSeconds,
+            'active_seconds',
+          );
+        }
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -361,6 +387,24 @@ class DejavuDatabase extends _$DejavuDatabase {
         if (!existing.contains('authored_post_source')) {
           await m.createTable(authoredPostSourceTable);
           await m.createIndex(authoredPostSourceThreadIdx);
+        }
+        if (existing.contains('read_state')) {
+          await _addColumnIfMissing(
+            m,
+            'read_state',
+            readStateTable,
+            readStateTable.activeSeconds,
+            'active_seconds',
+          );
+        }
+        if (existing.contains('daily_read_log')) {
+          await _addColumnIfMissing(
+            m,
+            'daily_read_log',
+            dailyReadLogTable,
+            dailyReadLogTable.activeSeconds,
+            'active_seconds',
+          );
         }
         if (!existing.contains('local_post_highlight')) {
           await m.createTable(localPostHighlightTable);

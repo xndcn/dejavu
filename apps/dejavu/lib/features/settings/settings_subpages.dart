@@ -15,6 +15,7 @@ import '../debug/debug_widgets.dart' show confirmDebug;
 import '../profile/profile_widgets.dart' show formatGroupedInt;
 import 'output_limit_field.dart';
 import 'prompt_workshop.dart';
+import '../ai_studio/reader_memory_sheet.dart';
 import 'typography_studio_panel.dart';
 import 'usage_ledger_page.dart';
 
@@ -1251,6 +1252,19 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                     compact: true,
                     variant: EditorialButtonVariant.ai,
                     onPressed: () => unawaited(_saveInterestsOnly()),
+                  ),
+                  EditorialButton(
+                    key: const Key('settings_open_reader_memory'),
+                    label: '阅读记忆档案',
+                    icon: FLucideIcons.bookMarked,
+                    compact: true,
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: () => unawaited(
+                      showReaderMemorySheet(
+                        context,
+                        providerBuilder: widget.providerBuilder,
+                      ),
+                    ),
                   ),
                   if (_interestsNotice != null)
                     Text(

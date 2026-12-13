@@ -427,6 +427,7 @@ final class AgentDailyFootprintDetail {
     this.lastReplyCountSeen,
     this.lastReadPostId,
     this.currentReplyCount,
+    this.activeSeconds = 0,
   });
 
   final String threadId;
@@ -437,6 +438,7 @@ final class AgentDailyFootprintDetail {
   final int? lastReplyCountSeen;
   final String? lastReadPostId;
   final int? currentReplyCount;
+  final int activeSeconds;
 }
 
 abstract class AgentForumContext {
@@ -655,6 +657,11 @@ abstract class AgentForumContext {
     String? id,
     int limit = 100,
   }) async => const <AgentLivingArtifactView>[];
+
+  /// Pure-local recent authored replies mirrored from 4D4Y (for Dreaming memory).
+  Future<List<({String threadId, String threadTitle, String excerpt})>>
+  loadMyRecentReplies({int limit = 20}) async =>
+      const <({String threadId, String threadTitle, String excerpt})>[];
 
   /// Politely syncs a single board's recent thread list for catchup Stage 0.
   /// Returns `true` on network success, `false` when degraded to local cache.

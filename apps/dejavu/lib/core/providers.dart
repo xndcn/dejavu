@@ -869,18 +869,19 @@ final aiStudioLaunchIntentProvider =
 
 /// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
 class ActiveReadFlusher {
-  Future<void> Function()? _flush;
+  Future<void> Function({bool pauseSession})? _flush;
 
-  void register(Future<void> Function() flush) => _flush = flush;
-  void unregister(Future<void> Function() flush) {
+  void register(Future<void> Function({bool pauseSession}) flush) =>
+      _flush = flush;
+  void unregister(Future<void> Function({bool pauseSession}) flush) {
     if (_flush == flush) _flush = null;
   }
 
-  Future<void> flushNow() async {
+  Future<void> flushNow({bool pauseSession = false}) async {
     final fn = _flush;
     if (fn != null) {
       try {
-        await fn();
+        await fn(pauseSession: pauseSession);
       } catch (_) {}
     }
   }

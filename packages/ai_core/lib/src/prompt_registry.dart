@@ -12,9 +12,11 @@ extension type const AiPromptKey(String name) {
   static const threadQa = AiPromptKey('threadQa');
   static const threadQaFollowups = AiPromptKey('threadQaFollowups');
   static const floorExplainQuestion = AiPromptKey('floorExplainQuestion');
+  static const dailyCatchupBrief = AiPromptKey('dailyCatchupBrief');
   static const dailyCatchupTriage = AiPromptKey('dailyCatchupTriage');
   static const dailyCatchupCard = AiPromptKey('dailyCatchupCard');
   static const dailyDayRecap = AiPromptKey('dailyDayRecap');
+  static const readerMemoryDream = AiPromptKey('readerMemoryDream');
   static const forumGlobalQa = AiPromptKey('forumGlobalQa');
   static const memberProfile = AiPromptKey('memberProfile');
   static const memberProfileQa = AiPromptKey('memberProfileQa');
@@ -237,6 +239,34 @@ class PromptRegistry {
       supportsFullOverride: false,
     ),
     AiPromptDefinition(
+      AiPromptKey.dailyCatchupBrief,
+      '追平总编简报',
+      '你是 4D4Y 精装报刊《Dejavu 追平报》的主编，刊期 {{date}}。读者手动点了「追平」，只想花 60 秒搞清自上次追平以来社区真正发生了什么，绝不想看十几张长短一样的卡片墙。\n'
+          '\n'
+          '请把本时间窗内已抓取正文的核心活跃帖（[T#]）重编为一份倒金字塔分层的出版级简报：\n'
+          '1. pulse（本期一句气象，≤40字）：一句话概括本时段社区整体风向，不套话、不报菜名。\n'
+          '2. follow_updates（你在追的 · 仅限真正有实质新进展的追更帖）+ quiet_follows（仅有闲聊水楼或无实质变化的追更帖编号列表）：追更帖一行说透「你走后」的增量结论（≤55字，带 [T#楼] 引用），不要撑大卡片。\n'
+          '3. lead_stories（头条深读 · 严格 2–4 条）：将讲同一事件/同一产品/同一话题的多篇帖子合并为一条跨帖短报（每条 80–150 字流畅报刊短文，行内自然穿插 [T#楼] 引用），附凝练标题（≤20字，不照抄原帖标题）、一句主编提炼 takeaway（≤35字）、如有真实分歧给 2 句精炼正反视角 sides（无分歧留空 []），以及 1–3 个最值得点进去的 picks（含推荐楼层）。\n'
+          '4. quick_scan（单行速览电报 · 4–6 条）：值得知道但无需展开的实用帖/讨论，每条严格 1 行（≤38字），标明 tag（干货|避坑|行情|讨论）+ 结论与 [T#楼]。\n'
+          '5. serendipity（破茧一隅 · 严格 1–2 条）：刻意避开读者「稳定关注」的主轴赛道，从社区高信息密度跨界好帖（如法理案例、行业观察、生活实测、硬件经验）中挑 1–2 篇，写明 angle（≤42字，带 [T#楼]）和 why_outside（≤25字，说明为何值得出圈看一眼）。\n'
+          '\n'
+          '读者偏好与记忆：\n'
+          '{{user_interests}}',
+      '只输出一个合法 JSON 对象：\n'
+          '{"pulse":"≤40字",\n'
+          ' "follow_updates":[{"ref":"T#","update":"≤55字，带[T#楼]","jump_floor":楼层号}],\n'
+          ' "quiet_follows":["T#"],\n'
+          ' "lead_stories":[{"kicker":"≤8字眉标","headline":"≤20字报刊标题","tag":"议题聚合|深度实测|争议焦点|社区热点","threads":["T#"],"prose":"80-150字跨帖短报，行内自然嵌[T#楼]","takeaway":"≤35字","sides":[{"label":"≤10字","view":"≤28字，带[T#楼]"}],"picks":[{"ref":"T#","label":"≤14字看点","jump_floor":楼层号}]}],\n'
+          ' "quick_scan":[{"ref":"T#","tag":"干货|避坑|行情|讨论","one_liner":"≤38字，带[T#楼]","jump_floor":楼层号}],\n'
+          ' "serendipity":[{"ref":"T#","angle":"≤42字，带[T#楼]","why_outside":"≤25字","jump_floor":楼层号}]}\n'
+          '引用格式：主题写 [T1]、[T2]；楼层写 [T1#12]、[T2#8]（方括号内不要加「楼」字）。\n'
+          '$_dailyEvidenceRules',
+      isEdition: true,
+      supportsFullOverride: false,
+      summary: '今日追平总编简报：一句气象、追更条、跨帖头条深读、单行速览与破茧一隅。',
+      variables: {'date': '刊期', 'user_interests': '个人阅读偏好与沉淀记忆'},
+    ),
+    AiPromptDefinition(
       AiPromptKey.dailyCatchupTriage,
       '追平选稿与议题',
       '你是 4D4Y 精装报刊《追平》的选稿编辑，刊期 {{date}}。读者手动点了「追平」，想知道自上次追平以来社区的新讨论。下面是本时间窗内有新回复的全部帖子目录（每行一帖，标签 [T#]）。标为「追更」的帖子读者正在追，系统会自动为它们生成卡片，你不需要再选。\n'
@@ -287,31 +317,59 @@ class PromptRegistry {
     ),
     AiPromptDefinition(
       AiPromptKey.dailyDayRecap,
-      '日终回顾',
-      '你是 Dejavu《日终回顾》的编辑，日期 {{date}}，这一天已经结束。读者想回看三件事：我今天读了什么；我读完之后，那些帖子在当天又发生了什么；我错过了哪些与我关注领域相关、值得补看的讨论。\n'
+      '日终回顾与做梦提议',
+      '你是 Dejavu《昨日复盘》的编辑，日期 {{date}}，这一天已经结束。不要把回顾写成把用户点过的帖子全部复述一遍的流水账；请以克制安静的出版级手账体完成四件事：\n'
           '\n'
           '输入：\n'
-          '- [R#] 读者当天的阅读足迹（打开时间、读到的楼层、当天收尾时的回复数），以及部分足迹帖在读者离开后当天新增的楼层；\n'
-          '- [M#] 读者当天没读、但与其足迹在同一版块、当天有新回复的帖子。少数附当天楼层摘录，多数只有标题；标「看过AI卡片」的表示读者只看过它的 AI 追平卡，没有读原帖。\n'
+          '- [R#] 读者当天的阅读足迹（含单帖有效停留时长、划线/笔记/收藏标记、读到的楼层、离开后当天新增楼层）；停留不足 15 秒的秒关帖已标为噪声，不要围绕它们立意。\n'
+          '- [M#] 读者当天没读、但同版块当天有实质讨论的帖子（优先提供真实楼层摘录）。\n'
           '\n'
           '要求：\n'
-          '1. day_line：一句话描述读者这一天的阅读轨迹（时段 + 兴趣主题），不评价读者。\n'
-          '2. read_updates：只写读者离开后确有进展的足迹帖（verdict 为 substantive 或 minor），讲「你走后」发生了什么。没有进展的帖子不写，系统会另行列出。\n'
-          '3. missed：从 [M#] 中挑 3–5 篇最值得补看的，按与读者足迹的关联度和信息价值排序。why 说明为什么值得看；如果与某个足迹帖相关，引用该 [R#]。只有标题的帖子，angle 以「据标题」开头。\n'
-          '4. tomorrow：0–2 个尚未结束的悬念，例如仍有争议、楼主说会更新、交易未成交。必须有楼层摘录支撑，没有就为 []。\n'
+          '1. journal_title（手账小标题，≤16字）与 journal_prose（100–150 字昨日手账短文）：聚焦用户深读（≥2 分钟）/划线/收藏的帖子，自然串联这一天的阅读轨迹与离开后的重要变化，行内嵌 [R#楼]，不评价读者人格；同时给一句精炼 day_line（≤45字）。\n'
+          '2. closures（你走后的真正结局 · 仅 0–3 条）：严格只收离开后出现明确结局、楼主更新、实用方案或关键转折的足迹帖；零星碎嘴/附和直接过滤掉，不凑数。每条标 badge（有结论|楼主更新|关键方案）与 conclusion（≤55字，带 [R#楼]）。\n'
+          '3. worth_picking_up（值得补看 · 最多 3 条）：彻底避免仅猜标题的空心推荐，优先从有真实楼层摘录的 [M#] 中挑选；其中必须包含 1 条 slot="serendipity"（破茧惊喜：刻意避开用户当天主轴，挑同社区高质量跨界讨论），其余为 slot="related"。每条给 reason（≤22字）与 hook（≤48字，抛出干货或核心冲突，带 [M#楼]；仅标题时不得引楼并以「据标题」开头）。\n'
+          '4. tomorrow（未完待续 · 0–1 条）：仅当有明确楼层摘录支撑的未完悬念才写，否则 []。\n'
+          '5. dream_proposals（半自动做梦提议 · 0–2 条）：基于当天深读/划线/收藏/回帖证据，向读者轻柔提议 1–2 个值得记入「近期课题（7天TTL）」或「破茧方向」的记忆条目，由读者自主决定「记住」或「忽略」。\n'
           '\n'
-          '读者偏好：{{user_interests}}',
+          '读者偏好与记忆：\n'
+          '{{user_interests}}',
       '只输出 JSON：\n'
-          '{"day_line":"≤50字",\n'
-          ' "read_updates":[{"ref":"R#","verdict":"substantive|minor","after":"≤60字，带 [R#楼] 引用","jump_to":楼层号}],\n'
-          ' "missed":[{"ref":"M#","evidence":"read|title_only","why":"≤40字，可引用 [R#]","angle":"≤40字，这帖在聊什么"}],\n'
-          ' "tomorrow":[{"ref":"R#或M#","text":"≤40字，带 [R#楼] 或 [M#楼] 引用"}]}\n'
-          '引用格式：主题写 [R3]、[M5]；楼层写 [R3#22]、[M5#10]。title_only 的条目不得出现任何楼层引用。verdict 标准同追平卡：substantive=新事实/楼主更新/结论/转折/资源；minor=只有观点与经验；none 不输出。\n'
+          '{"journal_title":"≤16字",\n'
+          ' "journal_prose":"100-150字昨日手账，行内嵌[R#楼]",\n'
+          ' "day_line":"≤45字一句话概括",\n'
+          ' "closures":[{"ref":"R#","badge":"有结论|楼主更新|关键方案","verdict":"substantive","conclusion":"≤55字，带[R#楼]","jump_floor":楼层号}],\n'
+          ' "worth_picking_up":[{"ref":"M#","slot":"related|serendipity","evidence":"read|title_only","reason":"≤22字，可引[R#]","hook":"≤48字，带[M#楼]","jump_floor":楼层号}],\n'
+          ' "tomorrow":[{"ref":"R#或M#","text":"≤40字，带[R#楼]或[M#楼]"}],\n'
+          ' "dream_proposals":[{"action":"add_quest|reinforce_interest|add_exploration","label":"≤18字","because":"≤28字","ttl_days":7}]}\n'
+          '引用格式：主题写 [R3]、[M5]；楼层写 [R3#22]、[M5#10]（无读后摘录的静默足迹请写 [R#]，不要编造楼层号）。title_only 条目不得出现任何楼层引用。\n'
           '$_dailyEvidenceRules',
       isEdition: true,
       supportsFullOverride: false,
-      summary: '过去某天的冻结日终回顾：当日阅读轨迹、你走后进展、同版块错过的讨论与未完悬念。',
-      variables: {'date': '回顾日期', 'user_interests': '个人阅读偏好'},
+      summary: '过去某天的冻结日终复盘：昨日手账、真正结局、实据补看（含破茧）与半自动做梦提议。',
+      variables: {'date': '回顾日期', 'user_interests': '个人阅读偏好与沉淀记忆'},
+    ),
+    AiPromptDefinition(
+      AiPromptKey.readerMemoryDream,
+      '阅读记忆做梦整理',
+      '你是 Dejavu 客户端的「阅读记忆整理器」（Dreaming / Memory Consolidation），日期 {{date}}。请审视读者的近期真实行为证据（手动偏好、收藏、个人回帖、划线笔记、单帖有效阅读时长），沉淀一份极度克制、透明可审阅、防信息茧房的本地阅读档案。\n'
+          '\n'
+          '【整理原则】\n'
+          '1. 信号加权：显式手动偏好 > 划线/笔记/主动回帖 > 收藏/深度精读（≥2分钟） > 普通浏览；停留不足 15 秒的「秒关」视为噪声，写入 mute_signals 或直接丢弃，绝不写入兴趣。\n'
+          '2. 区分稳定性：stable_interests（3–5 条长期稳定关注）、active_quests（1–3 条近期具体课题，带 ttl_days=7）、exploration_edges（2–3 条从现有兴趣邻接地带出发的破茧方向，用于在日报中打破信息茧房）、mute_signals（0–3 条明显秒关噪声）。\n'
+          '3. 每条记忆必须附带简短 evidence（指出源于哪类信号/帖子），严禁猜测真实身份、收入、心理或使用 MBTI/星座标签。\n'
+          '\n'
+          '读者手动偏好：{{user_interests}}',
+      '只输出一个合法 JSON 对象：\n'
+          '{"summary_line":"≤40字客观概括阅读重心",\n'
+          ' "stable_interests":[{"topic":"≤12字","why":"≤28字","confidence":"high|medium","evidence":["信号简述"]}],\n'
+          ' "active_quests":[{"quest":"≤18字","ttl_days":7,"evidence":["信号简述"]}],\n'
+          ' "exploration_edges":[{"direction":"≤14字","bridge":"≤32字"}],\n'
+          ' "mute_signals":[{"pattern":"≤15字","reason":"≤24字"}]}\n'
+          '不要 Markdown 代码块，不要解释文字。',
+      isEdition: true,
+      supportsFullOverride: false,
+      summary: '审视收藏、回帖、划线笔记与单帖有效阅读时长，沉淀可审阅的长期关注、近期课题与破茧方向。',
+      variables: {'date': '整理日期', 'user_interests': '个人手动偏好'},
     ),
     AiPromptDefinition(
       AiPromptKey.forumGlobalQa,
@@ -687,8 +745,10 @@ class PromptRegistry {
       'user_interests': userInterests,
       ...variables,
     };
-    if (key == AiPromptKey.dailyCatchupTriage ||
-        key == AiPromptKey.dailyDayRecap) {
+    if (key == AiPromptKey.dailyCatchupBrief ||
+        key == AiPromptKey.dailyCatchupTriage ||
+        key == AiPromptKey.dailyDayRecap ||
+        key == AiPromptKey.readerMemoryDream) {
       if ((values['user_interests'] ?? '').trim().isEmpty) {
         values['user_interests'] = '（未设置）';
       }

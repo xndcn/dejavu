@@ -47,6 +47,7 @@ class DailyRailPanel extends StatelessWidget {
             : Border(left: BorderSide(color: tokens.borderSubtle)),
       ),
       child: ListView(
+        shrinkWrap: inSheet,
         padding: inSheet
             ? const EdgeInsets.fromLTRB(16, 4, 16, 16)
             : const EdgeInsets.all(16),
@@ -110,19 +111,42 @@ class DailyRailPanel extends StatelessWidget {
               label: '窗口候选',
               value: '${latestEdition!.candidateCount} 帖',
             ),
-            _MetricRow(
-              label: 'AI 精读',
-              value: '${latestEdition!.cards.length} 帖',
-            ),
-            _MetricRow(label: '缓存命中', value: '${latestEdition!.cacheHits} 张'),
+            if (latestEdition!.brief != null) ...<Widget>[
+              _MetricRow(
+                label: '你在追的',
+                value:
+                    '${latestEdition!.brief!.followUpdates.length} 帖更新${latestEdition!.brief!.quietFollowRefs.isNotEmpty ? ' · ${latestEdition!.brief!.quietFollowRefs.length} 帖静默' : ''}',
+              ),
+              _MetricRow(
+                label: '头条 / 速览',
+                value:
+                    '${latestEdition!.brief!.leadStories.length} 条头条 · ${latestEdition!.brief!.quickScan.length} 条速览',
+              ),
+              _MetricRow(
+                label: '破茧一隅',
+                value: '${latestEdition!.brief!.serendipity.length} 帖',
+              ),
+              _MetricRow(
+                label: '核对过滤',
+                value: '${latestEdition!.brief!.droppedClaims} 处',
+              ),
+            ] else ...<Widget>[
+              _MetricRow(
+                label: 'AI 精读',
+                value: '${latestEdition!.cards.length} 帖',
+              ),
+              _MetricRow(label: '缓存命中', value: '${latestEdition!.cacheHits} 张'),
+            ],
             _MetricRow(
               label: 'Token 用量',
               value:
                   '${latestEdition!.promptTokens} → ${latestEdition!.completionTokens}',
             ),
             _MetricRow(
-              label: '粗筛与议题',
-              value: latestEdition!.triageFellBack ? '本地规则降级' : '模型正常聚合',
+              label: '编排模式',
+              value: latestEdition!.brief != null
+                  ? '总编通览简报'
+                  : (latestEdition!.triageFellBack ? '本地规则降级' : '逐帖追平卡'),
               highlight: latestEdition!.triageFellBack,
             ),
             if (developerMode &&

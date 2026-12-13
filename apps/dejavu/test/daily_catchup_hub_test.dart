@@ -529,9 +529,17 @@ void main() {
       expect(find.textContaining('原楼已变动'), findsOneWidget);
       // 3) Failed card shows error & retry
       expect(find.textContaining('生成失败 · 上游超时'), findsOneWidget);
-      // 4) Zero-token card renders without AI section
+      // 4) Older edition (ed_1) auto-collapsed to a single row -> tap expands zero-token card
+      expect(
+        find.byKey(const Key('catchup_edition_collapsed_ed_1')),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(
+        find.byKey(const Key('catchup_edition_expand_ed_1')),
+      );
+      await tester.tap(find.byKey(const Key('catchup_edition_expand_ed_1')));
+      await tester.pumpAndSettle();
       expect(find.text('少量新回复的零Token卡'), findsOneWidget);
-
       // Topic B-folding: collapsed by default -> tap expands full card
       expect(find.byKey(const Key('catchup_card_t_tp_a:2-9')), findsNothing);
       await tester.ensureVisible(
@@ -934,6 +942,390 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(opened?.threadId, 't_op_read');
+    },
+  );
+
+  testWidgets(
+    'v6 Hybrid Daily Brief, older edition auto-collapse, Journal Recap + Semi-Auto Dream Proposal & ReaderMemorySheet',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 900));
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final livingStore = DriftLivingArtifactStore(env.db);
+      final now = DateTime(2026, 12, 12, 16, 0);
+      final todayKey = localDateKey(now);
+      final yestKey = localDateKey(DateTime(2026, 12, 11));
+      final ed1ToMs = DateTime(
+        2026,
+        12,
+        12,
+        10,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+      final ed2ToMs = DateTime(
+        2026,
+        12,
+        12,
+        15,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(todayKey, boardId: '2'),
+          kind: LivingArtifactKind.daily,
+          dateKey: todayKey,
+          title: '$todayKey · Discovery 日报',
+          boardScope: BoardScope.only(const <String>['2']),
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              seenUpToMs: ed1ToMs,
+              editions: <CatchupEdition>[
+                CatchupEdition(
+                  id: 'ed_brief_1',
+                  fromMs: ed1ToMs - 3600000,
+                  toMs: ed1ToMs,
+                  createdAtMs: ed1ToMs,
+                  kind: 'brief',
+                  brief: const CatchupBriefEdition(pulse: '早盘实测与价格对比为主'),
+                ),
+                CatchupEdition(
+                  id: 'ed_brief_2',
+                  fromMs: ed1ToMs,
+                  toMs: ed2ToMs,
+                  createdAtMs: ed2ToMs,
+                  kind: 'brief',
+                  brief: const CatchupBriefEdition(
+                    pulse: '自动化玩法加速落地，数据边界引热议。',
+                    followUpdates: <BriefFollowUpdate>[
+                      BriefFollowUpdate(
+                        ref: 'T1',
+                        threadId: 't_follow_1',
+                        boardId: '2',
+                        title: 'Muse 玩法分享',
+                        update: '有楼分享接入网盘检索经验 [T1#8]',
+                        jumpFloor: 8,
+                        jumpPostId: 'pid_8',
+                      ),
+                    ],
+                    leadStories: <BriefLeadStory>[
+                      BriefLeadStory(
+                        kicker: 'AI与工具',
+                        headline: 'Muse 从助手走向移动开发台',
+                        tag: '议题聚合',
+                        threadRefs: <String>['T1', 'T2'],
+                        threadIds: <String>['t_follow_1', 't_lead_2'],
+                        prose: '两帖合议移动开发部署链与数据授权边界 [T2#1]。',
+                        takeaway: '效率提升但需控制授权范围',
+                        sides: <BriefLeadSide>[
+                          BriefLeadSide(label: '支持', view: '迭代速度快 [T2#1]'),
+                          BriefLeadSide(label: '顾虑', view: '质疑自动审核 [T2#3]'),
+                        ],
+                        picks: <BriefLeadPick>[
+                          BriefLeadPick(
+                            ref: 'T2',
+                            threadId: 't_lead_2',
+                            boardId: '2',
+                            title: 'Muse 产品讨论',
+                            label: '看移动开发链',
+                            jumpFloor: 1,
+                            jumpPostId: 'pid_lead_1',
+                          ),
+                        ],
+                      ),
+                    ],
+                    quickScan: <BriefQuickScanItem>[
+                      BriefQuickScanItem(
+                        ref: 'T3',
+                        threadId: 't_q3',
+                        boardId: '2',
+                        title: 'Rust EPUB 阅读器',
+                        tag: '干货',
+                        oneLiner: '开源原生阅读器不套 WebView [T3#1]',
+                        jumpFloor: 1,
+                      ),
+                    ],
+                    serendipity: <BriefSerendipityItem>[
+                      BriefSerendipityItem(
+                        ref: 'T4',
+                        threadId: 't_s4',
+                        boardId: '2',
+                        title: '离职手机被公司远程格式化',
+                        angle: '法院判公司赔偿并书面道歉 [T4#1]',
+                        whyOutside: '跳出工具赛道看个人设备边界',
+                        jumpFloor: 1,
+                      ),
+                    ],
+                    threadRefs: <String, BriefThreadRef>{
+                      'T1': BriefThreadRef(
+                        ref: 'T1',
+                        threadId: 't_follow_1',
+                        boardId: '2',
+                        title: 'Muse 玩法分享',
+                        postIdByFloor: <int, String>{8: 'pid_8'},
+                      ),
+                      'T2': BriefThreadRef(
+                        ref: 'T2',
+                        threadId: 't_lead_2',
+                        boardId: '2',
+                        title: 'Muse 产品讨论',
+                        postIdByFloor: <int, String>{1: 'pid_lead_1'},
+                      ),
+                      'T3': BriefThreadRef(
+                        ref: 'T3',
+                        threadId: 't_q3',
+                        boardId: '2',
+                        title: 'Rust EPUB 阅读器',
+                      ),
+                      'T4': BriefThreadRef(
+                        ref: 'T4',
+                        threadId: 't_s4',
+                        boardId: '2',
+                        title: '离职手机被公司远程格式化',
+                      ),
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          createdAtMs: ed1ToMs,
+          updatedAtMs: ed2ToMs,
+        ),
+      );
+
+      // Seed yesterday's footprint + v6 journal recap with semi-auto dream proposal
+      final yestOpenMs = DateTime(
+        2026,
+        12,
+        11,
+        20,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+      await env.db
+          .into(env.db.threadMetaTable)
+          .insertOnConflictUpdate(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_yest_1',
+              boardId: '2',
+              title: 'Rust 离线阅读器实测',
+              authorName: 'alice',
+              authorId: 'u1',
+              createdDateMs: yestOpenMs,
+              replyCount: const Value(20),
+              viewCount: const Value(300),
+              lastPostAtMs: yestOpenMs + 600000,
+              lastPosterName: 'bob',
+              fetchedAtMs: yestOpenMs,
+            ),
+          );
+      await env.db
+          .into(env.db.dailyReadLogTable)
+          .insertOnConflictUpdate(
+            DailyReadLogTableCompanion.insert(
+              siteId: '4d4y',
+              dateKey: yestKey,
+              threadId: 't_yest_1',
+              firstOpenedAtMs: yestOpenMs,
+              lastOpenedAtMs: yestOpenMs + 300000,
+              activeSeconds: const Value(240),
+            ),
+          );
+      await livingStore.save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: LivingArtifact.dailyId(yestKey, boardId: '2'),
+          kind: LivingArtifactKind.daily,
+          dateKey: yestKey,
+          title: '$yestKey · Discovery 日报',
+          boardScope: BoardScope.only(const <String>['2']),
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              recap: DayRecap(
+                dayLine: '聚焦离线工具实测',
+                journalTitle: '从自动化到离线阅读',
+                journalProse: '昨天深读了 Rust 离线阅读器实测，离开后楼主更新了安装包 [R1#12]。',
+                deepReadCount: 1,
+                bouncedReadCount: 1,
+                readUpdates: const <RecapReadUpdate>[
+                  RecapReadUpdate(
+                    ref: 'R1',
+                    threadId: 't_yest_1',
+                    boardId: '2',
+                    title: 'Rust 离线阅读器实测',
+                    verdict: 'substantive',
+                    badge: '楼主更新',
+                    after: '楼主放出新版安装包 [R1#12]',
+                    jumpToFloor: 12,
+                  ),
+                ],
+                missed: const <RecapMissedItem>[
+                  RecapMissedItem(
+                    ref: 'M1',
+                    threadId: 't_s4',
+                    boardId: '2',
+                    title: '离职手机被公司远程格式化',
+                    evidence: 'read',
+                    slot: 'serendipity',
+                    why: '跳出工具赛道看边界',
+                    angle: '法院判赔并要求书面道歉 [M1#1]',
+                    jumpToFloor: 1,
+                  ),
+                ],
+                dreamProposals: const <MemoryDreamProposal>[
+                  MemoryDreamProposal(
+                    id: 'dream_1',
+                    action: 'add_quest',
+                    label: '轻量 EPUB 阅读器设计',
+                    because: '昨天深读超过 4 分钟',
+                    ttlDays: 7,
+                  ),
+                ],
+                generatedAtMs: yestOpenMs + 7200000,
+                totalReadCount: 2,
+                footprintBoardIds: const <String>['2'],
+              ),
+            ),
+          ),
+          createdAtMs: yestOpenMs,
+          updatedAtMs: yestOpenMs,
+        ),
+      );
+
+      ThreadSelection? opened;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (s) => opened = s,
+                onOpenSettings: () {},
+                clock: () => now,
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+
+      // Latest brief edition expanded on top, older edition auto-collapsed to single row
+      expect(find.byKey(const Key('daily_brief_pulse')), findsOneWidget);
+      expect(find.text('Muse 从助手走向移动开发台'), findsOneWidget);
+      expect(find.text('离职手机被公司远程格式化'), findsOneWidget);
+      expect(
+        find.byKey(const Key('catchup_edition_collapsed_ed_brief_1')),
+        findsOneWidget,
+      );
+
+      // Tap lead pick jumps directly to thread floor
+      final leadPick = find.byKey(const Key('brief_lead_pick_t_lead_2_1'));
+      await tester.ensureVisible(leadPick);
+      await tester.tap(leadPick);
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, 't_lead_2');
+      expect(opened?.locator, const ContainingPost('pid_lead_1'));
+
+      // Switch to yesterday -> verify journal + closure + serendipity + accept semi-auto dream proposal
+      await tester.tap(find.byKey(Key('date_ruler_$yestKey')));
+      await _settle(tester);
+      expect(find.text('从自动化到离线阅读'), findsOneWidget);
+      expect(find.text('楼主更新'), findsOneWidget);
+      expect(find.text('破茧惊喜'), findsOneWidget);
+      final acceptBtn = find.byKey(const Key('dream_proposal_accept_dream_1'));
+      await tester.ensureVisible(acceptBtn);
+      await tester.tap(acceptBtn);
+      await _settle(tester);
+      expect(find.text('✓ 已记入'), findsOneWidget);
+
+      // Open Reader Memory sheet and verify persisted active quest
+      await tester.tap(find.byKey(const Key('hub_reader_memory_btn')));
+      await _settle(tester);
+      expect(find.text('✦ 阅读记忆档案'), findsOneWidget);
+      expect(find.text('轻量 EPUB 阅读器设计'), findsOneWidget);
+      Navigator.of(tester.element(find.text('✦ 阅读记忆档案'))).pop();
+      await _settle(tester);
+
+      // Dual-platform layout audit: Compact 320dp × 1.5x across all 3 themes
+      for (final themeTokens in const <DejavuThemeTokens>[
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.binding.setSurfaceSize(const Size(320, 760));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 760),
+                textScaler: TextScaler.linear(1.5),
+              ),
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(themeTokens),
+                home: Scaffold(
+                  body: IntelligenceHubPage(
+                    onOpenThread: (s) => opened = s,
+                    onOpenSettings: () {},
+                    clock: () => now,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+      }
+
+      // Expanded Desktop 1280dp: right rail brief metrics + Desktop Dialog framing
+      await tester.binding.setSurfaceSize(const Size(1280, 860));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                onOpenThread: (s) => opened = s,
+                onOpenSettings: () {},
+                clock: () => now,
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('daily_rail_panel')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('hub_reader_memory_btn')));
+      await _settle(tester);
+      expect(find.text('✦ 阅读记忆档案'), findsOneWidget);
+      expect(find.byTooltip('关闭 (Esc)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

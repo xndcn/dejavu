@@ -896,13 +896,21 @@ class UnifiedLocalSearchStore {
             category: LocalSearchCategory.ai,
             title: row.read<String>('title'),
             snippet: buildContextSnippet(bodyText, terms),
-            authorName: kind == 'daily' ? 'AI 日报' : 'AI 搜索',
+            authorName: switch (kind) {
+              'daily' => 'AI 日报',
+              'readerMemory' => '阅读记忆',
+              _ => 'AI 搜索',
+            },
             boardId: '',
             boardName: 'AI 情报',
             timestampMs: row.read<int>('updated_at_ms'),
             artifactId: artId,
             artifactKind: kind,
-            metaLabel: kind == 'daily' ? '活版日报' : 'AI 搜索历史',
+            metaLabel: switch (kind) {
+              'daily' => '活版日报',
+              'readerMemory' => '阅读记忆档案',
+              _ => 'AI 搜索历史',
+            },
             isAiChannel: true,
           ),
         );

@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 AI 日报「追平卡 + 议题折叠 + 日终回顾」工作台 + 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 5 工具切流 + Run 级调试台已实现
-> 核对日期：2026-12-11
+> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 5 工具切流 + Run 级调试台已实现
+> 核对日期：2026-12-13
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -103,3 +103,11 @@
 - **AI 日报分版独立追平（[intelligence_hub_page.dart](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[ai_task_orchestrator.dart](../../apps/dejavu/lib/core/ai_task_orchestrator.dart)、[idle_editorial_cover.dart](../../apps/dejavu/lib/core/idle_editorial_cover.dart)）**：新增 `selectedHubBoardIdProvider`（默认首位可见根版并在隐藏后自动回退）。仅启用 1 个版块时隐藏冗余版块切换条；启用 ≥ 2 个版块时在报头下方渲染 `accentAi` 声道无外框下划线版块眉带（含运行呼吸点 / 今日未看微点），各版独立同步、独立 `daily:<date>:b:<fid>` 任务去重与 `lastEditionToMs`/`seenUpToMs` 游标、独立消耗 Token；点击成稿胶囊/通知同步恢复日期与目标版块 Tab；读取缺失分版记录时自动对旧 `daily:YYYY-MM-DD` 做只读按版过滤兼容。桌面待机封面按可见版块及首位版块加载最近阅读与日报导语。
 - **统一三轨搜索范围隔离（[unified_search_sheet.dart](../../apps/dejavu/lib/features/search/unified_search_sheet.dart)、[ai_search_track_view.dart](../../apps/dejavu/lib/features/search/ai_search_track_view.dart)）**：单版启用时锁定该唯一版块并呈只读标识；双版/多版从 Feed 唤起时默认继承当前所在根版并一键切「全部已订阅」或另一可见版块；本地与远端结果均过滤已隐藏版块缓存/命中，`AI 搜索` 将当前限定版块透传至 `ForumVfs` / `ForumResearchAgent`。
 - **设置页与档案联动（[typography_studio_panel.dart](../../apps/dejavu/lib/features/settings/typography_studio_panel.dart)、[archive_toolbar_widgets.dart](../../apps/dejavu/lib/features/collections/archive_toolbar_widgets.dart)、[footprint_page.dart](../../apps/dejavu/lib/features/profile/footprint_page.dart)、[collections_page.dart](../../apps/dejavu/lib/features/collections/collections_page.dart)）**：「外观与阅读排印 → 行为、微图与扩展」并入「版块显示与顺序」设置卡，当 `Buy & Sell` 隐藏时在「交易版块扩展」下方显示休眠说明；收藏、读书笔记与阅读足迹永不因隐藏版块丢失，筛选下拉对历史来源中的已隐藏版块附低调「已隐藏」小字标注。
+## AI 日报 v6.0 混排简报、旧期折叠、昨日手账与阅读记忆档案
+
+- **今日追平总编简报与旧期单行自动折叠（[daily_brief_view.dart](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart)、[daily_today_view.dart](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart)、[daily_rail_panel.dart](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart)）**：
+  - 新版 `kind: 'brief'` 刊期由 `DailyBriefEditionView` 渲染为「✦ 本期气象 → 你在追的（含静默追更单行）→ 头条深读 · 跨帖聚合（短报 + 要点 + 分歧 + 直达芯片）→ 速览电报 · 一行省流 → 破茧一隅」，行内 `[T#楼]` 芯片直接定位原帖对应楼层；当天多次追平时仅**最新一期置顶展开**，更早各期自动折叠为单行（显示期次时间、气象摘要与未看微标，点击可随时展开/收起）。
+- **昨日手账、真正结局、值得补看与半自动做梦提议（[daily_recap_view.dart](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart)）**：
+  - 顶部渲染「✦ 昨日手账」（显示深读帖数与已滤 `<15s` 秒关数、手账标题与行内带 `[R#楼]` 的手账短文 + 24h 节律图），下方依次呈现「你走后的真正结局」（带 `badge` 徽标）、「安静的足迹」、「值得补看」（标注 `精准延伸` / `破茧惊喜` 并支持直达推荐楼层）及「✦ 做梦记忆提议」（每条带原始依据，用户点「记住」写入 `ReaderMemoryProfile` 并标记 `✓ 已记入`，或点「忽略」标记 `已忽略`）。
+- **单帖有效阅读时长上报与阅读记忆档案抽屉（[thread_reader_pane.dart](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)、[forum_agent_context.dart](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart)、[reader_memory_sheet.dart](../../apps/dejavu/lib/features/ai_studio/reader_memory_sheet.dart)、[intelligence_hub_page.dart](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[settings_subpages.dart](../../apps/dejavu/lib/features/settings/settings_subpages.dart)）**：
+  - 阅读器 `_flushReadProgress` 将 `_consumeActiveReadingSeconds()` 同步传入 `saveReadProgress(activeSecondsDelta: ...)`，落盘至 `read_state` 与 `daily_read_log`；日报报头与「设置 → AI 引擎 → 联网与提示词」提供「阅读记忆档案」入口，弹出 `showReaderMemorySheet` 透明展示长期关注、自动衰减近期课题、破茧邻接地带与 `<15s` 秒关噪声隔离，支持逐条一键移除及手动触发近 14 天记忆整理；提示词工坊同步纳管 `dailyCatchupBrief` 与 `readerMemoryDream`（开启交易扩展共 **29 项**，关闭 **28 项**）。[日报工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [设置与工坊回归](../../apps/dejavu/test/settings_test.dart)

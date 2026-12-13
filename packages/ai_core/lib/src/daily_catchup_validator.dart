@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:forum_core/forum_core.dart';
 
 import 'daily_catchup.dart';
+import 'reader_memory.dart';
 
 /// Strict JSON object extractor (§7.1):
 /// Tolerates leading/trailing whitespace and accidental ```json ... ``` fences;
@@ -491,9 +492,12 @@ final class ValidatedRecapResult {
   const ValidatedRecapResult({
     required this.ok,
     this.dayLine = '',
+    this.journalTitle = '',
+    this.journalProse = '',
     this.readUpdates = const <RecapReadUpdate>[],
     this.missed = const <RecapMissedItem>[],
     this.tomorrow = const <RecapTomorrowItem>[],
+    this.dreamProposals = const <MemoryDreamProposal>[],
     this.droppedClaims = 0,
     this.droppedReasons = const <String>[],
     this.lengthWarnings = const <String>[],
@@ -502,9 +506,12 @@ final class ValidatedRecapResult {
 
   final bool ok;
   final String dayLine;
+  final String journalTitle;
+  final String journalProse;
   final List<RecapReadUpdate> readUpdates;
   final List<RecapMissedItem> missed;
   final List<RecapTomorrowItem> tomorrow;
+  final List<MemoryDreamProposal> dreamProposals;
   final int droppedClaims;
   final List<String> droppedReasons;
   final List<String> lengthWarnings;
@@ -536,8 +543,34 @@ ValidatedRecapResult validateDayRecapOutput({
   };
   final allValidRefs = <String>{...readRefs.keys, ...missedRefs.keys};
 
-  // 1. day_line
-  final rawDayLine = map['day_line']?.toString().trim() ?? '';
+  // 1. journal_title / journal_prose / day_line
+  final rawJournalTitle =
+      (map['journal_title'] ?? map['title'])?.toString().trim() ?? '';
+  final rawJournalProse =
+      (map['journal_prose'] ?? map['journal'])?.toString().trim() ?? '';
+  final journalTitle = _stripIllegalRecapRefs(
+    rawJournalTitle,
+    validRefs: allValidRefs,
+    validFloorsByRef: validFloorsByRef,
+    forbidAllFloors: false,
+    onDropped: (r) {
+      dropped++;
+      reasons.add('journal_title $r');
+    },
+  );
+  final journalProse = _stripIllegalRecapRefs(
+    rawJournalProse,
+    validRefs: allValidRefs,
+    validFloorsByRef: validFloorsByRef,
+    forbidAllFloors: false,
+    onDropped: (r) {
+      dropped++;
+      reasons.add('journal_prose $r');
+    },
+  );
+  final rawDayLine =
+      (map['day_line'] ?? map['day_headline'])?.toString().trim() ??
+      (journalTitle.isNotEmpty ? journalTitle : '');
   final dayLine = _stripIllegalRecapRefs(
     rawDayLine,
     validRefs: allValidRefs,
@@ -552,11 +585,15 @@ ValidatedRecapResult validateDayRecapOutput({
     warnings.add('day_line 超长(${dayLine.runes.length}字)');
   }
 
-  // 2. read_updates
+  // 2. read_updates / closures
   final readUpdates = <RecapReadUpdate>[];
   final seenReadRefs = <String>{};
-  if (map['read_updates'] is List) {
-    for (final raw in map['read_updates'] as List) {
+  final rawUpdatesList = map['closures'] is List
+      ? map['closures'] as List
+      : (map['read_updates'] is List ? map['read_updates'] as List : null);
+  final isClosureMode = map['closures'] is List;
+  if (rawUpdatesList != null) {
+    for (final raw in rawUpdatesList) {
       if (raw is! Map) {
         dropped++;
         reasons.add('read_updates 项不是对象');
@@ -574,16 +611,21 @@ ValidatedRecapResult validateDayRecapOutput({
       final rawVerdict = raw['verdict']?.toString().trim() ?? '';
       if (rawVerdict == 'none') continue;
       String verdict;
-      if (rawVerdict == 'substantive' || rawVerdict == 'minor') {
+      if (isClosureMode) {
+        verdict = rawVerdict == 'minor' ? 'minor' : 'substantive';
+      } else if (rawVerdict == 'substantive' || rawVerdict == 'minor') {
         verdict = rawVerdict;
       } else {
         verdict = 'minor';
         dropped++;
         reasons.add('read_updates[$ref] 无效 verdict "$rawVerdict"，已回退 minor');
       }
+      final badge = raw['badge']?.toString().trim() ?? '';
 
+      final afterRaw =
+          (raw['conclusion'] ?? raw['after'])?.toString().trim() ?? '';
       final after = _stripIllegalRecapRefs(
-        raw['after']?.toString().trim() ?? '',
+        afterRaw,
         validRefs: allValidRefs,
         validFloorsByRef: validFloorsByRef,
         forbidAllFloors: false,
@@ -601,7 +643,7 @@ ValidatedRecapResult validateDayRecapOutput({
         warnings.add('read_updates[$ref].after 超长(${after.runes.length}字)');
       }
 
-      final rawJump = raw['jump_to'];
+      final rawJump = raw['jump_floor'] ?? raw['jump_to'];
       final parsedJump = rawJump is num
           ? rawJump.toInt()
           : int.tryParse(rawJump?.toString() ?? '');
@@ -624,6 +666,7 @@ ValidatedRecapResult validateDayRecapOutput({
           title: meta.title,
           verdict: verdict,
           after: after,
+          badge: badge,
           jumpToFloor: jumpTo,
           afterReplies: meta.afterReplies,
           readCursorFloor: meta.readCursorFloor,
@@ -633,11 +676,14 @@ ValidatedRecapResult validateDayRecapOutput({
     }
   }
 
-  // 3. missed (§7.4: title_only cannot cite floors; rewrite evidence to title_only if no excerpts)
+  // 3. missed / worth_picking_up (§7.4: title_only cannot cite floors; rewrite evidence to title_only if no excerpts)
   final missed = <RecapMissedItem>[];
   final seenMissedRefs = <String>{};
-  if (map['missed'] is List) {
-    for (final raw in map['missed'] as List) {
+  final rawMissedList = map['worth_picking_up'] is List
+      ? map['worth_picking_up'] as List
+      : (map['missed'] is List ? map['missed'] as List : null);
+  if (rawMissedList != null) {
+    for (final raw in rawMissedList) {
       if (raw is! Map) {
         dropped++;
         reasons.add('missed 项不是对象');
@@ -652,7 +698,9 @@ ValidatedRecapResult validateDayRecapOutput({
       }
       if (!seenMissedRefs.add(ref)) continue;
 
-      final modelEvidence = raw['evidence']?.toString().trim() ?? 'title_only';
+      final modelEvidence =
+          raw['evidence']?.toString().trim() ??
+          (meta.hasExcerpts ? 'read' : 'title_only');
       final effectiveEvidence = meta.hasExcerpts && modelEvidence == 'read'
           ? 'read'
           : 'title_only';
@@ -662,8 +710,13 @@ ValidatedRecapResult validateDayRecapOutput({
         reasons.add('missed[$ref] 无摘录却标为 read，已改写为 title_only');
       }
 
+      final rawSlot = raw['slot']?.toString().trim() ?? 'related';
+      final slot = rawSlot == 'serendipity' ? 'serendipity' : 'related';
+
+      final whyRaw = (raw['reason'] ?? raw['why'])?.toString().trim() ?? '';
+      final angleRaw = (raw['hook'] ?? raw['angle'])?.toString().trim() ?? '';
       final why = _stripIllegalRecapRefs(
-        raw['why']?.toString().trim() ?? '',
+        whyRaw,
         validRefs: allValidRefs,
         validFloorsByRef: validFloorsByRef,
         forbidAllFloors: isTitleOnly,
@@ -673,7 +726,7 @@ ValidatedRecapResult validateDayRecapOutput({
         },
       );
       final angle = _stripIllegalRecapRefs(
-        raw['angle']?.toString().trim() ?? '',
+        angleRaw,
         validRefs: allValidRefs,
         validFloorsByRef: validFloorsByRef,
         forbidAllFloors: isTitleOnly,
@@ -685,8 +738,21 @@ ValidatedRecapResult validateDayRecapOutput({
       if (why.runes.length > 40) {
         warnings.add('missed[$ref].why 超长(${why.runes.length}字)');
       }
-      if (angle.runes.length > 40) {
+      if (angle.runes.length > 55) {
         warnings.add('missed[$ref].angle 超长(${angle.runes.length}字)');
+      }
+
+      final rawJump = raw['jump_floor'] ?? raw['jump_to'];
+      final parsedJump = rawJump is num
+          ? rawJump.toInt()
+          : int.tryParse(rawJump?.toString() ?? '');
+      int? jumpTo;
+      if (!isTitleOnly &&
+          parsedJump != null &&
+          meta.validFloors.contains(parsedJump)) {
+        jumpTo = parsedJump;
+      } else if (!isTitleOnly && meta.validFloors.isNotEmpty) {
+        jumpTo = _extractFirstFloorForRef(angle, ref) ?? meta.validFloors.first;
       }
 
       missed.add(
@@ -701,6 +767,9 @@ ValidatedRecapResult validateDayRecapOutput({
           why: why,
           angle: angle,
           cardSeen: meta.cardSeen,
+          slot: slot,
+          jumpToFloor: jumpTo,
+          postIdByFloor: meta.postIdByFloor,
         ),
       );
     }
@@ -768,16 +837,651 @@ ValidatedRecapResult validateDayRecapOutput({
       );
     }
   }
+  // 5. dream_proposals / memory_nudge (semi-automatic dreaming suggestions)
+  final dreamProposals = <MemoryDreamProposal>[];
+  final rawNudges = map['dream_proposals'] is List
+      ? map['dream_proposals'] as List
+      : (map['memory_nudge'] is List ? map['memory_nudge'] as List : null);
+  if (rawNudges != null) {
+    var idx = 1;
+    for (final raw in rawNudges) {
+      if (raw is! Map) continue;
+      final label = (raw['label'] ?? raw['topic'])?.toString().trim() ?? '';
+      final because = (raw['because'] ?? raw['basis'])?.toString().trim() ?? '';
+      if (label.isEmpty) continue;
+      final rawAction = raw['action']?.toString().trim() ?? 'add_quest';
+      final action =
+          const <String>{
+            'add_quest',
+            'reinforce_interest',
+            'add_exploration',
+          }.contains(rawAction)
+          ? rawAction
+          : 'add_quest';
+      final ttlDays =
+          ((raw['ttl_days'] as num?)?.toInt() ?? kDefaultQuestTtlDays).clamp(
+            1,
+            30,
+          );
+      dreamProposals.add(
+        MemoryDreamProposal(
+          id: 'dream_$idx',
+          action: action,
+          label: label,
+          because: because,
+          ttlDays: ttlDays,
+          status: 'pending',
+        ),
+      );
+      idx++;
+      if (dreamProposals.length >= 2) break;
+    }
+  }
 
   return ValidatedRecapResult(
     ok: true,
     dayLine: dayLine,
+    journalTitle: journalTitle,
+    journalProse: journalProse,
     readUpdates: readUpdates,
     missed: missed,
     tomorrow: tomorrow,
+    dreamProposals: dreamProposals,
     droppedClaims: dropped,
     droppedReasons: reasons,
     lengthWarnings: warnings,
+  );
+}
+
+// ============================================================================
+// Stage 1 Unified Editorial Brief Validator (v6.0 Hybrid Catchup)
+// ============================================================================
+
+final class BriefThreadInputMeta {
+  const BriefThreadInputMeta({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.following,
+    this.readCursorFloor,
+    this.windowReplies = 0,
+    this.validFloors = const <int>{},
+    this.fallbackJumpFloor = 1,
+    this.postIdByFloor = const <int, String>{},
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final bool following;
+  final int? readCursorFloor;
+  final int windowReplies;
+  final Set<int> validFloors;
+  final int fallbackJumpFloor;
+  final Map<int, String> postIdByFloor;
+}
+
+final class ValidatedBriefResult {
+  const ValidatedBriefResult({
+    required this.ok,
+    this.brief,
+    this.droppedClaims = 0,
+    this.droppedReasons = const <String>[],
+    this.lengthWarnings = const <String>[],
+    this.error,
+  });
+
+  final bool ok;
+  final CatchupBriefEdition? brief;
+  final int droppedClaims;
+  final List<String> droppedReasons;
+  final List<String> lengthWarnings;
+  final String? error;
+}
+
+final RegExp _briefRefRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
+
+/// Validates unified `dailyCatchupBrief` JSON output against real `[T#]` tags
+/// and hydrated floor sets.
+ValidatedBriefResult validateDailyBriefOutput({
+  required String rawText,
+  required Map<String, BriefThreadInputMeta> threadsByRef,
+}) {
+  final parsed = parseStrictJsonObject(rawText);
+  if (parsed.map == null) {
+    return ValidatedBriefResult(
+      ok: false,
+      error: DiagnosticText.redact(parsed.error ?? 'JSON 解析失败'),
+    );
+  }
+  final map = parsed.map!;
+  var dropped = 0;
+  final reasons = <String>[];
+  final warnings = <String>[];
+
+  final validRefs = threadsByRef.keys.toSet();
+  final validFloorsByRef = <String, Set<int>>{
+    for (final e in threadsByRef.entries) e.key: e.value.validFloors,
+  };
+
+  String cleanRefs(String raw, String field) {
+    if (raw.isEmpty) return '';
+    final out = raw.replaceAllMapped(_briefRefRegex, (m) {
+      final ref = m[1]!.toUpperCase();
+      final floorStr = m[2];
+      if (!validRefs.contains(ref)) {
+        dropped++;
+        reasons.add('$field 引用了不存在的编号 ${m[0]}');
+        return '';
+      }
+      if (floorStr != null) {
+        final floor = int.tryParse(floorStr);
+        final allowed = validFloorsByRef[ref] ?? const <int>{};
+        if (floor == null || !allowed.contains(floor)) {
+          dropped++;
+          reasons.add('$field 引用了不存在的楼层 ${m[0]}');
+          return '[$ref]';
+        }
+        return '[$ref#$floor]';
+      }
+      return '[$ref]';
+    });
+    return out.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+  }
+
+  int resolveJumpFloor(
+    BriefThreadInputMeta meta,
+    Object? rawJump,
+    String text,
+  ) {
+    final parsedFloor = rawJump is num
+        ? rawJump.toInt()
+        : int.tryParse(rawJump?.toString() ?? '');
+    if (parsedFloor != null && meta.validFloors.contains(parsedFloor)) {
+      return parsedFloor;
+    }
+    if (parsedFloor != null) {
+      dropped++;
+      reasons.add('jump_floor [${meta.ref}#$parsedFloor] 不在范围内，已回退');
+    }
+    for (final m in _briefRefRegex.allMatches(text)) {
+      if (m[1]?.toUpperCase() == meta.ref && m[2] != null) {
+        final f = int.tryParse(m[2]!);
+        if (f != null && meta.validFloors.contains(f)) return f;
+      }
+    }
+    return meta.fallbackJumpFloor;
+  }
+
+  final pulse = cleanRefs(map['pulse']?.toString().trim() ?? '', 'pulse');
+  if (pulse.runes.length > 48) {
+    warnings.add('pulse 超长(${pulse.runes.length}字)');
+  }
+
+  // 1. follow_updates + quiet_follows
+  final followUpdates = <BriefFollowUpdate>[];
+  final seenFollowRefs = <String>{};
+  final rawFollows = map['follow_updates'];
+  if (rawFollows is List) {
+    for (final item in rawFollows) {
+      if (item is! Map) continue;
+      final ref = _normalizeTag(item['ref']?.toString() ?? '');
+      final meta = threadsByRef[ref];
+      if (meta == null) {
+        dropped++;
+        reasons.add('follow_updates 含未知编号 $ref');
+        continue;
+      }
+      if (!seenFollowRefs.add(ref)) continue;
+      final update = cleanRefs(
+        (item['update'] ?? item['delta'])?.toString().trim() ?? '',
+        'follow_updates[$ref]',
+      );
+      if (update.isEmpty) continue;
+      final jf = resolveJumpFloor(meta, item['jump_floor'], update);
+      followUpdates.add(
+        BriefFollowUpdate(
+          ref: ref,
+          threadId: meta.threadId,
+          boardId: meta.boardId,
+          title: meta.title,
+          update: update,
+          jumpFloor: jf,
+          jumpPostId: meta.postIdByFloor[jf],
+          readCursorFloor: meta.readCursorFloor,
+          windowReplies: meta.windowReplies,
+        ),
+      );
+    }
+  }
+
+  final quietFollowRefs = <BriefThreadRef>[];
+  final seenQuiet = <String>{...seenFollowRefs};
+  final rawQuiet = map['quiet_follows'];
+  if (rawQuiet is List) {
+    for (final item in rawQuiet) {
+      final ref = _normalizeTag(item?.toString() ?? '');
+      final meta = threadsByRef[ref];
+      if (meta != null && seenQuiet.add(ref)) {
+        quietFollowRefs.add(
+          BriefThreadRef(
+            ref: ref,
+            threadId: meta.threadId,
+            boardId: meta.boardId,
+            title: meta.title,
+            windowReplies: meta.windowReplies,
+            postIdByFloor: meta.postIdByFloor,
+          ),
+        );
+      }
+    }
+  }
+
+  // 2. lead_stories (narrative cross-thread brief + takeaway + optional sides + picks)
+  final leadStories = <BriefLeadStory>[];
+  final rawLeads = map['lead_stories'];
+  if (rawLeads is List) {
+    for (final item in rawLeads) {
+      if (item is! Map) continue;
+      final headline = cleanRefs(
+        item['headline']?.toString().trim() ?? '',
+        'lead.headline',
+      );
+      final prose = cleanRefs(
+        (item['prose'] ?? item['summary'])?.toString().trim() ?? '',
+        'lead.prose',
+      );
+      if (headline.isEmpty || prose.isEmpty) {
+        dropped++;
+        reasons.add('lead_story 缺少 headline 或 prose');
+        continue;
+      }
+      final kicker = item['kicker']?.toString().trim() ?? '';
+      final tag = item['tag']?.toString().trim() ?? '议题聚合';
+      final takeaway = cleanRefs(
+        item['takeaway']?.toString().trim() ?? '',
+        'lead.takeaway',
+      );
+
+      final tRefs = <String>[];
+      final tIds = <String>[];
+      final seenLeadT = <String>{};
+      if (item['threads'] is List) {
+        for (final t in item['threads'] as List) {
+          final ref = _normalizeTag(t?.toString() ?? '');
+          final meta = threadsByRef[ref];
+          if (meta != null && seenLeadT.add(ref)) {
+            tRefs.add(ref);
+            tIds.add(meta.threadId);
+          }
+        }
+      }
+      // Also pick up any [T#] cited directly inside prose if threads array omitted it.
+      for (final m in _briefRefRegex.allMatches(prose)) {
+        final ref = m[1]!.toUpperCase();
+        final meta = threadsByRef[ref];
+        if (meta != null && seenLeadT.add(ref)) {
+          tRefs.add(ref);
+          tIds.add(meta.threadId);
+        }
+      }
+      if (tRefs.isEmpty) {
+        dropped++;
+        reasons.add('lead_story「$headline」未关联有效帖子');
+        continue;
+      }
+
+      final sides = <BriefLeadSide>[];
+      if (item['sides'] is List) {
+        for (final s in item['sides'] as List) {
+          if (s is! Map) continue;
+          final label = s['label']?.toString().trim() ?? '';
+          final view = cleanRefs(
+            s['view']?.toString().trim() ?? '',
+            'lead.side',
+          );
+          if (label.isNotEmpty && view.isNotEmpty) {
+            sides.add(BriefLeadSide(label: label, view: view));
+          }
+          if (sides.length >= 2) break;
+        }
+      }
+
+      final picks = <BriefLeadPick>[];
+      final seenPickRefs = <String>{};
+      if (item['picks'] is List) {
+        for (final p in item['picks'] as List) {
+          if (p is! Map) continue;
+          final ref = _normalizeTag(p['ref']?.toString() ?? '');
+          final meta = threadsByRef[ref];
+          if (meta == null || !seenPickRefs.add(ref)) continue;
+          final label = p['label']?.toString().trim() ?? '';
+          final jf = resolveJumpFloor(meta, p['jump_floor'], prose);
+          picks.add(
+            BriefLeadPick(
+              ref: ref,
+              threadId: meta.threadId,
+              boardId: meta.boardId,
+              title: meta.title,
+              label: label.isEmpty ? meta.title : label,
+              jumpFloor: jf,
+              jumpPostId: meta.postIdByFloor[jf],
+            ),
+          );
+        }
+      }
+      if (picks.isEmpty) {
+        final firstMeta = threadsByRef[tRefs.first]!;
+        final jf = resolveJumpFloor(firstMeta, null, prose);
+        picks.add(
+          BriefLeadPick(
+            ref: firstMeta.ref,
+            threadId: firstMeta.threadId,
+            boardId: firstMeta.boardId,
+            title: firstMeta.title,
+            label: '查看原帖',
+            jumpFloor: jf,
+            jumpPostId: firstMeta.postIdByFloor[jf],
+          ),
+        );
+      }
+
+      leadStories.add(
+        BriefLeadStory(
+          headline: headline,
+          kicker: kicker,
+          tag: tag,
+          threadRefs: tRefs,
+          threadIds: tIds,
+          prose: prose,
+          takeaway: takeaway,
+          sides: sides,
+          picks: picks,
+        ),
+      );
+      if (leadStories.length >= kBriefMaxLeadStories) break;
+    }
+  }
+
+  // 3. quick_scan
+  final quickScan = <BriefQuickScanItem>[];
+  final seenQuick = <String>{};
+  if (map['quick_scan'] is List) {
+    for (final item in map['quick_scan'] as List) {
+      if (item is! Map) continue;
+      final ref = _normalizeTag(item['ref']?.toString() ?? '');
+      final meta = threadsByRef[ref];
+      if (meta == null || !seenQuick.add(ref)) {
+        if (meta == null) {
+          dropped++;
+          reasons.add('quick_scan 含未知编号 $ref');
+        }
+        continue;
+      }
+      final oneLiner = cleanRefs(
+        item['one_liner']?.toString().trim() ?? '',
+        'quick_scan[$ref]',
+      );
+      if (oneLiner.isEmpty) continue;
+      final tag = item['tag']?.toString().trim() ?? '讨论';
+      final jf = resolveJumpFloor(meta, item['jump_floor'], oneLiner);
+      quickScan.add(
+        BriefQuickScanItem(
+          ref: ref,
+          threadId: meta.threadId,
+          boardId: meta.boardId,
+          title: meta.title,
+          tag: tag,
+          oneLiner: oneLiner,
+          jumpFloor: jf,
+          jumpPostId: meta.postIdByFloor[jf],
+        ),
+      );
+      if (quickScan.length >= kBriefMaxQuickScan) break;
+    }
+  }
+
+  // 4. serendipity ("破茧一隅")
+  final serendipity = <BriefSerendipityItem>[];
+  final seenSeren = <String>{};
+  if (map['serendipity'] is List) {
+    for (final item in map['serendipity'] as List) {
+      if (item is! Map) continue;
+      final ref = _normalizeTag(item['ref']?.toString() ?? '');
+      final meta = threadsByRef[ref];
+      if (meta == null || !seenSeren.add(ref)) {
+        if (meta == null) {
+          dropped++;
+          reasons.add('serendipity 含未知编号 $ref');
+        }
+        continue;
+      }
+      final angle = cleanRefs(
+        item['angle']?.toString().trim() ?? '',
+        'serendipity[$ref]',
+      );
+      if (angle.isEmpty) continue;
+      final whyOutside = item['why_outside']?.toString().trim() ?? '';
+      final jf = resolveJumpFloor(meta, item['jump_floor'], angle);
+      serendipity.add(
+        BriefSerendipityItem(
+          ref: ref,
+          threadId: meta.threadId,
+          boardId: meta.boardId,
+          title: meta.title,
+          angle: angle,
+          whyOutside: whyOutside,
+          jumpFloor: jf,
+          jumpPostId: meta.postIdByFloor[jf],
+        ),
+      );
+      if (serendipity.length >= kBriefMaxSerendipity) break;
+    }
+  }
+
+  if (followUpdates.isEmpty &&
+      quietFollowRefs.isEmpty &&
+      leadStories.isEmpty &&
+      quickScan.isEmpty &&
+      serendipity.isEmpty) {
+    return ValidatedBriefResult(
+      ok: false,
+      error: '总编简报未产出任何有效条目',
+      droppedClaims: dropped,
+      droppedReasons: reasons,
+    );
+  }
+
+  final resolvedThreadRefs = <String, BriefThreadRef>{
+    for (final e in threadsByRef.entries)
+      e.key: BriefThreadRef(
+        ref: e.key,
+        threadId: e.value.threadId,
+        boardId: e.value.boardId,
+        title: e.value.title,
+        windowReplies: e.value.windowReplies,
+        postIdByFloor: e.value.postIdByFloor,
+      ),
+  };
+
+  return ValidatedBriefResult(
+    ok: true,
+    brief: CatchupBriefEdition(
+      pulse: pulse.isNotEmpty ? pulse : '本时段社区更新已整理完毕。',
+      followUpdates: followUpdates,
+      quietFollowRefs: quietFollowRefs,
+      leadStories: leadStories,
+      quickScan: quickScan,
+      serendipity: serendipity,
+      threadRefs: resolvedThreadRefs,
+      droppedClaims: dropped,
+      droppedReasons: reasons,
+    ),
+    droppedClaims: dropped,
+    droppedReasons: reasons,
+    lengthWarnings: warnings,
+  );
+}
+
+// ============================================================================
+// Dreaming Memory Consolidation Validator
+// ============================================================================
+
+final class ValidatedDreamMemoryResult {
+  const ValidatedDreamMemoryResult({
+    required this.ok,
+    this.profile,
+    this.error,
+  });
+
+  final bool ok;
+  final ReaderMemoryProfile? profile;
+  final String? error;
+}
+
+ValidatedDreamMemoryResult validateDreamMemoryOutput({
+  required String rawText,
+  required int nowMs,
+  String? dateKey,
+}) {
+  final parsed = parseStrictJsonObject(rawText);
+  if (parsed.map == null) {
+    return ValidatedDreamMemoryResult(
+      ok: false,
+      error: DiagnosticText.redact(parsed.error ?? '记忆整理 JSON 解析失败'),
+    );
+  }
+  final map = parsed.map!;
+  final summaryLine = map['summary_line']?.toString().trim() ?? '';
+
+  String normDedup(String s) => s.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+
+  final stable = <MemoryStableInterest>[];
+  final seenStable = <String>{};
+  if (map['stable_interests'] is List) {
+    var i = 1;
+    for (final raw in map['stable_interests'] as List) {
+      if (raw is! Map) continue;
+      final topic = raw['topic']?.toString().trim() ?? '';
+      if (topic.isEmpty || !seenStable.add(normDedup(topic))) continue;
+      final conf = raw['confidence']?.toString().trim() == 'high'
+          ? 'high'
+          : 'medium';
+      stable.add(
+        MemoryStableInterest(
+          id: 'si_${nowMs}_$i',
+          topic: topic,
+          why: raw['why']?.toString().trim() ?? '',
+          confidence: conf,
+          evidence:
+              (raw['evidence'] as List?)
+                  ?.map((e) => e?.toString().trim() ?? '')
+                  .where((s) => s.isNotEmpty)
+                  .take(4)
+                  .toList() ??
+              const <String>[],
+          updatedAtMs: nowMs,
+        ),
+      );
+      i++;
+      if (stable.length >= 6) break;
+    }
+  }
+
+  final quests = <MemoryActiveQuest>[];
+  final seenQuests = <String>{};
+  if (map['active_quests'] is List) {
+    var i = 1;
+    for (final raw in map['active_quests'] as List) {
+      if (raw is! Map) continue;
+      final quest = raw['quest']?.toString().trim() ?? '';
+      if (quest.isEmpty || !seenQuests.add(normDedup(quest))) continue;
+      final ttl = ((raw['ttl_days'] as num?)?.toInt() ?? kDefaultQuestTtlDays)
+          .clamp(1, 30);
+      quests.add(
+        MemoryActiveQuest(
+          id: 'aq_${nowMs}_$i',
+          quest: quest,
+          evidence:
+              (raw['evidence'] as List?)
+                  ?.map((e) => e?.toString().trim() ?? '')
+                  .where((s) => s.isNotEmpty)
+                  .take(4)
+                  .toList() ??
+              const <String>[],
+          createdAtMs: nowMs,
+          expiresAtMs: nowMs + ttl * Duration.millisecondsPerDay,
+        ),
+      );
+      i++;
+      if (quests.length >= 5) break;
+    }
+  }
+
+  final edges = <MemoryExplorationEdge>[];
+  final seenEdges = <String>{};
+  if (map['exploration_edges'] is List) {
+    var i = 1;
+    for (final raw in map['exploration_edges'] as List) {
+      if (raw is! Map) continue;
+      final dir = raw['direction']?.toString().trim() ?? '';
+      if (dir.isEmpty || !seenEdges.add(normDedup(dir))) continue;
+      edges.add(
+        MemoryExplorationEdge(
+          id: 'ex_${nowMs}_$i',
+          direction: dir,
+          bridge: raw['bridge']?.toString().trim() ?? '',
+        ),
+      );
+      i++;
+      if (edges.length >= 4) break;
+    }
+  }
+
+  final mutes = <MemoryMuteSignal>[];
+  final seenMutes = <String>{};
+  if (map['mute_signals'] is List) {
+    var i = 1;
+    for (final raw in map['mute_signals'] as List) {
+      if (raw is! Map) continue;
+      final pat = raw['pattern']?.toString().trim() ?? '';
+      if (pat.isEmpty || !seenMutes.add(normDedup(pat))) continue;
+      mutes.add(
+        MemoryMuteSignal(
+          id: 'mt_${nowMs}_$i',
+          pattern: pat,
+          reason: raw['reason']?.toString().trim() ?? '',
+        ),
+      );
+      i++;
+      if (mutes.length >= 5) break;
+    }
+  }
+
+  if (summaryLine.isEmpty &&
+      stable.isEmpty &&
+      quests.isEmpty &&
+      edges.isEmpty &&
+      mutes.isEmpty) {
+    return const ValidatedDreamMemoryResult(
+      ok: false,
+      error: '记忆整理未产出任何有效字段，已保留原记忆档案',
+    );
+  }
+
+  return ValidatedDreamMemoryResult(
+    ok: true,
+    profile: ReaderMemoryProfile(
+      summaryLine: summaryLine,
+      stableInterests: stable,
+      activeQuests: quests,
+      explorationEdges: edges,
+      muteSignals: mutes,
+      lastDreamedAtMs: nowMs,
+      lastDreamedDateKey: dateKey,
+    ),
   );
 }
 
@@ -856,7 +1560,7 @@ String _stripIllegalCardRefs(
   return cleaned.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
 }
 
-final RegExp _recapRefRegex = RegExp(r'\[([RM]\d+)(?:#(\d+))?\]');
+final RegExp _recapRefRegex = RegExp(r'\[([RM]\d+)(?:#(\d+)楼?)?\]');
 final RegExp _bareFloorInTitleOnlyRegex = RegExp(
   r'(?:\[#\d+\]|(?<![A-Za-z0-9])#\d+楼?)',
 );
@@ -885,10 +1589,11 @@ String _stripIllegalRecapRefs(
       final allowed = validFloorsByRef[ref] ?? const <int>{};
       if (floor == null || !allowed.contains(floor)) {
         onDropped('引用了不存在的楼层 ${m[0]}');
-        return '';
+        return '[$ref]';
       }
+      return '[$ref#$floor]';
     }
-    return m[0]!;
+    return '[$ref]';
   });
   if (forbidAllFloors) {
     out = out.replaceAllMapped(_bareFloorInTitleOnlyRegex, (m) {

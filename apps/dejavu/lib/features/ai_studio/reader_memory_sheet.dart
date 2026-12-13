@@ -1,0 +1,561 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forui/forui.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/providers.dart';
+import '../../core/settings_state.dart';
+import 'forum_agent_context.dart';
+import 'forum_intelligence_source.dart';
+
+/// Opens the transparent, user-editable "阅读记忆档案" (Dreaming Memory) adaptive sheet.
+Future<void> showReaderMemorySheet(
+  BuildContext context, {
+  LlmProviderBuilder? providerBuilder,
+}) {
+  return showEditorialAdaptiveSheet<void>(
+    context: context,
+    desktopMaxWidth: 540,
+    builder: (ctx, isDialog) {
+      final maxH = math.min(560.0, MediaQuery.sizeOf(ctx).height * 0.72);
+      return EditorialSheetContainer(
+        isDialog: isDialog,
+        title: '✦ 阅读记忆档案',
+        subtitle: '纯本地沉淀 · 随时可审阅删改 · 不评判人格',
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: ReaderMemorySheetBody(providerBuilder: providerBuilder),
+        ),
+      );
+    },
+  );
+}
+
+class ReaderMemorySheetBody extends ConsumerStatefulWidget {
+  const ReaderMemorySheetBody({this.providerBuilder, super.key});
+
+  final LlmProviderBuilder? providerBuilder;
+
+  @override
+  ConsumerState<ReaderMemorySheetBody> createState() =>
+      _ReaderMemorySheetBodyState();
+}
+
+class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
+  ReaderMemoryProfile _profile = const ReaderMemoryProfile();
+  bool _loading = true;
+  bool _dreaming = false;
+  AiStageProgress? _progress;
+  String? _error;
+  LlmCancelToken? _cancelToken;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_loadProfile());
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadProfile() async {
+    final store = ref.read(livingArtifactStoreProvider);
+    final siteId = ref.read(forumRepositoryProvider).siteId;
+    final art = await store.load(siteId, ReaderMemoryProfile.artifactId);
+    final raw = art?.payload.readerMemory ?? const ReaderMemoryProfile();
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    if (!mounted) return;
+    setState(() {
+      _profile = raw.pruneExpired(nowMs);
+      _loading = false;
+    });
+  }
+
+  Future<void> _saveProfile(ReaderMemoryProfile next) async {
+    final store = ref.read(livingArtifactStoreProvider);
+    final siteId = ref.read(forumRepositoryProvider).siteId;
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final existing = await store.load(siteId, ReaderMemoryProfile.artifactId);
+    final artifact = LivingArtifact(
+      siteId: siteId,
+      id: ReaderMemoryProfile.artifactId,
+      kind: LivingArtifactKind.readerMemory,
+      title: '阅读记忆档案',
+      brief: next.summaryLine,
+      payload: (existing?.payload ?? const LivingArtifactPayload()).copyWith(
+        readerMemory: next,
+      ),
+      createdAtMs: existing?.createdAtMs ?? nowMs,
+      updatedAtMs: nowMs,
+    );
+    await store.save(artifact);
+    if (!mounted) return;
+    setState(() => _profile = next);
+  }
+
+  Future<void> _runDreamConsolidation() async {
+    if (_dreaming) return;
+    final settings = ref.read(appSettingsProvider);
+    final provider = widget.providerBuilder != null
+        ? widget.providerBuilder!(settings)
+        : ref
+              .read(appDependenciesProvider)
+              .createLlmProvider(settings, featureTag: 'readerMemoryDream');
+    final effectiveModel = settings.llmModel.trim();
+    if (provider == null ||
+        (widget.providerBuilder == null && effectiveModel.isEmpty)) {
+      provider?.close();
+      setState(() => _error = '尚未配置 AI 引擎、模型或 API Key，请先前往「设置 → AI 引擎」配置。');
+      return;
+    }
+
+    final token = LlmCancelToken();
+    setState(() {
+      _dreaming = true;
+      _error = null;
+      _cancelToken = token;
+      _progress = const AiStageProgress(
+        stepIndex: 1,
+        totalSteps: 2,
+        fraction: 0.15,
+        title: '收集近期阅读与笔记信号',
+      );
+    });
+
+    try {
+      final repo = ref.read(forumRepositoryProvider);
+      final source = ForumIntelligenceSource(
+        repo,
+        ref.read(summaryStoreProvider),
+        ref.read(hotRadarStoreProvider),
+        () => ref.read(boardIntelligenceProvider),
+      );
+      final prompts = ref
+          .read(boardIntelligenceProvider)
+          .prompts(
+            store: ref.read(promptOverrideStoreProvider),
+            userInterests: settings.aiUserInterests,
+          );
+      final agent = ForumResearchAgent(
+        request: EditorialRequest(
+          provider: provider,
+          model: effectiveModel.isEmpty ? 'test-model' : effectiveModel,
+          usageLedger: ref.read(usageLedgerProvider),
+          prompts: prompts,
+          budget: settings.toBudgetConfig(),
+        ),
+        store: ref.read(livingArtifactStoreProvider),
+        forum: ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+          profileStatsStore: ref.read(profileStatsStoreProvider),
+        ),
+        prompts: prompts,
+      );
+      final result = await agent.runMemoryDreamConsolidation(
+        cancelToken: token,
+        onProgress: (p) {
+          if (mounted) setState(() => _progress = p);
+        },
+      );
+      if (!mounted) return;
+      setState(() {
+        _profile = result;
+        _dreaming = false;
+        _cancelToken = null;
+      });
+    } on LlmCancelledException {
+      if (!mounted) return;
+      setState(() {
+        _dreaming = false;
+        _cancelToken = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _dreaming = false;
+        _cancelToken = null;
+        _error = DiagnosticText.redact(e.toString());
+      });
+    } finally {
+      provider.close();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+
+    if (_loading) {
+      return const Padding(
+        padding: EdgeInsets.all(24),
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+      );
+    }
+
+    return ListView(
+      shrinkWrap: true,
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+      children: <Widget>[
+        if (_dreaming) ...<Widget>[
+          EditorialStageProgressCard(
+            stepIndex: _progress?.stepIndex ?? 1,
+            totalSteps: _progress?.totalSteps ?? 2,
+            fraction: _progress?.fraction ?? 0.3,
+            title: _progress?.title ?? '正在整理阅读记忆',
+            detail: _progress?.detail,
+            onStop: () => _cancelToken?.cancel(),
+          ),
+          const SizedBox(height: 12),
+        ] else ...<Widget>[
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              Text(
+                _profile.lastDreamedDateKey != null
+                    ? '上次整理：${_profile.lastDreamedDateKey}'
+                    : '尚未执行过做梦整理',
+                style: type.metaMono.copyWith(
+                  fontSize: 11,
+                  color: tokens.inkMuted,
+                ),
+              ),
+              EditorialButton(
+                key: const Key('reader_memory_run_dream_btn'),
+                label: '立即整理近 14 天记忆',
+                icon: FLucideIcons.sparkles,
+                variant: EditorialButtonVariant.ai,
+                compact: true,
+                onPressed: _runDreamConsolidation,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_error != null) ...<Widget>[
+          EditorialStatusBanner(
+            tone: EditorialBannerTone.warn,
+            message: _error!,
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (_profile.isEmpty) ...<Widget>[
+          const EditorialEmptyState(
+            icon: FLucideIcons.sparkles,
+            title: '还没有沉淀的阅读记忆',
+            subtitle:
+                '生成「昨日回顾」时会自动给出轻提议供你确认记住，你也可以点击上方按钮直接基于收藏、回帖、划线笔记与单帖有效阅读时长（自动过滤 <15 秒秒关）整理一次。',
+          ),
+        ] else ...<Widget>[
+          if (_profile.summaryLine.isNotEmpty) ...<Widget>[
+            Container(
+              padding: const EdgeInsets.only(left: 11, top: 3, bottom: 3),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: tokens.accentAi, width: 2),
+                ),
+              ),
+              child: Text(
+                _profile.summaryLine,
+                style: type.readingBody.copyWith(
+                  fontSize: 14,
+                  height: 1.55,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          if (_profile.stableInterests.isNotEmpty) ...<Widget>[
+            _MemorySectionHeader(
+              label: '长期稳定关注 (${_profile.stableInterests.length})',
+            ),
+            const SizedBox(height: 6),
+            _MemoryCardList(
+              children: <Widget>[
+                for (final item in _profile.stableInterests)
+                  _MemoryItemRow(
+                    title: item.topic,
+                    subtitle: item.why,
+                    evidence: item.evidence.join(' · '),
+                    badge: item.confidence == 'high' ? '高置信' : '中置信',
+                    onRemove: () => unawaited(
+                      _saveProfile(
+                        _profile.copyWith(
+                          stableInterests: _profile.stableInterests
+                              .where((e) => e.id != item.id)
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          if (_profile.activeQuests.isNotEmpty) ...<Widget>[
+            _MemorySectionHeader(
+              label: '近期课题 · 自动衰减 (${_profile.activeQuests.length})',
+            ),
+            const SizedBox(height: 6),
+            _MemoryCardList(
+              children: <Widget>[
+                for (final q in _profile.activeQuests)
+                  _MemoryItemRow(
+                    title: q.quest,
+                    subtitle: '',
+                    evidence: q.evidence.join(' · '),
+                    badge: '余 ${q.remainingDaysAt(nowMs)} 天',
+                    onRemove: () => unawaited(
+                      _saveProfile(
+                        _profile.copyWith(
+                          activeQuests: _profile.activeQuests
+                              .where((e) => e.id != q.id)
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          if (_profile.explorationEdges.isNotEmpty) ...<Widget>[
+            _MemorySectionHeader(
+              label: '破茧邻接地带 (${_profile.explorationEdges.length})',
+            ),
+            const SizedBox(height: 6),
+            _MemoryCardList(
+              children: <Widget>[
+                for (final edge in _profile.explorationEdges)
+                  _MemoryItemRow(
+                    title: edge.direction,
+                    subtitle: edge.bridge,
+                    evidence: '',
+                    badge: '破茧',
+                    onRemove: () => unawaited(
+                      _saveProfile(
+                        _profile.copyWith(
+                          explorationEdges: _profile.explorationEdges
+                              .where((e) => e.id != edge.id)
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 14),
+          ],
+
+          if (_profile.muteSignals.isNotEmpty) ...<Widget>[
+            _MemorySectionHeader(
+              label: '秒关噪声隔离 (<15秒 · ${_profile.muteSignals.length})',
+            ),
+            const SizedBox(height: 6),
+            _MemoryCardList(
+              children: <Widget>[
+                for (final m in _profile.muteSignals)
+                  _MemoryItemRow(
+                    title: m.pattern,
+                    subtitle: m.reason,
+                    evidence: '',
+                    badge: '已隔离',
+                    onRemove: () => unawaited(
+                      _saveProfile(
+                        _profile.copyWith(
+                          muteSignals: _profile.muteSignals
+                              .where((e) => e.id != m.id)
+                              .toList(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+}
+
+class _MemorySectionHeader extends StatelessWidget {
+  const _MemorySectionHeader({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Text(
+      label,
+      style: type.metaMono.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w700,
+        color: tokens.inkSecondary,
+      ),
+    );
+  }
+}
+
+class _MemoryCardList extends StatelessWidget {
+  const _MemoryCardList({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Container(
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (var i = 0; i < children.length; i++) ...<Widget>[
+            if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+            children[i],
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MemoryItemRow extends StatelessWidget {
+  const _MemoryItemRow({
+    required this.title,
+    required this.subtitle,
+    required this.evidence,
+    required this.badge,
+    required this.onRemove,
+  });
+
+  final String title;
+  final String subtitle;
+  final String evidence;
+  final String badge;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5.5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accentAiSoft,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rXs,
+                        ),
+                      ),
+                      child: Text(
+                        badge,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.accentAi,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (subtitle.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12.2,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                ],
+                if (evidence.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    '依据：$evidence',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          Tooltip(
+            message: '移除该条记忆',
+            child: Material(
+              color: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: onRemove,
+                child: SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Center(
+                    child: Icon(
+                      FLucideIcons.x,
+                      size: 15,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

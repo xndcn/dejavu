@@ -3351,6 +3351,18 @@ class $ReadStateTableTable extends ReadStateTable
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _activeSecondsMeta = const VerificationMeta(
+    'activeSeconds',
+  );
+  @override
+  late final GeneratedColumn<int> activeSeconds = GeneratedColumn<int>(
+    'active_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     siteId,
@@ -3359,6 +3371,7 @@ class $ReadStateTableTable extends ReadStateTable
     lastReadSortKey,
     lastOpenedAtMs,
     lastReadReplyCount,
+    activeSeconds,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3426,6 +3439,15 @@ class $ReadStateTableTable extends ReadStateTable
         ),
       );
     }
+    if (data.containsKey('active_seconds')) {
+      context.handle(
+        _activeSecondsMeta,
+        activeSeconds.isAcceptableOrUnknown(
+          data['active_seconds']!,
+          _activeSecondsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3459,6 +3481,10 @@ class $ReadStateTableTable extends ReadStateTable
         DriftSqlType.int,
         data['${effectivePrefix}last_read_reply_count'],
       ),
+      activeSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}active_seconds'],
+      )!,
     );
   }
 
@@ -3475,6 +3501,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   final int? lastReadSortKey;
   final int lastOpenedAtMs;
   final int? lastReadReplyCount;
+  final int activeSeconds;
   const ReadStateRow({
     required this.siteId,
     required this.threadId,
@@ -3482,6 +3509,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     this.lastReadSortKey,
     required this.lastOpenedAtMs,
     this.lastReadReplyCount,
+    required this.activeSeconds,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3498,6 +3526,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     if (!nullToAbsent || lastReadReplyCount != null) {
       map['last_read_reply_count'] = Variable<int>(lastReadReplyCount);
     }
+    map['active_seconds'] = Variable<int>(activeSeconds);
     return map;
   }
 
@@ -3515,6 +3544,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadReplyCount: lastReadReplyCount == null && nullToAbsent
           ? const Value.absent()
           : Value(lastReadReplyCount),
+      activeSeconds: Value(activeSeconds),
     );
   }
 
@@ -3530,6 +3560,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadSortKey: serializer.fromJson<int?>(json['lastReadSortKey']),
       lastOpenedAtMs: serializer.fromJson<int>(json['lastOpenedAtMs']),
       lastReadReplyCount: serializer.fromJson<int?>(json['lastReadReplyCount']),
+      activeSeconds: serializer.fromJson<int>(json['activeSeconds']),
     );
   }
   @override
@@ -3542,6 +3573,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       'lastReadSortKey': serializer.toJson<int?>(lastReadSortKey),
       'lastOpenedAtMs': serializer.toJson<int>(lastOpenedAtMs),
       'lastReadReplyCount': serializer.toJson<int?>(lastReadReplyCount),
+      'activeSeconds': serializer.toJson<int>(activeSeconds),
     };
   }
 
@@ -3552,6 +3584,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     Value<int?> lastReadSortKey = const Value.absent(),
     int? lastOpenedAtMs,
     Value<int?> lastReadReplyCount = const Value.absent(),
+    int? activeSeconds,
   }) => ReadStateRow(
     siteId: siteId ?? this.siteId,
     threadId: threadId ?? this.threadId,
@@ -3565,6 +3598,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     lastReadReplyCount: lastReadReplyCount.present
         ? lastReadReplyCount.value
         : this.lastReadReplyCount,
+    activeSeconds: activeSeconds ?? this.activeSeconds,
   );
   ReadStateRow copyWithCompanion(ReadStateTableCompanion data) {
     return ReadStateRow(
@@ -3582,6 +3616,9 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadReplyCount: data.lastReadReplyCount.present
           ? data.lastReadReplyCount.value
           : this.lastReadReplyCount,
+      activeSeconds: data.activeSeconds.present
+          ? data.activeSeconds.value
+          : this.activeSeconds,
     );
   }
 
@@ -3593,7 +3630,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
           ..write('lastReadPostId: $lastReadPostId, ')
           ..write('lastReadSortKey: $lastReadSortKey, ')
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
-          ..write('lastReadReplyCount: $lastReadReplyCount')
+          ..write('lastReadReplyCount: $lastReadReplyCount, ')
+          ..write('activeSeconds: $activeSeconds')
           ..write(')'))
         .toString();
   }
@@ -3606,6 +3644,7 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     lastReadSortKey,
     lastOpenedAtMs,
     lastReadReplyCount,
+    activeSeconds,
   );
   @override
   bool operator ==(Object other) =>
@@ -3616,7 +3655,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
           other.lastReadPostId == this.lastReadPostId &&
           other.lastReadSortKey == this.lastReadSortKey &&
           other.lastOpenedAtMs == this.lastOpenedAtMs &&
-          other.lastReadReplyCount == this.lastReadReplyCount);
+          other.lastReadReplyCount == this.lastReadReplyCount &&
+          other.activeSeconds == this.activeSeconds);
 }
 
 class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
@@ -3626,6 +3666,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   final Value<int?> lastReadSortKey;
   final Value<int> lastOpenedAtMs;
   final Value<int?> lastReadReplyCount;
+  final Value<int> activeSeconds;
   final Value<int> rowid;
   const ReadStateTableCompanion({
     this.siteId = const Value.absent(),
@@ -3634,6 +3675,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     this.lastReadSortKey = const Value.absent(),
     this.lastOpenedAtMs = const Value.absent(),
     this.lastReadReplyCount = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   ReadStateTableCompanion.insert({
@@ -3643,6 +3685,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     this.lastReadSortKey = const Value.absent(),
     required int lastOpenedAtMs,
     this.lastReadReplyCount = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : siteId = Value(siteId),
        threadId = Value(threadId),
@@ -3654,6 +3697,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Expression<int>? lastReadSortKey,
     Expression<int>? lastOpenedAtMs,
     Expression<int>? lastReadReplyCount,
+    Expression<int>? activeSeconds,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3664,6 +3708,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
       if (lastOpenedAtMs != null) 'last_opened_at_ms': lastOpenedAtMs,
       if (lastReadReplyCount != null)
         'last_read_reply_count': lastReadReplyCount,
+      if (activeSeconds != null) 'active_seconds': activeSeconds,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3675,6 +3720,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Value<int?>? lastReadSortKey,
     Value<int>? lastOpenedAtMs,
     Value<int?>? lastReadReplyCount,
+    Value<int>? activeSeconds,
     Value<int>? rowid,
   }) {
     return ReadStateTableCompanion(
@@ -3684,6 +3730,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
       lastReadSortKey: lastReadSortKey ?? this.lastReadSortKey,
       lastOpenedAtMs: lastOpenedAtMs ?? this.lastOpenedAtMs,
       lastReadReplyCount: lastReadReplyCount ?? this.lastReadReplyCount,
+      activeSeconds: activeSeconds ?? this.activeSeconds,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3709,6 +3756,9 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     if (lastReadReplyCount.present) {
       map['last_read_reply_count'] = Variable<int>(lastReadReplyCount.value);
     }
+    if (activeSeconds.present) {
+      map['active_seconds'] = Variable<int>(activeSeconds.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3724,6 +3774,7 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
           ..write('lastReadSortKey: $lastReadSortKey, ')
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
           ..write('lastReadReplyCount: $lastReadReplyCount, ')
+          ..write('activeSeconds: $activeSeconds, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -7435,6 +7486,18 @@ class $DailyReadLogTableTable extends DailyReadLogTable
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _activeSecondsMeta = const VerificationMeta(
+    'activeSeconds',
+  );
+  @override
+  late final GeneratedColumn<int> activeSeconds = GeneratedColumn<int>(
+    'active_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     siteId,
@@ -7444,6 +7507,7 @@ class $DailyReadLogTableTable extends DailyReadLogTable
     lastOpenedAtMs,
     lastReplyCountSeen,
     lastReadPostId,
+    activeSeconds,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -7521,6 +7585,15 @@ class $DailyReadLogTableTable extends DailyReadLogTable
         ),
       );
     }
+    if (data.containsKey('active_seconds')) {
+      context.handle(
+        _activeSecondsMeta,
+        activeSeconds.isAcceptableOrUnknown(
+          data['active_seconds']!,
+          _activeSecondsMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -7558,6 +7631,10 @@ class $DailyReadLogTableTable extends DailyReadLogTable
         DriftSqlType.string,
         data['${effectivePrefix}last_read_post_id'],
       ),
+      activeSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}active_seconds'],
+      )!,
     );
   }
 
@@ -7575,6 +7652,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   final int lastOpenedAtMs;
   final int? lastReplyCountSeen;
   final String? lastReadPostId;
+  final int activeSeconds;
   const DailyReadLogRow({
     required this.siteId,
     required this.dateKey,
@@ -7583,6 +7661,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     required this.lastOpenedAtMs,
     this.lastReplyCountSeen,
     this.lastReadPostId,
+    required this.activeSeconds,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -7598,6 +7677,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     if (!nullToAbsent || lastReadPostId != null) {
       map['last_read_post_id'] = Variable<String>(lastReadPostId);
     }
+    map['active_seconds'] = Variable<int>(activeSeconds);
     return map;
   }
 
@@ -7614,6 +7694,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
       lastReadPostId: lastReadPostId == null && nullToAbsent
           ? const Value.absent()
           : Value(lastReadPostId),
+      activeSeconds: Value(activeSeconds),
     );
   }
 
@@ -7630,6 +7711,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
       lastOpenedAtMs: serializer.fromJson<int>(json['lastOpenedAtMs']),
       lastReplyCountSeen: serializer.fromJson<int?>(json['lastReplyCountSeen']),
       lastReadPostId: serializer.fromJson<String?>(json['lastReadPostId']),
+      activeSeconds: serializer.fromJson<int>(json['activeSeconds']),
     );
   }
   @override
@@ -7643,6 +7725,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
       'lastOpenedAtMs': serializer.toJson<int>(lastOpenedAtMs),
       'lastReplyCountSeen': serializer.toJson<int?>(lastReplyCountSeen),
       'lastReadPostId': serializer.toJson<String?>(lastReadPostId),
+      'activeSeconds': serializer.toJson<int>(activeSeconds),
     };
   }
 
@@ -7654,6 +7737,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     int? lastOpenedAtMs,
     Value<int?> lastReplyCountSeen = const Value.absent(),
     Value<String?> lastReadPostId = const Value.absent(),
+    int? activeSeconds,
   }) => DailyReadLogRow(
     siteId: siteId ?? this.siteId,
     dateKey: dateKey ?? this.dateKey,
@@ -7666,6 +7750,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     lastReadPostId: lastReadPostId.present
         ? lastReadPostId.value
         : this.lastReadPostId,
+    activeSeconds: activeSeconds ?? this.activeSeconds,
   );
   DailyReadLogRow copyWithCompanion(DailyReadLogTableCompanion data) {
     return DailyReadLogRow(
@@ -7684,6 +7769,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
       lastReadPostId: data.lastReadPostId.present
           ? data.lastReadPostId.value
           : this.lastReadPostId,
+      activeSeconds: data.activeSeconds.present
+          ? data.activeSeconds.value
+          : this.activeSeconds,
     );
   }
 
@@ -7696,7 +7784,8 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
           ..write('firstOpenedAtMs: $firstOpenedAtMs, ')
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
           ..write('lastReplyCountSeen: $lastReplyCountSeen, ')
-          ..write('lastReadPostId: $lastReadPostId')
+          ..write('lastReadPostId: $lastReadPostId, ')
+          ..write('activeSeconds: $activeSeconds')
           ..write(')'))
         .toString();
   }
@@ -7710,6 +7799,7 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     lastOpenedAtMs,
     lastReplyCountSeen,
     lastReadPostId,
+    activeSeconds,
   );
   @override
   bool operator ==(Object other) =>
@@ -7721,7 +7811,8 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
           other.firstOpenedAtMs == this.firstOpenedAtMs &&
           other.lastOpenedAtMs == this.lastOpenedAtMs &&
           other.lastReplyCountSeen == this.lastReplyCountSeen &&
-          other.lastReadPostId == this.lastReadPostId);
+          other.lastReadPostId == this.lastReadPostId &&
+          other.activeSeconds == this.activeSeconds);
 }
 
 class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
@@ -7732,6 +7823,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
   final Value<int> lastOpenedAtMs;
   final Value<int?> lastReplyCountSeen;
   final Value<String?> lastReadPostId;
+  final Value<int> activeSeconds;
   final Value<int> rowid;
   const DailyReadLogTableCompanion({
     this.siteId = const Value.absent(),
@@ -7741,6 +7833,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     this.lastOpenedAtMs = const Value.absent(),
     this.lastReplyCountSeen = const Value.absent(),
     this.lastReadPostId = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   DailyReadLogTableCompanion.insert({
@@ -7751,6 +7844,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     required int lastOpenedAtMs,
     this.lastReplyCountSeen = const Value.absent(),
     this.lastReadPostId = const Value.absent(),
+    this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : siteId = Value(siteId),
        dateKey = Value(dateKey),
@@ -7765,6 +7859,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     Expression<int>? lastOpenedAtMs,
     Expression<int>? lastReplyCountSeen,
     Expression<String>? lastReadPostId,
+    Expression<int>? activeSeconds,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -7776,6 +7871,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
       if (lastReplyCountSeen != null)
         'last_reply_count_seen': lastReplyCountSeen,
       if (lastReadPostId != null) 'last_read_post_id': lastReadPostId,
+      if (activeSeconds != null) 'active_seconds': activeSeconds,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -7788,6 +7884,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     Value<int>? lastOpenedAtMs,
     Value<int?>? lastReplyCountSeen,
     Value<String?>? lastReadPostId,
+    Value<int>? activeSeconds,
     Value<int>? rowid,
   }) {
     return DailyReadLogTableCompanion(
@@ -7798,6 +7895,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
       lastOpenedAtMs: lastOpenedAtMs ?? this.lastOpenedAtMs,
       lastReplyCountSeen: lastReplyCountSeen ?? this.lastReplyCountSeen,
       lastReadPostId: lastReadPostId ?? this.lastReadPostId,
+      activeSeconds: activeSeconds ?? this.activeSeconds,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -7826,6 +7924,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     if (lastReadPostId.present) {
       map['last_read_post_id'] = Variable<String>(lastReadPostId.value);
     }
+    if (activeSeconds.present) {
+      map['active_seconds'] = Variable<int>(activeSeconds.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -7842,6 +7943,7 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
           ..write('lastReplyCountSeen: $lastReplyCountSeen, ')
           ..write('lastReadPostId: $lastReadPostId, ')
+          ..write('activeSeconds: $activeSeconds, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -19785,6 +19887,7 @@ typedef $$ReadStateTableTableCreateCompanionBuilder =
       Value<int?> lastReadSortKey,
       required int lastOpenedAtMs,
       Value<int?> lastReadReplyCount,
+      Value<int> activeSeconds,
       Value<int> rowid,
     });
 typedef $$ReadStateTableTableUpdateCompanionBuilder =
@@ -19795,6 +19898,7 @@ typedef $$ReadStateTableTableUpdateCompanionBuilder =
       Value<int?> lastReadSortKey,
       Value<int> lastOpenedAtMs,
       Value<int?> lastReadReplyCount,
+      Value<int> activeSeconds,
       Value<int> rowid,
     });
 
@@ -19834,6 +19938,11 @@ class $$ReadStateTableTableFilterComposer
 
   ColumnFilters<int> get lastReadReplyCount => $composableBuilder(
     column: $table.lastReadReplyCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -19876,6 +19985,11 @@ class $$ReadStateTableTableOrderingComposer
     column: $table.lastReadReplyCount,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$ReadStateTableTableAnnotationComposer
@@ -19910,6 +20024,11 @@ class $$ReadStateTableTableAnnotationComposer
 
   GeneratedColumn<int> get lastReadReplyCount => $composableBuilder(
     column: $table.lastReadReplyCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
     builder: (column) => column,
   );
 }
@@ -19957,6 +20076,7 @@ class $$ReadStateTableTableTableManager
                 Value<int?> lastReadSortKey = const Value.absent(),
                 Value<int> lastOpenedAtMs = const Value.absent(),
                 Value<int?> lastReadReplyCount = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion(
                 siteId: siteId,
@@ -19965,6 +20085,7 @@ class $$ReadStateTableTableTableManager
                 lastReadSortKey: lastReadSortKey,
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReadReplyCount: lastReadReplyCount,
+                activeSeconds: activeSeconds,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -19975,6 +20096,7 @@ class $$ReadStateTableTableTableManager
                 Value<int?> lastReadSortKey = const Value.absent(),
                 required int lastOpenedAtMs,
                 Value<int?> lastReadReplyCount = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion.insert(
                 siteId: siteId,
@@ -19983,6 +20105,7 @@ class $$ReadStateTableTableTableManager
                 lastReadSortKey: lastReadSortKey,
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReadReplyCount: lastReadReplyCount,
+                activeSeconds: activeSeconds,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -22007,6 +22130,7 @@ typedef $$DailyReadLogTableTableCreateCompanionBuilder =
       required int lastOpenedAtMs,
       Value<int?> lastReplyCountSeen,
       Value<String?> lastReadPostId,
+      Value<int> activeSeconds,
       Value<int> rowid,
     });
 typedef $$DailyReadLogTableTableUpdateCompanionBuilder =
@@ -22018,6 +22142,7 @@ typedef $$DailyReadLogTableTableUpdateCompanionBuilder =
       Value<int> lastOpenedAtMs,
       Value<int?> lastReplyCountSeen,
       Value<String?> lastReadPostId,
+      Value<int> activeSeconds,
       Value<int> rowid,
     });
 
@@ -22062,6 +22187,11 @@ class $$DailyReadLogTableTableFilterComposer
 
   ColumnFilters<String> get lastReadPostId => $composableBuilder(
     column: $table.lastReadPostId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -22109,6 +22239,11 @@ class $$DailyReadLogTableTableOrderingComposer
     column: $table.lastReadPostId,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$DailyReadLogTableTableAnnotationComposer
@@ -22146,6 +22281,11 @@ class $$DailyReadLogTableTableAnnotationComposer
 
   GeneratedColumn<String> get lastReadPostId => $composableBuilder(
     column: $table.lastReadPostId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get activeSeconds => $composableBuilder(
+    column: $table.activeSeconds,
     builder: (column) => column,
   );
 }
@@ -22197,6 +22337,7 @@ class $$DailyReadLogTableTableTableManager
                 Value<int> lastOpenedAtMs = const Value.absent(),
                 Value<int?> lastReplyCountSeen = const Value.absent(),
                 Value<String?> lastReadPostId = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyReadLogTableCompanion(
                 siteId: siteId,
@@ -22206,6 +22347,7 @@ class $$DailyReadLogTableTableTableManager
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReplyCountSeen: lastReplyCountSeen,
                 lastReadPostId: lastReadPostId,
+                activeSeconds: activeSeconds,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -22217,6 +22359,7 @@ class $$DailyReadLogTableTableTableManager
                 required int lastOpenedAtMs,
                 Value<int?> lastReplyCountSeen = const Value.absent(),
                 Value<String?> lastReadPostId = const Value.absent(),
+                Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyReadLogTableCompanion.insert(
                 siteId: siteId,
@@ -22226,6 +22369,7 @@ class $$DailyReadLogTableTableTableManager
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReplyCountSeen: lastReplyCountSeen,
                 lastReadPostId: lastReadPostId,
+                activeSeconds: activeSeconds,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

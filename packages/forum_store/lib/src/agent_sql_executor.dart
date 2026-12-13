@@ -473,6 +473,7 @@ class AgentSqlExecutor {
         COALESCE(tm.board_id, '') AS board_id,
         datetime(d.first_opened_at_ms / 1000, 'unixepoch', 'localtime') AS first_opened_at,
         datetime(d.last_opened_at_ms / 1000, 'unixepoch', 'localtime') AS last_opened_at,
+        COALESCE(d.active_seconds, 0) AS active_seconds,
         COALESCE(d.last_reply_count_seen, 0) AS last_seen_replies,
         COALESCE(tm.reply_count, 0) AS current_replies,
         CASE
@@ -764,6 +765,63 @@ class AgentSqlExecutor {
                   ..writeln('## $win')
                   ..writeln(md);
               }
+            }
+          }
+          final rendered = buf.toString().trim();
+          if (rendered.length > title.length + 2) return rendered;
+        }
+        final catchup = decoded['catchup'];
+        if (catchup is Map) {
+          final buf = StringBuffer()..writeln('# $title');
+          final editions = catchup['editions'];
+          if (editions is List) {
+            for (final ed in editions.reversed) {
+              if (ed is! Map) continue;
+              final br = ed['brief'];
+              if (br is Map) {
+                final pulse = br['pulse']?.toString().trim() ?? '';
+                if (pulse.isNotEmpty) {
+                  buf
+                    ..writeln()
+                    ..writeln('> $pulse');
+                }
+                final leads = br['leadStories'];
+                if (leads is List) {
+                  for (final s in leads) {
+                    if (s is! Map) continue;
+                    final h = s['headline']?.toString().trim() ?? '';
+                    final p = s['prose']?.toString().trim() ?? '';
+                    if (h.isNotEmpty) {
+                      buf
+                        ..writeln()
+                        ..writeln('## $h');
+                    }
+                    if (p.isNotEmpty) buf.writeln(p);
+                  }
+                }
+                final quicks = br['quickScan'];
+                if (quicks is List && quicks.isNotEmpty) {
+                  buf
+                    ..writeln()
+                    ..writeln('### 速览');
+                  for (final q in quicks) {
+                    if (q is Map && q['oneLiner'] != null) {
+                      buf.writeln('- ${q['oneLiner']}');
+                    }
+                  }
+                }
+              }
+            }
+          }
+          final recap = catchup['recap'];
+          if (recap is Map) {
+            final jp = recap['journalProse']?.toString().trim() ?? '';
+            final dl = recap['dayLine']?.toString().trim() ?? '';
+            if (jp.isNotEmpty || dl.isNotEmpty) {
+              buf
+                ..writeln()
+                ..writeln('## 日终回顾')
+                ..writeln(jp.isNotEmpty ? jp : dl);
             }
           }
           final rendered = buf.toString().trim();

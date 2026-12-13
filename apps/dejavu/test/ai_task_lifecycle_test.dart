@@ -1538,7 +1538,7 @@ void main() {
               providerBuilder: (_) => _ControlledLlmProvider(
                 gate: dailyGate,
                 chunks: const <String>[
-                  '{"verdict":"substantive","gist":"新增实测反馈","points":[{"text":"多楼实测稳定","floors":[2]}],"positions":[],"turn":null,"jump_to":2}',
+                  '{"pulse":"社区聚焦 t_1 实测稳定","follow_updates":[],"quiet_follows":[],"lead_stories":[{"headline":"t_1 实测稳定","kicker":"实测","tag":"技术","threads":["T1"],"prose":"多楼实测非常稳定 [T1#2]","takeaway":"实测表现可靠","sides":[],"picks":[{"ref":"T1","label":"直达实测","jump_floor":2}]}],"quick_scan":[],"serendipity":[]}',
                 ],
               ),
             );

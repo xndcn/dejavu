@@ -2036,7 +2036,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         );
       }
       _readFlushDebounce?.cancel();
-      unawaited(_flushReadProgress(oldWidget.selection));
+      unawaited(
+        _flushReadProgress(selection: oldWidget.selection, pauseSession: true),
+      );
       _replyLandingError = null;
       _prefetcher.cancelScope('thread:${oldWidget.selection.threadId}');
       _title = widget.selection.initialTitle ?? '加载中…';
@@ -2140,7 +2142,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_threadHighlightsSub?.cancel());
     unawaited(_threadDraftSub?.cancel());
     unawaited(_favIdsSub?.cancel());
-    unawaited(_flushReadProgress());
+    unawaited(_flushReadProgress(pauseSession: true));
     _readFlusher.unregister(_flushReadProgress);
     _unbindKeyboardHandle();
     _anchorCancel?.cancel();
@@ -2260,7 +2262,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _lastReadingInteraction = now;
   }
 
-  int _consumeActiveReadingSeconds() {
+  int _consumeActiveReadingSeconds({bool pauseSession = false}) {
     final now = DateTime.now();
     final start = _activeReadSegmentStart;
     final last = _lastReadingInteraction;
@@ -2268,12 +2270,23 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (start != null && last != null) {
       final cap = last.add(_readingIdleTimeout);
       final effectiveEnd = now.isAfter(cap) ? cap : now;
-      final elapsed = effectiveEnd.difference(start).inSeconds;
-      if (elapsed > 0) total += elapsed;
+      final elapsedMs = effectiveEnd.difference(start).inMilliseconds;
+      if (elapsedMs >= 1000) {
+        total += elapsedMs ~/ 1000;
+      } else if (pauseSession && elapsedMs > 0 && total == 0) {
+        // Record sub-second explicit visits as 1s on exit/pause so <15s bounce
+        // detection distinguishes them from legacy untracked (0s) rows.
+        total = 1;
+      }
     }
     _pendingActiveSeconds = 0;
-    _activeReadSegmentStart = now;
-    _lastReadingInteraction = now;
+    if (pauseSession) {
+      _activeReadSegmentStart = null;
+      _lastReadingInteraction = null;
+    } else {
+      _activeReadSegmentStart = now;
+      _lastReadingInteraction = now;
+    }
     return total.clamp(0, 7200);
   }
 
@@ -2700,8 +2713,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
   }
 
-  Future<void> _flushReadProgress([ThreadSelection? selection]) async {
-    if (_awaitingAnchorLayout || _replyLandingError != null) return;
+  Future<void> _flushReadProgress({
+    ThreadSelection? selection,
+    bool pauseSession = false,
+  }) async {
+    if (_replyLandingError != null) return;
     final target = selection ?? widget.selection;
     final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
     final posts = _allPosts;
@@ -2710,8 +2726,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _filterOrigin?.sortKey ??
         _lastVisibleSortKey ??
         (posts.isNotEmpty ? posts.first.sortKey : null);
-    if (effectivePost == null) return;
-    final activeSeconds = _consumeActiveReadingSeconds();
+    if (_awaitingAnchorLayout && !pauseSession) return;
+    final activeSeconds = _consumeActiveReadingSeconds(
+      pauseSession: pauseSession,
+    );
     if (activeSeconds > 0) {
       try {
         await _profileStats.recordReadingActivity(
@@ -2720,12 +2738,25 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         );
       } catch (_) {}
     }
+    if (effectivePost == null) {
+      if (activeSeconds > 0) {
+        try {
+          await _readingRepository.saveReadProgress(
+            threadId: target.threadId,
+            lastReadReplyCount: target.replyCount,
+            activeSecondsDelta: activeSeconds,
+          );
+        } catch (_) {}
+      }
+      return;
+    }
     try {
       await _readingRepository.saveReadProgress(
         threadId: target.threadId,
         lastReadPostId: effectivePost,
         lastReadSortKey: effectiveSortKey,
         lastReadReplyCount: target.replyCount,
+        activeSecondsDelta: activeSeconds,
       );
     } catch (_) {}
   }

@@ -54,16 +54,19 @@ void main() {
     'daily catchup prompts register new keys, retire old keys, protect protocolGuard, and fill （未设置）',
     () async {
       const registry = PromptRegistry(userInterests: '');
-      expect(registry.definitions.length, 27);
+      expect(registry.definitions.length, 29);
+      expect(registry.forKey(AiPromptKey.dailyCatchupBrief), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupCard), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyDayRecap), isNotNull);
+      expect(registry.forKey(AiPromptKey.readerMemoryDream), isNotNull);
       expect(registry.forKey(const AiPromptKey('dailyDelta')), isNull);
       expect(registry.forKey(const AiPromptKey('dailyTriage')), isNull);
       expect(registry.forKey(const AiPromptKey('dailyPersonalRecap')), isNull);
       expect(registry.forKey(const AiPromptKey('dailyRecap')), isNull);
 
       for (final key in const <AiPromptKey>[
+        AiPromptKey.dailyCatchupBrief,
         AiPromptKey.dailyCatchupTriage,
         AiPromptKey.dailyCatchupCard,
         AiPromptKey.dailyDayRecap,
@@ -90,15 +93,26 @@ void main() {
         AiPromptKey.dailyDayRecap,
         variables: const {'date': '2026-12-10'},
       );
-      expect(recap.text, contains('读者偏好：（未设置）'));
+      expect(recap.text, contains('读者偏好与记忆：\n（未设置）'));
 
-      // Full system prompt preview treats catchup/recap as standalone (no VFS tools).
-      final fullPreview = composeFullSystemPromptPreview(
-        registry: registry,
-        scenarioKey: AiPromptKey.dailyCatchupCard,
-      );
-      expect(fullPreview.tools, isEmpty);
-      expect(fullPreview.systemPrompt, contains('【共同铁律】'));
+      // Full system prompt preview treats all daily/memory prompts as standalone (no VFS tools).
+      for (final key in const <AiPromptKey>[
+        AiPromptKey.dailyCatchupBrief,
+        AiPromptKey.dailyCatchupTriage,
+        AiPromptKey.dailyCatchupCard,
+        AiPromptKey.dailyDayRecap,
+        AiPromptKey.readerMemoryDream,
+      ]) {
+        final fullPreview = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: key,
+        );
+        expect(fullPreview.tools, isEmpty, reason: '${key.name} has no tools');
+        expect(
+          fullPreview.includedPromptKeys,
+          isNot(contains(AiPromptKey.agentVfsToolGuide)),
+        );
+      }
     },
   );
 }

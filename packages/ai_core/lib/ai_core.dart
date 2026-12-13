@@ -29,6 +29,7 @@ export 'src/llm_trace.dart'
         generateAiRunId;
 export 'src/daily_catchup.dart';
 export 'src/daily_catchup_validator.dart';
+export 'src/reader_memory.dart';
 export 'src/intelligence_source.dart';
 export 'src/external_handoff.dart';
 export 'src/forum_research_agent.dart';

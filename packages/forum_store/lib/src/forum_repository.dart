@@ -853,11 +853,19 @@ class ForumRepository {
     String? lastReadPostId,
     int? lastReadSortKey,
     int? lastReadReplyCount,
+    int activeSecondsDelta = 0,
   }) => db.transaction(() async {
     final now = _clock().toLocal();
     final nowMs = now.millisecondsSinceEpoch;
+    final safeDelta = activeSecondsDelta.clamp(0, 7200);
     final seen =
         lastReadReplyCount ?? (await _readThreadMeta(threadId))?.replyCount;
+    final existingState =
+        await (db.select(db.readStateTable)..where(
+              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+            ))
+            .getSingleOrNull();
+    final nextActiveSeconds = (existingState?.activeSeconds ?? 0) + safeDelta;
     await db
         .into(db.readStateTable)
         .insertOnConflictUpdate(
@@ -868,20 +876,28 @@ class ForumRepository {
             lastReadSortKey: Value.absentIfNull(lastReadSortKey),
             lastOpenedAtMs: nowMs,
             lastReadReplyCount: Value.absentIfNull(seen),
+            activeSeconds: Value(nextActiveSeconds),
           ),
         );
 
     await db.customStatement(
       '''
-      INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id)
-      SELECT site_id, ?, thread_id, ?, last_opened_at_ms, last_read_reply_count, last_read_post_id
+      INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id,active_seconds)
+      SELECT site_id, ?, thread_id, ?, last_opened_at_ms, last_read_reply_count, last_read_post_id, ?
       FROM read_state WHERE site_id = ? AND thread_id = ?
       ON CONFLICT(site_id,date_key,thread_id) DO UPDATE SET
         last_opened_at_ms = excluded.last_opened_at_ms,
         last_reply_count_seen = excluded.last_reply_count_seen,
-        last_read_post_id = excluded.last_read_post_id
+        last_read_post_id = excluded.last_read_post_id,
+        active_seconds = daily_read_log.active_seconds + excluded.active_seconds
     ''',
-      [now.toIso8601String().substring(0, 10), nowMs, siteId, threadId],
+      [
+        now.toIso8601String().substring(0, 10),
+        nowMs,
+        safeDelta,
+        siteId,
+        threadId,
+      ],
     );
   });
 
@@ -912,7 +928,23 @@ class ForumRepository {
           lastOpenedAtMs: row.lastOpenedAtMs,
           lastReplyCountSeen: row.lastReadReplyCount,
           lastReadPostId: row.lastReadPostId,
+          activeSeconds: row.activeSeconds,
         ),
+    ];
+  }
+
+  /// Loads recent mirrored replies authored by the current user (pure local).
+  Future<List<({String threadId, String threadTitle, String excerpt})>>
+  loadRecentMyReplies({int limit = 20}) async {
+    final rows =
+        await (db.select(db.myPostMirrorTable)
+              ..where((t) => t.siteId.equals(siteId))
+              ..orderBy([(t) => OrderingTerm.asc(t.pageOrder)])
+              ..limit(limit))
+            .get();
+    return <({String threadId, String threadTitle, String excerpt})>[
+      for (final r in rows)
+        (threadId: r.threadId, threadTitle: r.threadTitle, excerpt: r.excerpt),
     ];
   }
 

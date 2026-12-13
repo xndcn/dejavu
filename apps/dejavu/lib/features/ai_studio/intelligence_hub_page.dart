@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -17,6 +18,7 @@ import 'ai_task_companion_widgets.dart';
 import 'daily_rail_panel.dart';
 import 'daily_recap_view.dart';
 import 'daily_today_view.dart';
+import 'reader_memory_sheet.dart';
 
 enum _PastDayTab { recap, catchup }
 
@@ -64,6 +66,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   final Map<String, int> _currentMaxFloorByTid = <String, int>{};
   final Set<String> _invalidatedCardIds = <String>{};
   final Set<String> _regeneratingCardIds = <String>{};
+  final Set<String> _resolvingDreamProposalIds = <String>{};
+  Future<void> _dreamMutationQueue = Future<void>.value();
 
   // Keyboard navigation state.
   String? _focusedCardId;
@@ -739,6 +743,93 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
+  void _openReaderMemorySheet() {
+    unawaited(HapticFeedback.selectionClick());
+    unawaited(
+      showReaderMemorySheet(context, providerBuilder: widget.providerBuilder),
+    );
+  }
+
+  Future<void> _resolveDreamProposal(String proposalId, bool accept) {
+    if (_resolvingDreamProposalIds.contains(proposalId)) {
+      return Future<void>.value();
+    }
+    _resolvingDreamProposalIds.add(proposalId);
+    final op = _dreamMutationQueue.then((_) async {
+      try {
+        final currentArtifact = _dailyArtifact;
+        if (currentArtifact == null) return;
+        final store = ref.read(livingArtifactStoreProvider);
+        final rawArtifact = await store.load(_siteId, currentArtifact.id);
+        final base = rawArtifact ?? currentArtifact;
+        final catchup = base.payload.catchup;
+        final recap = catchup?.recap;
+        if (catchup == null || recap == null) return;
+        final nowMs = widget.clock().toUtc().millisecondsSinceEpoch;
+
+        MemoryDreamProposal? target;
+        final updatedProposals = <MemoryDreamProposal>[
+          for (final p in recap.dreamProposals)
+            if (p.id == proposalId && p.isPending)
+              () {
+                target = p;
+                return p.copyWith(status: accept ? 'accepted' : 'dismissed');
+              }()
+            else
+              p,
+        ];
+        if (target == null) return;
+
+        if (accept) {
+          final memArt = await store.load(
+            _siteId,
+            ReaderMemoryProfile.artifactId,
+          );
+          final prev =
+              memArt?.payload.readerMemory ?? const ReaderMemoryProfile();
+          final nextProfile = prev.applyProposal(target!, nowMs: nowMs);
+          await store.save(
+            LivingArtifact(
+              siteId: _siteId,
+              id: ReaderMemoryProfile.artifactId,
+              kind: LivingArtifactKind.readerMemory,
+              title: '阅读记忆档案',
+              brief: nextProfile.summaryLine,
+              payload: (memArt?.payload ?? const LivingArtifactPayload())
+                  .copyWith(readerMemory: nextProfile),
+              createdAtMs: memArt?.createdAtMs ?? nowMs,
+              updatedAtMs: nowMs,
+            ),
+          );
+        }
+
+        final updatedRaw = base.copyWith(
+          payload: base.payload.copyWith(
+            catchup: catchup.copyWith(
+              recap: recap.copyWith(dreamProposals: updatedProposals),
+            ),
+          ),
+          updatedAtMs: nowMs,
+        );
+        await store.save(updatedRaw);
+        if (!mounted) return;
+        final displayArtifact =
+            _showingLegacyCompat && _selectedBoardId.isNotEmpty
+            ? (updatedRaw.filterLegacyDailyForBoard(
+                    _selectedBoardId,
+                    ref.read(boardCatalogProvider),
+                  ) ??
+                  updatedRaw)
+            : updatedRaw;
+        setState(() => _dailyArtifact = displayArtifact);
+      } finally {
+        _resolvingDreamProposalIds.remove(proposalId);
+      }
+    });
+    _dreamMutationQueue = op.catchError((_) {});
+    return op;
+  }
+
   void _openRailSheet(
     CatchupEdition? latestEdition,
     DayRecap? recap, {
@@ -749,21 +840,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     unawaited(
       showEditorialAdaptiveSheet<void>(
         context: context,
-        builder: (_, _) => EditorialSheetContainer(
-          title: '本期依据',
-          child: SizedBox(
-            height: 320,
-            child: DailyRailPanel(
-              latestEdition: latestEdition,
-              recap: recap,
-              preferRecap: preferRecap,
-              inSheet: true,
-              boardLabel: catalog.label,
-              developerMode: devMode,
-              onInspectRunId: _openRunInspector,
+        builder: (ctx, isDialog) {
+          final maxH = math.min(440.0, MediaQuery.sizeOf(ctx).height * 0.65);
+          return EditorialSheetContainer(
+            isDialog: isDialog,
+            title: '本期依据',
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: maxH),
+              child: DailyRailPanel(
+                latestEdition: latestEdition,
+                recap: recap,
+                preferRecap: preferRecap,
+                inSheet: true,
+                boardLabel: catalog.label,
+                developerMode: devMode,
+                onInspectRunId: _openRunInspector,
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -947,6 +1042,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                   _buildErrorBanners(tokens, type, dailyTask),
                                   if (isToday)
                                     DailyTodayView(
+                                      key: ValueKey<String>(
+                                        'daily_today_${selectedDate}_$selectedBoardId',
+                                      ),
                                       editions: editions,
                                       dismissedCardIds:
                                           catchup?.dismissedCardIds ??
@@ -988,6 +1086,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                             title: title,
                                             boardId: bid,
                                           ),
+                                      onOpenThreadFloor:
+                                          (tid, title, bid, floor, pid) =>
+                                              _openThreadById(
+                                                tid,
+                                                title: title,
+                                                boardId: bid,
+                                                postId: pid,
+                                              ),
                                       onToggleDismiss: _toggleCardDismissed,
                                       onRegenerateCard: (card) {
                                         final owner = editions
@@ -1181,86 +1287,128 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                       style: type.sectionHeading.copyWith(fontSize: 15),
                     ),
                   ),
-                  if (latestEdition != null || recap != null) ...<Widget>[
-                    Tooltip(
-                      message: '本期依据',
-                      child: InkWell(
-                        key: const Key('hub_rail_sheet_btn'),
+                  Tooltip(
+                    message: '阅读记忆档案',
+                    child: Material(
+                      color: tokens.bgSubtle,
+                      clipBehavior: Clip.antiAlias,
+                      shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(
                           DejavuThemeTokens.rSm,
                         ),
-                        onTap: () => _openRailSheet(
-                          latestEdition,
-                          recap,
-                          preferRecap:
-                              !_isToday && _pastDayTab == _PastDayTab.recap,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.bgSubtle,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rSm,
+                        side: BorderSide(color: tokens.borderSubtle),
+                      ),
+                      child: InkWell(
+                        key: const Key('hub_reader_memory_btn'),
+                        onTap: _openReaderMemorySheet,
+                        child: SizedBox(
+                          width: 38,
+                          height: 36,
+                          child: Center(
+                            child: Icon(
+                              FLucideIcons.bookMarked,
+                              size: 15,
+                              color: tokens.inkSecondary,
                             ),
-                            border: Border.all(color: tokens.borderSubtle),
                           ),
-                          child: Icon(
-                            FLucideIcons.fileText,
-                            size: 14,
-                            color: tokens.inkSecondary,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  if (latestEdition != null || recap != null) ...<Widget>[
+                    Tooltip(
+                      message: '本期依据',
+                      child: Material(
+                        color: tokens.bgSubtle,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          side: BorderSide(color: tokens.borderSubtle),
+                        ),
+                        child: InkWell(
+                          key: const Key('hub_rail_sheet_btn'),
+                          onTap: () => _openRailSheet(
+                            latestEdition,
+                            recap,
+                            preferRecap:
+                                !_isToday && _pastDayTab == _PastDayTab.recap,
+                          ),
+                          child: SizedBox(
+                            width: 38,
+                            height: 36,
+                            child: Center(
+                              child: Icon(
+                                FLucideIcons.fileText,
+                                size: 15,
+                                color: tokens.inkSecondary,
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                     const SizedBox(width: 6),
                   ],
-                  InkWell(
-                    key: const Key('hub_goto_ai_search_btn'),
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    onTap: _openGlobalAiSearch,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
+                  Builder(
+                    builder: (btnCtx) {
+                      final tightCompact =
+                          MediaQuery.sizeOf(btnCtx).width < 360 ||
+                          MediaQuery.textScalerOf(btnCtx).scale(1) > 1.25;
+                      return Material(
                         color: tokens.accentAiSoft,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
+                        clipBehavior: Clip.antiAlias,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                          side: BorderSide(color: tokens.accentAiBorder),
                         ),
-                        border: Border.all(color: tokens.accentAiBorder),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          if (aiSearchRunning || aiSearchUnread) ...<Widget>[
-                            AiStatusBreathingDot(
-                              running: aiSearchRunning,
-                              size: 5.5,
-                            ),
-                            const SizedBox(width: 4),
-                          ] else ...<Widget>[
-                            Icon(
-                              FLucideIcons.sparkles,
-                              size: 12,
-                              color: tokens.accentAi,
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Text(
-                            'AI 搜索 ↗',
-                            style: type.uiLabel.copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.accentAi,
+                        child: InkWell(
+                          key: const Key('hub_goto_ai_search_btn'),
+                          onTap: _openGlobalAiSearch,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(minHeight: 36),
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: tightCompact ? 8 : 9,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: <Widget>[
+                                  if (aiSearchRunning ||
+                                      aiSearchUnread) ...<Widget>[
+                                    AiStatusBreathingDot(
+                                      running: aiSearchRunning,
+                                      size: 5.5,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ] else ...<Widget>[
+                                    Icon(
+                                      FLucideIcons.sparkles,
+                                      size: 12,
+                                      color: tokens.accentAi,
+                                    ),
+                                    const SizedBox(width: 4),
+                                  ],
+                                  Text(
+                                    tightCompact ? '搜索' : 'AI 搜索 ↗',
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.accentAi,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    },
                   ),
                 ],
               )
@@ -1302,6 +1450,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
+                      EditorialButton(
+                        key: const Key('hub_reader_memory_btn'),
+                        label: '阅读记忆',
+                        icon: FLucideIcons.bookMarked,
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: _openReaderMemorySheet,
+                      ),
                       if (!isExpanded &&
                           (latestEdition != null || recap != null))
                         EditorialButton(
@@ -1637,6 +1793,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     // No footprint, only catchup editions -> show editions directly (no Recap tab, §8.3)
     if (!running && !hasFootprint) {
       return DailyTodayView(
+        key: ValueKey<String>('daily_past_only_${dateKey}_$_selectedBoardId'),
         editions: editions,
         dismissedCardIds:
             _dailyArtifact?.payload.catchup?.dismissedCardIds ??
@@ -1661,6 +1818,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         onJumpFloor: _jumpToCardFloor,
         onOpenThread: (tid, title, bid) =>
             _openThreadById(tid, title: title, boardId: bid),
+        onOpenThreadFloor: (tid, title, bid, floor, pid) =>
+            _openThreadById(tid, title: title, boardId: bid, postId: pid),
         onToggleDismiss: _toggleCardDismissed,
         onRegenerateCard: null,
         onPreviewFloor: _previewFloorText,
@@ -1694,9 +1853,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 .cancel(dailyTaskId),
             onJumpThread: (tid, title, bid, pid) =>
                 _openThreadById(tid, title: title, boardId: bid, postId: pid),
+            onResolveDreamProposal: (pid, accept) =>
+                unawaited(_resolveDreamProposal(pid, accept)),
           )
         else
           DailyTodayView(
+            key: ValueKey<String>(
+              'daily_past_tab_${dateKey}_$_selectedBoardId',
+            ),
             editions: editions,
             dismissedCardIds:
                 _dailyArtifact?.payload.catchup?.dismissedCardIds ??
@@ -1721,6 +1885,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             onJumpFloor: _jumpToCardFloor,
             onOpenThread: (tid, title, bid) =>
                 _openThreadById(tid, title: title, boardId: bid),
+            onOpenThreadFloor: (tid, title, bid, floor, pid) =>
+                _openThreadById(tid, title: title, boardId: bid, postId: pid),
             onToggleDismiss: _toggleCardDismissed,
             onRegenerateCard: null,
             onPreviewFloor: _previewFloorText,

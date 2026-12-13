@@ -3,9 +3,10 @@ import 'package:forum_core/forum_core.dart';
 import 'citations.dart';
 import 'step_ledger.dart';
 import 'daily_catchup.dart';
+import 'reader_memory.dart';
 
 /// Canonical kind for every unified AI intelligence artifact.
-enum LivingArtifactKind { daily, adHocQa, memberProfile }
+enum LivingArtifactKind { daily, adHocQa, memberProfile, readerMemory }
 
 /// Source provenance bucket shown in the Sources drawer & bidirectional focus.
 enum ArtifactSourceOrigin { userRead, agentDiscovered, web }
@@ -566,6 +567,7 @@ final class LivingArtifactPayload {
     this.auditSummary = '',
     this.model = '',
     this.watermarkMaxTid,
+    this.readerMemory,
   });
 
   final List<TimelineDeltaEntry> timelineEntries;
@@ -587,6 +589,7 @@ final class LivingArtifactPayload {
   /// Monotonically increasing Discuz `tid` high-water mark persisted inside
   /// `payload_json` (zero Drift schema migration, backwards-compatible).
   final int? watermarkMaxTid;
+  final ReaderMemoryProfile? readerMemory;
 
   LivingArtifactPayload copyWith({
     List<TimelineDeltaEntry>? timelineEntries,
@@ -607,6 +610,8 @@ final class LivingArtifactPayload {
     String? auditSummary,
     String? model,
     int? watermarkMaxTid,
+    ReaderMemoryProfile? readerMemory,
+    bool clearReaderMemory = false,
   }) => LivingArtifactPayload(
     timelineEntries: timelineEntries ?? this.timelineEntries,
     recap: clearRecap ? null : (recap ?? this.recap),
@@ -624,6 +629,9 @@ final class LivingArtifactPayload {
     auditSummary: auditSummary ?? this.auditSummary,
     model: model ?? this.model,
     watermarkMaxTid: watermarkMaxTid ?? this.watermarkMaxTid,
+    readerMemory: clearReaderMemory
+        ? null
+        : (readerMemory ?? this.readerMemory),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -645,6 +653,7 @@ final class LivingArtifactPayload {
     if (model.isNotEmpty) 'model': model,
     if (watermarkMaxTid != null && watermarkMaxTid! > 0)
       'watermarkMaxTid': watermarkMaxTid,
+    if (readerMemory != null) 'readerMemory': readerMemory!.toJson(),
   };
 
   factory LivingArtifactPayload.fromJson(
@@ -694,6 +703,11 @@ final class LivingArtifactPayload {
     auditSummary: json['auditSummary']?.toString() ?? '',
     model: json['model']?.toString() ?? '',
     watermarkMaxTid: (json['watermarkMaxTid'] as num?)?.toInt(),
+    readerMemory: json['readerMemory'] is Map
+        ? ReaderMemoryProfile.fromJson(
+            (json['readerMemory'] as Map).cast<String, dynamic>(),
+          )
+        : null,
   );
 }
 
@@ -780,7 +794,73 @@ final class LivingArtifact {
         final rest = ed.rest
             .where((r) => matchesBoard(r.boardId))
             .toList(growable: false);
-        if (cards.isEmpty && rest.isEmpty) continue;
+        CatchupBriefEdition? filteredBrief;
+        if (ed.brief != null) {
+          final b = ed.brief!;
+          final follows = b.followUpdates
+              .where((f) => matchesBoard(f.boardId))
+              .toList(growable: false);
+          final quietFollows = b.quietFollowRefs
+              .where((q) => matchesBoard(q.boardId))
+              .toList(growable: false);
+          final leads = <BriefLeadStory>[];
+          for (final s in b.leadStories) {
+            final keptPicks = s.picks
+                .where((p) => matchesBoard(p.boardId))
+                .toList(growable: false);
+            final keptRefs = <String>[];
+            final keptIds = <String>[];
+            for (final r in s.threadRefs) {
+              final meta = b.threadRefs[r];
+              if (meta != null && matchesBoard(meta.boardId)) {
+                keptRefs.add(r);
+                keptIds.add(meta.threadId);
+              }
+            }
+            if (keptRefs.isEmpty && keptPicks.isEmpty) continue;
+            leads.add(
+              BriefLeadStory(
+                headline: s.headline,
+                kicker: s.kicker,
+                tag: s.tag,
+                threadRefs: keptRefs,
+                threadIds: keptIds,
+                prose: s.prose,
+                takeaway: s.takeaway,
+                sides: s.sides,
+                picks: keptPicks,
+              ),
+            );
+          }
+          final quicks = b.quickScan
+              .where((q) => matchesBoard(q.boardId))
+              .toList(growable: false);
+          final serens = b.serendipity
+              .where((sr) => matchesBoard(sr.boardId))
+              .toList(growable: false);
+          if (follows.isNotEmpty ||
+              quietFollows.isNotEmpty ||
+              leads.isNotEmpty ||
+              quicks.isNotEmpty ||
+              serens.isNotEmpty) {
+            final keptThreadRefs = <String, BriefThreadRef>{
+              for (final e in b.threadRefs.entries)
+                if (matchesBoard(e.value.boardId)) e.key: e.value,
+            };
+            filteredBrief = CatchupBriefEdition(
+              pulse: b.pulse,
+              followUpdates: follows,
+              quietFollowRefs: quietFollows,
+              leadStories: leads,
+              quickScan: quicks,
+              serendipity: serens,
+              threadRefs: keptThreadRefs,
+              droppedClaims: b.droppedClaims,
+              droppedReasons: b.droppedReasons,
+            );
+          }
+        }
+        if (cards.isEmpty && rest.isEmpty && filteredBrief == null) continue;
         final validTids = <String>{
           for (final c in cards) c.threadId,
           for (final r in rest) r.threadId,
@@ -794,6 +874,7 @@ final class LivingArtifact {
         ];
         filteredEditions.add(
           ed.copyWith(
+            brief: filteredBrief,
             cards: cards,
             rest: rest,
             topics: topics,

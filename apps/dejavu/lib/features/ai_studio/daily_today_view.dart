@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'daily_catchup_card.dart';
+import 'daily_brief_view.dart';
 import 'daily_topic_group.dart';
 import 'markdown_editorial_view.dart';
 
@@ -36,6 +37,7 @@ class DailyTodayView extends StatefulWidget {
     this.onPreviewFloor,
     this.onInspectRunId,
     this.stickyCatchupBarExternallyRendered = false,
+    this.onOpenThreadFloor,
     super.key,
   });
 
@@ -69,6 +71,14 @@ class DailyTodayView extends StatefulWidget {
   final Future<String?> Function(String threadId, int floor, String? postId)?
   onPreviewFloor;
   final ValueChanged<String>? onInspectRunId;
+  final void Function(
+    String threadId,
+    String title,
+    String boardId,
+    int? floor,
+    String? postId,
+  )?
+  onOpenThreadFloor;
   final bool stickyCatchupBarExternallyRendered;
 
   @override
@@ -77,6 +87,7 @@ class DailyTodayView extends StatefulWidget {
 
 class _DailyTodayViewState extends State<DailyTodayView> {
   final Set<String> _expandedRestEditions = <String>{};
+  final Set<String> _expandedOlderEditions = <String>{};
   bool _legacyExpanded = false;
 
   static String _hm(int ms) {
@@ -98,9 +109,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         widget.preOpenSeenUpToMs > 0 &&
         descending.any((e) => e.toMs <= widget.preOpenSeenUpToMs);
     final showLastVisitDivider = hasUnseen && hasOlder;
-
+    final firstNonQuietIndex = descending.indexWhere((e) => !e.isQuiet);
+    final primaryExpandedIndex = firstNonQuietIndex >= 0
+        ? firstNonQuietIndex
+        : 0;
     var dividerInserted = false;
-
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -137,19 +150,36 @@ class _DailyTodayViewState extends State<DailyTodayView> {
               () {
                 dividerInserted = true;
                 return Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
+                  padding: const EdgeInsets.only(bottom: 14),
                   child: _buildLastVisitDivider(tokens, type),
                 );
               }(),
             ],
-            _buildEditionBlock(
-              context,
-              tokens,
-              type,
-              descending[i],
-              isLiveStreaming: false,
-            ),
-            if (i < descending.length - 1) const SizedBox(height: 20),
+            if (i > primaryExpandedIndex &&
+                !descending[i].isQuiet &&
+                !descending[i].partial &&
+                !_expandedOlderEditions.contains(descending[i].id))
+              _buildCollapsedEditionRow(
+                tokens,
+                type,
+                descending[i],
+                isUnseen:
+                    widget.preOpenSeenUpToMs > 0 &&
+                    descending[i].toMs > widget.preOpenSeenUpToMs,
+              )
+            else
+              _buildEditionBlock(
+                context,
+                tokens,
+                type,
+                descending[i],
+                isLiveStreaming: false,
+                canCollapse:
+                    i > primaryExpandedIndex &&
+                    !descending[i].isQuiet &&
+                    !descending[i].partial,
+              ),
+            if (i < descending.length - 1) const SizedBox(height: 14),
           ],
         ],
         if (widget.legacyEntries.isNotEmpty) ...<Widget>[
@@ -252,12 +282,97 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     );
   }
 
+  static final RegExp _stripBriefTagRegex = RegExp(r'\[T\d+(?:#\d+楼?)?\]');
+
+  Widget _buildCollapsedEditionRow(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    CatchupEdition edition, {
+    required bool isUnseen,
+  }) {
+    final rawPulse = edition.brief != null
+        ? edition.brief!.pulse
+              .replaceAll(_stripBriefTagRegex, '')
+              .replaceAll(RegExp(r'\s{2,}'), ' ')
+              .trim()
+        : '';
+    final summary = edition.brief != null
+        ? (rawPulse.isNotEmpty
+              ? rawPulse
+              : '${edition.brief!.leadStories.length} 条头条 · ${edition.brief!.quickScan.length} 条速览')
+        : 'AI 精读 ${edition.cards.length} 帖${edition.partial ? ' · 部分完成' : ''}';
+    return Material(
+      key: Key('catchup_edition_collapsed_${edition.id}'),
+      color: tokens.bgSurface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        side: BorderSide(color: tokens.borderSubtle),
+      ),
+      child: InkWell(
+        key: Key('catchup_edition_expand_${edition.id}'),
+        onTap: () => setState(() => _expandedOlderEditions.add(edition.id)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+          child: Row(
+            children: <Widget>[
+              Text(
+                '${_hm(edition.toMs)} 期',
+                style: type.metaMono.copyWith(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  summary,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12.8,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+              ),
+              if (isUnseen) ...<Widget>[
+                const SizedBox(width: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5.5,
+                    vertical: 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentAiSoft,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  ),
+                  child: Text(
+                    '未看',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentAi,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 6),
+              Icon(FLucideIcons.chevronDown, size: 14, color: tokens.inkMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildEditionBlock(
     BuildContext context,
     DejavuThemeTokens tokens,
     DejavuTypography type,
     CatchupEdition edition, {
     required bool isLiveStreaming,
+    bool canCollapse = false,
   }) {
     if (edition.isQuiet) {
       return Container(
@@ -284,7 +399,13 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         ? edition.candidateCount
         : edition.cards.length + edition.rest.length;
 
-    // Partition cards into: following, topics, standalone.
+    final headerSummary = edition.brief != null
+        ? '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
+              ' · $totalActive 帖活跃 · ${edition.brief!.leadStories.length} 条头条'
+        : '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
+              ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖';
+
+    // Partition cards into: following, topics, standalone (for legacy card editions).
     final cardByTid = <String, CatchupCard>{
       for (final c in edition.cards) c.threadId: c,
     };
@@ -315,8 +436,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           crossAxisAlignment: WrapCrossAlignment.center,
           children: <Widget>[
             Text(
-              '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
-              ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖',
+              headerSummary,
               style: type.metaMono.copyWith(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
@@ -353,11 +473,38 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 widget.onInspectRunId != null)
               InkWell(
                 onTap: () => widget.onInspectRunId!(edition.runId!),
-                child: Text(
-                  'Trace ↗',
-                  style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    color: tokens.accentAi,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    'Trace ↗',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.accentAi,
+                    ),
+                  ),
+                ),
+              ),
+            if (canCollapse)
+              InkWell(
+                key: Key('catchup_edition_collapse_${edition.id}'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                onTap: () =>
+                    setState(() => _expandedOlderEditions.remove(edition.id)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 4,
+                  ),
+                  child: Text(
+                    '收起 ▲',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: tokens.inkMuted,
+                    ),
                   ),
                 ),
               ),
@@ -397,6 +544,19 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           ),
         ],
         const SizedBox(height: 12),
+        if (edition.brief != null)
+          DailyBriefEditionView(
+            brief: edition.brief!,
+            boardLabel: widget.boardLabel,
+            onOpenThreadFloor: (tid, title, bid, floor, pid) {
+              if (widget.onOpenThreadFloor != null) {
+                widget.onOpenThreadFloor!(tid, title, bid, floor, pid);
+              } else {
+                widget.onOpenThread(tid, title, bid);
+              }
+            },
+            onPreviewFloor: widget.onPreviewFloor,
+          ),
 
         // 1. Following ("你在追的")
         if (followingCards.isNotEmpty) ...<Widget>[

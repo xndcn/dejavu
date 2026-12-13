@@ -139,7 +139,7 @@ void main() {
       );
       await DriftThreadQaStore(db).save(s, previousUpdate: null);
       await db.customStatement(
-        "INSERT INTO daily_read_log VALUES('S','2026-11-26','T',1,2,3,'x')",
+        "INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id) VALUES('S','2026-11-26','T',1,2,3,'x')",
       );
       await db.customStatement(
         "INSERT INTO post_cache(site_id,post_id,thread_id,sort_key,author_name,author_id,posted_at_ms,raw_html,content_json,parser_version,content_hash,fetched_at_ms) VALUES('S','p','T',1,'a','a',1,'body','{}',1,'h',1)",
@@ -343,7 +343,7 @@ void main() {
 
       final db = DejavuDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 19);
+      expect(db.schemaVersion, 20);
 
       final store = DriftSummaryStore(db);
       final legacy = await store.load('4d4y', 't_v8');
@@ -456,7 +456,7 @@ void main() {
 
       // Upgrade to v12 (includes v10 -> v11 watchlist migration).
       var db = DejavuDatabase(NativeDatabase(file));
-      expect(db.schemaVersion, 19);
+      expect(db.schemaVersion, 20);
       final artifactStore = DriftLivingArtifactStore(db);
       // Verify historical v10 -> v11 watchlist migration preserved DB rows safely
       // and legacy 'dossier' rows deserialize gracefully without crashing.
@@ -652,7 +652,7 @@ void main() {
         ),
       );
       await db.customStatement(
-        "INSERT INTO daily_read_log VALUES('4d4y','2026-12-03','t_new',?,?,12,'p10')",
+        "INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id) VALUES('4d4y','2026-12-03','t_new',?,?,12,'p10')",
         [
           now.subtract(const Duration(hours: 1)).millisecondsSinceEpoch,
           now.millisecondsSinceEpoch,

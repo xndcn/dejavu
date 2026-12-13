@@ -733,6 +733,11 @@ class ForumAgentContext extends AgentForumContext {
   }) => _sqlExecutor.loadLivingArtifacts(kind: kind, id: id, limit: limit);
 
   @override
+  Future<List<({String threadId, String threadTitle, String excerpt})>>
+  loadMyRecentReplies({int limit = 20}) =>
+      repository.loadRecentMyReplies(limit: limit);
+
+  @override
   Future<bool> syncBoardWindow(
     String boardId, {
     required DateTime since,
@@ -803,6 +808,7 @@ class ForumAgentContext extends AgentForumContext {
           lastReadPostId: e.value.lastReadPostId,
           lastReadSortKey: e.value.lastReadSortKey,
           lastReadReplyCount: e.value.lastReadReplyCount,
+          activeSeconds: e.value.activeSeconds,
         ),
     };
   }
@@ -909,6 +915,7 @@ class ForumAgentContext extends AgentForumContext {
           lastReplyCountSeen: row.lastReplyCountSeen,
           lastReadPostId: row.lastReadPostId,
           currentReplyCount: meta?.replyCount,
+          activeSeconds: row.activeSeconds,
         ),
       );
     }

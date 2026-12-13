@@ -678,20 +678,20 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         unawaited(ref.read(externalAiHandoffProvider.notifier).onAppResumed());
         unawaited(ref.read(aiTaskOrchestratorProvider.notifier).onAppResumed());
       },
-      onInactive: () => unawaited(_readFlusher.flushNow()),
+      onInactive: () => unawaited(_readFlusher.flushNow(pauseSession: true)),
       onPause: () {
-        unawaited(_readFlusher.flushNow());
+        unawaited(_readFlusher.flushNow(pauseSession: true));
         unawaited(
           ref.read(aiTaskOrchestratorProvider.notifier).onAppBackgrounded(),
         );
       },
       onHide: () {
-        unawaited(_readFlusher.flushNow());
+        unawaited(_readFlusher.flushNow(pauseSession: true));
         unawaited(
           ref.read(aiTaskOrchestratorProvider.notifier).onAppBackgrounded(),
         );
       },
-      onDetach: () => unawaited(_readFlusher.flushNow()),
+      onDetach: () => unawaited(_readFlusher.flushNow(pauseSession: true)),
     );
 
     final adapter = ref.read(forumAdapterProvider);

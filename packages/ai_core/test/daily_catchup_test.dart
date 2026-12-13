@@ -622,5 +622,184 @@ void main() {
         expect(decoded.timelineEntries.first.markdown, '### 旧版活版条目');
       },
     );
+    test(
+      'ReaderMemoryProfile round-trips, prunes expired quests, applies proposals, and formats bounded prompt block',
+      () {
+        const dayMs = Duration.millisecondsPerDay;
+        const t0 = 1700000000000;
+        const initial = ReaderMemoryProfile(
+          summaryLine: '关注本地工具与工程实践',
+          stableInterests: <MemoryStableInterest>[
+            MemoryStableInterest(
+              id: 'si_1',
+              topic: '本地软件工具',
+              why: '多次深读并划线',
+              confidence: 'medium',
+              evidence: <String>['深读 4 分钟'],
+            ),
+          ],
+          activeQuests: <MemoryActiveQuest>[
+            MemoryActiveQuest(
+              id: 'aq_old',
+              quest: '已过期课题',
+              createdAtMs: t0 - 10 * dayMs,
+              expiresAtMs: t0 - dayMs,
+            ),
+          ],
+          explorationEdges: <MemoryExplorationEdge>[
+            MemoryExplorationEdge(
+              id: 'ex_1',
+              direction: '个人设备隐私与边界',
+              bridge: '从工具延伸到数据权责',
+            ),
+          ],
+          muteSignals: <MemoryMuteSignal>[
+            MemoryMuteSignal(id: 'mt_1', pattern: '水帖', reason: '秒关 <15s'),
+          ],
+          lastDreamedAtMs: t0,
+          lastDreamedDateKey: '2026-12-12',
+        );
+
+        final decoded = ReaderMemoryProfile.tryParseJsonString(
+          jsonEncode(initial.toJson()),
+        )!;
+        expect(decoded.summaryLine, '关注本地工具与工程实践');
+        expect(decoded.pruneExpired(t0).activeQuests, isEmpty);
+
+        var updated = decoded.applyProposal(
+          const MemoryDreamProposal(
+            id: 'p1',
+            action: 'add_quest',
+            label: 'EPUB 阅读器',
+            because: '划线并停留 5 分钟',
+            ttlDays: 7,
+          ),
+          nowMs: t0,
+        );
+        updated = updated.applyProposal(
+          const MemoryDreamProposal(
+            id: 'p2',
+            action: 'reinforce_interest',
+            label: '本地软件工具',
+            because: '再次深读相关帖',
+          ),
+          nowMs: t0,
+        );
+        updated = updated.applyProposal(
+          const MemoryDreamProposal(
+            id: 'p3',
+            action: 'add_exploration',
+            label: '工业设计拆解',
+            because: '硬件延伸',
+          ),
+          nowMs: t0,
+        );
+        expect(updated.activeQuests.single.quest, 'EPUB 阅读器');
+        expect(updated.activeQuests.single.remainingDaysAt(t0), 7);
+        expect(updated.stableInterests.first.confidence, 'high');
+        expect(updated.explorationEdges.length, 2);
+
+        final block = updated.toPromptBlock(
+          manualUserInterests: '手动优先主题',
+          nowMs: t0,
+        );
+        expect(block, contains('手动设置偏好（最高优先级）：手动优先主题'));
+        expect(block, contains('本地软件工具'));
+        expect(block, contains('EPUB 阅读器'));
+        expect(block, contains('破茧邻接地带'));
+        expect(block, contains('弱兴趣/秒关噪声'));
+      },
+    );
+
+    test(
+      'CatchupBriefEdition round-trips inside CatchupEdition & DayRecap v6 fields round-trip',
+      () {
+        const ed = CatchupEdition(
+          id: 'ed_brief',
+          fromMs: 1000,
+          toMs: 2000,
+          createdAtMs: 2000,
+          kind: 'brief',
+          brief: CatchupBriefEdition(
+            pulse: '社区聚焦工具实测与数据边界',
+            followUpdates: <BriefFollowUpdate>[
+              BriefFollowUpdate(
+                ref: 'T1',
+                threadId: 't1',
+                boardId: '2',
+                title: '追更帖',
+                update: '楼主更新了版本 [T1#5]',
+                jumpFloor: 5,
+                jumpPostId: 'pid5',
+                windowReplies: 4,
+              ),
+            ],
+            quietFollowRefs: <BriefThreadRef>[
+              BriefThreadRef(
+                ref: 'T2',
+                threadId: 't2',
+                boardId: '2',
+                title: '静默追更帖',
+              ),
+            ],
+            leadStories: <BriefLeadStory>[
+              BriefLeadStory(
+                headline: '跨帖聚合头条',
+                kicker: 'AI与工具',
+                tag: '议题聚合',
+                threadRefs: <String>['T3'],
+                threadIds: <String>['t3'],
+                prose: '两帖对比了工作流 [T3#2]。',
+                takeaway: '先验边界再上线',
+                sides: <BriefLeadSide>[
+                  BriefLeadSide(label: '支持', view: '效率高 [T3#2]'),
+                ],
+                picks: <BriefLeadPick>[
+                  BriefLeadPick(
+                    ref: 'T3',
+                    threadId: 't3',
+                    boardId: '2',
+                    title: '原帖三',
+                    label: '看工作流',
+                    jumpFloor: 2,
+                  ),
+                ],
+              ),
+            ],
+            quickScan: <BriefQuickScanItem>[
+              BriefQuickScanItem(
+                ref: 'T4',
+                threadId: 't4',
+                boardId: '2',
+                title: '速览帖',
+                tag: '干货',
+                oneLiner: '一句话干货 [T4#1]',
+                jumpFloor: 1,
+              ),
+            ],
+            serendipity: <BriefSerendipityItem>[
+              BriefSerendipityItem(
+                ref: 'T5',
+                threadId: 't5',
+                boardId: '2',
+                title: '破茧帖',
+                angle: '手机被远程清除案例 [T5#1]',
+                whyOutside: '跳出工具赛道看法律边界',
+                jumpFloor: 1,
+              ),
+            ],
+          ),
+        );
+        final decoded = CatchupEdition.fromJson(
+          jsonDecode(jsonEncode(ed.toJson())) as Map<String, dynamic>,
+        );
+        expect(decoded.isBrief, isTrue);
+        expect(decoded.brief!.pulse, '社区聚焦工具实测与数据边界');
+        expect(decoded.brief!.followUpdates.single.jumpPostId, 'pid5');
+        expect(decoded.brief!.quietFollowRefs.single.threadId, 't2');
+        expect(decoded.brief!.leadStories.single.sides.single.label, '支持');
+        expect(decoded.brief!.serendipity.single.whyOutside, contains('法律边界'));
+      },
+    );
   });
 }

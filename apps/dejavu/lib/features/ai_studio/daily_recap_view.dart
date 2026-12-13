@@ -30,6 +30,7 @@ class DailyRecapView extends StatelessWidget {
     required this.onGenerateRecap,
     required this.onStopRecap,
     required this.onJumpThread,
+    this.onResolveDreamProposal,
     super.key,
   });
 
@@ -48,6 +49,7 @@ class DailyRecapView extends StatelessWidget {
     String? postId,
   )
   onJumpThread;
+  final void Function(String proposalId, bool accept)? onResolveDreamProposal;
 
   static String _hm(int ms) {
     final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
@@ -264,7 +266,7 @@ class DailyRecapView extends StatelessWidget {
           const SizedBox(height: 16),
         ],
 
-        // 1. day_line + 24h rhythm micro-histogram
+        // 1. Journal essay (Plan 2) or legacy day_line + 24h rhythm histogram
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -285,22 +287,54 @@ class DailyRecapView extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    Text(
-                      '✦ 当日阅读轨迹',
-                      style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.accentAi,
-                      ),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          recap.hasJournal ? '✦ 昨日手账' : '✦ 当日阅读轨迹',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.accentAi,
+                          ),
+                        ),
+                        if (recap.deepReadCount > 0 ||
+                            recap.bouncedReadCount > 0)
+                          Text(
+                            '深读 ${recap.deepReadCount} 帖${recap.bouncedReadCount > 0 ? ' · 已滤 ${recap.bouncedReadCount} 条秒关' : ''}',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10.5,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                      ],
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      recap.dayLine,
-                      style: type.readingBody.copyWith(
-                        fontSize: 15,
-                        height: 1.55,
+                    if (recap.hasJournal &&
+                        recap.journalTitle.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 4),
+                      Text(
+                        recap.journalTitle,
+                        style: type.feedTitle.copyWith(
+                          fontSize: 16.5,
+                          height: 1.35,
+                          color: tokens.inkPrimary,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 5),
+                    _RecapInlineCitedText(
+                      text: recap.hasJournal
+                          ? recap.journalProse
+                          : recap.dayLine,
+                      baseStyle: type.readingBody.copyWith(
+                        fontSize: 14.5,
+                        height: 1.65,
                         color: tokens.inkPrimary,
                       ),
+                      recap: recap,
+                      onJumpThread: onJumpThread,
                     ),
                   ],
                 ),
@@ -315,18 +349,16 @@ class DailyRecapView extends StatelessWidget {
           ),
         ),
 
-        // 2. Read updates ("你读过的 · 你走后")
+        // 2. Real closures ("你走后的真正结局", Plan 1)
         if (recap.readUpdates.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '你读过的 · 你走后 (${recap.readUpdates.length})'),
+          _RecapSectionTitle(label: '你走后的真正结局 (${recap.readUpdates.length})'),
           const SizedBox(height: 8),
           for (var i = 0; i < recap.readUpdates.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 10),
             _buildReadUpdateCard(tokens, type, recap.readUpdates[i]),
           ],
         ],
-
-        // 3. Quiet reads ("安静的足迹", code-generated zero token)
         if (recap.quietReads.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
           _RecapSectionTitle(label: '安静的足迹 (${recap.quietReads.length})'),
@@ -387,17 +419,16 @@ class DailyRecapView extends StatelessWidget {
         ],
 
         // 4. Missed ("你错过的", D4 footprint-boards only, D5 cardSeen badge)
+        // 4. Missed ("值得补看", Plan 1 with serendipity slot)
         if (recap.missed.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '你错过的 (${recap.missed.length})'),
+          _RecapSectionTitle(label: '值得补看 (${recap.missed.length})'),
           const SizedBox(height: 8),
           for (var i = 0; i < recap.missed.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 10),
             _buildMissedCard(tokens, type, recap.missed[i]),
           ],
         ],
-
-        // 5. Tomorrow ("未完待续")
         if (recap.tomorrow.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
           _RecapSectionTitle(label: '未完待续 (${recap.tomorrow.length})'),
@@ -446,6 +477,36 @@ class DailyRecapView extends StatelessWidget {
                       ],
                     ),
                   ),
+                ],
+              ],
+            ),
+          ),
+        ],
+
+        // 5.5 Semi-automatic Dreaming memory proposals (Plan 1)
+        if (recap.dreamProposals.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 18),
+          _RecapSectionTitle(
+            label: '✦ 做梦记忆提议 (${recap.dreamProposals.length})',
+          ),
+          const SizedBox(height: 8),
+          Container(
+            key: const Key('daily_recap_dream_proposals'),
+            decoration: BoxDecoration(
+              color: tokens.bgSurface,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+              border: Border.all(color: tokens.accentAiBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (
+                  var i = 0;
+                  i < recap.dreamProposals.length;
+                  i++
+                ) ...<Widget>[
+                  if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                  _buildDreamProposalRow(tokens, type, recap.dreamProposals[i]),
                 ],
               ],
             ),
@@ -596,7 +657,9 @@ class DailyRecapView extends StatelessWidget {
                   ),
                 ),
                 child: Text(
-                  item.verdict == 'substantive' ? '实质进展' : '观点为主',
+                  item.badge.isNotEmpty
+                      ? item.badge
+                      : (item.verdict == 'substantive' ? '实质进展' : '观点为主'),
                   style: type.metaMono.copyWith(
                     fontSize: 10.5,
                     color: item.verdict == 'substantive'
@@ -652,13 +715,19 @@ class DailyRecapView extends StatelessWidget {
     DejavuTypography type,
     RecapMissedItem item,
   ) {
+    final jumpFloor = item.jumpToFloor;
+    final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
     return Container(
       key: Key('recap_missed_${item.threadId}'),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: tokens.bgSurface,
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderSubtle),
+        border: Border.all(
+          color: item.isSerendipity
+              ? tokens.accentAiBorder
+              : tokens.borderSubtle,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -676,6 +745,15 @@ class DailyRecapView extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
+              _RecapPill(
+                label: item.isSerendipity ? '破茧惊喜' : '精准延伸',
+                color: item.isSerendipity
+                    ? tokens.accentAi
+                    : tokens.accentPrimary,
+                borderColor: item.isSerendipity
+                    ? tokens.accentAiBorder
+                    : tokens.accentPrimary,
+              ),
               Text(
                 item.dayReplies != null
                     ? '当日 +${item.dayReplies} 回'
@@ -736,13 +814,102 @@ class DailyRecapView extends StatelessWidget {
           Align(
             alignment: Alignment.centerLeft,
             child: EditorialButton(
-              label: '打开原帖',
+              label: jumpFloor != null ? '从 #$jumpFloor 读起' : '打开原帖',
               icon: FLucideIcons.arrowUpRight,
               variant: EditorialButtonVariant.subtle,
               compact: true,
-              onPressed: () =>
-                  onJumpThread(item.threadId, item.title, item.boardId, null),
+              onPressed: () => onJumpThread(
+                item.threadId,
+                item.title,
+                item.boardId,
+                jumpPostId,
+              ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDreamProposalRow(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    MemoryDreamProposal proposal,
+  ) {
+    final actionTitle = switch (proposal.action) {
+      'reinforce_interest' => '强化长期关注',
+      'add_exploration' => '加入破茧方向',
+      _ => '记入近期课题（${proposal.ttlDays}天TTL）',
+    };
+    return Padding(
+      key: Key('dream_proposal_${proposal.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            '$actionTitle：${proposal.label}',
+            style: type.uiLabel.copyWith(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: proposal.isDismissed ? tokens.inkMuted : tokens.inkPrimary,
+              decoration: proposal.isDismissed
+                  ? TextDecoration.lineThrough
+                  : null,
+            ),
+          ),
+          if (proposal.because.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 3),
+            Text(
+              '依据：${proposal.because}',
+              style: type.metaMono.copyWith(
+                fontSize: 11,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              if (proposal.isAccepted)
+                _RecapPill(
+                  label: '✓ 已记入',
+                  color: tokens.accentAi,
+                  borderColor: tokens.accentAiBorder,
+                )
+              else if (proposal.isDismissed)
+                Text(
+                  '已忽略',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.inkMuted,
+                  ),
+                )
+              else ...<Widget>[
+                EditorialButton(
+                  key: Key('dream_proposal_accept_${proposal.id}'),
+                  label: '记住',
+                  variant: EditorialButtonVariant.ai,
+                  compact: true,
+                  onPressed: onResolveDreamProposal == null
+                      ? null
+                      : () => onResolveDreamProposal!(proposal.id, true),
+                ),
+                EditorialButton(
+                  key: Key('dream_proposal_dismiss_${proposal.id}'),
+                  label: '忽略',
+                  variant: EditorialButtonVariant.ghost,
+                  compact: true,
+                  onPressed: onResolveDreamProposal == null
+                      ? null
+                      : () => onResolveDreamProposal!(proposal.id, false),
+                ),
+              ],
+            ],
           ),
         ],
       ),
@@ -838,12 +1005,16 @@ class _RecapSectionTitle extends StatelessWidget {
     final type = DejavuTypography.of(context);
     return Row(
       children: <Widget>[
-        Text(
-          label,
-          style: type.metaMono.copyWith(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: tokens.inkSecondary,
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: type.metaMono.copyWith(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: tokens.inkSecondary,
+            ),
           ),
         ),
         const SizedBox(width: 10),
@@ -885,7 +1056,7 @@ class _RecapPill extends StatelessWidget {
   }
 }
 
-final RegExp _recapInlineTokenRegex = RegExp(r'\[([RM]\d+)(?:#(\d+))?\]');
+final RegExp _recapInlineTokenRegex = RegExp(r'\[([RM]\d+)(?:#(\d+)楼?)?\]');
 
 /// Renders recap prose turning `[R3#22]` / `[M5#10]` / `[R3]` tokens into
 /// compact clickable editorial citation chips (§8.3).
@@ -920,13 +1091,23 @@ class _RecapInlineCitedText extends StatelessWidget {
         );
       }
     }
+    for (final q in recap.quietReads) {
+      if (q.ref.isNotEmpty && q.ref == ref) {
+        return (
+          threadId: q.threadId,
+          title: q.title,
+          boardId: q.boardId,
+          postId: q.lastReadPostId,
+        );
+      }
+    }
     for (final m in recap.missed) {
       if (m.ref == ref) {
         return (
           threadId: m.threadId,
           title: m.title,
           boardId: m.boardId,
-          postId: null,
+          postId: floor != null ? m.postIdByFloor[floor] : null,
         );
       }
     }
@@ -963,43 +1144,55 @@ class _RecapInlineCitedText extends StatelessWidget {
       final floor = m[2] != null ? int.tryParse(m[2]!) : null;
       final target = _resolveRef(ref, floor);
       final label = floor != null ? '#$floor' : ref;
-      spans.add(
-        WidgetSpan(
-          alignment: PlaceholderAlignment.middle,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: InkWell(
-              onTap: target == null
-                  ? null
-                  : () => onJumpThread(
-                      target.threadId,
-                      target.title,
-                      target.boardId,
-                      target.postId,
-                    ),
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                decoration: BoxDecoration(
-                  color: tokens.accentPrimarySoft,
+      if (target == null) {
+        spans.add(
+          TextSpan(
+            text: m[0]!,
+            style: baseStyle.copyWith(color: tokens.inkMuted),
+          ),
+        );
+      } else {
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Material(
+                color: tokens.accentPrimarySoft,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                  border: Border.all(
+                  side: BorderSide(
                     color: tokens.accentPrimary.withValues(alpha: 0.35),
                   ),
                 ),
-                child: Text(
-                  label,
-                  style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.accentPrimary,
+                child: InkWell(
+                  onTap: () => onJumpThread(
+                    target.threadId,
+                    target.title,
+                    target.boardId,
+                    target.postId,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5.5,
+                      vertical: 1.5,
+                    ),
+                    child: Text(
+                      label,
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.accentPrimary,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      );
+        );
+      }
       cursor = m.end;
     }
     if (cursor < text.length) {
