@@ -9,6 +9,7 @@ import 'package:dejavu/features/reader/thread_minimap_model.dart';
 import 'package:dejavu/features/reader/thread_minimap_scrubber.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1816,6 +1817,235 @@ void main() {
         expect(quoteSnap.allCachedEntries[1].isLongPost, isTrue);
       },
     );
+
+    test(
+      'recognizes offline VOD & live shares, excludes cached imageNote, builds video segments & weights, and supports videoOnlyFilter / videoFocusFilter',
+      () {
+        final p1 = _buildPost(
+          floor: 1,
+          authorId: 'op_uid',
+          authorName: '楼主',
+          postedAt: fixedNow,
+          text: '普通纯文字开场贴，没有任何视频链接。',
+        );
+        final p2 = _buildPost(
+          floor: 2,
+          authorId: 'u2',
+          authorName: 'alice',
+          postedAt: fixedNow.add(const Duration(minutes: 5)),
+          text:
+              '推荐这个暗房教程\n6.43 复制打开抖音，看看【晓春哥的作品】路由器横评 https://v.douyin.com/DEMO004/ 05/19',
+        );
+        final p3 = _buildPost(
+          floor: 3,
+          authorId: 'u3',
+          authorName: 'bob',
+          postedAt: fixedNow.add(const Duration(minutes: 10)),
+          text: '今晚现场直播 https://live.bilibili.com/21452505',
+        );
+        final p4 = _buildPost(
+          floor: 4,
+          authorId: 'u4',
+          authorName: 'carol',
+          postedAt: fixedNow.add(const Duration(minutes: 15)),
+          text: '胶片图集 https://xhslink.com/o/DEMO008 复制后打开【小红书】查看笔记~',
+        );
+        final resolvedCache = <String, ResolvedVideoMedia>{
+          'https://v.douyin.com/DEMO004/': ResolvedVideoMedia(
+            sourceUrl: 'https://v.douyin.com/DEMO004/',
+            canonicalUrl: 'https://www.douyin.com/video/7718041669135863075',
+            platform: ResolvedVideoPlatform.douyin,
+            kind: ResolvedMediaKind.video,
+            resolvedAt: fixedNow,
+            title: '路由器横评实测',
+            durationSeconds: 95,
+          ),
+          'https://xhslink.com/o/DEMO008': ResolvedVideoMedia(
+            sourceUrl: 'https://xhslink.com/o/DEMO008',
+            canonicalUrl:
+                'https://www.xiaohongshu.com/discovery/item/6ac88169000000001b01c4d1',
+            platform: ResolvedVideoPlatform.xiaohongshu,
+            kind: ResolvedMediaKind.imageNote,
+            resolvedAt: fixedNow,
+            title: '纯图文笔记',
+          ),
+        };
+
+        final snap = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[p1, p2, p3, p4],
+          },
+          opAuthorId: 'op_uid',
+          videoFocusFilter: true,
+          peekResolvedVideo: (url) => resolvedCache[url],
+          now: fixedNow,
+        );
+
+        expect(snap.videoPostCount, 2);
+        expect(snap.totalVideoCount, 2);
+        expect(snap.hasAuthorFilter, isTrue);
+        expect(snap.videoFocusFilter, isTrue);
+
+        final e1 = snap.allCachedEntries[0];
+        final e2 = snap.allCachedEntries[1];
+        final e3 = snap.allCachedEntries[2];
+        final e4 = snap.allCachedEntries[3];
+
+        expect(e1.videoCount, 0);
+        expect(e1.matchesFilter, isFalse);
+
+        expect(e2.videoCount, 1);
+        expect(e2.hasLiveVideo, isFalse);
+        expect(e2.matchesFilter, isTrue);
+        expect(e2.videoBadges.single.platformLabel, '抖音');
+        expect(e2.videoBadges.single.durationSeconds, 95);
+        expect(e2.excerpt, contains('推荐这个暗房教程'));
+        expect(e2.excerpt, isNot(contains('复制打开抖音')));
+        expect(
+          e2.segments.any((s) => s.kind == MinimapContentBlockKind.video),
+          isTrue,
+        );
+
+        expect(e3.videoCount, 1);
+        expect(e3.hasLiveVideo, isTrue);
+        expect(e3.matchesFilter, isTrue);
+        expect(e3.videoBadges.single.platformLabel, 'B站');
+
+        // Cached Xiaohongshu photo note is excluded from video counts!
+        expect(e4.videoCount, 0);
+        expect(e4.matchesFilter, isFalse);
+      },
+    );
+
+    testWidgets(
+      'Minimap Scheme A paints video/live frames, renders fast/slow preview chips, and toggles directory video focus',
+      (tester) async {
+        final p1 = _buildPost(
+          floor: 1,
+          authorId: 'op_uid',
+          authorName: '楼主',
+          postedAt: fixedNow,
+          text: '视频评测分享 https://www.bilibili.com/video/BV1xx411c7mD',
+        );
+        final p2 = _buildPost(
+          floor: 2,
+          authorId: 'u2',
+          authorName: '主播粉',
+          postedAt: fixedNow.add(const Duration(minutes: 5)),
+          text: '正在直播 https://live.bilibili.com/21452505',
+        );
+        final p3 = _buildPost(
+          floor: 3,
+          authorId: 'u3',
+          authorName: '路人',
+          postedAt: fixedNow.add(const Duration(minutes: 10)),
+          text: '纯文字围观楼层。',
+        );
+        final savedNote = LocalPostNote(
+          siteId: '4d4y',
+          threadId: 't_vid',
+          postId: p1.id,
+          threadTitle: '视频微图测试帖',
+          boardId: '2',
+          boardName: 'Discovery',
+          isOp: true,
+          plainText: p1.content.plainText(),
+          floor: 1,
+          page: 1,
+          authorId: p1.authorId,
+          authorName: p1.authorName,
+          postedAt: p1.postedAt,
+          content: p1.content,
+          contentHash: p1.contentHash,
+          savedAt: fixedNow.toUtc(),
+          updatedAt: fixedNow.toUtc(),
+        );
+        var videoFocus = false;
+        final snap = ThreadMinimapSnapshot.build(
+          totalPages: 1,
+          cachedPages: <int, List<Post>>{
+            1: <Post>[p1, p2, p3],
+          },
+          opAuthorId: 'op_uid',
+          savedNotes: <LocalPostNote>[savedNote],
+          now: fixedNow,
+        );
+        final pulse = ValueNotifier<int>(0);
+        addTearDown(pulse.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 720,
+                height: 520,
+                child: Stack(
+                  children: <Widget>[
+                    ThreadMinimapOverlay(
+                      snapshot: snap,
+                      isWide: true,
+                      desktopMode: ReaderMinimapDesktopMode.always,
+                      dwellPrefetchEnabled: false,
+                      viewportStartProgress: 0.0,
+                      viewportEndProgress: 0.4,
+                      currentPage: 1,
+                      scrollingPulse: pulse,
+                      videoFocusActive: videoFocus,
+                      onToggleVideoFocus: () => videoFocus = !videoFocus,
+                      onJump:
+                          ({
+                            required page,
+                            postId,
+                            floor,
+                            required progress,
+                            withinPostFraction,
+                          }) {},
+                      onDwellPrefetchPage: (_, _) async {},
+                      now: fixedNow,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Hover minimap track -> fast preview shows ▶视 and ●直播 tags
+        final trackCenter = tester.getCenter(
+          find.byKey(const Key('reader_minimap_track')),
+        );
+        final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: trackCenter);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('minimap_fast_video_p1')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('minimap_fast_video_p2')),
+          findsOneWidget,
+        );
+        await mouse.removePointer();
+
+        // Open directory -> video focus button is present and toggles cleanly
+        await tester.tap(find.byKey(const Key('minimap_bookmark_dir_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('minimap_directory_focus_video_btn')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const Key('minimap_directory_focus_video_btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(videoFocus, isTrue);
+      },
+    );
   });
 
   group('ThreadReaderPane end-to-end minimap walkthrough (desktop & mobile)', () {
@@ -2115,6 +2345,149 @@ void main() {
         }
       },
     );
+
+    testWidgets(
+      'ThreadReaderPane supports 仅看视频楼层 filter and minimap video focus banner + Esc clear',
+      (tester) async {
+        final db = DejavuDatabase(NativeDatabase.memory());
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final adapter = _VideoWalkthroughAdapter(now: fixedNow);
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+        );
+        final prefetcher = Prefetcher(repo);
+        final summaryStore = DriftSummaryStore(db);
+        final profileStats = ProfileStatsStore(db);
+        final avatarCache = AvatarDiskCache(null);
+
+        await tester.runAsync(() async {
+          await repo.refreshThreadPage('t_vid_e2e', const PageNumber(1));
+        });
+
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final prefs = await SharedPreferences.getInstance();
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: prefetcher,
+          summaryStore: summaryStore,
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: avatarCache,
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            profileStatsStoreProvider.overrideWithValue(profileStats),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(() {
+          container.dispose();
+          scheduler.close();
+        });
+
+        try {
+          await tester.binding.setSurfaceSize(const Size(1280, 800));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  DejavuThemeTokens.xuanPaper,
+                ),
+                home: const Scaffold(
+                  body: ThreadReaderPane(
+                    selection: ThreadSelection(
+                      threadId: 't_vid_e2e',
+                      boardId: '2',
+                      initialTitle: '视频楼层联动测试',
+                      replyCount: 3,
+                      locator: PageNumber(1),
+                    ),
+                    isWide: true,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // 1. Open top view filter dropdown and select 仅看视频楼层
+          await tester.tap(find.byKey(const Key('reader_view_filter_button')));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('reader_view_filter_option_video')),
+            findsOneWidget,
+          );
+          await tester.tap(
+            find.byKey(const Key('reader_view_filter_option_video')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('仅看视频楼层（2 楼）'), findsOneWidget);
+          // Non-video floor #1 is filtered out; video floors #2 & #3 remain
+          expect(find.textContaining('纯文字主楼内容'), findsNothing);
+
+          // 2. Clear view filter back to all
+          await tester.tap(
+            find.byKey(const Key('reader_view_filter_clear_btn')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.textContaining('纯文字主楼内容'), findsOneWidget);
+
+          // 3. Toggle 按视频聚焦（微图） directly from view filter menu -> verify banner & Esc clear
+          await tester.tap(find.byKey(const Key('reader_view_filter_button')));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.byKey(const Key('reader_view_filter_option_directory')),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('reader_video_focus_banner')),
+            findsOneWidget,
+          );
+          // Esc clears video focus banner first
+          expect(
+            container
+                .read(readerKeyboardHandleProvider)
+                .handleHighlightEscape
+                ?.call(),
+            isTrue,
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('reader_video_focus_banner')),
+            findsNothing,
+          );
+
+          // 4. Async video cache update (e.g. XHS short link resolved as photo note)
+          // triggers debounced minimap refresh without extra network IO.
+          await tester.pump(const Duration(milliseconds: 160));
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 50));
+          await tester.runAsync(db.close);
+        }
+      },
+    );
   });
 }
 
@@ -2190,4 +2563,46 @@ class _WalkthroughAdapter implements ForumAdapter {
   Uri? avatarUri(String userId) => null;
   @override
   Future<void> close() async {}
+}
+
+class _VideoWalkthroughAdapter extends _WalkthroughAdapter {
+  _VideoWalkthroughAdapter({required super.now});
+
+  @override
+  Future<ThreadPage> fetchThreadPage(
+    String threadId,
+    PageLocator at, {
+    ForumCancellation? cancellation,
+  }) async {
+    return ThreadPage(
+      threadId: threadId,
+      boardId: '2',
+      title: '视频楼层联动测试',
+      page: 1,
+      totalPages: 1,
+      posts: <Post>[
+        _buildPost(
+          floor: 1,
+          authorId: 'op_uid',
+          authorName: '楼主',
+          postedAt: now,
+          text: '纯文字主楼内容，欢迎大家发视频链接。',
+        ),
+        _buildPost(
+          floor: 2,
+          authorId: 'u2',
+          authorName: '剪辑师',
+          postedAt: now.add(const Duration(minutes: 4)),
+          text: '精彩演示 https://www.bilibili.com/video/BV1xx411c7mD',
+        ),
+        _buildPost(
+          floor: 3,
+          authorId: 'u3',
+          authorName: '前线直播',
+          postedAt: now.add(const Duration(minutes: 9)),
+          text: '现场直播间 https://live.bilibili.com/21452505',
+        ),
+      ],
+    );
+  }
 }

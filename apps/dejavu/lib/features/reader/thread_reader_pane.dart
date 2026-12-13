@@ -40,7 +40,7 @@ import 'thread_minimap_model.dart';
 import 'thread_minimap_scrubber.dart';
 import 'video_player_backend.dart';
 
-enum _ReaderViewFilterMode { all, op, author, saved }
+enum _ReaderViewFilterMode { all, op, author, saved, video }
 
 final class _JumpBackOrigin {
   const _JumpBackOrigin({
@@ -290,17 +290,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   final _chrome = ValueNotifier((showTitle: false, hidden: false));
   double _lastScrollPixels = 0;
 
-  // Live unified view filter (`all` / `op` / `author` / `saved`)
+  // Live unified view filter (`all` / `op` / `author` / `saved` / `video`)
   ({String postId, int sortKey, double inset})? _filterOrigin;
   String? _opAuthorId;
   int? _resolvingOp;
   String? _filterAuthorId;
   String? _filterAuthorName;
   bool _filterSavedOnly = false;
+  bool _filterVideoOnly = false;
   final GlobalKey _viewFilterButtonKey = GlobalKey();
 
   _ReaderViewFilterMode get _viewFilterMode {
     if (_filterSavedOnly) return _ReaderViewFilterMode.saved;
+    if (_filterVideoOnly) return _ReaderViewFilterMode.video;
     if (_filterAuthorId != null) {
       if (_opAuthorId != null && _filterAuthorId == _opAuthorId) {
         return _ReaderViewFilterMode.op;
@@ -310,8 +312,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     return _ReaderViewFilterMode.all;
   }
 
-  bool get _hasActiveViewFilter => _filterSavedOnly || _filterAuthorId != null;
-
+  bool get _hasActiveViewFilter =>
+      _filterSavedOnly || _filterVideoOnly || _filterAuthorId != null;
   // Discourse-style active reading duration tracker (pauses after 90s idle)
   static const Duration _readingIdleTimeout = Duration(seconds: 90);
   DateTime? _activeReadSegmentStart;
@@ -350,6 +352,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   String? _editingHighlightId;
   String? _quickActionHighlightId;
   HighlightColor? _minimapColorFocus;
+  bool _minimapVideoFocus = false;
+  void Function()? _videoCacheUnsub;
+  Timer? _videoMinimapRefreshDebounce;
   final HighlightSelectionTracker _selectionTracker =
       HighlightSelectionTracker();
   StreamSubscription<Set<String>>? _favIdsSub;
@@ -506,10 +511,46 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     widget.selection.threadId,
   );
   List<Post> get _allPosts => _index.posts;
+  bool _postHasRecognizedVideos(Post post) {
+    final resolver = ref.read(appDependenciesProvider).videoMediaResolver;
+    return ThreadMinimapSnapshot.postHasVideos(
+      post.content,
+      peekResolvedVideo: resolver.peekCached,
+    );
+  }
+
+  int get _loadedVideoPostCount {
+    final resolver = ref.read(appDependenciesProvider).videoMediaResolver;
+    var count = 0;
+    for (final p in _allPosts) {
+      if (!p.isDeleted &&
+          ThreadMinimapSnapshot.postHasVideos(
+            p.content,
+            peekResolvedVideo: resolver.peekCached,
+          )) {
+        count++;
+      }
+    }
+    return count;
+  }
+
   List<Post> get _visiblePosts {
     if (_filterSavedOnly) {
       return _allPosts
           .where((p) => _threadNotesByPostId.containsKey(p.id))
+          .toList();
+    }
+    if (_filterVideoOnly) {
+      final resolver = ref.read(appDependenciesProvider).videoMediaResolver;
+      return _allPosts
+          .where(
+            (p) =>
+                !p.isDeleted &&
+                ThreadMinimapSnapshot.postHasVideos(
+                  p.content,
+                  peekResolvedVideo: resolver.peekCached,
+                ),
+          )
           .toList();
     }
     final targetId = _filterAuthorId;
@@ -616,6 +657,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _opAuthorId,
       _filterAuthorId,
       _filterSavedOnly,
+      _filterVideoOnly,
       _cachedSummary?.createdAt,
       _cachedSummary?.citations.length,
       _entrySnapshot?.lastReadPostId,
@@ -623,18 +665,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       widget.selection.replyCount,
       _notesRevision,
       _minimapColorFocus,
+      _minimapVideoFocus,
       _threadHighlights.length,
     );
     if (_minimapSnapshot != null && _minimapSnapshotRevision == versionKey) {
       return _minimapSnapshot!;
     }
     final merged = <int, List<Post>>{..._minimapCachedPages, ..._loadedPages};
+    final videoResolver = ref.read(appDependenciesProvider).videoMediaResolver;
     final built = ThreadMinimapSnapshot.build(
       totalPages: _totalPages,
       cachedPages: merged,
       opAuthorId: _opAuthorId,
       filterAuthorId: _filterAuthorId,
       savedOnlyFilter: _filterSavedOnly,
+      videoOnlyFilter: _filterVideoOnly,
+      videoFocusFilter: _minimapVideoFocus,
       summary: _cachedSummary,
       knownReplyCount: widget.selection.replyCount,
       lastReadPostId: _entrySnapshot?.lastReadPostId,
@@ -642,6 +688,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       savedNotes: _threadNotes,
       highlights: _threadHighlights,
       highlightColorFilter: _minimapColorFocus,
+      peekResolvedVideo: videoResolver.peekCached,
     );
     _minimapSnapshot = built;
     _minimapSnapshotRevision = versionKey;
@@ -862,6 +909,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           _filterAuthorId = null;
           _filterAuthorName = null;
           _filterSavedOnly = false;
+          _filterVideoOnly = false;
         });
       }
     }
@@ -997,6 +1045,20 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         .watchFavoriteThreadIds()
         .listen((ids) {
           if (mounted) setState(() => _favoriteThreadIds = ids);
+        });
+    _videoCacheUnsub = ref
+        .read(appDependenciesProvider)
+        .videoMediaResolver
+        .addCacheListener((_, _) {
+          if (!mounted) return;
+          _videoMinimapRefreshDebounce?.cancel();
+          _videoMinimapRefreshDebounce = Timer(
+            const Duration(milliseconds: 120),
+            () {
+              if (!mounted) return;
+              setState(() => _minimapRevision++);
+            },
+          );
         });
     unawaited(_loadSelection());
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
@@ -1362,9 +1424,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   bool _handleHighlightEscape() {
-    if (_minimapColorFocus != null) {
+    if (_minimapColorFocus != null || _minimapVideoFocus) {
       setState(() {
         _minimapColorFocus = null;
+        _minimapVideoFocus = false;
         _minimapRevision++;
       });
       return true;
@@ -1406,6 +1469,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         _filterAuthorId = null;
         _filterAuthorName = null;
         _filterSavedOnly = false;
+        _filterVideoOnly = false;
       });
     }
     setState(() {
@@ -2000,6 +2064,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _filterAuthorId = widget.selection.filterAuthorId;
       _filterAuthorName = null;
       _filterSavedOnly = false;
+      _filterVideoOnly = false;
       _jumpBackTimer?.cancel();
       _jumpBackOrigin = null;
       _bookmarkToastTimer?.cancel();
@@ -2014,8 +2079,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _editingHighlightId = null;
       _quickActionHighlightId = null;
       _minimapColorFocus = null;
+      _minimapVideoFocus = false;
       _selectionTracker.clearAll();
-      _watchThreadHighlights();
       if (changedThread) {
         _findDebounce?.cancel();
         _findBarOpen = false;
@@ -2083,6 +2148,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
     _minimapViewport.dispose();
+    _videoCacheUnsub?.call();
+    _videoCacheUnsub = null;
+    _videoMinimapRefreshDebounce?.cancel();
     _minimapScrollPulse.dispose();
     _chrome.dispose();
     _readingPosition.dispose();
@@ -2332,16 +2400,22 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _filterAuthorId = null;
       _filterAuthorName = null;
       _filterSavedOnly = false;
+      _filterVideoOnly = false;
     });
     _restoreFilterOriginIfCleared();
   }
 
   void _setSavedOnlyFilter(bool enabled) {
-    if (_filterSavedOnly == enabled && _filterAuthorId == null) return;
+    if (_filterSavedOnly == enabled &&
+        !_filterVideoOnly &&
+        _filterAuthorId == null) {
+      return;
+    }
     _captureFilterOriginIfNeeded();
     setState(() {
       _filterSavedOnly = enabled;
       if (enabled) {
+        _filterVideoOnly = false;
         _filterAuthorId = null;
         _filterAuthorName = null;
       }
@@ -2349,11 +2423,31 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (!enabled) _restoreFilterOriginIfCleared();
   }
 
+  void _setVideoOnlyFilter(bool enabled) {
+    if (_filterVideoOnly == enabled &&
+        !_filterSavedOnly &&
+        _filterAuthorId == null) {
+      return;
+    }
+    _captureFilterOriginIfNeeded();
+    setState(() {
+      _filterVideoOnly = enabled;
+      if (enabled) {
+        _filterSavedOnly = false;
+        _filterAuthorId = null;
+        _filterAuthorName = null;
+        _minimapVideoFocus = false;
+      }
+    });
+    if (!enabled) _restoreFilterOriginIfCleared();
+  }
+
   void _setAuthorFilter(String? id, {String? name}) {
-    if (_filterAuthorId == id && !_filterSavedOnly) return;
+    if (_filterAuthorId == id && !_filterSavedOnly && !_filterVideoOnly) return;
     _captureFilterOriginIfNeeded();
     setState(() {
       _filterSavedOnly = false;
+      _filterVideoOnly = false;
       _filterAuthorId = id;
       _filterAuthorName = name;
     });
@@ -2395,12 +2489,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
     final totalLoadedCount = _allPosts.length;
     final savedCount = _threadNotes.length;
+    final videoFloorCount = _loadedVideoPostCount;
+    final minimapVideoFloorCount =
+        _minimapSnapshot?.videoPostCount ?? videoFloorCount;
     final currentMode = _viewFilterMode;
     final customAuthorId = currentMode == _ReaderViewFilterMode.author
         ? _filterAuthorId
         : null;
     final customAuthorName = _filterAuthorName ?? 'TA';
-
     Widget buildBody(VoidCallback close) {
       final tokens = DejavuThemeTokens.of(context);
       final type = DejavuTypography.of(context);
@@ -2518,18 +2614,44 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 savedCount > 0 || currentMode == _ReaderViewFilterMode.saved,
             onTap: () => _setSavedOnlyFilter(true),
           ),
-          if (_threadNotes.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 2),
+          buildOption(
+            key: const Key('reader_view_filter_option_video'),
+            icon: FLucideIcons.play,
+            label: '仅看视频楼层',
+            countText: videoFloorCount > 0 ? '$videoFloorCount' : '0 · 暂无视频',
+            selected: currentMode == _ReaderViewFilterMode.video,
+            enabled:
+                videoFloorCount > 0 ||
+                currentMode == _ReaderViewFilterMode.video,
+            onTap: () => _setVideoOnlyFilter(true),
+          ),
+          if (_threadNotes.isNotEmpty ||
+              minimapVideoFloorCount > 0) ...<Widget>[
             const SizedBox(height: 2),
             buildOption(
               key: const Key('reader_view_filter_option_directory'),
               icon: FLucideIcons.list,
-              label: _threadHighlights.isNotEmpty ? '本帖划线与书签目录' : '本帖书签目录',
-              countText: _threadHighlights.isNotEmpty
-                  ? '${_threadHighlights.length} 划'
-                  : '$savedCount',
-              selected: false,
+              label: _threadNotes.isEmpty
+                  ? '按视频聚焦（微图）'
+                  : (_threadHighlights.isNotEmpty ? '本帖划线与书签目录' : '本帖书签目录'),
+              countText: _threadNotes.isEmpty
+                  ? '$minimapVideoFloorCount 楼'
+                  : (_threadHighlights.isNotEmpty
+                        ? '${_threadHighlights.length} 划'
+                        : '$savedCount'),
+              selected: _threadNotes.isEmpty && _minimapVideoFocus,
               enabled: true,
-              onTap: () => _minimapKey.currentState?.openBookmarkDirectory(),
+              onTap: () {
+                if (_threadNotes.isEmpty) {
+                  setState(() {
+                    _minimapVideoFocus = !_minimapVideoFocus;
+                    _minimapRevision++;
+                  });
+                } else {
+                  _minimapKey.currentState?.openBookmarkDirectory();
+                }
+              },
             ),
           ],
           if (customAuthorId != null) ...<Widget>[
@@ -3063,6 +3185,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           target != null &&
           (_filterSavedOnly
               ? _threadNotesByPostId.containsKey(postId)
+              : _filterVideoOnly
+              ? _postHasRecognizedVideos(target)
               : target.authorId == _filterAuthorId);
       if (!stillVisible) {
         setState(() {
@@ -3070,6 +3194,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           _filterAuthorId = null;
           _filterAuthorName = null;
           _filterSavedOnly = false;
+          _filterVideoOnly = false;
         });
       }
     }
@@ -3721,6 +3846,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         onAction: _clearViewFilter,
       );
     }
+    if (_filterVideoOnly && posts.isEmpty) {
+      return EditorialEmptyState(
+        icon: FLucideIcons.play,
+        title: '当前已加载页暂无视频楼层',
+        subtitle: '可切回全部楼层，或翻至其他页查看视频分享。',
+        actionLabel: '恢复全部楼层',
+        onAction: _clearViewFilter,
+      );
+    }
     if (_filterAuthorId != null && posts.isEmpty) {
       return EditorialEmptyState(
         icon: FLucideIcons.user,
@@ -3753,6 +3887,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   ? (uncachedSavedCount > 0
                         ? '仅看 ${savedItems.length} 条收藏楼层（含 $uncachedSavedCount 条未加载页快照）'
                         : '仅看 ${savedItems.length} 条收藏楼层')
+                  : _filterVideoOnly
+                  ? '仅看视频楼层（${posts.length} 楼）'
                   : (_viewFilterMode == _ReaderViewFilterMode.op
                         ? '仅看楼主发言（${posts.length} 楼）'
                         : '仅看 ${_filterAuthorName ?? 'TA'} 发言（${posts.length} 楼）'),
@@ -3785,6 +3921,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               _maxLoadedPage,
               _filterAuthorId,
               _filterSavedOnly,
+              _filterVideoOnly,
               _spotlightPostId,
               _spotlightIsAi,
               aiEnabled,
@@ -4088,11 +4225,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       avatarCache: avatarCache,
                       avatarUri: adapter.avatarUri(post.authorId),
                       dimmedByColorFocus:
-                          _minimapColorFocus != null &&
-                          !(_highlightsByPostId[post.id]?.any(
-                                (h) => h.color == _minimapColorFocus,
-                              ) ??
-                              false),
+                          (_minimapColorFocus != null &&
+                              !(_highlightsByPostId[post.id]?.any(
+                                    (h) => h.color == _minimapColorFocus,
+                                  ) ??
+                                  false)) ||
+                          (_minimapVideoFocus &&
+                              !_postHasRecognizedVideos(post)),
                       contentView: PostContentView(
                         content: post.content,
                         postId: post.id,
@@ -4328,11 +4467,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                       avatarCache: avatarCache,
                       avatarUri: adapter.avatarUri(post.authorId),
                       dimmedByColorFocus:
-                          _minimapColorFocus != null &&
-                          !(_highlightsByPostId[post.id]?.any(
-                                (h) => h.color == _minimapColorFocus,
-                              ) ??
-                              false),
+                          (_minimapColorFocus != null &&
+                              !(_highlightsByPostId[post.id]?.any(
+                                    (h) => h.color == _minimapColorFocus,
+                                  ) ??
+                                  false)) ||
+                          (_minimapVideoFocus &&
+                              !_postHasRecognizedVideos(post)),
                       contentView: PostContentView(
                         content: post.content,
                         postId: post.id,
@@ -4666,6 +4807,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               savedOnlyFilterActive: _filterSavedOnly,
               onToggleSavedOnlyFilter: () =>
                   _setSavedOnlyFilter(!_filterSavedOnly),
+              videoFocusActive: _minimapVideoFocus,
+              onToggleVideoFocus: () => setState(() {
+                _minimapVideoFocus = !_minimapVideoFocus;
+                _minimapRevision++;
+              }),
               highlightColorFilter: _minimapColorFocus,
               onSelectHighlightColorFilter: (color) => setState(() {
                 _minimapColorFocus = color;
@@ -4929,12 +5075,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     mode: _viewFilterMode,
                                     compact: compactHeader,
                                     savedCount: _threadNotes.length,
+                                    videoCount: _loadedVideoPostCount,
                                     authorName: _filterAuthorName,
                                     onOpenMenu: () =>
                                         unawaited(_showViewFilterMenu(context)),
                                     onClear: _clearViewFilter,
                                   ),
-                                  const SizedBox(width: 2),
                                 ],
                                 // Icon-only Thread Favorite trigger (4D4Y remote sync, zero text label)
                                 if (ref
@@ -5219,7 +5365,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               _minimapRevision++;
             }),
           ),
-        // Reading Canvas + Jump-Back Context Pill + Mobile Unified Thumb Capsule
+        if (_minimapVideoFocus)
+          _VideoFocusBanner(
+            floorCount:
+                _minimapSnapshot?.videoPostCount ?? _loadedVideoPostCount,
+            videoCount:
+                _minimapSnapshot?.totalVideoCount ?? _loadedVideoPostCount,
+            onClear: () => setState(() {
+              _minimapVideoFocus = false;
+              _minimapRevision++;
+            }),
+          ),
         // + Mobile/Desktop bottom-docked reply composer constrained to exact canvas height.
         Expanded(
           child: LayoutBuilder(
@@ -8526,6 +8682,7 @@ class _ReaderViewFilterChip extends StatelessWidget {
     required this.mode,
     required this.compact,
     required this.savedCount,
+    required this.videoCount,
     required this.authorName,
     required this.onOpenMenu,
     required this.onClear,
@@ -8535,6 +8692,7 @@ class _ReaderViewFilterChip extends StatelessWidget {
   final _ReaderViewFilterMode mode;
   final bool compact;
   final int savedCount;
+  final int videoCount;
   final String? authorName;
   final VoidCallback onOpenMenu;
   final VoidCallback onClear;
@@ -8550,11 +8708,14 @@ class _ReaderViewFilterChip extends StatelessWidget {
       _ReaderViewFilterMode.op => compact ? '楼主' : '只看楼主',
       _ReaderViewFilterMode.author => '只看 ${authorName ?? 'TA'}',
       _ReaderViewFilterMode.saved => '收楼 $savedCount',
+      _ReaderViewFilterMode.video => '视频 $videoCount',
     };
 
-    final IconData leadingIcon = mode == _ReaderViewFilterMode.saved
-        ? FLucideIcons.bookmark
-        : FLucideIcons.listFilter;
+    final IconData leadingIcon = switch (mode) {
+      _ReaderViewFilterMode.saved => FLucideIcons.bookmark,
+      _ReaderViewFilterMode.video => FLucideIcons.play,
+      _ => FLucideIcons.listFilter,
+    };
 
     return Container(
       key: buttonKey,
@@ -8787,6 +8948,80 @@ class _HighlightColorFocusBanner extends StatelessWidget {
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
                     color: brush,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Non-intrusive top focus banner shown when the user toggles video-floor
+/// dimming focus from the Minimap directory / view menu so non-video floors
+/// softly dim across both Minimap and reading canvas.
+class _VideoFocusBanner extends StatelessWidget {
+  const _VideoFocusBanner({
+    required this.floorCount,
+    required this.videoCount,
+    required this.onClear,
+  });
+
+  final int floorCount;
+  final int videoCount;
+  final VoidCallback onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final countLabel = videoCount > floorCount
+        ? '$floorCount 楼 · $videoCount 条视频'
+        : '$floorCount 楼含视频';
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+        ),
+        child: Container(
+          key: const Key('reader_video_focus_banner'),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+          decoration: BoxDecoration(
+            color: tokens.semanticWarningSoft,
+            border: Border(
+              bottom: BorderSide(color: tokens.semanticWarningBorder),
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Icon(FLucideIcons.play, size: 12, color: tokens.semanticWarning),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '按视频聚焦 · $countLabel',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: tokens.inkPrimary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                key: const Key('reader_video_focus_clear'),
+                behavior: HitTestBehavior.opaque,
+                onTap: onClear,
+                child: Text(
+                  '恢复全显',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.semanticWarning,
                   ),
                 ),
               ),

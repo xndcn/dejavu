@@ -69,6 +69,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
     this.onOpenThreadCollections,
     this.savedOnlyFilterActive = false,
     this.onToggleSavedOnlyFilter,
+    this.videoFocusActive = false,
+    this.onToggleVideoFocus,
     this.highlightColorFilter,
     this.onSelectHighlightColorFilter,
     this.onSelectHighlight,
@@ -95,6 +97,8 @@ class ThreadMinimapOverlay extends StatefulWidget {
   final VoidCallback? onOpenThreadCollections;
   final bool savedOnlyFilterActive;
   final VoidCallback? onToggleSavedOnlyFilter;
+  final bool videoFocusActive;
+  final VoidCallback? onToggleVideoFocus;
   final HighlightColor? highlightColorFilter;
   final ValueChanged<HighlightColor?>? onSelectHighlightColorFilter;
   final MinimapOpenHighlightCallback? onSelectHighlight;
@@ -209,10 +213,13 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     return _dragging || _desktopHoverExpanded;
   }
 
-  /// Opens the minimap bookmark / highlight directory overlay programmatically
-  /// (used on compact mobile screens from the reader view-perspective menu).
+  /// Opens the minimap bookmark / highlight / video-focus directory overlay
+  /// programmatically (used from the reader view-perspective menu).
   void openBookmarkDirectory() {
-    if (widget.snapshot.savedCount <= 0) return;
+    if (widget.snapshot.savedCount <= 0 &&
+        widget.snapshot.videoPostCount <= 0) {
+      return;
+    }
     setState(() => _bookmarkDirectoryOpen = true);
   }
 
@@ -780,10 +787,11 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
       14.0,
       overlayHeight - (_dockTop + _dockHeight),
     );
-    final titleText = hasAnyHighlights
+    final titleText = allNotes.isEmpty && widget.snapshot.videoPostCount > 0
+        ? '本帖视频聚焦 (${widget.snapshot.videoPostCount} 楼)'
+        : hasAnyHighlights
         ? '本帖划线与书签 (${notes.length})'
         : '本帖书签目录 (${notes.length})';
-
     return Stack(
       children: <Widget>[
         Positioned.fill(
@@ -810,11 +818,19 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 children: <Widget>[
                   Row(
                     children: <Widget>[
-                      EditorialBookmarkGlyph(
-                        saved: true,
-                        size: 12.5,
-                        cutoutColor: tokens.bgSurface,
-                      ),
+                      if (allNotes.isEmpty &&
+                          widget.snapshot.videoPostCount > 0)
+                        Icon(
+                          FLucideIcons.play,
+                          size: 12.5,
+                          color: tokens.semanticWarning,
+                        )
+                      else
+                        EditorialBookmarkGlyph(
+                          saved: true,
+                          size: 12.5,
+                          cutoutColor: tokens.bgSurface,
+                        ),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
@@ -827,7 +843,8 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                           ),
                         ),
                       ),
-                      if (widget.onOpenThreadCollections != null)
+                      if (widget.onOpenThreadCollections != null &&
+                          allNotes.isNotEmpty)
                         GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () {
@@ -897,11 +914,81 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     ),
                   ],
                   const SizedBox(height: 6),
-                  if (widget.onToggleSavedOnlyFilter != null) ...<Widget>[
+                  if (widget.snapshot.videoPostCount > 0 &&
+                      widget.onToggleVideoFocus != null) ...<Widget>[
+                    InkWell(
+                      key: const Key('minimap_directory_focus_video_btn'),
+                      onTap: () {
+                        setState(() {
+                          _bookmarkDirectoryOpen = false;
+                          if (!widget.isWide) _mobilePinned = false;
+                        });
+                        widget.onToggleVideoFocus!();
+                      },
+                      borderRadius: BorderRadius.circular(
+                        DejavuThemeTokens.rXs,
+                      ),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.videoFocusActive
+                              ? tokens.semanticWarningSoft
+                              : tokens.bgSubtle,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                          border: Border.all(
+                            color: widget.videoFocusActive
+                                ? tokens.semanticWarningBorder
+                                : tokens.borderSubtle,
+                          ),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Icon(
+                              widget.videoFocusActive
+                                  ? FLucideIcons.check
+                                  : FLucideIcons.play,
+                              size: 11.5,
+                              color: widget.videoFocusActive
+                                  ? tokens.semanticWarning
+                                  : tokens.inkSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Expanded(
+                              child: Text(
+                                widget.videoFocusActive
+                                    ? '正在聚焦视频楼（点此恢复全显）'
+                                    : '按视频聚焦退墨（${widget.snapshot.videoPostCount} 楼 · ${widget.snapshot.totalVideoCount} 条）',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: widget.videoFocusActive
+                                      ? tokens.semanticWarning
+                                      : tokens.inkPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                  ],
+                  if (allNotes.isNotEmpty &&
+                      widget.onToggleSavedOnlyFilter != null) ...<Widget>[
                     InkWell(
                       key: const Key('minimap_directory_filter_saved_btn'),
                       onTap: () {
-                        setState(() => _bookmarkDirectoryOpen = false);
+                        setState(() {
+                          _bookmarkDirectoryOpen = false;
+                          if (!widget.isWide) _mobilePinned = false;
+                        });
                         widget.onToggleSavedOnlyFilter!();
                       },
                       borderRadius: BorderRadius.circular(
@@ -959,9 +1046,13 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                     ),
                     const SizedBox(height: 6),
                   ],
-                  Divider(height: 1, color: tokens.borderSubtle),
-                  const SizedBox(height: 4),
-                  if (notes.isEmpty)
+                  if (allNotes.isNotEmpty) ...<Widget>[
+                    Divider(height: 1, color: tokens.borderSubtle),
+                    const SizedBox(height: 4),
+                  ],
+                  if (allNotes.isEmpty)
+                    const SizedBox.shrink()
+                  else if (notes.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Text(
@@ -1414,7 +1505,9 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
               ),
 
             // 5. Lightweight bookmark directory popover (`≡`) when toggled.
-            if (_bookmarkDirectoryOpen && widget.snapshot.savedCount > 0)
+            if (_bookmarkDirectoryOpen &&
+                (widget.snapshot.savedCount > 0 ||
+                    widget.snapshot.videoPostCount > 0))
               _buildBookmarkDirectoryOverlay(
                 tokens: tokens,
                 type: type,
@@ -2846,9 +2939,16 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
 
       final hasImages = entry.imageCount > 0;
-      final photoStripH = hasImages ? (contentH * 0.30).clamp(3.6, 5.6) : 0.0;
-      final photoGap = hasImages ? 2.4 : 0.0;
-      final textAreaH = math.max(3.5, contentH - photoStripH - photoGap);
+      final hasVideos = entry.videoCount > 0;
+      final hasMediaStrip = hasImages || hasVideos;
+      final mediaStripH = hasMediaStrip
+          ? (contentH * (hasVideos ? 0.34 : 0.30)).clamp(
+              hasVideos ? 4.6 : 3.6,
+              hasVideos ? 7.0 : 5.6,
+            )
+          : 0.0;
+      final mediaGap = hasMediaStrip ? 2.4 : 0.0;
+      final textAreaH = math.max(3.5, contentH - mediaStripH - mediaGap);
 
       // Draw 2–4 staggered miniature paragraph lines (shortened final line)
       // using the shared uniform stroke height and tight editorial leading.
@@ -2864,7 +2964,7 @@ class _ThreadMinimapPainter extends CustomPainter {
           : math.min(3.8, math.max(2.8, (textAreaH - lineH) / (lineCount - 1)));
       final linesBlockH = lineH + (lineCount - 1) * lineStep;
       final totalVisualH =
-          linesBlockH + (hasImages ? photoGap + photoStripH : 0.0);
+          linesBlockH + (hasMediaStrip ? mediaGap + mediaStripH : 0.0);
       final blockStartY =
           contentTop + math.max(0.0, (contentH - totalVisualH) * 0.25);
       // typesetting rather than identical mechanical bars; lines containing
@@ -2898,30 +2998,80 @@ class _ThreadMinimapPainter extends CustomPainter {
         );
       }
 
-      // Mini photo tile strip directly below paragraphs (up to 3 equal-width tiles).
-      if (hasImages) {
-        final tileCount = math.min(3, entry.imageCount);
-        const tileGap = 1.6;
-        final totalGap = (tileCount - 1) * tileGap;
-        final maxStripW = math.min(availTextW, tileCount * 9.5 + totalGap);
-        final tileW = math.max(3.0, (maxStripW - totalGap) / tileCount);
+      // Mini video / photo tile strip directly below paragraphs.
+      if (hasMediaStrip) {
         final tileY = math.min(
-          contentBottom - photoStripH,
-          blockStartY + linesBlockH + photoGap,
+          contentBottom - mediaStripH,
+          blockStartY + linesBlockH + mediaGap,
         );
-        fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
-        for (var t = 0; t < tileCount; t++) {
-          final tx = textLeft + t * (tileW + tileGap);
-          canvas.drawRRect(
-            RRect.fromRectAndRadius(
-              Rect.fromLTWH(tx, tileY, tileW, photoStripH),
-              const Radius.circular(1.1),
-            ),
-            fillPaint,
+        if (hasVideos) {
+          final vidTiles = math.min(3, entry.videoCount);
+          const tileGap = 1.6;
+          final totalGap = (vidTiles - 1) * tileGap;
+          final maxStripW = math.min(
+            availTextW,
+            vidTiles == 1
+                ? math.max(12.0, availTextW * (hasImages ? 0.60 : 0.78))
+                : availTextW,
           );
+          final tileW = math.max(3.5, (maxStripW - totalGap) / vidTiles);
+          for (var t = 0; t < vidTiles; t++) {
+            final tx = textLeft + t * (tileW + tileGap);
+            final badgeIsLive = t < entry.videoBadges.length
+                ? entry.videoBadges[t].isLive
+                : (entry.hasLiveVideo && t == 0);
+            _paintMiniatureVideoFrame(
+              canvas: canvas,
+              rect: Rect.fromLTWH(tx, tileY, tileW, mediaStripH),
+              isLive: badgeIsLive,
+              alpha: alpha,
+              fillPaint: fillPaint,
+            );
+          }
+          if (hasImages && vidTiles < 3) {
+            final imgSlots = math.min(3 - vidTiles, entry.imageCount);
+            final usedW = vidTiles * tileW + (vidTiles - 1) * tileGap;
+            final remLeft = textLeft + usedW + tileGap;
+            final remW = availTextW - usedW - tileGap;
+            if (remW >= 4.0) {
+              const imgGap = 1.4;
+              final imgW = math.max(
+                3.0,
+                (remW - (imgSlots - 1) * imgGap) / imgSlots,
+              );
+              fillPaint.color = imageColor.withValues(alpha: 0.86 * alpha);
+              for (var k = 0; k < imgSlots; k++) {
+                final ix = remLeft + k * (imgW + imgGap);
+                if (ix + imgW > textLeft + availTextW + 0.5) break;
+                canvas.drawRRect(
+                  RRect.fromRectAndRadius(
+                    Rect.fromLTWH(ix, tileY, imgW, mediaStripH),
+                    const Radius.circular(1.1),
+                  ),
+                  fillPaint,
+                );
+              }
+            }
+          }
+        } else if (hasImages) {
+          final tileCount = math.min(3, entry.imageCount);
+          const tileGap = 1.6;
+          final totalGap = (tileCount - 1) * tileGap;
+          final maxStripW = math.min(availTextW, tileCount * 9.5 + totalGap);
+          final tileW = math.max(3.0, (maxStripW - totalGap) / tileCount);
+          fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
+          for (var t = 0; t < tileCount; t++) {
+            final tx = textLeft + t * (tileW + tileGap);
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(tx, tileY, tileW, mediaStripH),
+                const Radius.circular(1.1),
+              ),
+              fillPaint,
+            );
+          }
         }
       }
-
       if (entry.isBookmarked && entry.hasNote) {
         // Short vermilion annotation stroke along bottom of miniature card.
         fillPaint.color = tokens.accentPrimary.withValues(alpha: 0.85 * alpha);
@@ -2985,12 +3135,21 @@ class _ThreadMinimapPainter extends CustomPainter {
       }
 
       final hasImages = entry.imageCount > 0;
-      final imgW = hasImages
-          ? (4.2 + math.min(entry.imageCount, 3) * 1.15).clamp(4.5, 8.2)
+      final hasVideos = entry.videoCount > 0;
+      final vidW = hasVideos
+          ? (6.4 + math.min(entry.videoCount - 1, 2) * 1.4).clamp(6.4, 9.2)
           : 0.0;
-      final reservedRight = (hasImages ? imgW + 3.0 : 0.0) + padR;
+      final imgW = hasImages
+          ? (hasVideos
+                ? 3.8
+                : (4.2 + math.min(entry.imageCount, 3) * 1.15).clamp(4.5, 8.2))
+          : 0.0;
+      final mediaTotalW =
+          (hasVideos ? vidW : 0.0) +
+          (hasImages ? imgW : 0.0) +
+          (hasVideos && hasImages ? 1.6 : 0.0);
+      final reservedRight = (mediaTotalW > 0 ? mediaTotalW + 3.0 : 0.0) + padR;
       final maxTextW = math.max(4.0, rowRect.right - textLeft - reservedRight);
-
       final tier2BaseColor = isFocused
           ? tokens.inkPrimary.withValues(alpha: 0.66 * alpha)
           : entry.isOp
@@ -3053,7 +3212,29 @@ class _ThreadMinimapPainter extends CustomPainter {
           fillPaint,
         );
       }
-      if (hasImages) {
+      if (hasVideos) {
+        var cursorRight = rowRect.right - 2.5;
+        if (hasImages) {
+          final imgH = math.min(innerH, 6.2);
+          fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              Rect.fromLTWH(cursorRight - imgW, cy - imgH * 0.5, imgW, imgH),
+              const Radius.circular(1.1),
+            ),
+            fillPaint,
+          );
+          cursorRight -= imgW + 1.6;
+        }
+        final vidH = math.min(innerH, 6.8);
+        _paintMiniatureVideoFrame(
+          canvas: canvas,
+          rect: Rect.fromLTWH(cursorRight - vidW, cy - vidH * 0.5, vidW, vidH),
+          isLive: entry.hasLiveVideo,
+          alpha: alpha,
+          fillPaint: fillPaint,
+        );
+      } else if (hasImages) {
         final imgRight = rowRect.right - 2.5;
         final imgH = math.min(innerH, 6.2);
         fillPaint.color = imageColor.withValues(alpha: 0.88 * alpha);
@@ -3094,7 +3275,8 @@ class _ThreadMinimapPainter extends CustomPainter {
 
     final textStartX = rowRect.left + padL + 5.2;
     final hasImages = entry.imageCount > 0;
-    final reservedRight = (hasImages ? 9.0 : 0.0) + padR;
+    final hasVideos = entry.videoCount > 0;
+    final reservedRight = ((hasImages || hasVideos) ? 9.0 : 0.0) + padR;
     final maxTextW = math.max(4.0, rowRect.right - textStartX - reservedRight);
     final textW = maxTextW * entry.textWeight;
     final textH = math.min(uniformLineH, math.max(1.1, barH * 0.78));
@@ -3113,7 +3295,21 @@ class _ThreadMinimapPainter extends CustomPainter {
       ),
       fillPaint,
     );
-    if (hasImages) {
+    if (hasVideos) {
+      final vidW = (5.0 + math.min(entry.videoCount, 3) * 1.1).clamp(5.4, 8.4);
+      final vidRight = rowRect.right - 2.5;
+      final vidColor = entry.hasLiveVideo
+          ? tokens.accentPrimary
+          : tokens.semanticWarning;
+      fillPaint.color = vidColor.withValues(alpha: 0.90 * alpha);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(vidRight - vidW, cy - barH * 0.46, vidW, barH * 0.92),
+          const Radius.circular(1.0),
+        ),
+        fillPaint,
+      );
+    } else if (hasImages) {
       final imgW = (3.5 + math.min(entry.imageCount, 4) * 1.1).clamp(4.0, 8.0);
       final imgRight = rowRect.right - 2.5;
       fillPaint.color = imageColor.withValues(alpha: 0.85 * alpha);
@@ -3124,6 +3320,44 @@ class _ThreadMinimapPainter extends CustomPainter {
         ),
         fillPaint,
       );
+    }
+  }
+
+  /// Draws an editorial miniature video frame with a crisp outline and center
+  /// play triangle (`▶`) so video segments read distinctly from photo tiles
+  /// across all 3 traditional palettes (`semanticWarning` for VOD,
+  /// `accentPrimary` for live streams).
+  void _paintMiniatureVideoFrame({
+    required Canvas canvas,
+    required Rect rect,
+    required bool isLive,
+    required double alpha,
+    required Paint fillPaint,
+  }) {
+    final strokeColor = isLive ? tokens.accentPrimary : tokens.semanticWarning;
+    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(1.4));
+    fillPaint.color = strokeColor.withValues(
+      alpha: (tokens.isDark ? 0.28 : 0.18) * alpha,
+    );
+    canvas.drawRRect(rrect, fillPaint);
+    final borderPaint = Paint()
+      ..color = strokeColor.withValues(alpha: 0.86 * alpha)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8;
+    canvas.drawRRect(rrect, borderPaint);
+
+    if (rect.width >= 5.0 && rect.height >= 4.0) {
+      final triH = math.min(rect.height * 0.56, 4.2);
+      final triW = triH * 0.85;
+      final cx = rect.center.dx + 0.3;
+      final cy = rect.center.dy;
+      final path = Path()
+        ..moveTo(cx - triW * 0.45, cy - triH * 0.5)
+        ..lineTo(cx + triW * 0.55, cy)
+        ..lineTo(cx - triW * 0.45, cy + triH * 0.5)
+        ..close();
+      fillPaint.color = strokeColor.withValues(alpha: 0.96 * alpha);
+      canvas.drawPath(path, fillPaint);
     }
   }
 
@@ -3217,6 +3451,29 @@ class _ThreadMinimapPainter extends CustomPainter {
               const Radius.circular(1.1),
             ),
             fillPaint,
+          );
+        }
+        cursorY = segTop + stripH + paraGap;
+        continue;
+      }
+
+      if (seg.kind == MinimapContentBlockKind.video) {
+        final stripH = math.min(segH, 10.5).clamp(4.0, 10.5).toDouble();
+        final tileCount = math.min(3, math.max(1, seg.videoCount));
+        const tileGap = 1.6;
+        final totalGap = (tileCount - 1) * tileGap;
+        final maxW = tileCount == 1
+            ? math.min(availTextW, math.max(12.0, availTextW * 0.82))
+            : availTextW;
+        final tileW = math.max(3.5, (maxW - totalGap) / tileCount);
+        for (var t = 0; t < tileCount; t++) {
+          final tx = textLeft + t * (tileW + tileGap);
+          _paintMiniatureVideoFrame(
+            canvas: canvas,
+            rect: Rect.fromLTWH(tx, segTop, tileW, stripH),
+            isLive: seg.hasLiveVideo && t == 0,
+            alpha: alpha,
+            fillPaint: fillPaint,
           );
         }
         cursorY = segTop + stripH + paraGap;
@@ -3450,6 +3707,33 @@ class _ThreadMinimapPainter extends CustomPainter {
                 const Radius.circular(1.2),
               ),
               fillPaint,
+            );
+          }
+          continue;
+        }
+
+        if (seg.kind == MinimapContentBlockKind.video) {
+          final stripH = math.min(innerH, 11.0).clamp(4.0, 11.0).toDouble();
+          final tileCount = math.min(3, math.max(1, seg.videoCount));
+          const tileGap = 1.6;
+          final totalGap = (tileCount - 1) * tileGap;
+          final maxW = tileCount == 1
+              ? math.min(availW, math.max(12.0, availW * 0.82))
+              : availW;
+          final tileW = math.max(3.5, (maxW - totalGap) / tileCount);
+          for (var t = 0; t < tileCount; t++) {
+            final tx = contentLeft + t * (tileW + tileGap);
+            _paintMiniatureVideoFrame(
+              canvas: canvas,
+              rect: Rect.fromLTWH(
+                tx,
+                y0 + (rowH - stripH) * 0.5,
+                tileW,
+                stripH,
+              ),
+              isLive: seg.hasLiveVideo && t == 0,
+              alpha: 1.0,
+              fillPaint: fillPaint,
             );
           }
           continue;
@@ -4285,15 +4569,20 @@ class _MinimapSidePreviewCard extends StatelessWidget {
             totalCount: entry.totalHighlightCount,
           ),
         ],
-        if (entry.imageCount > 0) ...<Widget>[
+        if (entry.imageCount > 0 || entry.videoCount > 0) ...<Widget>[
           const SizedBox(height: 7),
-          Row(
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              for (
-                var i = 0;
-                i < math.min(3, entry.imageCount);
-                i++
-              ) ...<Widget>[
+              if (entry.videoCount > 0)
+                _MinimapSlowVideoChip(
+                  badges: entry.videoBadges,
+                  videoCount: entry.videoCount,
+                  hasLiveVideo: entry.hasLiveVideo,
+                ),
+              for (var i = 0; i < math.min(3, entry.imageCount); i++)
                 Container(
                   width: 24,
                   height: 16,
@@ -4311,8 +4600,6 @@ class _MinimapSidePreviewCard extends StatelessWidget {
                     color: tokens.inkSecondary,
                   ),
                 ),
-                const SizedBox(width: 4),
-              ],
               if (entry.imageCount > 3)
                 Text(
                   '+${entry.imageCount - 3}',
@@ -4407,6 +4694,22 @@ class _FastFloorRow extends StatelessWidget {
                 ),
               ),
             ],
+            if (entry.videoCount > 0) ...<Widget>[
+              const SizedBox(width: 4),
+              Text(
+                entry.hasLiveVideo
+                    ? '●直播'
+                    : (entry.videoCount > 1 ? '▶${entry.videoCount}' : '▶视'),
+                key: ValueKey<String>('minimap_fast_video_${entry.post.id}'),
+                style: type.metaMono.copyWith(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: entry.hasLiveVideo
+                      ? tokens.accentPrimary
+                      : tokens.semanticWarning,
+                ),
+              ),
+            ],
             if (entry.imageCount > 0) ...<Widget>[
               const SizedBox(width: 4),
               Text(
@@ -4438,6 +4741,103 @@ class _FastFloorRow extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _MinimapSlowVideoChip extends StatelessWidget {
+  const _MinimapSlowVideoChip({
+    required this.badges,
+    required this.videoCount,
+    required this.hasLiveVideo,
+  });
+
+  final List<MinimapVideoBadge> badges;
+  final int videoCount;
+  final bool hasLiveVideo;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final platforms = <String>[];
+    for (final b in badges) {
+      if (!platforms.contains(b.platformLabel)) {
+        platforms.add(b.platformLabel);
+      }
+    }
+    final platformText = platforms.isEmpty ? '视频' : platforms.take(2).join('/');
+    final first = badges.isNotEmpty ? badges.first : null;
+    final allLiveOffline =
+        badges.isNotEmpty && badges.every((b) => b.isLiveOffline);
+    final dur = first?.durationSeconds;
+    String? durText;
+    if (dur != null && dur > 0) {
+      final d = Duration(seconds: dur);
+      final m = d.inMinutes.remainder(60).toString().padLeft(2, '0');
+      final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+      durText = d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+    }
+    final label = hasLiveVideo
+        ? 'LIVE · $platformText${videoCount > 1 ? ' ×$videoCount' : ''}'
+        : allLiveOffline
+        ? '$platformText · 未开播'
+        : videoCount > 1
+        ? '$platformText ×$videoCount'
+        : (durText != null ? '$platformText · $durText' : platformText);
+    final fg = hasLiveVideo
+        ? tokens.accentPrimary
+        : allLiveOffline
+        ? tokens.inkSecondary
+        : tokens.semanticWarning;
+    final bg = hasLiveVideo
+        ? tokens.accentPrimarySoft
+        : allLiveOffline
+        ? tokens.bgSubtle
+        : tokens.semanticWarningSoft;
+    final border = hasLiveVideo
+        ? tokens.accentPrimaryBorder
+        : allLiveOffline
+        ? tokens.borderSubtle
+        : tokens.semanticWarningBorder;
+    return Container(
+      key: const Key('minimap_slow_card_video_chip'),
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          if (hasLiveVideo)
+            Container(
+              width: 5,
+              height: 5,
+              margin: const EdgeInsets.only(right: 4),
+              decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(right: 3),
+              child: Icon(FLucideIcons.play, size: 9, color: fg),
+            ),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                color: fg,
+                height: 1.15,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

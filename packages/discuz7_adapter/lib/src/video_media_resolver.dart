@@ -496,6 +496,21 @@ class VideoMediaResolver {
   final VideoMetadataCachePersistence? _persistence;
   Timer? _persistDebounce;
   final Map<String, ResolvedVideoMedia> _cache = <String, ResolvedVideoMedia>{};
+  final List<void Function(String cacheKey, ResolvedVideoMedia media)>
+  _cacheListeners =
+      <void Function(String cacheKey, ResolvedVideoMedia media)>[];
+
+  /// Registers a lightweight listener notified whenever cached video/live
+  /// metadata updates (e.g. so the reader Minimap refreshes cached titles,
+  /// durations, and excludes photo notes asynchronously without extra IO).
+  /// Returns a disposer callback.
+  void Function() addCacheListener(
+    void Function(String cacheKey, ResolvedVideoMedia media) listener,
+  ) {
+    _cacheListeners.add(listener);
+    return () => _cacheListeners.remove(listener);
+  }
+
   final Map<String, _SharedInFlightResolution> _inFlightMeta =
       <String, _SharedInFlightResolution>{};
   final Map<String, _SharedInFlightResolution> _inFlightStream =
@@ -2375,6 +2390,15 @@ class VideoMediaResolver {
       _cache.remove(_cache.keys.first);
     }
     _schedulePersist();
+    if (_cacheListeners.isNotEmpty) {
+      final snapshot =
+          List<void Function(String cacheKey, ResolvedVideoMedia media)>.of(
+            _cacheListeners,
+          );
+      for (final listener in snapshot) {
+        listener(key, value);
+      }
+    }
   }
 
   Map<String, ResolvedVideoMedia> _persistableSnapshot() =>
@@ -2403,6 +2427,7 @@ class VideoMediaResolver {
       unawaited(p.saveAll(_persistableSnapshot()).catchError((_) {}));
     }
     _cache.clear();
+    _cacheListeners.clear();
     _inFlightMeta.clear();
     _inFlightStream.clear();
     _transport.close();

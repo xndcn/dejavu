@@ -1256,6 +1256,57 @@ void main() {
       resolver.dispose();
     },
   );
+
+  test(
+    'addCacheListener notifies subscribers on cache writes and supports unsubscribe',
+    () async {
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path.contains('/web-interface/view')) {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'bvid': 'BV1xx411c7mA',
+                'cid': 999,
+                'title': '监听缓存标题',
+                'pic': 'https://i0.hdslb.com/bfs/archive/listen.jpg',
+                'duration': 77,
+                'owner': {'name': 'Tester'},
+                'dimension': {'width': 1920, 'height': 1080},
+              },
+            }),
+            finalUrl: uri.toString(),
+          );
+        }
+        return (statusCode: 200, location: null, body: '', finalUrl: '$uri');
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+      final seen = <String>[];
+      final unsub = resolver.addCacheListener((key, media) {
+        seen.add('$key:${media.title}');
+      });
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://www.bilibili.com/video/BV1xx411c7mA',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      await resolver.resolve(share, resolveStream: false);
+      expect(seen, <String>[
+        'https://www.bilibili.com/video/BV1xx411c7mA:监听缓存标题',
+      ]);
+      unsub();
+      await resolver.resolve(share, resolveStream: false, forceRefresh: true);
+      expect(seen, hasLength(1));
+      resolver.dispose();
+    },
+  );
 }
 
 final class _InMemoryMetadataPersistence

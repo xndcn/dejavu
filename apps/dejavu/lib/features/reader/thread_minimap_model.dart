@@ -3,11 +3,30 @@ import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Visual kind of one miniature content segment extracted from a post's IR.
-enum MinimapContentBlockKind { text, quote, image, code }
+enum MinimapContentBlockKind { text, quote, image, video, code }
+
+/// Offline summary of one recognized video or live share on a floor, enriched
+/// opportunistically from cached [ResolvedVideoMedia] with zero network I/O.
+final class MinimapVideoBadge {
+  const MinimapVideoBadge({
+    required this.platformLabel,
+    required this.isLive,
+    this.isLiveOffline = false,
+    this.title,
+    this.durationSeconds,
+  });
+
+  final String platformLabel;
+  final bool isLive;
+  final bool isLiveOffline;
+  final String? title;
+  final int? durationSeconds;
+}
 
 /// Lightweight structural segment of a post's body used to render faithful
 /// multi-paragraph miniature typesetting and within-post excerpt previews for
@@ -20,6 +39,8 @@ final class MinimapContentSegment {
     required this.endFraction,
     required this.lineUnits,
     this.imageCount = 0,
+    this.videoCount = 0,
+    this.hasLiveVideo = false,
     this.highlightColor,
   });
 
@@ -33,6 +54,8 @@ final class MinimapContentSegment {
   /// Estimated miniature visual line count for this segment (`>= 1`).
   final int lineUnits;
   final int imageCount;
+  final int videoCount;
+  final bool hasLiveVideo;
   final HighlightColor? highlightColor;
 }
 
@@ -52,6 +75,9 @@ final class MinimapPostEntry {
     required this.quoteHeader,
     required this.textWeight,
     required this.imageCount,
+    this.videoCount = 0,
+    this.hasLiveVideo = false,
+    this.videoBadges = const <MinimapVideoBadge>[],
     required this.isOp,
     required this.isAiCited,
     required this.matchesFilter,
@@ -95,6 +121,9 @@ final class MinimapPostEntry {
   /// Normalized body length in `[0.16, 1.0]` for drawing text density bars.
   final double textWeight;
   final int imageCount;
+  final int videoCount;
+  final bool hasLiveVideo;
+  final List<MinimapVideoBadge> videoBadges;
   final bool isOp;
   final bool isAiCited;
   final bool matchesFilter;
@@ -126,6 +155,7 @@ final class MinimapPostEntry {
 
   bool get hasAnyNote => hasNote || highlightNoteCount > 0;
   bool get hasHighlights => highlightColors.isNotEmpty;
+  bool get hasVideos => videoCount > 0;
   bool get hasSavedOrHighlighted => isBookmarked || highlightColors.isNotEmpty;
 
   /// Estimated visual reading lines across text, quotes, code, and images.
@@ -476,6 +506,10 @@ final class ThreadMinimapSnapshot {
     required this.dateMarkers,
     required this.hasAuthorFilter,
     required this.savedOnlyFilter,
+    required this.videoOnlyFilter,
+    required this.videoFocusFilter,
+    required this.videoPostCount,
+    required this.totalVideoCount,
     required this.lastReadProgress,
     required this.newRepliesProgress,
     required this.savedNotes,
@@ -497,6 +531,7 @@ final class ThreadMinimapSnapshot {
     required int? floor,
     required double textWeight,
     required int imageCount,
+    int videoCount = 0,
     int plainTextLength = 0,
     int quoteTextLength = 0,
   }) {
@@ -511,16 +546,129 @@ final class ThreadMinimapSnapshot {
     final extraImages = imageCount > 2
         ? ((imageCount - 2) * 0.35).clamp(0.0, 2.2)
         : 0.0;
+    final videoExtra = videoCount > 0
+        ? (0.95 + math.min(videoCount - 1, 3) * 0.45).clamp(0.0, 2.4)
+        : 0.0;
     if (floor == 1) {
-      return (2.35 + longTextExtra + extraImages).clamp(2.35, 12.0);
+      return (2.35 + longTextExtra + extraImages + videoExtra).clamp(
+        2.35,
+        12.0,
+      );
     }
     return (0.58 +
             effectiveTextWeight * 1.05 +
             (imageCount > 0 ? 0.85 : 0.0) +
             longTextExtra +
-            extraImages)
+            extraImages +
+            videoExtra)
         .clamp(0.58, 12.0);
   }
+
+  /// Pure-offline helper returning recognized video/live badges on [content],
+  /// optionally enriched via [peekResolvedVideo] (zero network requests).
+  /// Cached non-video image notes (`ResolvedMediaKind.imageNote`) are excluded.
+  static List<MinimapVideoBadge> extractVideoBadges(
+    Content content, {
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  }) {
+    final badges = <MinimapVideoBadge>[];
+    final seen = <String>{};
+    void addShare(ProjectedVideoShare share) {
+      if (!seen.add(share.cacheKey)) return;
+      final resolved = peekResolvedVideo?.call(share.cacheKey);
+      if (resolved?.kind == ResolvedMediaKind.imageNote) return;
+      final isLive = resolved?.isLiveStream ?? share.isExplicitLive;
+      final isLiveOffline = resolved?.kind == ResolvedMediaKind.liveOffline;
+      final title = (resolved?.title?.trim().isNotEmpty ?? false)
+          ? resolved!.title!.trim()
+          : share.fallbackTitle?.trim();
+      badges.add(
+        MinimapVideoBadge(
+          platformLabel: _shortPlatformLabel(share, resolved),
+          isLive: isLive,
+          isLiveOffline: isLiveOffline,
+          title: (title != null && title.isNotEmpty) ? title : null,
+          durationSeconds: resolved?.durationSeconds,
+        ),
+      );
+    }
+
+    for (var i = 0; i < content.blocks.length; i++) {
+      final block = content.blocks[i];
+      if (block is EmbedBlock) {
+        if (block.kind != EmbedKind.video) continue;
+        final proj = VideoShareRecognizer.projectEmbedBlock(
+          block,
+          blockIndex: i,
+        );
+        if (proj != null) {
+          addShare(proj);
+        } else if (seen.add(block.url)) {
+          badges.add(
+            MinimapVideoBadge(
+              platformLabel: _embedPlatformLabel(block.platform),
+              isLive: false,
+              title: block.title?.trim().isNotEmpty == true
+                  ? block.title!.trim()
+                  : null,
+            ),
+          );
+        }
+      } else if (block is TextBlock) {
+        final proj = VideoShareRecognizer.projectTextBlock(
+          block,
+          blockIndex: i,
+        );
+        if (proj != null) {
+          for (final s in proj.shares) {
+            addShare(s);
+          }
+        }
+      }
+    }
+    return badges;
+  }
+
+  /// True when [content] contains at least one recognized playable video/live
+  /// share (offline detection, excluding cached photo notes).
+  static bool postHasVideos(
+    Content content, {
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  }) => extractVideoBadges(
+    content,
+    peekResolvedVideo: peekResolvedVideo,
+  ).isNotEmpty;
+
+  static String _shortPlatformLabel(
+    ProjectedVideoShare share,
+    ResolvedVideoMedia? resolved,
+  ) {
+    if (resolved != null) {
+      return switch (resolved.platform) {
+        ResolvedVideoPlatform.bilibili => 'B站',
+        ResolvedVideoPlatform.douyin => '抖音',
+        ResolvedVideoPlatform.xiaohongshu => '小红书',
+        ResolvedVideoPlatform.directVideo => '视频',
+      };
+    }
+    return switch (share.share.kind) {
+      VideoShareKind.bilibiliVideo ||
+      VideoShareKind.bilibiliShort ||
+      VideoShareKind.bilibiliLive => 'B站',
+      VideoShareKind.douyinVideo ||
+      VideoShareKind.douyinShort ||
+      VideoShareKind.douyinLive => '抖音',
+      VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => '小红书',
+    };
+  }
+
+  static String _embedPlatformLabel(VideoPlatform? platform) =>
+      switch (platform) {
+        VideoPlatform.bilibili => 'B站',
+        VideoPlatform.douyin => '抖音',
+        VideoPlatform.youtube => 'YouTube',
+        VideoPlatform.directVideo || null => '视频',
+      };
 
   factory ThreadMinimapSnapshot.build({
     required int totalPages,
@@ -528,6 +676,8 @@ final class ThreadMinimapSnapshot {
     required String? opAuthorId,
     String? filterAuthorId,
     bool savedOnlyFilter = false,
+    bool videoOnlyFilter = false,
+    bool videoFocusFilter = false,
     StoredSummary? summary,
     int? knownReplyCount,
     String? lastReadPostId,
@@ -535,6 +685,7 @@ final class ThreadMinimapSnapshot {
     List<LocalPostNote> savedNotes = const <LocalPostNote>[],
     List<LocalPostHighlight> highlights = const <LocalPostHighlight>[],
     HighlightColor? highlightColorFilter,
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
     DateTime? now,
   }) {
     final safeTotalPages = math.max(1, totalPages);
@@ -583,7 +734,16 @@ final class ThreadMinimapSnapshot {
         final metrics = <_PreparedPostMetrics>[];
         var pageWeight = 0.0;
         for (final post in livePosts) {
-          final plain = _normalizePlainText(post.content);
+          final videoBadges = extractVideoBadges(
+            post.content,
+            peekResolvedVideo: peekResolvedVideo,
+          );
+          final videoCount = videoBadges.length;
+          final hasLiveVideo = videoBadges.any((v) => v.isLive);
+          final plain = _normalizePlainText(
+            post.content,
+            peekResolvedVideo: peekResolvedVideo,
+          );
           final quoteChars = _quotePlainTextLength(post.content);
           final excerpt = plain.length <= 160
               ? plain
@@ -595,6 +755,7 @@ final class ThreadMinimapSnapshot {
             floor: post.floor,
             textWeight: textWeight,
             imageCount: imageCount,
+            videoCount: videoCount,
             plainTextLength: plain.length,
             quoteTextLength: quoteChars,
           );
@@ -606,6 +767,9 @@ final class ThreadMinimapSnapshot {
               quoteHeader: quoteHeader,
               textWeight: textWeight,
               imageCount: imageCount,
+              videoCount: videoCount,
+              hasLiveVideo: hasLiveVideo,
+              videoBadges: videoBadges,
               heightWeight: heightWeight,
             ),
           );
@@ -682,11 +846,15 @@ final class ThreadMinimapSnapshot {
           final isBookmarked = savedNote != null || postHighlights.isNotEmpty;
           final matchesBaseFilter = savedOnlyFilter
               ? isBookmarked
+              : videoOnlyFilter
+              ? item.videoCount > 0
               : (filterAuthorId == null || post.authorId == filterAuthorId);
           final matchesColorFilter =
               highlightColorFilter == null ||
               postColors.contains(highlightColorFilter);
-          final matchesFilter = matchesBaseFilter && matchesColorFilter;
+          final matchesVideoFocus = !videoFocusFilter || item.videoCount > 0;
+          final matchesFilter =
+              matchesBaseFilter && matchesColorFilter && matchesVideoFocus;
           final isLastRead =
               lastReadPostId != null && post.id == lastReadPostId;
           final isNewStart =
@@ -715,6 +883,7 @@ final class ThreadMinimapSnapshot {
           final segments = _extractContentSegments(
             post.content,
             postHighlights,
+            peekResolvedVideo: peekResolvedVideo,
           );
           final hlPreviews =
               <({HighlightColor color, String excerpt, String? note})>[
@@ -743,6 +912,9 @@ final class ThreadMinimapSnapshot {
             quoteHeader: item.quoteHeader,
             textWeight: item.textWeight,
             imageCount: item.imageCount,
+            videoCount: item.videoCount,
+            hasLiveVideo: item.hasLiveVideo,
+            videoBadges: List<MinimapVideoBadge>.unmodifiable(item.videoBadges),
             isOp: isOp,
             isAiCited: isCited,
             matchesFilter: matchesFilter,
@@ -871,6 +1043,14 @@ final class ThreadMinimapSnapshot {
       });
 
     final dateMarkers = _buildMacroDateMarkers(slots: slots, now: referenceNow);
+    var videoPostCount = 0;
+    var totalVideoCount = 0;
+    for (final e in allEntries) {
+      if (e.videoCount > 0) {
+        videoPostCount++;
+        totalVideoCount += e.videoCount;
+      }
+    }
 
     return ThreadMinimapSnapshot._(
       totalPages: safeTotalPages,
@@ -884,8 +1064,14 @@ final class ThreadMinimapSnapshot {
       hasAuthorFilter:
           filterAuthorId != null ||
           savedOnlyFilter ||
+          videoOnlyFilter ||
+          videoFocusFilter ||
           highlightColorFilter != null,
       savedOnlyFilter: savedOnlyFilter,
+      videoOnlyFilter: videoOnlyFilter,
+      videoFocusFilter: videoFocusFilter,
+      videoPostCount: videoPostCount,
+      totalVideoCount: totalVideoCount,
       highlightColorFilter: highlightColorFilter,
       highlightsByPostId: Map<String, List<LocalPostHighlight>>.unmodifiable({
         for (final e in highlightsByPostId.entries)
@@ -917,6 +1103,10 @@ final class ThreadMinimapSnapshot {
   final List<MinimapDateMarker> dateMarkers;
   final bool hasAuthorFilter;
   final bool savedOnlyFilter;
+  final bool videoOnlyFilter;
+  final bool videoFocusFilter;
+  final int videoPostCount;
+  final int totalVideoCount;
   final double? lastReadProgress;
   final double? newRepliesProgress;
 
@@ -931,7 +1121,6 @@ final class ThreadMinimapSnapshot {
   final Map<String, List<LocalPostHighlight>> highlightsByPostId;
   final int totalHighlightsCount;
   final Map<HighlightColor, int> highlightCountsByColor;
-
   int get savedCount => savedNotes.length;
 
   bool get isSinglePage => totalPages <= 1;
@@ -1511,12 +1700,46 @@ final class ThreadMinimapSnapshot {
   static String _dayKey(DateTime local) =>
       '${local.year}-${local.month.toString().padLeft(2, '0')}-${local.day.toString().padLeft(2, '0')}';
 
-  static String _normalizePlainText(Content content) {
+  static String _normalizePlainText(
+    Content content, {
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  }) {
     final buf = StringBuffer();
-    for (final block in content.blocks) {
+    for (var i = 0; i < content.blocks.length; i++) {
+      final block = content.blocks[i];
       if (block is QuoteBlock) continue;
       switch (block) {
         case TextBlock(:final inlines):
+          if (VideoShareRecognizer.isStandaloneXiaohongshuTailBlock(block)) {
+            continue;
+          }
+          final proj = VideoShareRecognizer.projectTextBlock(
+            block,
+            blockIndex: i,
+          );
+          if (proj != null) {
+            if (proj.remainingLines.isNotEmpty) {
+              buf.write(proj.remainingLines.join(' '));
+              buf.write(' ');
+            }
+            for (final share in proj.shares) {
+              final resolved = peekResolvedVideo?.call(share.cacheKey);
+              final title = (resolved?.title?.trim().isNotEmpty ?? false)
+                  ? resolved!.title!.trim()
+                  : share.fallbackTitle?.trim();
+              final tag = resolved?.kind == ResolvedMediaKind.imageNote
+                  ? '图文'
+                  : (resolved?.isLiveStream ?? share.isExplicitLive)
+                  ? '直播'
+                  : '视频';
+              buf.write(
+                title != null && title.isNotEmpty
+                    ? '[$tag:$title] '
+                    : '[$tag] ',
+              );
+            }
+            break;
+          }
           for (final inline in inlines) {
             switch (inline) {
               case TextRun(:final text):
@@ -1604,8 +1827,9 @@ final class ThreadMinimapSnapshot {
 
   static List<MinimapContentSegment> _extractContentSegments(
     Content content,
-    List<LocalPostHighlight> postHighlights,
-  ) {
+    List<LocalPostHighlight> postHighlights, {
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  }) {
     final anchored = postHighlights.isEmpty
         ? null
         : anchorPostHighlights(content, postHighlights);
@@ -1617,6 +1841,8 @@ final class ThreadMinimapSnapshot {
             double weight,
             int lineUnits,
             int imageCount,
+            int videoCount,
+            bool hasLiveVideo,
             HighlightColor? highlightColor,
           })
         >[];
@@ -1632,6 +1858,36 @@ final class ThreadMinimapSnapshot {
         weight: 1.8 + math.min(count - 1, 3) * 0.6,
         lineUnits: 2,
         imageCount: count,
+        videoCount: 0,
+        hasLiveVideo: false,
+        highlightColor: null,
+      ));
+    }
+
+    var pendingVideos = 0;
+    var pendingLive = false;
+    String? pendingVideoTitle;
+    void flushVideos() {
+      if (pendingVideos <= 0) return;
+      final count = pendingVideos;
+      final isLive = pendingLive;
+      final title = pendingVideoTitle;
+      pendingVideos = 0;
+      pendingLive = false;
+      pendingVideoTitle = null;
+      final prefix = isLive ? '直播' : '视频';
+      raw.add((
+        kind: MinimapContentBlockKind.video,
+        text: count > 1
+            ? '[$prefix ×$count]'
+            : (title != null && title.isNotEmpty
+                  ? '[$prefix:$title]'
+                  : '[$prefix]'),
+        weight: 2.1 + math.min(count - 1, 3) * 0.65,
+        lineUnits: 2,
+        imageCount: 0,
+        videoCount: count,
+        hasLiveVideo: isLive,
         highlightColor: null,
       ));
     }
@@ -1640,12 +1896,58 @@ final class ThreadMinimapSnapshot {
       final block = content.blocks[i];
       final blockHighlight = anchored?.byBlock[i]?.firstOrNull?.highlight.color;
       if (block is ImageBlock) {
+        flushVideos();
         pendingImages++;
         continue;
       }
       flushImages();
       switch (block) {
         case TextBlock(:final inlines):
+          if (VideoShareRecognizer.isStandaloneXiaohongshuTailBlock(block)) {
+            continue;
+          }
+          final proj = VideoShareRecognizer.projectTextBlock(
+            block,
+            blockIndex: i,
+          );
+          if (proj != null) {
+            if (proj.remainingLines.isNotEmpty) {
+              flushVideos();
+              for (final part in proj.remainingLines) {
+                final cleaned = part.replaceAll(RegExp(r'\s+'), ' ').trim();
+                if (cleaned.isEmpty) continue;
+                final units = (cleaned.length / 42.0).ceil().clamp(1, 10);
+                raw.add((
+                  kind: MinimapContentBlockKind.text,
+                  text: cleaned,
+                  weight: 0.65 + units * 0.85,
+                  lineUnits: units,
+                  imageCount: 0,
+                  videoCount: 0,
+                  hasLiveVideo: false,
+                  highlightColor: blockHighlight,
+                ));
+              }
+            }
+            for (final share in proj.shares) {
+              final resolved = peekResolvedVideo?.call(share.cacheKey);
+              if (resolved?.kind == ResolvedMediaKind.imageNote) {
+                flushVideos();
+                pendingImages++;
+                continue;
+              }
+              pendingVideos++;
+              if (resolved?.isLiveStream ?? share.isExplicitLive) {
+                pendingLive = true;
+              }
+              pendingVideoTitle ??=
+                  (resolved?.title?.trim().isNotEmpty ?? false)
+                  ? resolved!.title!.trim()
+                  : share.fallbackTitle?.trim();
+            }
+            break;
+          }
+          flushVideos();
           final buf = StringBuffer();
           for (final inline in inlines) {
             switch (inline) {
@@ -1685,6 +1987,8 @@ final class ThreadMinimapSnapshot {
                     weight: 0.65 + units * 0.85,
                     lineUnits: units,
                     imageCount: 0,
+                    videoCount: 0,
+                    hasLiveVideo: false,
                     highlightColor: blockHighlight,
                   ));
                 }
@@ -1698,11 +2002,14 @@ final class ThreadMinimapSnapshot {
                 weight: 0.65 + units * 0.85,
                 lineUnits: units,
                 imageCount: 0,
+                videoCount: 0,
+                hasLiveVideo: false,
                 highlightColor: blockHighlight,
               ));
             }
           }
         case QuoteBlock(:final blocks, :final authorName):
+          flushVideos();
           final qText = Content(
             blocks,
           ).plainText().replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -1722,6 +2029,8 @@ final class ThreadMinimapSnapshot {
                   weight: 0.75 + units * 0.65,
                   lineUnits: units,
                   imageCount: 0,
+                  videoCount: 0,
+                  hasLiveVideo: false,
                   highlightColor: blockHighlight,
                 ));
               }
@@ -1735,10 +2044,13 @@ final class ThreadMinimapSnapshot {
               weight: 0.8 + units * 0.7,
               lineUnits: units,
               imageCount: 0,
+              videoCount: 0,
+              hasLiveVideo: false,
               highlightColor: blockHighlight,
             ));
           }
         case CodeBlock(:final code):
+          flushVideos();
           final cleaned = code.replaceAll(RegExp(r'\s+'), ' ').trim();
           if (cleaned.isEmpty) continue;
           final units = (cleaned.length / 48.0).ceil().clamp(2, 16);
@@ -1748,28 +2060,59 @@ final class ThreadMinimapSnapshot {
             weight: 0.8 + units * 0.8,
             lineUnits: units,
             imageCount: 0,
+            videoCount: 0,
+            hasLiveVideo: false,
             highlightColor: blockHighlight,
           ));
         case FileBlock(:final filename):
+          flushVideos();
           raw.add((
             kind: MinimapContentBlockKind.text,
             text: '[附件:$filename]',
             weight: 1.0,
             lineUnits: 1,
             imageCount: 0,
+            videoCount: 0,
+            hasLiveVideo: false,
             highlightColor: null,
           ));
-        case EmbedBlock(:final title):
-          raw.add((
-            kind: MinimapContentBlockKind.image,
-            text: title != null && title.isNotEmpty ? '[$title]' : '[视频]',
-            weight: 1.8,
-            lineUnits: 2,
-            imageCount: 1,
-            highlightColor: null,
-          ));
+        case EmbedBlock(:final title, :final kind):
+          if (kind == EmbedKind.video) {
+            final proj = VideoShareRecognizer.projectEmbedBlock(
+              block,
+              blockIndex: i,
+            );
+            final resolved = proj != null
+                ? peekResolvedVideo?.call(proj.cacheKey)
+                : null;
+            if (resolved?.kind == ResolvedMediaKind.imageNote) {
+              flushVideos();
+              pendingImages++;
+              break;
+            }
+            pendingVideos++;
+            if (resolved?.isLiveStream ?? proj?.isExplicitLive ?? false) {
+              pendingLive = true;
+            }
+            pendingVideoTitle ??= (resolved?.title?.trim().isNotEmpty ?? false)
+                ? resolved!.title!.trim()
+                : title?.trim();
+          } else {
+            flushVideos();
+            raw.add((
+              kind: MinimapContentBlockKind.text,
+              text: title != null && title.isNotEmpty ? '[$title]' : '[外链]',
+              weight: 1.0,
+              lineUnits: 1,
+              imageCount: 0,
+              videoCount: 0,
+              hasLiveVideo: false,
+              highlightColor: null,
+            ));
+          }
         case NoticeBlock(:final text):
         case FallbackBlock(:final text):
+          flushVideos();
           final cleaned = text.replaceAll(RegExp(r'\s+'), ' ').trim();
           if (cleaned.isEmpty) continue;
           final units = (cleaned.length / 45.0).ceil().clamp(1, 4);
@@ -1779,6 +2122,8 @@ final class ThreadMinimapSnapshot {
             weight: 0.65 + units * 0.75,
             lineUnits: units,
             imageCount: 0,
+            videoCount: 0,
+            hasLiveVideo: false,
             highlightColor: blockHighlight,
           ));
         case ImageBlock():
@@ -1786,6 +2131,7 @@ final class ThreadMinimapSnapshot {
       }
     }
     flushImages();
+    flushVideos();
 
     if (raw.isEmpty) return const <MinimapContentSegment>[];
     final totalWeight = raw.fold<double>(0.0, (s, r) => s + r.weight);
@@ -1805,6 +2151,8 @@ final class ThreadMinimapSnapshot {
           endFraction: end,
           lineUnits: item.lineUnits,
           imageCount: item.imageCount,
+          videoCount: item.videoCount,
+          hasLiveVideo: item.hasLiveVideo,
           highlightColor: item.highlightColor,
         ),
       );
@@ -1839,6 +2187,9 @@ final class _PreparedPostMetrics {
     required this.quoteHeader,
     required this.textWeight,
     required this.imageCount,
+    required this.videoCount,
+    required this.hasLiveVideo,
+    required this.videoBadges,
     required this.heightWeight,
   });
 
@@ -1848,6 +2199,9 @@ final class _PreparedPostMetrics {
   final String? quoteHeader;
   final double textWeight;
   final int imageCount;
+  final int videoCount;
+  final bool hasLiveVideo;
+  final List<MinimapVideoBadge> videoBadges;
   final double heightWeight;
 }
 
