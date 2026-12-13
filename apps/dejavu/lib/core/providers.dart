@@ -223,7 +223,9 @@ final class AppDependencies {
   static Future<AppDependencies> createProduction() async {
     final supportDir = await getApplicationSupportDirectory();
     final cookieDir = p.join(supportDir.path, 'cookies');
-    final hub = DebugHub();
+    final crashRingFile = File(p.join(supportDir.path, 'crash_ring.jsonl'));
+    final hub = DebugHub(crashRingFile: crashRingFile);
+    await hub.loadPersistedCrashes();
     final prefs = await SharedPreferences.getInstance();
     bool tradeEnabled() => tradeExtensionPreference(prefs);
     late final Future<String?> Function(Uri) forumCookieHeader;

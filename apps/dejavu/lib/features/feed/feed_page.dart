@@ -16,6 +16,7 @@ import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../compose/editorial_composer.dart';
+import '../feedback/quick_feedback_popover.dart';
 import '../search/contextual_find_bar.dart';
 import 'feed_row.dart';
 import 'feed_velocity.dart';
@@ -1756,6 +1757,33 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 key: Key('feed_velocity_cold_start_notice'),
               ),
           ],
+          // Non-intrusive cold-start crash recovery banner when a prior session
+          // persisted an exception into `crash_ring.jsonl`.
+          if (widget.memberTopics == null)
+            StreamBuilder<void>(
+              stream: ref.read(appDependenciesProvider).debugHub.changes,
+              builder: (context, _) {
+                final hub = ref.read(appDependenciesProvider).debugHub;
+                final prior = hub.pendingPreviousSessionCrash;
+                if (prior == null) return const SizedBox.shrink();
+                return ColdStartCrashRecoveryBanner(
+                  record: prior,
+                  onOpenFeedback: (anchorRect) => unawaited(
+                    showEditorialQuickFeedback(
+                      context,
+                      anchorRect: anchorRect,
+                      launch: FeedbackLaunchContext(
+                        initialSymptom: '页面白屏/崩溃',
+                        primaryError: prior,
+                        fromColdStartRecovery: true,
+                      ),
+                    ),
+                  ),
+                  onDismiss: () =>
+                      unawaited(hub.acknowledgePreviousSessionCrashes()),
+                );
+              },
+            ),
 
           // Concurrency full banner when triggering background AI summary from feed
           if (_aiConcurrencyNotice != null)

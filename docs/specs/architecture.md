@@ -10,7 +10,7 @@
 |---|---|---|
 | Workspace 根配置 | [`pubspec.yaml`](../../pubspec.yaml)、[`analysis_options.yaml`](../../analysis_options.yaml) | 统一 Dart 3.10+ Workspace 与严格 Lint |
 | 质量门禁脚本 | [`tool/check.sh`](../../tool/check.sh)、[`tool/check_coverage.dart`](../../tool/check_coverage.dart) | 格式、分析、脱敏校验、全包单测与 80% 覆盖率门槛 |
-| Android 发布打包 | [`tool/build_android_release.sh`](../../tool/build_android_release.sh)、[`apps/dejavu/android/app/build.gradle.kts`](../../apps/dejavu/android/app/build.gradle.kts)、[`proguard-rules.pro`](../../apps/dejavu/android/app/proguard-rules.pro) | 按 ABI 拆分发布 APK（默认 `arm64-v8a` / `armeabi-v7a`）、Dart 混淆与符号剥离、R8 代码/资源裁剪及 `zh`/`en` 资源限定（保持默认非压缩 `.so` 布局） |
+| Android 发布打包与符号反混淆 | [`tool/build_android_release.sh`](../../tool/build_android_release.sh)、[`tool/symbolize_report.sh`](../../tool/symbolize_report.sh)、[`build_info.dart`](../../apps/dejavu/lib/core/build_info.dart)、[`apps/dejavu/android/app/build.gradle.kts`](../../apps/dejavu/android/app/build.gradle.kts)、[`proguard-rules.pro`](../../apps/dejavu/android/app/proguard-rules.pro) | 按 ABI 拆分发布 APK（默认 `arm64-v8a` / `armeabi-v7a`）、注入构建指纹（`DEJAVU_APP_VERSION`/`DEJAVU_GIT_SHA`/`DEJAVU_BUILD_TIME`）、Dart 混淆与按 `symbols/v<ver>-<sha>/` 归档符号、一键 `symbolize_report.sh` 反混淆、R8 代码/资源裁剪及 `zh`/`en` 资源限定 |
 | Fixture 脱敏校验 | [`tool/scrub_fixture.dart`](../../tool/scrub_fixture.dart)、[`packages/discuz7_adapter/test/fixtures/`](../../packages/discuz7_adapter/test/fixtures/README.md) | 逐项核验已登记的 GBK 脱敏样本（含搜索表单与分页）及禁止文件 |
 | `forum_core` | [`packages/forum_core/lib/forum_core.dart`](../../packages/forum_core/lib/forum_core.dart) | 纯 Dart，零外部依赖 |
 | `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core` |

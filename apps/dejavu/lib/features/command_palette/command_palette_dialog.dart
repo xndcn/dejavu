@@ -12,6 +12,7 @@ import '../../core/board_visibility_sheet.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../feed/feed_page.dart';
+import '../feedback/quick_feedback_popover.dart';
 import '../reader/thread_reader_pane.dart';
 import 'shortcuts_cheatsheet_dialog.dart';
 
@@ -428,6 +429,28 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
           onRun: () => readerHandle.jumpLastPage?.call(),
         ),
       ],
+      PaletteCommand(
+        id: 'act_quick_feedback',
+        group: '支持',
+        title: '反馈当前页问题（复制脱敏诊断 / 导出 JSON）',
+        keywords: 'feedback bug report 反馈 报错 崩溃 诊断 白屏 灰屏',
+        icon: FLucideIcons.flag,
+        onRun: () {
+          final snapshot = readerHandle.currentSnapshot?.call();
+          final navCtx = Navigator.of(context, rootNavigator: true).context;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!navCtx.mounted) return;
+            unawaited(
+              showEditorialQuickFeedback(
+                navCtx,
+                launch: FeedbackLaunchContext(
+                  loadedPosts: snapshot?.loadedPosts ?? const <Post>[],
+                ),
+              ),
+            );
+          });
+        },
+      ),
       for (final board in hiddenRoots)
         PaletteCommand(
           id: 'restore_board_${board.id}',

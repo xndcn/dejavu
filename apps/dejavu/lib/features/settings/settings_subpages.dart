@@ -8,10 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/build_info.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../debug/debug_widgets.dart' show confirmDebug;
+import '../feedback/quick_feedback_popover.dart';
 import '../profile/profile_widgets.dart' show formatGroupedInt;
 import 'output_limit_field.dart';
 import 'prompt_workshop.dart';
@@ -1633,7 +1635,7 @@ class _StorageAccountSettingsPanelState
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: <Widget>[
                         Text(
-                          'Dejavu  1.0.0+1',
+                          'Dejavu  ${AppBuildInfo.version}',
                           style: type.metaMono.copyWith(
                             fontWeight: FontWeight.w600,
                             color: tokens.inkSecondary,
@@ -1675,19 +1677,40 @@ class _StorageAccountSettingsPanelState
                   ),
                 ),
               ),
-              if (ref.watch(appSettingsProvider).developerDebugEnabled)
-                EditorialButton(
-                  label: '关闭开发者模式',
-                  icon: FLucideIcons.logOut,
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: () {
-                    ref.read(hudExpandedProvider.notifier).set(false);
-                    ref
-                        .read(appSettingsProvider.notifier)
-                        .setDeveloperDebug(false);
-                  },
-                ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: <Widget>[
+                  Builder(
+                    builder: (btnCtx) => EditorialButton(
+                      key: const Key('settings_quick_feedback_btn'),
+                      label: '反馈问题',
+                      icon: FLucideIcons.flag,
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: () => unawaited(
+                        showEditorialQuickFeedback(
+                          btnCtx,
+                          anchorRect: editorialAnchorRectFromContext(btnCtx),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (ref.watch(appSettingsProvider).developerDebugEnabled)
+                    EditorialButton(
+                      label: '关闭开发者模式',
+                      icon: FLucideIcons.logOut,
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: () {
+                        ref.read(hudExpandedProvider.notifier).set(false);
+                        ref
+                            .read(appSettingsProvider.notifier)
+                            .setDeveloperDebug(false);
+                      },
+                    ),
+                ],
+              ),
             ],
           ),
         ),

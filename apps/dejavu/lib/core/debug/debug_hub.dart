@@ -1,14 +1,186 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:talker/talker.dart';
 
+import '../build_info.dart';
+
+/// Lightweight ambient location snapshot captured whenever the user navigates
+/// or scrolls between threads/floors, automatically attached to errors.
+final class DiagnosticViewContext {
+  const DiagnosticViewContext({
+    this.route = '/',
+    this.threadId,
+    this.page,
+    this.totalPages,
+    this.postId,
+    this.floor,
+    this.boardId,
+  });
+
+  final String route;
+  final String? threadId;
+  final int? page;
+  final int? totalPages;
+  final String? postId;
+  final int? floor;
+  final String? boardId;
+
+  DiagnosticViewContext copyWith({
+    String? route,
+    String? threadId,
+    bool clearThread = false,
+    int? page,
+    int? totalPages,
+    String? postId,
+    int? floor,
+    String? boardId,
+  }) {
+    if (clearThread) {
+      return DiagnosticViewContext(
+        route: route ?? this.route,
+        boardId: boardId ?? this.boardId,
+      );
+    }
+    return DiagnosticViewContext(
+      route: route ?? this.route,
+      threadId: threadId ?? this.threadId,
+      page: page ?? this.page,
+      totalPages: totalPages ?? this.totalPages,
+      postId: postId ?? this.postId,
+      floor: floor ?? this.floor,
+      boardId: boardId ?? this.boardId,
+    );
+  }
+
+  String get summaryLabel {
+    final buf = StringBuffer(route);
+    if (threadId != null && threadId!.isNotEmpty) {
+      buf.write(' · tid=$threadId');
+      if (page != null) {
+        buf.write(totalPages != null ? ' · P$page/$totalPages' : ' · P$page');
+      }
+      if (floor != null) {
+        buf.write(' · #$floor');
+      }
+      if (postId != null && postId!.isNotEmpty) {
+        buf.write(' (pid=$postId)');
+      }
+    }
+    return buf.toString();
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'route': route,
+    if (threadId != null) 'threadId': threadId,
+    if (page != null) 'page': page,
+    if (totalPages != null) 'totalPages': totalPages,
+    if (postId != null) 'postId': postId,
+    if (floor != null) 'floor': floor,
+    if (boardId != null) 'boardId': boardId,
+  };
+}
+
+/// Structured, scrubbed error record stored in memory and persisted into
+/// `crash_ring.jsonl` so crashes survive restarts and remain symbolizable.
+final class DiagnosticErrorRecord {
+  const DiagnosticErrorRecord({
+    required this.id,
+    required this.timestamp,
+    required this.source,
+    required this.summary,
+    required this.buildId,
+    required this.symbolTag,
+    this.stackTrace,
+    this.route,
+    this.threadId,
+    this.page,
+    this.postId,
+    this.floor,
+    this.fromPreviousSession = false,
+  });
+
+  final String id;
+  final DateTime timestamp;
+  final String source;
+  final String summary;
+  final String buildId;
+  final String symbolTag;
+  final String? stackTrace;
+  final String? route;
+  final String? threadId;
+  final int? page;
+  final String? postId;
+  final int? floor;
+  final bool fromPreviousSession;
+
+  String get shortLocation {
+    if (threadId != null && threadId!.isNotEmpty) {
+      final parts = <String>[
+        '#$threadId',
+        if (page != null) 'P$page',
+        if (floor != null) '#$floor楼',
+      ];
+      return parts.join(' · ');
+    }
+    return route ?? '/';
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'time': timestamp.toUtc().toIso8601String(),
+    'source': source,
+    'summary': summary,
+    'buildId': buildId,
+    'symbolTag': symbolTag,
+    if (stackTrace != null && stackTrace!.isNotEmpty) 'stackTrace': stackTrace,
+    if (route != null) 'route': route,
+    if (threadId != null) 'threadId': threadId,
+    if (page != null) 'page': page,
+    if (postId != null) 'postId': postId,
+    if (floor != null) 'floor': floor,
+  };
+
+  static DiagnosticErrorRecord? tryFromJson(
+    Map<String, Object?> map, {
+    bool fromPreviousSession = false,
+  }) {
+    final summary = map['summary'];
+    final timeRaw = map['time'];
+    if (summary is! String || timeRaw is! String) return null;
+    final parsedTime = DateTime.tryParse(timeRaw);
+    if (parsedTime == null) return null;
+    return DiagnosticErrorRecord(
+      id: (map['id'] as String?) ?? '${parsedTime.microsecondsSinceEpoch}',
+      timestamp: parsedTime.toUtc(),
+      source: (map['source'] as String?) ?? 'unknown',
+      summary: summary,
+      buildId: (map['buildId'] as String?) ?? AppBuildInfo.compactLabel(),
+      symbolTag: (map['symbolTag'] as String?) ?? AppBuildInfo.symbolTag,
+      stackTrace: map['stackTrace'] as String?,
+      route: map['route'] as String?,
+      threadId: map['threadId'] as String?,
+      page: (map['page'] as num?)?.toInt(),
+      postId: map['postId'] as String?,
+      floor: (map['floor'] as num?)?.toInt(),
+      fromPreviousSession: fromPreviousSession,
+    );
+  }
+}
+
 class DebugHub
     implements DiscuzNetworkObserver, AiRunTraceObserver, DiagnosticRecording {
+  DebugHub({File? crashRingFile}) : _crashRingFile = crashRingFile;
+
+  static const int maxPersistedCrashes = 20;
+  static const int _maxPersistedRecordBytes = 16384;
+
+  final File? _crashRingFile;
   String _knownSecret = '';
   // Supplied by the composition root when AI settings change; never logged.
   set configuredSecret(String value) => _knownSecret = value;
@@ -39,18 +211,93 @@ class DebugHub
   final _http = ListQueue<DiscuzHttpTrace>(100);
   final _ai = ListQueue<LlmTraceEvent>(100);
   final _aiRuns = ListQueue<AiRunTrace>(30);
-  final _errors = ListQueue<String>(100);
+  final _errors = ListQueue<DiagnosticErrorRecord>(100);
+  final _previousSessionCrashes = <DiagnosticErrorRecord>[];
+  bool _previousSessionBannerDismissed = false;
+  DiagnosticViewContext _activeContext = const DiagnosticViewContext();
+  int _errorSeq = 0;
   final _updates = StreamController<void>.broadcast();
   Stream<void> get changes => _updates.stream;
   Iterable<DiscuzHttpTrace> get http => _http.toList().reversed;
   Iterable<LlmTraceEvent> get ai => _ai.toList().reversed;
   Iterable<AiRunTrace> get aiRuns => _aiRuns.toList().reversed;
+  Iterable<DiagnosticErrorRecord> get errorRecords => _errors.toList().reversed;
   Iterable<TalkerData> get events => _talker.history.reversed;
+  DiagnosticViewContext get activeContext => _activeContext;
+
+  /// Most recent crash persisted from a prior session, until dismissed or cleared.
+  DiagnosticErrorRecord? get pendingPreviousSessionCrash =>
+      _previousSessionBannerDismissed || _previousSessionCrashes.isEmpty
+      ? null
+      : _previousSessionCrashes.last;
+
   bool _recording = true;
   @override
   bool get recording => _recording;
   set recording(bool value) {
     _recording = value;
+    _updates.add(null);
+  }
+
+  /// Updates the ambient route/thread/floor context attached to future errors.
+  void updateActiveContext(DiagnosticViewContext next) {
+    _activeContext = next;
+  }
+
+  /// Loads persisted crash records from `crash_ring.jsonl` (prior sessions).
+  Future<void> loadPersistedCrashes() async {
+    final file = _crashRingFile;
+    if (file == null) return;
+    try {
+      if (!await file.exists()) return;
+      final lines = await file.readAsLines();
+      final loaded = <DiagnosticErrorRecord>[];
+      for (final raw in lines) {
+        final line = raw.trim();
+        if (line.isEmpty) continue;
+        try {
+          final decoded = jsonDecode(line);
+          if (decoded is Map<String, Object?>) {
+            final rec = DiagnosticErrorRecord.tryFromJson(
+              decoded,
+              fromPreviousSession: true,
+            );
+            if (rec != null) loaded.add(rec);
+          }
+        } catch (_) {
+          // Skip corrupted lines without breaking startup.
+        }
+      }
+      if (loaded.isEmpty) return;
+      final bounded = loaded.length > maxPersistedCrashes
+          ? loaded.sublist(loaded.length - maxPersistedCrashes)
+          : loaded;
+      _previousSessionCrashes
+        ..clear()
+        ..addAll(bounded);
+      _previousSessionBannerDismissed = false;
+      for (final rec in bounded) {
+        _append(_errors, rec, 100);
+      }
+      _updates.add(null);
+    } catch (_) {
+      // Startup must never fail due to diagnostic ring I/O.
+    }
+  }
+
+  /// Dismisses the cold-start recovery banner and marks prior-session crashes
+  /// acknowledged so the banner does not reappear on subsequent launches.
+  Future<void> acknowledgePreviousSessionCrashes() async {
+    _previousSessionBannerDismissed = true;
+    _previousSessionCrashes.clear();
+    final file = _crashRingFile;
+    if (file != null) {
+      try {
+        if (await file.exists()) {
+          await file.writeAsString('', flush: true);
+        }
+      } catch (_) {}
+    }
     _updates.add(null);
   }
 
@@ -225,17 +472,114 @@ class DebugHub
     }
   }
 
-  void recordError(Object error, StackTrace? stack) {
-    if (!recording) return;
-    final safe = DiagnosticText.preview(_scrub(error.toString()));
-    final frames = stack == null
+  DiagnosticErrorRecord? recordError(
+    Object error,
+    StackTrace? stack, {
+    String source = 'runtime',
+    String? route,
+    String? threadId,
+    int? page,
+    String? postId,
+    int? floor,
+    bool persist = true,
+  }) {
+    if (!recording) return null;
+    final safe = DiagnosticText.preview(
+      _scrub(error.toString()),
+      maxBytes: 2048,
+    );
+    final safeStack = stack == null
         ? null
-        : StackTrace.fromString(
-            DiagnosticText.preview(_scrub(stack.toString()), maxBytes: 8192),
-          );
-    _append(_errors, safe, 100);
+        : DiagnosticText.preview(_scrub(stack.toString()), maxBytes: 8192);
+    final frames = safeStack == null ? null : StackTrace.fromString(safeStack);
+    final ctx = _activeContext;
+    final now = DateTime.now().toUtc();
+    final record = DiagnosticErrorRecord(
+      id: '${now.microsecondsSinceEpoch}-${++_errorSeq}',
+      timestamp: now,
+      source: _scrub(source),
+      summary: safe,
+      buildId: AppBuildInfo.compactLabel(),
+      symbolTag: AppBuildInfo.symbolTag,
+      stackTrace: safeStack,
+      route: route ?? ctx.route,
+      threadId: threadId ?? ctx.threadId,
+      page: page ?? ctx.page,
+      postId: postId ?? ctx.postId,
+      floor: floor ?? ctx.floor,
+    );
+    _append(_errors, record, 100);
     _talker.logCustom(TalkerLog(safe, title: 'ERROR', stackTrace: frames));
+    if (persist) {
+      _persistErrorToRing(record);
+    }
     _updates.add(null);
+    return record;
+  }
+
+  void _persistErrorToRing(DiagnosticErrorRecord record) {
+    final file = _crashRingFile;
+    if (file == null) return;
+    try {
+      final parent = file.parent;
+      if (!parent.existsSync()) {
+        parent.createSync(recursive: true);
+      }
+      final encoded = _scrubJsonLine(record.toJson());
+      final line = utf8.encode(encoded).length > _maxPersistedRecordBytes
+          ? _scrubJsonLine(
+              DiagnosticErrorRecord(
+                id: record.id,
+                timestamp: record.timestamp,
+                source: record.source,
+                summary: DiagnosticText.preview(record.summary, maxBytes: 1024),
+                buildId: record.buildId,
+                symbolTag: record.symbolTag,
+                stackTrace: record.stackTrace == null
+                    ? null
+                    : DiagnosticText.preview(
+                        record.stackTrace!,
+                        maxBytes: 4096,
+                      ),
+                route: record.route,
+                threadId: record.threadId,
+                page: record.page,
+                postId: record.postId,
+                floor: record.floor,
+              ).toJson(),
+            )
+          : encoded;
+      final existing = file.existsSync()
+          ? file.readAsLinesSync().where((l) => l.trim().isNotEmpty).toList()
+          : <String>[];
+      existing.add(line);
+      final bounded = existing.length > maxPersistedCrashes
+          ? existing.sublist(existing.length - maxPersistedCrashes)
+          : existing;
+      file.writeAsStringSync('${bounded.join('\n')}\n', flush: true);
+    } catch (_) {
+      // Persistence failure must never cascade into another crash.
+    }
+  }
+
+  String _scrubJsonLine(Map<String, Object?> data) {
+    final json = jsonEncode(_scrubFields(data));
+    return _rescrubJsonStrings(json);
+  }
+
+  String _rescrubJsonStrings(String json) {
+    return json.replaceAllMapped(
+      RegExp(r'"(?:[^"\\]|\\.)*"'),
+      (m) => jsonEncode(
+        DiagnosticText.redact(
+          jsonDecode(m[0]!) as String,
+          secret: _knownSecret,
+        ).replaceAll(
+          RegExp(r'sk-|Bearer\s+|cdb_auth=', caseSensitive: false),
+          DiagnosticText.marker,
+        ),
+      ),
+    );
   }
 
   void log(String tag, String message) {
@@ -252,7 +596,17 @@ class DebugHub
       _ai.clear();
       _aiRuns.clear();
     }
-    if (tag == null || tag == 'ERROR') _errors.clear();
+    if (tag == null || tag == 'ERROR') {
+      _errors.clear();
+      _previousSessionCrashes.clear();
+      _previousSessionBannerDismissed = true;
+      final file = _crashRingFile;
+      if (file != null) {
+        try {
+          if (file.existsSync()) file.writeAsStringSync('', flush: true);
+        } catch (_) {}
+      }
+    }
     if (tag == null) {
       _talker.cleanHistory();
     } else {
@@ -263,19 +617,96 @@ class DebugHub
     _updates.add(null);
   }
 
+  /// Escapes nested triple backticks so pasting into Markdown/BBCode never breaks formatting.
+  static String escapeCodeFences(String text) =>
+      text.replaceAll('```', r'\`\`\`');
+
+  /// Builds a concise, scrubbed text feedback card suitable for pasting into
+  /// forum replies, IM chats, or issue trackers.
+  String buildCompactFeedbackText({
+    required String symptom,
+    String note = '',
+    String? themeLabel,
+    double? bodyFontSize,
+    String? viewportSummary,
+    double? textScale,
+    DiagnosticViewContext? viewContext,
+    DiagnosticErrorRecord? primaryError,
+    String? irSummaryLine,
+  }) {
+    final err = primaryError ?? errorRecords.firstOrNull;
+    final ctx =
+        viewContext ??
+        ((_activeContext.threadId == null && err?.threadId != null)
+            ? DiagnosticViewContext(
+                route: err!.route ?? _activeContext.route,
+                threadId: err.threadId,
+                page: err.page,
+                postId: err.postId,
+                floor: err.floor,
+              )
+            : _activeContext);
+    final buf = StringBuffer()
+      ..writeln('[Dejavu 反馈 · ${_scrub(symptom)}]')
+      ..writeln(
+        '版本: ${AppBuildInfo.compactLabel()} (${AppBuildInfo.symbolTag})',
+      );
+    final uiParts = <String>[
+      if (themeLabel != null && themeLabel.isNotEmpty) themeLabel,
+      if (bodyFontSize != null) '${bodyFontSize.toStringAsFixed(1)}px',
+      if (viewportSummary != null && viewportSummary.isNotEmpty)
+        viewportSummary,
+      if (textScale != null) 'scale ${textScale.toStringAsFixed(2)}x',
+    ];
+    if (uiParts.isNotEmpty) {
+      buf.writeln('界面: ${uiParts.join(' · ')}');
+    }
+    buf.writeln('现场: ${_scrub(ctx.summaryLabel)}');
+    final cleanNote = _scrub(note.trim());
+    if (cleanNote.isNotEmpty) {
+      buf.writeln('说明: $cleanNote');
+    }
+    if (irSummaryLine != null && irSummaryLine.isNotEmpty) {
+      buf.writeln('IR骨架: ${_scrub(irSummaryLine)}');
+    }
+    if (err != null) {
+      buf.writeln('最近异常 (${err.source} · ${err.timestamp.toIso8601String()}):');
+      buf.writeln('  ${_scrub(err.summary)}');
+      if (err.stackTrace != null && err.stackTrace!.isNotEmpty) {
+        final topFrames = err.stackTrace!
+            .split('\n')
+            .where((l) => l.trim().isNotEmpty)
+            .take(10)
+            .map((l) => '  ${_scrub(l)}');
+        for (final frame in topFrames) {
+          buf.writeln(frame);
+        }
+      }
+    } else {
+      buf.writeln('最近异常: 无');
+    }
+    return escapeCodeFences(_scrub(buf.toString().trimRight()));
+  }
+
   String buildDiagnosticBundle({
     Map<String, Object?> environment = const {},
     List<Map<String, Object?>> tables = const [],
     Map<String, Object?> scheduler = const {},
+    Map<String, Object?>? feedback,
+    Map<String, Object?>? irSkeleton,
   }) {
-    final data = {
+    final data = <String, Object?>{
+      'build': AppBuildInfo.toJson(),
+      'activeContext': _activeContext.toJson(),
+      'feedback': ?feedback,
+      'irSkeleton': ?irSkeleton,
       'environment': environment,
       'tables': tables,
       'scheduler': scheduler,
       'http': [for (final t in http) t.toJson(details: false)],
       'aiRuns': [for (final r in aiRuns) r.toJson(details: false)],
       'ai': [for (final t in ai) t.toJson(details: false)],
-      'errors': _errors.toList(),
+      'errors': [for (final e in _errors) e.toJson()],
       'events': [
         for (final e in events)
           {
@@ -287,14 +718,6 @@ class DebugHub
     };
     // Re-scrub individual JSON string tokens after serialization to preserve escaping.
     final json = const JsonEncoder.withIndent('  ').convert(_scrubFields(data));
-    return json.replaceAllMapped(
-      RegExp(r'"(?:[^"\\]|\\.)*"'),
-      (m) => jsonEncode(
-        DiagnosticText.redact(jsonDecode(m[0]!) as String).replaceAll(
-          RegExp(r'sk-|Bearer\s+|cdb_auth=', caseSensitive: false),
-          DiagnosticText.marker,
-        ),
-      ),
-    );
+    return _rescrubJsonStrings(json);
   }
 }

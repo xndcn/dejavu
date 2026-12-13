@@ -16,6 +16,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/avatar_cache.dart';
+import '../../core/debug/content_ir_skeleton.dart';
+import '../../core/debug/debug_hub.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
@@ -25,6 +27,8 @@ import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/post_note_sheets.dart';
 import '../compose/editorial_composer.dart';
+import '../feedback/editorial_error_recovery.dart';
+import '../feedback/quick_feedback_popover.dart';
 import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import '../search/contextual_find_bar.dart';
@@ -189,32 +193,37 @@ class _ReaderPageIndex {
 
   Future<Map<String, CachedThreadLinkMeta>>? cachedLinkMetas(
     ForumRepository repository,
-    ForumLinkTarget? Function(String rawUrl) resolveLink,
-  ) {
+    ForumLinkTarget? Function(String rawUrl) resolveLink, {
+    void Function(Object error, StackTrace stack, Post post)? onResolveError,
+  }) {
     if (_scannedLinkMetas) return _cachedLinkMetas;
     _scannedLinkMetas = true;
     final ids = <String>{};
-    void collectBlocks(List<Block> blocks) {
+    void collectBlocks(Post post, List<Block> blocks) {
       for (final block in blocks) {
         if (block is TextBlock) {
           for (final inline in block.inlines) {
             if (inline is! TextRun) continue;
             final url = inline.href ?? inline.text.trim();
             if (url.isEmpty) continue;
-            final target = resolveLink(url);
-            if (target is ThreadLinkTarget) {
-              ids.add(target.threadId);
+            try {
+              final target = resolveLink(url);
+              if (target is ThreadLinkTarget) {
+                ids.add(target.threadId);
+              }
+            } catch (error, stack) {
+              onResolveError?.call(error, stack, post);
             }
           }
         } else if (block is QuoteBlock) {
-          collectBlocks(block.blocks);
+          collectBlocks(post, block.blocks);
         }
       }
     }
 
     for (final post in posts) {
       if (post.isDeleted) continue;
-      collectBlocks(post.content.blocks);
+      collectBlocks(post, post.content.blocks);
     }
     if (ids.isEmpty) return null;
     return _cachedLinkMetas = repository
@@ -1061,6 +1070,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           );
         });
     unawaited(_loadSelection());
+    _syncDiagnosticContext();
     if (widget.selection.openAiOnEnter && widget.onOpenAiSummary != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _triggerOpenAiOnEnter();
@@ -2895,6 +2905,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             _positioningReply = true;
           }
         });
+        _syncDiagnosticContext();
 
         // Pre-warm adjacent pages silently.
         if (page.page < _totalPages && anchor.refreshError == null) {
@@ -3461,6 +3472,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         );
       }
       _syncMinimapViewport();
+      _syncDiagnosticContext(visiblePost: post);
 
       if (!postChanged) return;
       _scheduleReadFlush();
@@ -3749,6 +3761,77 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
   }
 
+  void _syncDiagnosticContext({Post? visiblePost}) {
+    final hub = ref.read(appDependenciesProvider).debugHub;
+    final post = visiblePost ?? _visiblePosts.firstOrNull;
+    hub.updateActiveContext(
+      DiagnosticViewContext(
+        route: '/thread/${widget.selection.threadId}',
+        threadId: widget.selection.threadId,
+        page: _minLoadedPage,
+        totalPages: _totalPages,
+        postId: post?.id ?? _lastVisiblePostId,
+        floor: post?.floor ?? _readingPosition.value.floor,
+        boardId: _boardId.isNotEmpty ? _boardId : widget.selection.boardId,
+      ),
+    );
+  }
+
+  DiagnosticViewContext _floorDiagnosticContext(Post post) =>
+      DiagnosticViewContext(
+        route: '/thread/${widget.selection.threadId}',
+        threadId: widget.selection.threadId,
+        page: _minLoadedPage,
+        totalPages: _totalPages,
+        postId: post.id,
+        floor: post.floor,
+        boardId: _boardId.isNotEmpty ? _boardId : widget.selection.boardId,
+      );
+
+  void _recordFloorFault(Post post, Object error, StackTrace stack) {
+    final hub = ref.read(appDependenciesProvider).debugHub;
+    hub.recordError(
+      error,
+      stack,
+      source: 'floor_render',
+      route: '/thread/${widget.selection.threadId}',
+      threadId: widget.selection.threadId,
+      page: _minLoadedPage,
+      postId: post.id,
+      floor: post.floor,
+    );
+  }
+
+  void _copyFloorFaultDiagnostic(Post post) {
+    final hub = ref.read(appDependenciesProvider).debugHub;
+    final text = hub.buildCompactFeedbackText(
+      symptom: '排版/链接异常',
+      viewContext: _floorDiagnosticContext(post),
+      irSummaryLine: ContentIrSkeleton.compactSummary(post),
+    );
+    unawaited(Clipboard.setData(ClipboardData(text: text)));
+    unawaited(HapticFeedback.lightImpact());
+  }
+
+  void _openFloorFeedback(
+    Post post, {
+    Rect? anchorRect,
+    String? initialSymptom,
+  }) {
+    unawaited(
+      showEditorialQuickFeedback(
+        context,
+        anchorRect: anchorRect,
+        launch: FeedbackLaunchContext(
+          initialSymptom: initialSymptom,
+          viewContext: _floorDiagnosticContext(post),
+          focusPost: post,
+          loadedPosts: _allPosts,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
@@ -3812,14 +3895,35 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     );
     final catalog = ref.watch(boardCatalogProvider);
     final adapterForLinks = ref.watch(forumAdapterProvider);
-    ForumLinkTarget? resolveLink(String rawUrl) =>
+    final debugHub = ref.watch(appDependenciesProvider).debugHub;
+    ForumLinkTarget? resolveLinkRaw(String rawUrl) =>
         adapterForLinks is ForumLinkResolver
         ? (adapterForLinks as ForumLinkResolver).resolveForumLink(rawUrl)
         : null;
+    ForumLinkTarget? resolveLinkSafe(String rawUrl) {
+      if (adapterForLinks is! ForumLinkResolver) return null;
+      try {
+        return (adapterForLinks as ForumLinkResolver).resolveForumLink(rawUrl);
+      } catch (error, stack) {
+        debugHub.recordError(
+          error,
+          stack,
+          source: 'forum_link_resolve',
+          route: '/thread/$threadId',
+          threadId: threadId,
+          page: _minLoadedPage,
+        );
+        return null;
+      }
+    }
+
     final cachedLinkMetas = _index.cachedLinkMetas(
       ref.watch(forumRepositoryProvider),
-      resolveLink,
+      resolveLinkRaw,
+      onResolveError: (error, stack, post) =>
+          _recordFloorFault(post, error, stack),
     );
+    final resolveLink = resolveLinkSafe;
     final loadingPrevious = _loadingPages.contains(_minLoadedPage - 1);
 
     final avatarCache = ref.watch(avatarCacheProvider);
@@ -4090,6 +4194,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
+                                  onReportFloorIssue: () => _openFloorFeedback(
+                                    post,
+                                    anchorRect: Rect.fromLTWH(
+                                      details.globalPosition.dx,
+                                      details.globalPosition.dy,
+                                      1,
+                                      1,
+                                    ),
+                                  ),
                                 ),
                               )
                             : null,
@@ -4128,6 +4241,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   onCopyPlainText: copyPlainText,
                                   onCopyPostLink: copyPostLink,
                                   onOpenPostInBrowser: openPostInBrowser,
+                                  onReportFloorIssue: () =>
+                                      _openFloorFeedback(post),
                                 ),
                               )
                             : null,
@@ -4263,100 +4378,116 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   false)) ||
                           (_minimapVideoFocus &&
                               !_postHasRecognizedVideos(post)),
-                      contentView: PostContentView(
-                        content: post.content,
-                        postId: post.id,
-                        threadId: threadId,
-                        dimImagesInDarkMode: dimImagesInDarkMode,
-                        mergeConsecutiveImages: mergeConsecutiveImages,
-                        imageEnvironment: imageEnvironment,
-                        attachmentEnvironment: attachmentEnvironment,
-                        videoEnvironment: videoEnvironment,
-                        imageFloor: floorActions,
-                        replyImageFloor: (target) =>
-                            _imageFloorActions(target, aiEnabled),
-                        replyTargets: (
-                          loaded: indexById,
-                          cached: cachedReplyTargets,
-                          previousVisiblePostId: index == 0
+                      contentView: SafeFloorBodyBoundary(
+                        post: post,
+                        onError: (err, st) => _recordFloorFault(post, err, st),
+                        onCopyDiagnostic: () => _copyFloorFaultDiagnostic(post),
+                        onOpenFeedback: (rect) => _openFloorFeedback(
+                          post,
+                          anchorRect: rect,
+                          initialSymptom: '页面白屏/崩溃',
+                        ),
+                        onOpenInBrowser: () => _openPostInBrowser(post.id),
+                        buildBody: (_) => PostContentView(
+                          content: post.content,
+                          postId: post.id,
+                          threadId: threadId,
+                          dimImagesInDarkMode: dimImagesInDarkMode,
+                          mergeConsecutiveImages: mergeConsecutiveImages,
+                          imageEnvironment: imageEnvironment,
+                          attachmentEnvironment: attachmentEnvironment,
+                          videoEnvironment: videoEnvironment,
+                          imageFloor: floorActions,
+                          replyImageFloor: (target) =>
+                              _imageFloorActions(target, aiEnabled),
+                          replyTargets: (
+                            loaded: indexById,
+                            cached: cachedReplyTargets,
+                            previousVisiblePostId: index == 0
+                                ? null
+                                : (index > 0
+                                      ? savedItems[index - 1].post?.id
+                                      : null),
+                          ),
+                          highlights:
+                              _highlightsByPostId[post.id] ??
+                              const <LocalPostHighlight>[],
+                          searchHighlightQuery: _findQuery.trim().isEmpty
                               ? null
-                              : (index > 0
-                                    ? savedItems[index - 1].post?.id
-                                    : null),
-                        ),
-                        highlights:
-                            _highlightsByPostId[post.id] ??
-                            const <LocalPostHighlight>[],
-                        searchHighlightQuery: _findQuery.trim().isEmpty
-                            ? null
-                            : _findQuery,
-                        isActiveSearchMatchFloor:
-                            _activeFindHitPostId == post.id,
-                        inlineNoteDisplayMode: inlineNoteDisplayMode,
-                        expandedHighlightId: _expandedHighlightId,
-                        editingHighlightId: _editingHighlightId,
-                        quickActionHighlightId: _quickActionHighlightId,
-                        selectionTracker: _selectionTracker,
-                        onTapHighlight: _handleTapHighlight,
-                        onChangeHighlightColor: (hl, color) =>
-                            unawaited(_changeHighlightColor(hl, color)),
-                        onSaveHighlightNote: _saveHighlightNote,
-                        onCopyHighlight: _copyHighlightWithOptionalNote,
-                        onDeleteHighlight: (hl) =>
-                            unawaited(_deleteHighlightWithUndo(hl)),
-                        onOpenHighlightAnnotate: (hl) => setState(() {
-                          _expandedHighlightId = hl.id;
-                          _editingHighlightId = hl.id;
-                          _quickActionHighlightId = null;
-                        }),
-                        onCollapseHighlightOverlay: () => setState(() {
-                          _expandedHighlightId = null;
-                          _editingHighlightId = null;
-                          _quickActionHighlightId = null;
-                        }),
-                        onLocatePost: (pid) => unawaited(
-                          locatePost(
-                            pid,
-                            sourcePostId: post.id,
-                            sourceFloor: post.floor,
+                              : _findQuery,
+                          isActiveSearchMatchFloor:
+                              _activeFindHitPostId == post.id,
+                          inlineNoteDisplayMode: inlineNoteDisplayMode,
+                          expandedHighlightId: _expandedHighlightId,
+                          editingHighlightId: _editingHighlightId,
+                          quickActionHighlightId: _quickActionHighlightId,
+                          selectionTracker: _selectionTracker,
+                          onTapHighlight: _handleTapHighlight,
+                          onChangeHighlightColor: (hl, color) =>
+                              unawaited(_changeHighlightColor(hl, color)),
+                          onSaveHighlightNote: _saveHighlightNote,
+                          onCopyHighlight: _copyHighlightWithOptionalNote,
+                          onDeleteHighlight: (hl) =>
+                              unawaited(_deleteHighlightWithUndo(hl)),
+                          onOpenHighlightAnnotate: (hl) => setState(() {
+                            _expandedHighlightId = hl.id;
+                            _editingHighlightId = hl.id;
+                            _quickActionHighlightId = null;
+                          }),
+                          onCollapseHighlightOverlay: () => setState(() {
+                            _expandedHighlightId = null;
+                            _editingHighlightId = null;
+                            _quickActionHighlightId = null;
+                          }),
+                          onLocatePost: (pid) => unawaited(
+                            locatePost(
+                              pid,
+                              sourcePostId: post.id,
+                              sourceFloor: post.floor,
+                            ),
                           ),
-                        ),
-                        onOpenThreadPost: widget.onOpenThread == null
-                            ? null
-                            : _openReferencedThread,
-                        onOpenUrl: (url) => _openForumOrExternalUrl(
-                          url,
-                          sourcePost: post,
-                          sourceLabel: '正文链接',
-                        ),
-                        forumLinkEnvironment: (
-                          resolveLink: resolveLink,
-                          cachedThreadMetas: cachedLinkMetas,
-                          boardLabel: catalog.label,
-                          onPeekLink: (target, meta) => _openResolvedForumLink(
-                            target,
+                          onOpenThreadPost: widget.onOpenThread == null
+                              ? null
+                              : _openReferencedThread,
+                          onOpenUrl: (url) => _openForumOrExternalUrl(
+                            url,
                             sourcePost: post,
-                            mode: ForumLinkOpenMode.peek,
-                            cachedMeta: meta,
+                            sourceLabel: '正文链接',
                           ),
-                          onOpenLinkDirect: (target, meta) =>
-                              _openResolvedForumLink(
-                                target,
-                                sourcePost: post,
-                                mode: ForumLinkOpenMode.direct,
-                                cachedMeta: meta,
-                              ),
+                          forumLinkEnvironment: (
+                            resolveLink: resolveLink,
+                            cachedThreadMetas: cachedLinkMetas,
+                            boardLabel: catalog.label,
+                            onPeekLink: (target, meta) =>
+                                _openResolvedForumLink(
+                                  target,
+                                  sourcePost: post,
+                                  mode: ForumLinkOpenMode.peek,
+                                  cachedMeta: meta,
+                                ),
+                            onOpenLinkDirect: (target, meta) =>
+                                _openResolvedForumLink(
+                                  target,
+                                  sourcePost: post,
+                                  mode: ForumLinkOpenMode.direct,
+                                  cachedMeta: meta,
+                                ),
+                          ),
+                          onOpenImage: (tag, _) =>
+                              _openGalleryAt(tag, allPosts),
+                          onOpenReplyImage: (tag, target, prefix) =>
+                              _openGalleryAt(tag, [target], tagPrefix: prefix),
+                          onOpenPostInBrowser: () =>
+                              _openPostInBrowser(post.id),
+                          onOpenReplyInBrowser: _openPostInBrowser,
+                          imageWidgetBuilder: widget.imageWidgetBuilder,
                         ),
-                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
-                        onOpenReplyImage: (tag, target, prefix) =>
-                            _openGalleryAt(tag, [target], tagPrefix: prefix),
-                        onOpenPostInBrowser: () => _openPostInBrowser(post.id),
-                        onOpenReplyInBrowser: _openPostInBrowser,
-                        imageWidgetBuilder: widget.imageWidgetBuilder,
                       ),
                       onOpenPostInBrowser: floorActions.openBrowser,
                       onCopyPlainText: floorActions.copyText,
                       onCopyPostLink: floorActions.copyLink,
+                      onReportFloorIssue: (anchorRect) =>
+                          _openFloorFeedback(post, anchorRect: anchorRect),
                       onAskFloor:
                           (aiEnabled &&
                               widget.onAskFloor != null &&
@@ -4505,98 +4636,114 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                   false)) ||
                           (_minimapVideoFocus &&
                               !_postHasRecognizedVideos(post)),
-                      contentView: PostContentView(
-                        content: post.content,
-                        postId: post.id,
-                        threadId: threadId,
-                        dimImagesInDarkMode: dimImagesInDarkMode,
-                        mergeConsecutiveImages: mergeConsecutiveImages,
-                        imageEnvironment: imageEnvironment,
-                        attachmentEnvironment: attachmentEnvironment,
-                        videoEnvironment: videoEnvironment,
-                        imageFloor: floorActions,
-                        replyImageFloor: (target) =>
-                            _imageFloorActions(target, aiEnabled),
-                        replyTargets: (
-                          loaded: indexById,
-                          cached: cachedReplyTargets,
-                          previousVisiblePostId: index == 0
+                      contentView: SafeFloorBodyBoundary(
+                        post: post,
+                        onError: (err, st) => _recordFloorFault(post, err, st),
+                        onCopyDiagnostic: () => _copyFloorFaultDiagnostic(post),
+                        onOpenFeedback: (rect) => _openFloorFeedback(
+                          post,
+                          anchorRect: rect,
+                          initialSymptom: '页面白屏/崩溃',
+                        ),
+                        onOpenInBrowser: () => _openPostInBrowser(post.id),
+                        buildBody: (_) => PostContentView(
+                          content: post.content,
+                          postId: post.id,
+                          threadId: threadId,
+                          dimImagesInDarkMode: dimImagesInDarkMode,
+                          mergeConsecutiveImages: mergeConsecutiveImages,
+                          imageEnvironment: imageEnvironment,
+                          attachmentEnvironment: attachmentEnvironment,
+                          videoEnvironment: videoEnvironment,
+                          imageFloor: floorActions,
+                          replyImageFloor: (target) =>
+                              _imageFloorActions(target, aiEnabled),
+                          replyTargets: (
+                            loaded: indexById,
+                            cached: cachedReplyTargets,
+                            previousVisiblePostId: index == 0
+                                ? null
+                                : posts[index - 1].id,
+                          ),
+                          highlights:
+                              _highlightsByPostId[post.id] ??
+                              const <LocalPostHighlight>[],
+                          searchHighlightQuery: _findQuery.trim().isEmpty
                               ? null
-                              : posts[index - 1].id,
-                        ),
-                        highlights:
-                            _highlightsByPostId[post.id] ??
-                            const <LocalPostHighlight>[],
-                        searchHighlightQuery: _findQuery.trim().isEmpty
-                            ? null
-                            : _findQuery,
-                        isActiveSearchMatchFloor:
-                            _activeFindHitPostId == post.id,
-                        inlineNoteDisplayMode: inlineNoteDisplayMode,
-                        expandedHighlightId: _expandedHighlightId,
-                        editingHighlightId: _editingHighlightId,
-                        quickActionHighlightId: _quickActionHighlightId,
-                        selectionTracker: _selectionTracker,
-                        onTapHighlight: _handleTapHighlight,
-                        onChangeHighlightColor: (hl, color) =>
-                            unawaited(_changeHighlightColor(hl, color)),
-                        onSaveHighlightNote: _saveHighlightNote,
-                        onCopyHighlight: _copyHighlightWithOptionalNote,
-                        onDeleteHighlight: (hl) =>
-                            unawaited(_deleteHighlightWithUndo(hl)),
-                        onOpenHighlightAnnotate: (hl) => setState(() {
-                          _expandedHighlightId = hl.id;
-                          _editingHighlightId = hl.id;
-                          _quickActionHighlightId = null;
-                        }),
-                        onCollapseHighlightOverlay: () => setState(() {
-                          _expandedHighlightId = null;
-                          _editingHighlightId = null;
-                          _quickActionHighlightId = null;
-                        }),
-                        onLocatePost: (pid) => unawaited(
-                          locatePost(
-                            pid,
-                            sourcePostId: post.id,
-                            sourceFloor: post.floor,
+                              : _findQuery,
+                          isActiveSearchMatchFloor:
+                              _activeFindHitPostId == post.id,
+                          inlineNoteDisplayMode: inlineNoteDisplayMode,
+                          expandedHighlightId: _expandedHighlightId,
+                          editingHighlightId: _editingHighlightId,
+                          quickActionHighlightId: _quickActionHighlightId,
+                          selectionTracker: _selectionTracker,
+                          onTapHighlight: _handleTapHighlight,
+                          onChangeHighlightColor: (hl, color) =>
+                              unawaited(_changeHighlightColor(hl, color)),
+                          onSaveHighlightNote: _saveHighlightNote,
+                          onCopyHighlight: _copyHighlightWithOptionalNote,
+                          onDeleteHighlight: (hl) =>
+                              unawaited(_deleteHighlightWithUndo(hl)),
+                          onOpenHighlightAnnotate: (hl) => setState(() {
+                            _expandedHighlightId = hl.id;
+                            _editingHighlightId = hl.id;
+                            _quickActionHighlightId = null;
+                          }),
+                          onCollapseHighlightOverlay: () => setState(() {
+                            _expandedHighlightId = null;
+                            _editingHighlightId = null;
+                            _quickActionHighlightId = null;
+                          }),
+                          onLocatePost: (pid) => unawaited(
+                            locatePost(
+                              pid,
+                              sourcePostId: post.id,
+                              sourceFloor: post.floor,
+                            ),
                           ),
-                        ),
-                        onOpenThreadPost: widget.onOpenThread == null
-                            ? null
-                            : _openReferencedThread,
-                        onOpenUrl: (url) => _openForumOrExternalUrl(
-                          url,
-                          sourcePost: post,
-                          sourceLabel: '正文链接',
-                        ),
-                        forumLinkEnvironment: (
-                          resolveLink: resolveLink,
-                          cachedThreadMetas: cachedLinkMetas,
-                          boardLabel: catalog.label,
-                          onPeekLink: (target, meta) => _openResolvedForumLink(
-                            target,
+                          onOpenThreadPost: widget.onOpenThread == null
+                              ? null
+                              : _openReferencedThread,
+                          onOpenUrl: (url) => _openForumOrExternalUrl(
+                            url,
                             sourcePost: post,
-                            mode: ForumLinkOpenMode.peek,
-                            cachedMeta: meta,
+                            sourceLabel: '正文链接',
                           ),
-                          onOpenLinkDirect: (target, meta) =>
-                              _openResolvedForumLink(
-                                target,
-                                sourcePost: post,
-                                mode: ForumLinkOpenMode.direct,
-                                cachedMeta: meta,
-                              ),
+                          forumLinkEnvironment: (
+                            resolveLink: resolveLink,
+                            cachedThreadMetas: cachedLinkMetas,
+                            boardLabel: catalog.label,
+                            onPeekLink: (target, meta) =>
+                                _openResolvedForumLink(
+                                  target,
+                                  sourcePost: post,
+                                  mode: ForumLinkOpenMode.peek,
+                                  cachedMeta: meta,
+                                ),
+                            onOpenLinkDirect: (target, meta) =>
+                                _openResolvedForumLink(
+                                  target,
+                                  sourcePost: post,
+                                  mode: ForumLinkOpenMode.direct,
+                                  cachedMeta: meta,
+                                ),
+                          ),
+                          onOpenImage: (tag, _) =>
+                              _openGalleryAt(tag, allPosts),
+                          onOpenReplyImage: (tag, target, prefix) =>
+                              _openGalleryAt(tag, [target], tagPrefix: prefix),
+                          onOpenPostInBrowser: () =>
+                              _openPostInBrowser(post.id),
+                          onOpenReplyInBrowser: _openPostInBrowser,
+                          imageWidgetBuilder: widget.imageWidgetBuilder,
                         ),
-                        onOpenImage: (tag, _) => _openGalleryAt(tag, allPosts),
-                        onOpenReplyImage: (tag, target, prefix) =>
-                            _openGalleryAt(tag, [target], tagPrefix: prefix),
-                        onOpenPostInBrowser: () => _openPostInBrowser(post.id),
-                        onOpenReplyInBrowser: _openPostInBrowser,
-                        imageWidgetBuilder: widget.imageWidgetBuilder,
                       ),
                       onOpenPostInBrowser: floorActions.openBrowser,
                       onCopyPlainText: floorActions.copyText,
                       onCopyPostLink: floorActions.copyLink,
+                      onReportFloorIssue: (anchorRect) =>
+                          _openFloorFeedback(post, anchorRect: anchorRect),
                       onReplyFloor: _supportsPosting && !post.isDeleted
                           ? () => _openReplyComposer(
                               targetPost: post,
@@ -6675,6 +6822,7 @@ Future<void> _showFloorContextMenu(
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
+  VoidCallback? onReportFloorIssue,
   bool isBookmarked = false,
   bool hasNote = false,
   VoidCallback? onAddBookmark,
@@ -6724,6 +6872,11 @@ Future<void> _showFloorContextMenu(
       const PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
       const PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
       const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
+      if (onReportFloorIssue != null)
+        const PopupMenuItem<String>(
+          value: 'report_issue',
+          child: Text('反馈本楼问题'),
+        ),
     ],
   );
   switch (choice) {
@@ -6747,6 +6900,8 @@ Future<void> _showFloorContextMenu(
       onCopyPostLink();
     case 'browser':
       onOpenPostInBrowser();
+    case 'report_issue':
+      onReportFloorIssue?.call();
   }
 }
 
@@ -6760,6 +6915,7 @@ Future<void> _showMobileFloorActionSheet(
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
+  VoidCallback? onReportFloorIssue,
   bool isBookmarked = false,
   bool hasNote = false,
   VoidCallback? onAddBookmark,
@@ -6899,6 +7055,20 @@ Future<void> _showMobileFloorActionSheet(
                   onOpenPostInBrowser();
                 },
               ),
+              if (onReportFloorIssue != null)
+                ListTile(
+                  key: const Key('floor_sheet_report_issue'),
+                  leading: Icon(
+                    FLucideIcons.flag,
+                    size: 18,
+                    color: tokens.inkSecondary,
+                  ),
+                  title: const Text('反馈本楼问题'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onReportFloorIssue();
+                  },
+                ),
             ],
           ),
         ),
@@ -7244,6 +7414,7 @@ class _FloorCard extends StatelessWidget {
     required this.onOpenPostInBrowser,
     required this.onCopyPlainText,
     required this.onCopyPostLink,
+    this.onReportFloorIssue,
     this.savedNote,
     this.onToggleBookmark,
     this.onEditNote,
@@ -7277,6 +7448,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback onOpenPostInBrowser;
   final VoidCallback onCopyPlainText;
   final VoidCallback onCopyPostLink;
+  final ValueChanged<Rect?>? onReportFloorIssue;
   final LocalPostNote? savedNote;
   final ValueChanged<Rect?>? onToggleBookmark;
   final VoidCallback? onEditNote;
@@ -7345,6 +7517,9 @@ class _FloorCard extends StatelessWidget {
           onCopyPlainText: onCopyPlainText,
           onCopyPostLink: onCopyPostLink,
           onOpenPostInBrowser: onOpenPostInBrowser,
+          onReportFloorIssue: onReportFloorIssue == null
+              ? null
+              : () => onReportFloorIssue!(null),
         ),
       );
     }
@@ -7392,6 +7567,16 @@ class _FloorCard extends StatelessWidget {
                                 onCopyPlainText: onCopyPlainText,
                                 onCopyPostLink: onCopyPostLink,
                                 onOpenPostInBrowser: onOpenPostInBrowser,
+                                onReportFloorIssue: onReportFloorIssue == null
+                                    ? null
+                                    : () => onReportFloorIssue!(
+                                        Rect.fromLTWH(
+                                          details.globalPosition.dx,
+                                          details.globalPosition.dy,
+                                          1,
+                                          1,
+                                        ),
+                                      ),
                               ),
                             )
                           : null,
@@ -7464,6 +7649,16 @@ class _FloorCard extends StatelessWidget {
                           onCopyPlainText: onCopyPlainText,
                           onCopyPostLink: onCopyPostLink,
                           onOpenPostInBrowser: onOpenPostInBrowser,
+                          onReportFloorIssue: onReportFloorIssue == null
+                              ? null
+                              : () => onReportFloorIssue!(
+                                  Rect.fromLTWH(
+                                    details.globalPosition.dx,
+                                    details.globalPosition.dy,
+                                    1,
+                                    1,
+                                  ),
+                                ),
                         ),
                       )
                     : null,

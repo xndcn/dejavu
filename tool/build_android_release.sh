@@ -17,9 +17,11 @@ fi
 
 MODE="apk"
 TARGET_PLATFORM="android-arm64,android-arm"
-SYMBOLS_DIR="$APP_DIR/build/app/outputs/symbols/release"
+APP_VERSION="$(awk '/^version:/ {print $2; exit}' "$APP_DIR/pubspec.yaml" | tr -d '\r')"
+GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
+BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+SYMBOLS_DIR="$APP_DIR/build/app/outputs/symbols/v${APP_VERSION}-${GIT_SHA}"
 EXTRA_ARGS=()
-
 usage() {
   cat <<'EOF'
 Usage: ./tool/build_android_release.sh [options] [-- <extra flutter args>]
@@ -70,10 +72,18 @@ done
 mkdir -p "$SYMBOLS_DIR"
 cd "$APP_DIR"
 
+DART_DEFINES=(
+  "--dart-define=DEJAVU_APP_VERSION=$APP_VERSION"
+  "--dart-define=DEJAVU_GIT_SHA=$GIT_SHA"
+  "--dart-define=DEJAVU_BUILD_TIME=$BUILD_TIME"
+  "--dart-define=DEJAVU_TARGET_PLATFORM=$TARGET_PLATFORM"
+)
+
 if [[ "$MODE" == "aab" ]]; then
   "$FLUTTER" build appbundle --release \
     --obfuscate \
     --split-debug-info="$SYMBOLS_DIR" \
+    "${DART_DEFINES[@]}" \
     "${EXTRA_ARGS[@]}"
   echo ""
   echo "=== Release AAB ==="
@@ -84,6 +94,7 @@ else
     --target-platform "$TARGET_PLATFORM" \
     --obfuscate \
     --split-debug-info="$SYMBOLS_DIR" \
+    "${DART_DEFINES[@]}" \
     "${EXTRA_ARGS[@]}"
   echo ""
   echo "=== Split Release APKs ==="
@@ -91,5 +102,5 @@ else
 fi
 
 echo ""
-echo "=== Debug Symbols (keep offline for 'flutter symbolize') ==="
+echo "=== Debug Symbols (archived as v${APP_VERSION}-${GIT_SHA} for tool/symbolize_report.sh) ==="
 ls -lh "$SYMBOLS_DIR"

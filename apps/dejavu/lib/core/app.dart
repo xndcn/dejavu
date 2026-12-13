@@ -18,6 +18,8 @@ import '../features/collections/collections_page.dart';
 import '../features/command_palette/command_palette_dialog.dart';
 import '../features/command_palette/shortcuts_cheatsheet_dialog.dart';
 import '../features/feed/feed_page.dart';
+import '../features/feedback/editorial_error_recovery.dart';
+import '../features/feedback/quick_feedback_popover.dart';
 import '../features/profile/member_dossier_sheet.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/search/unified_search_sheet.dart';
@@ -25,6 +27,7 @@ import '../features/settings/settings_page.dart';
 import '../features/settings/settings_subpages.dart';
 import 'adaptive_shell.dart';
 import 'ai_task_orchestrator.dart';
+import 'debug/debug_hub.dart';
 import 'external_ai_handoff.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
@@ -385,6 +388,19 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _topNonPopupRoute = topRoute;
     final threadId = _activeMobileThreadId();
     final onThread = threadId != null;
+    final hub = ref.read(appDependenciesProvider).debugHub;
+    final loc = _currentRouteLocation();
+    hub.updateActiveContext(
+      onThread
+          ? hub.activeContext.copyWith(
+              route: '/thread/$threadId',
+              threadId: threadId,
+            )
+          : DiagnosticViewContext(
+              route: loc.isEmpty ? '/' : loc,
+              boardId: ref.read(activeParentBoardProvider),
+            ),
+    );
     ref
         .read(aiTaskOrchestratorProvider.notifier)
         .setThreadRouteState(
@@ -670,8 +686,21 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         ),
       ],
     );
-
-    final network = ref.read(appDependenciesProvider).networkPolicy;
+    final deps = ref.read(appDependenciesProvider);
+    editorialErrorRecoveryFeedbackHost = (errCtx, record) {
+      final hostCtx = _rootNavKey.currentContext ?? errCtx;
+      unawaited(
+        showEditorialQuickFeedback(
+          hostCtx,
+          launch: FeedbackLaunchContext(
+            initialSymptom: '页面白屏/崩溃',
+            primaryError: record,
+          ),
+        ),
+      );
+    };
+    editorialErrorRecoveryThreadUriBuilder = deps.adapter.threadWebUri;
+    final network = deps.networkPolicy;
     _lifecycleListener = AppLifecycleListener(
       onResume: () {
         unawaited(network.refresh());
@@ -726,6 +755,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
 
   @override
   void dispose() {
+    editorialErrorRecoveryFeedbackHost = null;
+    editorialErrorRecoveryThreadUriBuilder = null;
     if (_aiNavHandle.navigateToTask == _navigateToAiTask) {
       _aiNavHandle.navigateToTask = null;
       _aiNavHandle.openQueueSheet = null;
