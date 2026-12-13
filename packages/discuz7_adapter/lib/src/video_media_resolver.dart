@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:forum_core/forum_core.dart';
 
@@ -251,12 +252,34 @@ abstract interface class VideoHttpTransport {
   void close();
 }
 
+/// Optional POST capability for [VideoHttpTransport] implementations used to
+/// register anonymous visitor tokens (e.g. ByteDance `ttwid`) without breaking
+/// existing GET-only test fakes.
+abstract interface class VideoHttpPostTransport {
+  Future<
+    ({
+      int statusCode,
+      String? location,
+      String body,
+      String finalUrl,
+      List<String> setCookies,
+    })
+  >
+  post(
+    Uri uri, {
+    required Map<String, String> headers,
+    Object? body,
+    ForumCancellation? cancellation,
+  });
+}
+
 /// Default [Dio]-backed transport for [VideoMediaResolver].
 ///
 /// Manually follows redirect chains when [followRedirects] is true so cookies
 /// set by intermediate redirects (e.g., Xiaohongshu `xhslink.cn` -> `xiaohongshu.com`
 /// `acw_tc` / `abRequestId`) are preserved and forwarded to subsequent hops.
-final class DioVideoHttpTransport implements VideoHttpTransport {
+final class DioVideoHttpTransport
+    implements VideoHttpTransport, VideoHttpPostTransport {
   DioVideoHttpTransport({Dio? dio})
     : _ownsDio = dio == null,
       _dio =
@@ -279,6 +302,15 @@ final class DioVideoHttpTransport implements VideoHttpTransport {
     final host = uri.host.toLowerCase();
     if (host == 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')) {
       return 'xiaohongshu.com';
+    }
+    if (host == 'bilibili.com' || host.endsWith('.bilibili.com')) {
+      return 'bilibili.com';
+    }
+    if (host == 'douyin.com' ||
+        host.endsWith('.douyin.com') ||
+        host == 'iesdouyin.com' ||
+        host.endsWith('.iesdouyin.com')) {
+      return 'douyin.com';
     }
     return host;
   }
@@ -428,6 +460,64 @@ final class DioVideoHttpTransport implements VideoHttpTransport {
   }
 
   @override
+  Future<
+    ({
+      int statusCode,
+      String? location,
+      String body,
+      String finalUrl,
+      List<String> setCookies,
+    })
+  >
+  post(
+    Uri uri, {
+    required Map<String, String> headers,
+    Object? body,
+    ForumCancellation? cancellation,
+  }) async {
+    if (cancellation?.isCancelled ?? false) {
+      throw const VideoResolutionCancelledException();
+    }
+    final cancelToken = CancelToken();
+    final removeListener = cancellation?.addListener(() {
+      if (!cancelToken.isCancelled) {
+        cancelToken.cancel('cancelled');
+      }
+    });
+    try {
+      final response = await _dio.postUri<String>(
+        uri,
+        data: body,
+        cancelToken: cancelToken,
+        options: Options(
+          headers: headers,
+          followRedirects: false,
+          maxRedirects: 0,
+          responseType: ResponseType.plain,
+          validateStatus: (_) => true,
+        ),
+      );
+      _captureCookies(uri, response.headers);
+      final setCookies = response.headers['set-cookie'] ?? const <String>[];
+      return (
+        statusCode: response.statusCode ?? 0,
+        location: response.headers.value('location'),
+        body: response.data ?? '',
+        finalUrl: uri.toString(),
+        setCookies: List<String>.unmodifiable(setCookies),
+      );
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel ||
+          (cancellation?.isCancelled ?? false)) {
+        throw const VideoResolutionCancelledException();
+      }
+      rethrow;
+    } finally {
+      removeListener?.call();
+    }
+  }
+
+  @override
   void close() {
     _sessionCookies.clear();
     if (_ownsDio) {
@@ -515,8 +605,80 @@ class VideoMediaResolver {
       <String, _SharedInFlightResolution>{};
   final Map<String, _SharedInFlightResolution> _inFlightStream =
       <String, _SharedInFlightResolution>{};
-  String? _biliCookieHeader;
-  Future<String?>? _biliCookieFuture;
+  // Shared single-flight anonymous visitor sessions / signing keys across
+  // platforms (Bilibili buvid3/buvid4 + WBI daily key, ByteDance ttwid).
+  final Map<String, ({String value, DateTime expiresAt})> _visitorTokens =
+      <String, ({String value, DateTime expiresAt})>{};
+  final Map<String, Future<String?>> _visitorTokenFutures =
+      <String, Future<String?>>{};
+  bool _xhsWarmedUp = false;
+
+  static const List<int> _biliWbiMixinTab = <int>[
+    46,
+    47,
+    18,
+    2,
+    53,
+    8,
+    23,
+    32,
+    15,
+    50,
+    10,
+    31,
+    58,
+    3,
+    45,
+    35,
+    27,
+    43,
+    5,
+    49,
+    33,
+    9,
+    42,
+    19,
+    29,
+    28,
+    14,
+    39,
+    12,
+    38,
+    41,
+    13,
+    37,
+    48,
+    7,
+    16,
+    24,
+    55,
+    40,
+    61,
+    26,
+    17,
+    0,
+    1,
+    60,
+    51,
+    30,
+    4,
+    22,
+    25,
+    54,
+    21,
+    56,
+    59,
+    6,
+    63,
+    57,
+    62,
+    11,
+    36,
+    20,
+    34,
+    44,
+    52,
+  ];
 
   /// Returns a cached snapshot immediately if available, or `null`.
   ResolvedVideoMedia? peekCached(String sourceUrl) => _cache[sourceUrl];
@@ -819,28 +981,76 @@ class VideoMediaResolver {
         streamUrl == null &&
         resolvedBvid != null &&
         cid != null) {
-      for (final params in <Map<String, String>>[
-        {
-          'bvid': resolvedBvid,
-          'cid': cid.toString(),
-          'qn': '64',
-          'fnval': '1',
-          'platform': 'html5',
-          'high_quality': '1',
-        },
-        {
-          'bvid': resolvedBvid,
-          'cid': cid.toString(),
-          'qn': '32',
-          'fnval': '1',
-          'platform': 'html5',
-        },
-      ]) {
+      // Prefer official WBI-signed `/x/player/wbi/playurl` (per bilibili-API-collect
+      // & yt-dlp), falling back to legacy `/x/player/playurl` and m.bilibili.com SSR.
+      final wbiMixinKey = await _ensureBiliWbiMixinKey(
+        apiHeaders: apiHeaders,
+        cancellation: cancellation,
+      );
+      final playAttempts =
+          <({String path, Map<String, String> params, bool signWbi})>[
+            if (wbiMixinKey != null) ...[
+              (
+                path: '/x/player/wbi/playurl',
+                params: {
+                  'bvid': resolvedBvid,
+                  'cid': cid.toString(),
+                  'qn': '64',
+                  'fnval': '1',
+                  'platform': 'html5',
+                  'high_quality': '1',
+                },
+                signWbi: true,
+              ),
+              (
+                path: '/x/player/wbi/playurl',
+                params: {
+                  'bvid': resolvedBvid,
+                  'cid': cid.toString(),
+                  'qn': '32',
+                  'fnval': '1',
+                  'platform': 'html5',
+                },
+                signWbi: true,
+              ),
+            ],
+            (
+              path: '/x/player/playurl',
+              params: {
+                'bvid': resolvedBvid,
+                'cid': cid.toString(),
+                'qn': '64',
+                'fnval': '1',
+                'platform': 'html5',
+                'high_quality': '1',
+              },
+              signWbi: false,
+            ),
+            (
+              path: '/x/player/playurl',
+              params: {
+                'bvid': resolvedBvid,
+                'cid': cid.toString(),
+                'qn': '32',
+                'fnval': '1',
+                'platform': 'html5',
+              },
+              signWbi: false,
+            ),
+          ];
+      for (final attempt in playAttempts) {
         try {
+          final queryParams = attempt.signWbi && wbiMixinKey != null
+              ? signBilibiliWbiParams(
+                  attempt.params,
+                  mixinKey: wbiMixinKey,
+                  now: _clock(),
+                )
+              : attempt.params;
           final playUri = Uri.https(
             'api.bilibili.com',
-            '/x/player/playurl',
-            params,
+            attempt.path,
+            queryParams,
           );
           final playResp = await _transport.get(
             playUri,
@@ -879,7 +1089,7 @@ class VideoMediaResolver {
         } on VideoResolutionCancelledException {
           rethrow;
         } catch (_) {
-          // Try next fallback quality / mobile SSR.
+          // Try next fallback endpoint / quality / mobile SSR.
         }
       }
 
@@ -920,52 +1130,196 @@ class VideoMediaResolver {
     );
   }
 
-  Future<String?> _ensureBiliCookie(ForumCancellation? cancellation) async {
+  /// Generic single-flight anonymous visitor token / signing key cache with
+  /// TTL and cancellation isolation (one cancelled caller never aborts the
+  /// shared bootstrap request).
+  Future<String?> _ensureVisitorToken(
+    String slot, {
+    required Duration ttl,
+    required Future<String?> Function() fetcher,
+    bool forceRefresh = false,
+    ForumCancellation? cancellation,
+  }) {
     if (cancellation?.isCancelled ?? false) {
-      throw const VideoResolutionCancelledException();
+      return Future<String?>.error(const VideoResolutionCancelledException());
     }
-    if (_biliCookieHeader != null) return _biliCookieHeader;
-    final pending = _biliCookieFuture;
+    if (!forceRefresh) {
+      final cached = _visitorTokens[slot];
+      if (cached != null && _clock().isBefore(cached.expiresAt)) {
+        return Future<String?>.value(cached.value);
+      }
+    } else {
+      _visitorTokens.remove(slot);
+    }
+    final pending = _visitorTokenFutures[slot];
     if (pending != null) {
       return _awaitWithCancellation(pending, cancellation);
     }
-    // Do not tie the shared singleton cookie probe to one caller's cancel token.
     final future = () async {
       try {
-        final resp = await _transport.get(
-          Uri.https('api.bilibili.com', '/x/frontend/finger/spi'),
-          headers: const <String, String>{
-            'User-Agent': desktopUserAgent,
-            'Referer': 'https://www.bilibili.com/',
-          },
-        );
-        final jsonMap = _tryDecodeJsonMap(resp.body);
-        final d = jsonMap?['data'];
-        if (d is Map<String, Object?>) {
-          final b3 = d['b_3'] as String?;
-          final b4 = d['b_4'] as String?;
-          if (b3 != null && b3.isNotEmpty) {
-            _biliCookieHeader = (b4 != null && b4.isNotEmpty)
-                ? 'buvid3=$b3; buvid4=$b4'
-                : 'buvid3=$b3';
-          }
+        final value = await fetcher();
+        if (value != null && value.isNotEmpty) {
+          _visitorTokens[slot] = (value: value, expiresAt: _clock().add(ttl));
+          return value;
         }
       } catch (_) {
-        // Best-effort; proceed without cookie.
+        // Best-effort anonymous bootstrap; caller degrades gracefully.
       }
-      return _biliCookieHeader;
+      return _visitorTokens[slot]?.value;
     }();
-    _biliCookieFuture = future;
+    _visitorTokenFutures[slot] = future;
     unawaited(
       future.whenComplete(() {
-        if (identical(_biliCookieFuture, future)) {
-          _biliCookieFuture = null;
+        if (identical(_visitorTokenFutures[slot], future)) {
+          _visitorTokenFutures.remove(slot);
         }
       }),
     );
     return _awaitWithCancellation(future, cancellation);
   }
 
+  Future<String?> _ensureBiliCookie(ForumCancellation? cancellation) =>
+      _ensureVisitorToken(
+        'bili_buvid',
+        ttl: const Duration(hours: 24),
+        cancellation: cancellation,
+        fetcher: () async {
+          final resp = await _transport.get(
+            Uri.https('api.bilibili.com', '/x/frontend/finger/spi'),
+            headers: const <String, String>{
+              'User-Agent': desktopUserAgent,
+              'Referer': 'https://www.bilibili.com/',
+            },
+          );
+          final jsonMap = _tryDecodeJsonMap(resp.body);
+          final d = jsonMap?['data'];
+          if (d is Map<String, Object?>) {
+            final b3 = d['b_3'] as String?;
+            final b4 = d['b_4'] as String?;
+            if (b3 != null && b3.isNotEmpty) {
+              return (b4 != null && b4.isNotEmpty)
+                  ? 'buvid3=$b3; buvid4=$b4'
+                  : 'buvid3=$b3';
+            }
+          }
+          return null;
+        },
+      );
+
+  /// Fetches and caches Bilibili's daily WBI mixin key from
+  /// `/x/web-interface/nav` (same algorithm as yt-dlp & bilibili-API-collect).
+  Future<String?> _ensureBiliWbiMixinKey({
+    required Map<String, String> apiHeaders,
+    ForumCancellation? cancellation,
+  }) => _ensureVisitorToken(
+    'bili_wbi_mixin',
+    ttl: const Duration(hours: 6),
+    cancellation: cancellation,
+    fetcher: () async {
+      final resp = await _transport.get(
+        Uri.https('api.bilibili.com', '/x/web-interface/nav'),
+        headers: apiHeaders,
+      );
+      final jsonMap = _tryDecodeJsonMap(resp.body);
+      final data = jsonMap?['data'];
+      if (data is! Map<String, Object?>) return null;
+      final wbiImg = data['wbi_img'];
+      if (wbiImg is! Map<String, Object?>) return null;
+      final imgUrl = wbiImg['img_url'] as String?;
+      final subUrl = wbiImg['sub_url'] as String?;
+      if (imgUrl == null || subUrl == null) return null;
+      final imgKey = _extractWbiKeySegment(imgUrl);
+      final subKey = _extractWbiKeySegment(subUrl);
+      if (imgKey == null || subKey == null) return null;
+      return computeBilibiliWbiMixinKey(imgKey, subKey);
+    },
+  );
+
+  static String? _extractWbiKeySegment(String rawUrl) {
+    final slash = rawUrl.lastIndexOf('/');
+    final file = slash >= 0 ? rawUrl.substring(slash + 1) : rawUrl;
+    final dot = file.indexOf('.');
+    final key = dot > 0 ? file.substring(0, dot) : file;
+    return key.length >= 32 ? key : null;
+  }
+
+  /// Computes Bilibili's 32-char WBI mixin key from `img_key` + `sub_key`.
+  static String? computeBilibiliWbiMixinKey(String imgKey, String subKey) {
+    final raw = '$imgKey$subKey';
+    if (raw.length < 64) return null;
+    final buf = StringBuffer();
+    for (var i = 0; i < 32; i++) {
+      buf.writeCharCode(raw.codeUnitAt(_biliWbiMixinTab[i]));
+    }
+    return buf.toString();
+  }
+
+  /// Signs Bilibili Web API query parameters using official WBI (`wts` + `w_rid`).
+  static Map<String, String> signBilibiliWbiParams(
+    Map<String, String> params, {
+    required String mixinKey,
+    DateTime? now,
+  }) {
+    final wts = ((now ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000)
+        .toString();
+    final filtered = <String, String>{};
+    final keys = <String>[...params.keys, 'wts']..sort();
+    final stripRe = RegExp(r"[!'()*]");
+    for (final k in keys) {
+      final raw = k == 'wts' ? wts : (params[k] ?? '');
+      filtered[k] = raw.replaceAll(stripRe, '');
+    }
+    final encodedPairs = <String>[
+      for (final k in keys)
+        '${Uri.encodeQueryComponent(k).replaceAll('+', '%20')}='
+            '${Uri.encodeQueryComponent(filtered[k]!).replaceAll('+', '%20')}',
+    ];
+    final query = encodedPairs.join('&');
+    final wRid = md5.convert(utf8.encode('$query$mixinKey')).toString();
+    return <String, String>{...filtered, 'w_rid': wRid};
+  }
+
+  /// Registers an anonymous ByteDance `ttwid` visitor cookie via the official
+  /// union register endpoint so `iesdouyin.com` SSR embeds `videoInfoRes` and
+  /// `live.douyin.com/webcast/room/web/enter/` succeeds without login.
+  Future<String?> _ensureDouyinTtwid({
+    bool forceRefresh = false,
+    ForumCancellation? cancellation,
+  }) => _ensureVisitorToken(
+    'douyin_ttwid',
+    ttl: const Duration(hours: 24),
+    forceRefresh: forceRefresh,
+    cancellation: cancellation,
+    fetcher: () async {
+      final Object transport = _transport;
+      if (transport is! VideoHttpPostTransport) return null;
+      final payload = jsonEncode(const <String, Object?>{
+        'region': 'cn',
+        'aid': 6383,
+        'need_fid': false,
+        'service': 'www.douyin.com',
+        'migrate_info': <String, String>{'ticket': '', 'source': 'node'},
+        'cb_url_protocol': 'https',
+        'union': true,
+      });
+      final resp = await transport.post(
+        Uri.https('ttwid.bytedance.com', '/ttwid/union/register/'),
+        headers: const <String, String>{
+          'User-Agent': iosSafariUserAgent,
+          'Content-Type': 'application/json',
+          'Accept': 'application/json',
+        },
+        body: payload,
+      );
+      for (final raw in resp.setCookies) {
+        final m = RegExp(r'ttwid=([^;]+)').firstMatch(raw);
+        if (m != null && m.group(1)!.isNotEmpty) {
+          return m.group(1)!;
+        }
+      }
+      return null;
+    },
+  );
   static Future<T> _awaitWithCancellation<T>(
     Future<T> future,
     ForumCancellation? cancellation,
@@ -1119,7 +1473,7 @@ class VideoMediaResolver {
         ? 'https://www.douyin.com/note/$awemeId'
         : 'https://www.douyin.com/video/$awemeId';
 
-    // Query Douyin mobile feed endpoints (primary + fallback host), no cookies.
+    // 1. Query Douyin mobile feed endpoints (primary + fallback host), no cookies.
     const hosts = <String>['api5-normal-c-hl.amemv.com', 'aweme.snssdk.com'];
     Map<String, Object?>? aweme;
     for (final host in hosts) {
@@ -1154,6 +1508,16 @@ class VideoMediaResolver {
         // Fall through to backup host.
       }
     }
+
+    // 2. Fallback: `iesdouyin.com` mobile share SSR (`window._ROUTER_DATA`) with
+    // an anonymous server-issued `ttwid` cookie. Certain works (e.g. duets /
+    // specific feed buckets) are omitted by `/aweme/v1/feed/` while SSR returns
+    // the complete `videoInfoRes.item_list[0]` with cover, dimensions, and stream.
+    aweme ??= await _resolveDouyinShareSsr(
+      awemeId: awemeId,
+      isImagePost: isImagePost,
+      cancellation: cancellation,
+    );
     if (aweme == null) {
       return ResolvedVideoMedia(
         sourceUrl: sourceUrl,
@@ -1219,8 +1583,13 @@ class VideoMediaResolver {
       _firstUrlListEntry(video['origin_cover']) ??
           _firstUrlListEntry(video['cover']),
     );
-    final streamUrl = _normalizeHttpsUrl(_pickBestDouyinStream(video));
-
+    final streamCandidates = _collectDouyinStreamCandidates(video);
+    final streamUrl = streamCandidates.isNotEmpty
+        ? streamCandidates.first
+        : null;
+    final backupUrls = streamCandidates.length > 1
+        ? List<String>.unmodifiable(streamCandidates.sublist(1))
+        : const <String>[];
     return ResolvedVideoMedia(
       sourceUrl: sourceUrl,
       canonicalUrl: cleanCanonical,
@@ -1236,16 +1605,88 @@ class VideoMediaResolver {
       width: width,
       height: height,
       streamUrl: streamUrl,
-      streamHeaders: const <String, String>{'User-Agent': mobileUserAgent},
+      backupStreamUrls: backupUrls,
+      streamHeaders: const <String, String>{'User-Agent': iosSafariUserAgent},
       mediaId: awemeId,
       noteReason: streamUrl == null ? '未提取到可播放视频流' : null,
     );
   }
 
-  String? _pickBestDouyinStream(Map<String, Object?> video) {
-    // Prefer H.264 highest-bitrate stream for broadest hardware/software codec
-    // support across Android MediaCodec and Linux FFmpeg/VAAPI; fall back to
-    // play_addr_h264 / play_addr / highest bit_rate entry.
+  Future<Map<String, Object?>?> _resolveDouyinShareSsr({
+    required String awemeId,
+    required bool isImagePost,
+    required ForumCancellation? cancellation,
+  }) async {
+    final shareUri = Uri.https(
+      'www.iesdouyin.com',
+      isImagePost ? '/share/note/$awemeId/' : '/share/video/$awemeId/',
+    );
+    for (final refresh in const <bool>[false, true]) {
+      final ttwid = await _ensureDouyinTtwid(
+        forceRefresh: refresh,
+        cancellation: cancellation,
+      );
+      try {
+        final resp = await _transport.get(
+          shareUri,
+          headers: <String, String>{
+            'User-Agent': iosSafariUserAgent,
+            'Accept':
+                'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'zh-CN,zh;q=0.9',
+            if (ttwid != null && ttwid.isNotEmpty) 'Cookie': 'ttwid=$ttwid',
+          },
+          cancellation: cancellation,
+        );
+        final routerData = extractRouterDataJson(resp.body);
+        final item = _findDouyinRouterItem(routerData, awemeId);
+        if (item != null) return item;
+        // If transport cannot register ttwid (e.g. GET-only fake), do not loop.
+        if (ttwid == null) break;
+      } on VideoResolutionCancelledException {
+        rethrow;
+      } catch (_) {
+        if (ttwid == null) break;
+      }
+    }
+    return null;
+  }
+
+  static Map<String, Object?>? _findDouyinRouterItem(
+    Map<String, Object?>? routerData,
+    String awemeId,
+  ) {
+    if (routerData == null) return null;
+    final loaderData = routerData['loaderData'];
+    if (loaderData is! Map<String, Object?>) return null;
+    for (final value in loaderData.values) {
+      if (value is! Map<String, Object?>) continue;
+      final videoInfoRes = value['videoInfoRes'];
+      if (videoInfoRes is! Map<String, Object?>) continue;
+      final itemList = videoInfoRes['item_list'];
+      if (itemList is! List<Object?> || itemList.isEmpty) continue;
+      for (final rawItem in itemList) {
+        if (rawItem is Map<String, Object?> &&
+            rawItem['aweme_id']?.toString() == awemeId) {
+          return rawItem;
+        }
+      }
+      final first = itemList.first;
+      if (first is Map<String, Object?>) return first;
+    }
+    return null;
+  }
+
+  List<String> _collectDouyinStreamCandidates(Map<String, Object?> video) {
+    final out = <String>[];
+    void addUrl(String? raw) {
+      final norm = _normalizeHttpsUrl(raw);
+      if (norm != null && norm.isNotEmpty && !out.contains(norm)) {
+        out.add(norm);
+      }
+    }
+
+    // 1. Prefer H.264 highest-bitrate stream when `bit_rate` is provided (feed API).
     final bitRates = video['bit_rate'];
     if (bitRates is List<Object?> && bitRates.isNotEmpty) {
       final parsed = <({int bitrate, bool isH265, String url})>[];
@@ -1255,26 +1696,65 @@ class VideoMediaResolver {
         if (url == null) continue;
         final br = (item['bit_rate'] as num?)?.toInt() ?? 0;
         final isH265 = (item['is_h265'] as num?)?.toInt() == 1;
-        parsed.add((bitrate: br, isH265: isH265, url: _dewatermarkDouyin(url)));
+        parsed.add((
+          bitrate: br,
+          isH265: isH265,
+          url: _dewatermarkDouyin(url, upgradeRatio: true),
+        ));
       }
       final h264 = parsed.where((e) => !e.isH265).toList()
         ..sort((a, b) => b.bitrate.compareTo(a.bitrate));
-      if (h264.isNotEmpty) return h264.first.url;
+      for (final e in h264) {
+        addUrl(e.url);
+      }
       final h264Addr = _firstUrlListEntry(video['play_addr_h264']);
-      if (h264Addr != null) return _dewatermarkDouyin(h264Addr);
+      if (h264Addr != null) {
+        addUrl(_dewatermarkDouyin(h264Addr, upgradeRatio: true));
+      }
       parsed.sort((a, b) => b.bitrate.compareTo(a.bitrate));
-      if (parsed.isNotEmpty) return parsed.first.url;
+      for (final e in parsed) {
+        addUrl(e.url);
+      }
     }
 
-    final fallback =
+    // 2. Fallback to `play_addr_h264` / `play_addr` (primary path for iesdouyin SSR):
+    // emit clean watermark-free `/play/` URLs (1080p first, then original ratio
+    // such as 720p as backup in case source lacks 1080p).
+    final directAddr =
         _firstUrlListEntry(video['play_addr_h264']) ??
         _firstUrlListEntry(video['play_addr']);
-    return fallback == null ? null : _dewatermarkDouyin(fallback);
+    if (directAddr != null) {
+      addUrl(_dewatermarkDouyin(directAddr, upgradeRatio: true));
+      addUrl(_dewatermarkDouyin(directAddr, upgradeRatio: false));
+    }
+    final playAddr = video['play_addr'];
+    if (playAddr is Map<String, Object?>) {
+      final uriId = (playAddr['uri'] as String?)?.trim();
+      if (uriId != null && uriId.isNotEmpty) {
+        addUrl(
+          'https://aweme.snssdk.com/aweme/v1/play/?video_id=$uriId&ratio=1080p&line=0',
+        );
+        addUrl(
+          'https://aweme.snssdk.com/aweme/v1/play/?video_id=$uriId&ratio=720p&line=0',
+        );
+      }
+    }
+    return out;
   }
 
-  String _dewatermarkDouyin(String url) => url
-      .replaceFirst('/playwm/', '/play/')
-      .replaceFirst('ratio=720p', 'ratio=1080p');
+  String _dewatermarkDouyin(String url, {bool upgradeRatio = true}) {
+    var cleaned = url.replaceFirst('/playwm/', '/play/');
+    final parsed = Uri.tryParse(cleaned);
+    if (parsed != null && parsed.queryParameters.containsKey('logo_name')) {
+      final qp = Map<String, String>.of(parsed.queryParameters)
+        ..remove('logo_name');
+      cleaned = parsed.replace(queryParameters: qp).toString();
+    }
+    if (upgradeRatio) {
+      cleaned = cleaned.replaceFirst('ratio=720p', 'ratio=1080p');
+    }
+    return cleaned;
+  }
 
   Future<ResolvedVideoMedia> _resolveXiaohongshu(
     ProjectedVideoShare share, {
@@ -1326,13 +1806,32 @@ class VideoMediaResolver {
           ),
           ua: iosSafariUserAgent,
         ),
+      // Desktop Chrome fallback (after mobile attempts fail): avoids mobile
+      // app-download shell on `/explore/` links with valid `xsec_token`.
+      (uri: landingUri, ua: desktopUserAgent),
     ];
-
     var lastHtml = '';
     Map<String, Object?>? stateJson;
     Map<String, Object?>? noteData;
 
     for (final attempt in candidates) {
+      if (attempt.ua == desktopUserAgent && !_xhsWarmedUp) {
+        _xhsWarmedUp = true;
+        try {
+          await _transport.get(
+            Uri.https('www.xiaohongshu.com', '/explore'),
+            headers: const <String, String>{
+              'User-Agent': desktopUserAgent,
+              'Accept-Language': 'zh-CN,zh;q=0.9',
+            },
+            cancellation: cancellation,
+          );
+        } on VideoResolutionCancelledException {
+          rethrow;
+        } catch (_) {
+          // Best-effort anonymous cookie warmup (`acw_tc` / `abRequestId`).
+        }
+      }
       final resp = await _transport.get(
         attempt.uri,
         headers: <String, String>{
@@ -1360,7 +1859,6 @@ class VideoMediaResolver {
         break;
       }
     }
-
     // Fallback to OpenGraph meta tags (og:video / og:image / og:title) when
     // __INITIAL_STATE__ is absent or redirected on login-gated paths.
     if (stateJson == null || noteData == null) {
@@ -1436,7 +1934,9 @@ class VideoMediaResolver {
       final first = imageList.first;
       if (first is Map<String, Object?>) {
         final rawCover =
-            (first['url'] as String?) ?? (first['urlDefault'] as String?);
+            (first['url'] as String?) ??
+            (first['urlDefault'] as String?) ??
+            (first['urlPre'] as String?);
         coverUrl = _normalizeHttpsUrl(rawCover);
         width = (first['width'] as num?)?.toInt();
         height = (first['height'] as num?)?.toInt();
@@ -1549,11 +2049,14 @@ class VideoMediaResolver {
     );
   }
 
-  /// Extracts `window.__INITIAL_STATE__ = {...}` using brace depth matching
-  /// so nested objects or `</script>` tags never truncate early, and replaces
-  /// JS `undefined` literals with JSON `null`.
-  static Map<String, Object?>? extractInitialStateJson(String html) {
-    const marker = 'window.__INITIAL_STATE__';
+  /// Generic brace-depth extractor for SSR global JSON assignments embedded in
+  /// `<script>` tags (e.g. `window.__INITIAL_STATE__`, `window._ROUTER_DATA`).
+  /// Replaces JS `undefined` literals with JSON `null` without truncating on
+  /// nested objects or `</script>` inside strings.
+  static Map<String, Object?>? extractAssignedJsonObject(
+    String html,
+    String marker,
+  ) {
     final markerIdx = html.indexOf(marker);
     if (markerIdx < 0) return null;
     final braceStart = html.indexOf('{', markerIdx + marker.length);
@@ -1599,6 +2102,13 @@ class VideoMediaResolver {
     return _tryDecodeJsonMap(rawJson);
   }
 
+  /// Extracts `window.__INITIAL_STATE__ = {...}` (Bilibili & Xiaohongshu SSR).
+  static Map<String, Object?>? extractInitialStateJson(String html) =>
+      extractAssignedJsonObject(html, 'window.__INITIAL_STATE__');
+
+  /// Extracts `window._ROUTER_DATA = {...}` (Douyin `iesdouyin.com` share SSR).
+  static Map<String, Object?>? extractRouterDataJson(String html) =>
+      extractAssignedJsonObject(html, 'window._ROUTER_DATA');
   static Map<String, Object?>? _findXhsNoteData(Map<String, Object?> state) {
     final outer = state['noteData'];
     if (outer is Map<String, Object?>) {
@@ -1932,11 +2442,13 @@ class VideoMediaResolver {
           'web_rid': roomId,
         },
       );
+      final ttwid = await _ensureDouyinTtwid(cancellation: cancellation);
       final enterResp = await _transport.get(
         enterUri,
-        headers: const <String, String>{
+        headers: <String, String>{
           'User-Agent': desktopUserAgent,
           'Referer': 'https://live.douyin.com/',
+          if (ttwid != null && ttwid.isNotEmpty) 'Cookie': 'ttwid=$ttwid',
         },
         cancellation: cancellation,
       );
@@ -2428,6 +2940,8 @@ class VideoMediaResolver {
     }
     _cache.clear();
     _cacheListeners.clear();
+    _visitorTokens.clear();
+    _visitorTokenFutures.clear();
     _inFlightMeta.clear();
     _inFlightStream.clear();
     _transport.close();

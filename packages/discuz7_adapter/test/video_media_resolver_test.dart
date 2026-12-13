@@ -5,8 +5,9 @@ import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
-final class _FakeVideoTransport implements VideoHttpTransport {
-  _FakeVideoTransport(this._handler);
+final class _FakeVideoTransport
+    implements VideoHttpTransport, VideoHttpPostTransport {
+  _FakeVideoTransport(this._handler, {this.postHandler});
 
   final Future<
     ({int statusCode, String? location, String body, String finalUrl})
@@ -14,7 +15,20 @@ final class _FakeVideoTransport implements VideoHttpTransport {
   Function(Uri uri, Map<String, String> headers, bool followRedirects)
   _handler;
 
+  final Future<
+    ({
+      int statusCode,
+      String? location,
+      String body,
+      String finalUrl,
+      List<String> setCookies,
+    })
+  >
+  Function(Uri uri, Map<String, String> headers, Object? body)?
+  postHandler;
+
   final List<Uri> requestedUris = <Uri>[];
+  final List<Uri> postedUris = <Uri>[];
   bool closed = false;
 
   @override
@@ -34,6 +48,39 @@ final class _FakeVideoTransport implements VideoHttpTransport {
       throw const VideoResolutionCancelledException();
     }
     return res;
+  }
+
+  @override
+  Future<
+    ({
+      int statusCode,
+      String? location,
+      String body,
+      String finalUrl,
+      List<String> setCookies,
+    })
+  >
+  post(
+    Uri uri, {
+    required Map<String, String> headers,
+    Object? body,
+    ForumCancellation? cancellation,
+  }) async {
+    if (cancellation?.isCancelled ?? false) {
+      throw const VideoResolutionCancelledException();
+    }
+    postedUris.add(uri);
+    final handler = postHandler;
+    if (handler == null) {
+      return (
+        statusCode: 200,
+        location: null,
+        body: '{}',
+        finalUrl: uri.toString(),
+        setCookies: const <String>[],
+      );
+    }
+    return handler(uri, headers, body);
   }
 
   @override
@@ -1304,6 +1351,348 @@ void main() {
       unsub();
       await resolver.resolve(share, resolveStream: false, forceRefresh: true);
       expect(seen, hasLength(1));
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'Douyin falls back to ttwid-authenticated iesdouyin _ROUTER_DATA SSR when feed omits aweme_id',
+    () async {
+      var ttwidCalls = 0;
+      final transport = _FakeVideoTransport(
+        (uri, headers, followRedirects) async {
+          if (uri.host == 'v.douyin.com') {
+            return (
+              statusCode: 302,
+              location:
+                  'https://www.iesdouyin.com/share/video/7718417764307000232/?region=CN',
+              body: '',
+              finalUrl: uri.toString(),
+            );
+          }
+          if (uri.path == '/aweme/v1/feed/') {
+            return (
+              statusCode: 200,
+              location: null,
+              body: jsonEncode({
+                'status_code': 0,
+                'aweme_list': [
+                  {'aweme_id': '9999999999999999999'},
+                ],
+              }),
+              finalUrl: uri.toString(),
+            );
+          }
+          if (uri.host == 'www.iesdouyin.com' &&
+              uri.path == '/share/video/7718417764307000232/') {
+            final cookie = headers['Cookie'] ?? '';
+            if (!cookie.contains('ttwid=1%7CTEST_TTWID')) {
+              return (
+                statusCode: 200,
+                location: null,
+                body:
+                    '<html><script>window._ROUTER_DATA = {"loaderData":{"video_(id)/page":{"renderInSSR":1}}}</script></html>',
+                finalUrl: uri.toString(),
+              );
+            }
+            final routerPayload = jsonEncode({
+              'loaderData': {
+                'video_(id)/page': {
+                  'videoInfoRes': {
+                    'item_list': [
+                      {
+                        'aweme_id': '7718417764307000232',
+                        'desc': '和 @可乐 一起 #合拍',
+                        'author': {'nickname': '傅平'},
+                        'video': {
+                          'duration': 21534,
+                          'width': 1080,
+                          'height': 1920,
+                          'cover': {
+                            'url_list': [
+                              'https://p11-sign.douyinpic.com/tos-cn-p-0015/cover.webp',
+                            ],
+                          },
+                          'play_addr': {
+                            'uri': 'v0d00fg10000dcel79nog65irq88iuug',
+                            'url_list': [
+                              'https://aweme.snssdk.com/aweme/v1/playwm/?video_id=v0d00fg10000dcel79nog65irq88iuug&ratio=720p&logo_name=aweme_diversion_search&line=0',
+                            ],
+                          },
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            });
+            return (
+              statusCode: 200,
+              location: null,
+              body:
+                  '<html><script>window._ROUTER_DATA = $routerPayload</script></html>',
+              finalUrl: uri.toString(),
+            );
+          }
+          return (statusCode: 404, location: null, body: '', finalUrl: '$uri');
+        },
+        postHandler: (uri, headers, body) async {
+          if (uri.host == 'ttwid.bytedance.com') {
+            ttwidCalls++;
+            return (
+              statusCode: 200,
+              location: null,
+              body: '{"status_code":0,"message":"union register success"}',
+              finalUrl: uri.toString(),
+              setCookies: const <String>[
+                'ttwid=1%7CTEST_TTWID; Path=/; Domain=bytedance.com; HttpOnly',
+              ],
+            );
+          }
+          return (
+            statusCode: 404,
+            location: null,
+            body: '',
+            finalUrl: '$uri',
+            setCookies: const <String>[],
+          );
+        },
+      );
+      final resolver = VideoMediaResolver(transport: transport);
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://v.douyin.com/oTrw5mA4bCA/',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      final media = await resolver.resolve(share, resolveStream: true);
+      expect(ttwidCalls, 1);
+      expect(media.kind, ResolvedMediaKind.video);
+      expect(media.title, '和 @可乐 一起 #合拍');
+      expect(media.author, '傅平');
+      expect(
+        media.coverUrl,
+        'https://p11-sign.douyinpic.com/tos-cn-p-0015/cover.webp',
+      );
+      expect(media.durationSeconds, 22);
+      expect(media.width, 1080);
+      expect(media.height, 1920);
+      expect(media.streamUrl, isNotNull);
+      expect(media.streamUrl, contains('/play/'));
+      expect(media.streamUrl, isNot(contains('logo_name')));
+      expect(media.streamUrl, contains('ratio=1080p'));
+      expect(
+        media.backupStreamUrls.any((u) => u.contains('ratio=720p')),
+        isTrue,
+      );
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'Bilibili WBI signing matches official bilibili-API-collect test vector and signs /x/player/wbi/playurl',
+    () async {
+      final mixinKey = VideoMediaResolver.computeBilibiliWbiMixinKey(
+        '7cd084941338484aae1ad9425b84077c',
+        '4932caff0ff746eab6f01bf08b70ac45',
+      );
+      expect(mixinKey, 'ea1db124af3c7062474693fa704f4ff8');
+      final signed = VideoMediaResolver.signBilibiliWbiParams(
+        {'foo': '114', 'bar': '514', 'zab': '1919810'},
+        mixinKey: mixinKey!,
+        now: DateTime.fromMillisecondsSinceEpoch(
+          1702204169 * 1000,
+          isUtc: true,
+        ),
+      );
+      expect(signed['wts'], '1702204169');
+      expect(signed['w_rid'], '8f6f2b5b3d485fe1886cec6a0be8c5d4');
+
+      Uri? wbiPlayUri;
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        if (uri.path == '/x/frontend/finger/spi') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {'b_3': 'B3_TEST', 'b_4': 'B4_TEST'},
+            }),
+            finalUrl: '$uri',
+          );
+        }
+        if (uri.path == '/x/web-interface/view') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'bvid': 'BV1xx411c7mW',
+                'cid': 62131,
+                'title': 'WBI 测试视频',
+                'pic': 'http://i0.hdslb.com/bfs/archive/wbi.jpg',
+                'duration': 60,
+                'owner': {'name': 'UP主'},
+                'dimension': {'width': 1920, 'height': 1080},
+              },
+            }),
+            finalUrl: '$uri',
+          );
+        }
+        if (uri.path == '/x/web-interface/nav') {
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': -101,
+              'data': {
+                'isLogin': false,
+                'wbi_img': {
+                  'img_url':
+                      'https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png',
+                  'sub_url':
+                      'https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png',
+                },
+              },
+            }),
+            finalUrl: '$uri',
+          );
+        }
+        if (uri.path == '/x/player/wbi/playurl') {
+          wbiPlayUri = uri;
+          return (
+            statusCode: 200,
+            location: null,
+            body: jsonEncode({
+              'code': 0,
+              'data': {
+                'durl': [
+                  {
+                    'url': 'https://upos-wbi.bilivideo.com/stream.mp4',
+                    'backup_url': ['https://upos-bak.bilivideo.com/stream.mp4'],
+                  },
+                ],
+              },
+            }),
+            finalUrl: '$uri',
+          );
+        }
+        return (statusCode: 404, location: null, body: '', finalUrl: '$uri');
+      });
+      final resolver = VideoMediaResolver(
+        transport: transport,
+        clock: () =>
+            DateTime.fromMillisecondsSinceEpoch(1702204169 * 1000, isUtc: true),
+      );
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://www.bilibili.com/video/BV1xx411c7mW',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      final media = await resolver.resolve(share, resolveStream: true);
+      expect(wbiPlayUri, isNotNull);
+      expect(wbiPlayUri!.queryParameters['w_rid'], isNotEmpty);
+      expect(wbiPlayUri!.queryParameters['wts'], '1702204169');
+      expect(media.streamUrl, 'https://upos-wbi.bilivideo.com/stream.mp4');
+      resolver.dispose();
+    },
+  );
+
+  test(
+    'Xiaohongshu warms up /explore and falls back to desktop UA + urlPre cover when mobile shell lacks noteData',
+    () async {
+      var warmedUp = false;
+      final transport = _FakeVideoTransport((
+        uri,
+        headers,
+        followRedirects,
+      ) async {
+        final ua = headers['User-Agent'] ?? '';
+        if (uri.path == '/explore') {
+          warmedUp = true;
+          return (
+            statusCode: 200,
+            location: null,
+            body: '<html></html>',
+            finalUrl: '$uri',
+          );
+        }
+        if (ua == VideoMediaResolver.desktopUserAgent) {
+          final state = jsonEncode({
+            'note': {
+              'noteDetailMap': {
+                '674051740000000007027a15': {
+                  'note': {
+                    'noteId': '674051740000000007027a15',
+                    'type': 'video',
+                    'title': '桌面兜底视频',
+                    'user': {'nickname': '小红薯'},
+                    'imageList': [
+                      {
+                        'urlPre':
+                            'http://sns-webpic-qc.xhscdn.com/fallback_pre.jpg',
+                        'width': 720,
+                        'height': 1280,
+                      },
+                    ],
+                    'video': {
+                      'capa': {'duration': 28},
+                      'media': {
+                        'stream': {
+                          'h264': [
+                            {
+                              'masterUrl':
+                                  'https://sns-video-bd.xhscdn.com/desktop_fallback.mp4',
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          });
+          return (
+            statusCode: 200,
+            location: null,
+            body:
+                '<html><script>window.__INITIAL_STATE__=$state</script></html>',
+            finalUrl: '$uri',
+          );
+        }
+        return (
+          statusCode: 200,
+          location: null,
+          body: '<html><script>window.__INITIAL_STATE__={}</script></html>',
+          finalUrl: '$uri',
+        );
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://www.xiaohongshu.com/explore/674051740000000007027a15?xsec_token=TEST',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      final media = await resolver.resolve(share, resolveStream: true);
+      expect(warmedUp, isTrue);
+      expect(media.kind, ResolvedMediaKind.video);
+      expect(media.title, '桌面兜底视频');
+      expect(
+        media.coverUrl,
+        'https://sns-webpic-qc.xhscdn.com/fallback_pre.jpg',
+      );
+      expect(
+        media.streamUrl,
+        'https://sns-video-bd.xhscdn.com/desktop_fallback.mp4',
+      );
       resolver.dispose();
     },
   );
