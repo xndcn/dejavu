@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'color_contrast.dart';
 import 'tokens.dart';
 
 /// Four pure highlight brush slots mapped strictly onto Dejavu's 15-Token
@@ -31,7 +32,9 @@ abstract final class EditorialHighlightStyle {
   /// - annotated highlight (`hasNote == true`): double underline (`1.35px`).
   static ({TextDecorationStyle style, double thickness}) underlineMetrics({
     required bool hasNote,
+    bool isAi = false,
   }) {
+    if (isAi) return (style: TextDecorationStyle.dashed, thickness: 1.6);
     if (hasNote) {
       return (
         style: TextDecorationStyle.double,
@@ -39,6 +42,29 @@ abstract final class EditorialHighlightStyle {
       );
     }
     return (style: TextDecorationStyle.solid, thickness: underlineThickness);
+  }
+
+  /// Keep the prescribed wash even on the lower-contrast of the two reading
+  /// surfaces. Only the ink lightness changes, never the AI stroke or fill.
+  static Color expandedAiInk(DejavuThemeTokens tokens) {
+    final wash = washColor(tokens, EditorialHighlightSlot.c4, expanded: true);
+    final background = Color.alphaBlend(
+      wash,
+      tokens.isDark ? tokens.bgSurface : tokens.bgCanvas,
+    );
+    final ink = HSLColor.fromColor(tokens.inkPrimary);
+    var result = tokens.inkPrimary;
+    for (
+      var step = 1;
+      step <= 10 && contrastRatio(result, background) < 11;
+      step++
+    ) {
+      final change = step * (tokens.isDark ? .01 : -.01);
+      result = ink
+          .withLightness((ink.lightness + change).clamp(.01, .99))
+          .toColor();
+    }
+    return result;
   }
 
   /// Resolves the pure brush stroke color strictly from existing 15-Token fields.

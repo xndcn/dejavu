@@ -114,6 +114,163 @@ class _UpgradingReparser implements RawHtmlReparser {
 
 void main() {
   test(
+    'v23 migration is repeatable and AI edits preserve snapshot, selector and origin through undo and VFS',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('highlight_v23_');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/db');
+      var db = DejavuDatabase(NativeDatabase(file));
+      CollectionsStore store() =>
+          CollectionsStore(db: db, adapter: _StubFavoriteAdapter());
+      final now = DateTime.utc(2026);
+      final post = Post(
+        id: 'p',
+        sortKey: 1,
+        authorId: 'u',
+        authorName: '作者',
+        postedAt: now,
+        content: Content([
+          TextBlock([const TextRun('甲乙丙')]),
+        ]),
+        rawHtml: '',
+        contentHash: 'h',
+      );
+      Future<LocalPostHighlight> save(bool ai) => store().upsertHighlight(
+        id: 'line',
+        threadId: 't',
+        threadTitle: '标题',
+        boardId: '2',
+        post: post,
+        color: ai ? HighlightColor.c4 : HighlightColor.c2,
+        blockIndex: 0,
+        startOffset: 1,
+        endOffset: 2,
+        exactText: '乙',
+        prefix: '甲',
+        suffix: '丙',
+        origin: ai ? HighlightOrigin.ai : HighlightOrigin.user,
+        aiMode: ai ? 'explain' : '',
+        noteText: ai ? '释义' : '',
+      );
+      await save(false);
+      for (final column in ['origin', 'ai_mode']) {
+        await db.customStatement(
+          'ALTER TABLE local_post_highlight DROP COLUMN $column',
+        );
+      }
+      for (var i = 0; i < 2; i++) {
+        await db.customStatement('PRAGMA user_version=23');
+        await db.close();
+        db = DejavuDatabase(NativeDatabase(file));
+        final old = (await store().loadHighlightsForPost('p')).single;
+        expect(old.origin, HighlightOrigin.user);
+        expect(old.aiMode, isEmpty);
+        expect(old.exactText, '乙');
+      }
+      addTearDown(db.close);
+      await save(true);
+      final saved = (await store().loadHighlightsForPost('p')).single;
+      expect(saved.isAi, isTrue);
+      expect(saved.aiMode, 'explain');
+      await store().updateHighlightAiContent(
+        saved.id,
+        noteText: '补充',
+        aiMode: 'check',
+      );
+      final row = (await store().loadHighlightsForPost('p')).single;
+      expect(
+        row,
+        saved.copyWith(
+          noteText: '补充',
+          aiMode: 'check',
+          updatedAt: row.updatedAt,
+        ),
+      );
+      Future<void> staleWrite(LocalPostHighlight old) =>
+          store().updateHighlightAiContent(
+            old.id,
+            noteText: '迟到的解读',
+            aiMode: 'simplify',
+            expected: old,
+          );
+      final conflict = throwsA(isA<HighlightConflictException>());
+      await expectLater(staleWrite(saved), conflict);
+      expect((await store().loadHighlightsForPost('p')).single, row);
+      await expectLater(
+        store().upsertHighlight(
+          id: 'other',
+          threadId: 't',
+          threadTitle: '标题',
+          boardId: '2',
+          post: post,
+          color: HighlightColor.c4,
+          blockIndex: 0,
+          startOffset: 1,
+          endOffset: 2,
+          exactText: '乙',
+          origin: HighlightOrigin.ai,
+          noteText: '不同请求',
+        ),
+        conflict,
+      );
+      final deleted = await store().deleteHighlight(row.id);
+      await expectLater(staleWrite(row), conflict);
+      await store().restoreHighlight(deleted!.highlight);
+      expect((await store().loadHighlightsForPost('p')).single, row);
+      final executor = AgentSqlExecutor(
+        db,
+        siteId: '4d4y',
+        catalog: siteBoardCatalog('4d4y'),
+      );
+      expect((await executor.loadLocalPostHighlights()).single.origin, 'ai');
+      expect(
+        await store()
+            .watchNotesWithHighlights(origin: HighlightOrigin.user)
+            .first,
+        isEmpty,
+      );
+      final note =
+          (await store()
+                  .watchNotesWithHighlights(origin: HighlightOrigin.ai)
+                  .first)
+              .single
+              .note;
+      await store().upsertHighlightOnSnapshot(
+        id: 'line',
+        note: note,
+        color: HighlightColor.c4,
+        origin: HighlightOrigin.ai,
+        aiMode: 'simplify',
+        noteText: '简单',
+        blockIndex: 0,
+        startOffset: 1,
+        endOffset: 2,
+        exactText: '乙',
+      );
+      expect(
+        (await store().loadHighlightsForPost('p')).single.aiMode,
+        'simplify',
+      );
+      await store().deletePostNote(note.postId);
+      await expectLater(
+        store().upsertHighlightOnSnapshot(
+          id: 'orphan',
+          note: note,
+          color: HighlightColor.c4,
+          blockIndex: 0,
+          startOffset: 1,
+          endOffset: 2,
+          exactText: '乙',
+          origin: HighlightOrigin.ai,
+          noteText: '已删除',
+        ),
+        conflict,
+      );
+      expect(await store().loadHighlightsForPost('p'), isEmpty);
+    },
+  );
+
+  test(
     'v11 to v12 migrates cleanly and creates protected tables & indices',
     () async {
       final dir = await Directory.systemTemp.createTemp('dejavu_v12_migrate_');
@@ -128,7 +285,7 @@ void main() {
 
       final v12 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v12.close);
-      expect(v12.schemaVersion, 23);
+      expect(v12.schemaVersion, 24);
 
       final tables = await v12
           .customSelect(
@@ -701,7 +858,7 @@ void main() {
 
       final v14 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v14.close);
-      expect(v14.schemaVersion, 23);
+      expect(v14.schemaVersion, 24);
 
       final store = CollectionsStore(db: v14, adapter: _StubFavoriteAdapter());
       final legacy = await store.loadPostNote('p_old');

@@ -44,7 +44,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -347,6 +347,13 @@ class DejavuDatabase extends _$DejavuDatabase {
         await customStatement(
           'CREATE INDEX IF NOT EXISTS ai_thread_gist_updated_idx ON ai_thread_gist(site_id, updated_at_ms)',
         );
+      }
+      if (from < 24) {
+        const name = 'local_post_highlight';
+        final table = localPostHighlightTable;
+        await _createTableIfMissing(m, name, table);
+        await _addColumnIfMissing(m, name, table, table.origin, 'origin');
+        await _addColumnIfMissing(m, name, table, table.aiMode, 'ai_mode');
       }
     },
     beforeOpen: (details) async {

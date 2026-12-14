@@ -1443,7 +1443,9 @@ final class DailyCatchupPipeline {
               .replaceAll(RegExp(r'[\r\n]+'), ' ')
               .trim();
           final clipped = clipCatchupText(sample, headRunes: 26, tailRunes: 0);
-          signalParts.add('划线「$clipped」');
+          signalParts.add(
+            '${hlList.first.origin == 'ai' ? 'AI 划线' : '划线'}「$clipped」',
+          );
         }
         final noteList = notesByTid[fp.threadId];
         if (noteList != null &&
@@ -2506,7 +2508,7 @@ final class DailyCatchupPipeline {
         final ex = cleanInline(h.exactText, 50);
         final nt = cleanInline(h.noteText, 40);
         buf.writeln(
-          '- tid=${h.threadId} 划线：「$ex」${nt.isNotEmpty ? ' 批注：$nt' : ''}',
+          '- tid=${h.threadId} 划线：「$ex」${nt.isNotEmpty ? ' ${h.origin == 'ai' ? 'AI 批注' : '批注'}：$nt' : ''}',
         );
       }
       buf.writeln(

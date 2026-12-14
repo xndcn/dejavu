@@ -38,6 +38,18 @@ void main() {
         updatedAt: now,
       );
       expect(hl.hasNote, isFalse);
+      expect(hl.isAi, isFalse);
+      expect(hl.aiMode, isEmpty);
+      for (final origin in HighlightOrigin.values) {
+        expect(HighlightOrigin.parse(origin.key), origin);
+      }
+      expect(HighlightOrigin.parse(null), HighlightOrigin.user);
+      expect(HighlightOrigin.parse('invalid'), HighlightOrigin.user);
+      final ai = hl.copyWith(origin: HighlightOrigin.ai, aiMode: 'check');
+      expect(ai.isAi, isTrue);
+      expect(ai.copyWith(), ai);
+      expect(ai.copyWith(aiMode: 'explain'), isNot(ai));
+      expect(ai.copyWith(origin: HighlightOrigin.user), isNot(ai));
 
       final updated = hl.copyWith(
         color: HighlightColor.c4,
@@ -365,6 +377,27 @@ void main() {
           exportedAt: t1,
         );
 
+        final mixed = ThreadNotesMarkdownExporter.exportThread(
+          threadId: '3479930',
+          threadTitle: '批注',
+          boardName: '摄影',
+          sourceUrl: 'url',
+          floors: [
+            ThreadExportFloorEntry(
+              note: floor2.note,
+              highlights: [
+                floor2.highlights.first,
+                floor2.highlights.last.copyWith(
+                  origin: HighlightOrigin.ai,
+                  aiMode: 'check',
+                ),
+              ],
+            ),
+          ],
+          publishedAt: t0,
+          exportedAt: t1,
+        );
+        expect(mixed, contains('- 🟢 青绿摘录句\n- ✦ 青蓝摘录句\n  - [AI 解读] 青蓝批注'));
         expect(md, isNot(contains('==')));
         expect(md, contains(r'title: "测试 \"双引号\" 与 换行标题"'));
         expect(md, contains('forum: "4D4Y"'));

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart';
@@ -55,24 +56,18 @@ String generateLocalHighlightId(String postId) {
 /// inside Flutter's native selection tree — eliminates substring-search guessing
 /// so common characters (like "的"/"是") in later posts or repeated words inside
 /// the same paragraph always anchor to the exact selected offset.
-final class ExactBlockHighlightSelection {
+final class ExactBlockHighlightSelection extends ResolvedHighlightSelection {
   const ExactBlockHighlightSelection({
     required this.postId,
-    required this.blockIndex,
-    required this.startOffset,
-    required this.endOffset,
-    required this.exactText,
-    required this.prefix,
-    required this.suffix,
+    required super.blockIndex,
+    required super.startOffset,
+    required super.endOffset,
+    required super.exactText,
+    required super.prefix,
+    required super.suffix,
   });
 
   final String postId;
-  final int blockIndex;
-  final int startOffset;
-  final int endOffset;
-  final String exactText;
-  final String prefix;
-  final String suffix;
 }
 
 /// Lightweight per-SelectionArea registry that tracks exact active paragraph
@@ -282,6 +277,7 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
     required this.activeColor,
     required this.onPickColor,
     required this.onAnnotate,
+    this.onExplainAi,
     required this.onCopy,
     this.onQuote,
   });
@@ -289,6 +285,7 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
   final HighlightColor activeColor;
   final ValueChanged<HighlightColor> onPickColor;
   final VoidCallback onAnnotate;
+  final VoidCallback? onExplainAi;
   final VoidCallback onCopy;
   final VoidCallback? onQuote;
 
@@ -356,6 +353,13 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
                           margin: const EdgeInsets.symmetric(horizontal: 6),
                           color: tokens.borderSubtle,
                         ),
+                        if (onExplainAi != null)
+                          _AiPill(
+                            key: const Key('highlight_toolbar_ai_explain_btn'),
+                            label: '解读',
+                            icon: FLucideIcons.sparkles,
+                            onTap: onExplainAi!,
+                          ),
                         _ToolbarTextButton(
                           key: const Key('highlight_toolbar_annotate_btn'),
                           icon: FLucideIcons.penLine,
@@ -405,6 +409,7 @@ class HighlightQuickActionStrip extends StatelessWidget {
     required this.highlight,
     required this.onChangeColor,
     required this.onAnnotate,
+    this.onExplainAi,
     required this.onCopy,
     required this.onDelete,
     required this.onClose,
@@ -413,6 +418,7 @@ class HighlightQuickActionStrip extends StatelessWidget {
   final LocalPostHighlight highlight;
   final ValueChanged<HighlightColor> onChangeColor;
   final VoidCallback onAnnotate;
+  final VoidCallback? onExplainAi;
   final VoidCallback onCopy;
   final VoidCallback onDelete;
   final VoidCallback onClose;
@@ -455,73 +461,82 @@ class HighlightQuickActionStrip extends StatelessWidget {
               ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
-                children: <Widget>[
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      for (final color in HighlightColor.values)
-                        _HighlightColorDotButton(
-                          key: Key(
-                            'highlight_quick_dot_${highlight.id}_${color.key}',
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 4,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        for (final color in HighlightColor.values)
+                          _HighlightColorDotButton(
+                            key: Key(
+                              'highlight_quick_dot_${highlight.id}_${color.key}',
+                            ),
+                            color: color,
+                            selected: color == highlight.color,
+                            onTap: () => onChangeColor(color),
                           ),
-                          color: color,
-                          selected: color == highlight.color,
-                          onTap: () => onChangeColor(color),
-                        ),
-                    ],
-                  ),
-                  Container(
-                    width: 1,
-                    height: 14,
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    color: tokens.borderSubtle,
-                  ),
-                  _ToolbarTextButton(
-                    key: Key('highlight_quick_annotate_${highlight.id}'),
-                    icon: FLucideIcons.penLine,
-                    label: '批注',
-                    tokens: tokens,
-                    type: type,
-                    onTap: onAnnotate,
-                  ),
-                  _ToolbarTextButton(
-                    key: Key('highlight_quick_copy_${highlight.id}'),
-                    icon: FLucideIcons.copy,
-                    label: '复制',
-                    tokens: tokens,
-                    type: type,
-                    onTap: onCopy,
-                  ),
-                  _ToolbarTextButton(
-                    key: Key('highlight_quick_delete_${highlight.id}'),
-                    icon: FLucideIcons.trash2,
-                    label: '移除',
-                    tokens: tokens,
-                    type: type,
-                    colorOverride: tokens.semanticDanger,
-                    onTap: onDelete,
-                  ),
-                  IconButton(
-                    key: Key('highlight_quick_close_${highlight.id}'),
-                    tooltip: '收起',
-                    onPressed: onClose,
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 26,
-                      minHeight: 26,
+                      ],
                     ),
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      FLucideIcons.x,
-                      size: 13,
-                      color: tokens.inkMuted,
+                    Container(
+                      width: 1,
+                      height: 14,
+                      margin: const EdgeInsets.symmetric(horizontal: 4),
+                      color: tokens.borderSubtle,
                     ),
-                  ),
-                ],
+                    if (onExplainAi != null)
+                      _AiPill(
+                        key: Key('highlight_quick_ai_explain_${highlight.id}'),
+                        label: '解读',
+                        icon: FLucideIcons.sparkles,
+                        onTap: onExplainAi!,
+                      ),
+                    _ToolbarTextButton(
+                      key: Key('highlight_quick_annotate_${highlight.id}'),
+                      icon: FLucideIcons.penLine,
+                      label: '批注',
+                      tokens: tokens,
+                      type: type,
+                      onTap: onAnnotate,
+                    ),
+                    _ToolbarTextButton(
+                      key: Key('highlight_quick_copy_${highlight.id}'),
+                      icon: FLucideIcons.copy,
+                      label: '复制',
+                      tokens: tokens,
+                      type: type,
+                      onTap: onCopy,
+                    ),
+                    _ToolbarTextButton(
+                      key: Key('highlight_quick_delete_${highlight.id}'),
+                      icon: FLucideIcons.trash2,
+                      label: '移除',
+                      tokens: tokens,
+                      type: type,
+                      colorOverride: tokens.semanticDanger,
+                      onTap: onDelete,
+                    ),
+                    IconButton(
+                      key: Key('highlight_quick_close_${highlight.id}'),
+                      tooltip: '收起',
+                      onPressed: onClose,
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 26,
+                        minHeight: 26,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        FLucideIcons.x,
+                        size: 13,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -557,14 +572,17 @@ class HighlightInlinePeekStrip extends StatelessWidget {
         padding: const EdgeInsets.only(top: 5, bottom: 1),
         child: Row(
           children: <Widget>[
-            Container(
-              width: 13,
-              height: 1.8,
-              decoration: BoxDecoration(
-                color: brush,
-                borderRadius: BorderRadius.circular(1),
+            if (highlight.isAi)
+              Icon(FLucideIcons.sparkles, size: 11, color: tokens.accentAi)
+            else
+              Container(
+                width: 13,
+                height: 1.8,
+                decoration: BoxDecoration(
+                  color: brush,
+                  borderRadius: BorderRadius.circular(1),
+                ),
               ),
-            ),
             const SizedBox(width: 7),
             Expanded(
               child: Text(
@@ -592,6 +610,10 @@ class HighlightInlineAnnotationDrawer extends StatefulWidget {
     super.key,
     required this.highlight,
     required this.startInEditMode,
+    this.stream,
+    this.onMode,
+    this.onEscalate,
+
     required this.onChangeColor,
     required this.onSaveNote,
     required this.onCopyWithNote,
@@ -600,7 +622,18 @@ class HighlightInlineAnnotationDrawer extends StatefulWidget {
   });
 
   final LocalPostHighlight highlight;
+  static bool cancelFocusedEdit() {
+    final editor = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorStateOfType<_HighlightInlineAnnotationDrawerState>();
+    if (editor == null || !editor._editing) return false;
+    editor._cancelEdit();
+    return true;
+  }
+
   final bool startInEditMode;
+  final HighlightStream? stream;
+  final ValueChanged<SelectionExplainMode>? onMode;
+  final VoidCallback? onEscalate;
   final ValueChanged<HighlightColor> onChangeColor;
   final Future<void> Function(String noteText) onSaveNote;
   final VoidCallback onCopyWithNote;
@@ -627,7 +660,9 @@ class _HighlightInlineAnnotationDrawerState
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _focusNode.addListener(_onFocusChange);
-    _editing = widget.startInEditMode || !widget.highlight.hasNote;
+    _editing =
+        widget.startInEditMode ||
+        (!widget.highlight.isAi && !widget.highlight.hasNote);
     _ctrl = TextEditingController(text: widget.highlight.noteText);
     if (_editing) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -642,8 +677,13 @@ class _HighlightInlineAnnotationDrawerState
   @override
   void didUpdateWidget(covariant HighlightInlineAnnotationDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.highlight.id != widget.highlight.id) {
-      _editing = widget.startInEditMode || !widget.highlight.hasNote;
+    if (widget.stream != null) {
+      _editing = false;
+      _ctrl.clear();
+    } else if (oldWidget.highlight.id != widget.highlight.id) {
+      _editing =
+          widget.startInEditMode ||
+          (!widget.highlight.isAi && !widget.highlight.hasNote);
       _ctrl.text = widget.highlight.noteText;
       if (_editing) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -734,8 +774,20 @@ class _HighlightInlineAnnotationDrawerState
     super.dispose();
   }
 
+  void _cancelEdit() {
+    if (!widget.highlight.hasNote) {
+      widget.onCollapse();
+      return;
+    }
+    _focusNode.unfocus();
+    setState(() {
+      _editing = false;
+      _ctrl.text = widget.highlight.noteText;
+    });
+  }
+
   Future<void> _save() async {
-    if (_saving) return;
+    if (_saving || (widget.highlight.isAi && _ctrl.text.trim().isEmpty)) return;
     setState(() => _saving = true);
     final trimmed = _ctrl.text.trim();
     try {
@@ -796,7 +848,11 @@ class _HighlightInlineAnnotationDrawerState
               bottom: 0,
               left: 0,
               width: 2.5,
-              child: ColoredBox(color: brush),
+              child: hl.isAi
+                  ? CustomPaint(
+                      painter: AiHighlightRule(tokens.accentAi, width: 2.5),
+                    )
+                  : ColoredBox(color: brush),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
@@ -804,84 +860,114 @@ class _HighlightInlineAnnotationDrawerState
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  // Top row: color dot + truncated quote echo + 4 color dots + edit + collapse
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 6,
-                    children: <Widget>[
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 300),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                color: brush,
-                                shape: BoxShape.circle,
-                              ),
+                  if (hl.isAi)
+                    Row(
+                      children: [
+                        const AiHighlightLabel(),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '「$excerpt」',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: type.uiLabel.copyWith(
+                              fontSize: 11.5,
+                              color: tokens.inkMuted,
                             ),
-                            const SizedBox(width: 6),
-                            Flexible(
-                              child: Text(
-                                excerpt,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w500,
-                                  color: tokens.inkMuted,
+                          ),
+                        ),
+                        IconButton(
+                          key: Key('highlight_drawer_collapse_${hl.id}'),
+                          tooltip: '收起',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: widget.onCollapse,
+                          icon: Icon(
+                            FLucideIcons.x,
+                            size: 14,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ],
+                    )
+                  else
+                    // Top row: color dot + truncated quote echo + 4 color dots + edit + collapse
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: <Widget>[
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 300),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: brush,
+                                  shape: BoxShape.circle,
                                 ),
                               ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  excerpt,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: tokens.inkMuted,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            for (final color in HighlightColor.values)
+                              _HighlightColorDotButton(
+                                key: Key(
+                                  'highlight_drawer_dot_${hl.id}_${color.key}',
+                                ),
+                                color: color,
+                                selected: color == hl.color,
+                                size: 13,
+                                onTap: () => widget.onChangeColor(color),
+                              ),
+                            const SizedBox(width: 6),
+                            if (!_editing)
+                              _ToolbarTextButton(
+                                key: Key('highlight_drawer_edit_${hl.id}'),
+                                icon: FLucideIcons.penLine,
+                                label: '编辑',
+                                tokens: tokens,
+                                type: type,
+                                onTap: () {
+                                  setState(() => _editing = true);
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (mounted) _focusNode.requestFocus();
+                                  });
+                                },
+                              ),
+                            _ToolbarTextButton(
+                              key: Key('highlight_drawer_collapse_${hl.id}'),
+                              icon: FLucideIcons.chevronUp,
+                              label: '收起',
+                              tokens: tokens,
+                              type: type,
+                              onTap: widget.onCollapse,
                             ),
                           ],
                         ),
-                      ),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          for (final color in HighlightColor.values)
-                            _HighlightColorDotButton(
-                              key: Key(
-                                'highlight_drawer_dot_${hl.id}_${color.key}',
-                              ),
-                              color: color,
-                              selected: color == hl.color,
-                              size: 13,
-                              onTap: () => widget.onChangeColor(color),
-                            ),
-                          const SizedBox(width: 6),
-                          if (!_editing)
-                            _ToolbarTextButton(
-                              key: Key('highlight_drawer_edit_${hl.id}'),
-                              icon: FLucideIcons.penLine,
-                              label: '编辑',
-                              tokens: tokens,
-                              type: type,
-                              onTap: () {
-                                setState(() => _editing = true);
-                                WidgetsBinding.instance.addPostFrameCallback((
-                                  _,
-                                ) {
-                                  if (mounted) _focusNode.requestFocus();
-                                });
-                              },
-                            ),
-                          _ToolbarTextButton(
-                            key: Key('highlight_drawer_collapse_${hl.id}'),
-                            icon: FLucideIcons.chevronUp,
-                            label: '收起',
-                            tokens: tokens,
-                            type: type,
-                            onTap: widget.onCollapse,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
                   const SizedBox(height: 8),
 
                   if (_editing)
@@ -895,16 +981,8 @@ class _HighlightInlineAnnotationDrawerState
                           LogicalKeyboardKey.enter,
                           meta: true,
                         ): _save,
-                        const SingleActivator(LogicalKeyboardKey.escape): () {
-                          if (hl.hasNote) {
-                            setState(() {
-                              _editing = false;
-                              _ctrl.text = hl.noteText;
-                            });
-                          } else {
-                            widget.onCollapse();
-                          }
-                        },
+                        const SingleActivator(LogicalKeyboardKey.escape):
+                            _cancelEdit,
                       },
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -928,7 +1006,9 @@ class _HighlightInlineAnnotationDrawerState
                               color: tokens.inkPrimary,
                             ),
                             decoration: InputDecoration(
-                              hintText: '写一句批注…（Ctrl+Enter 保存，清空保存仅删批注保留划线）',
+                              hintText: hl.isAi
+                                  ? '编辑解读或补充想法（Ctrl+Enter 保存）'
+                                  : '写一句批注…（Ctrl+Enter 保存，清空保存仅删批注保留划线）',
                               hintStyle: type.uiLabel.copyWith(
                                 fontSize: 12,
                                 color: tokens.inkMuted,
@@ -973,26 +1053,27 @@ class _HighlightInlineAnnotationDrawerState
                                     label: '取消',
                                     variant: EditorialButtonVariant.ghost,
                                     compact: true,
-                                    onPressed: _saving
-                                        ? null
-                                        : () {
-                                            if (hl.hasNote) {
-                                              setState(() {
-                                                _editing = false;
-                                                _ctrl.text = hl.noteText;
-                                              });
-                                            } else {
-                                              widget.onCollapse();
-                                            }
-                                          },
+                                    onPressed: _saving ? null : _cancelEdit,
                                   ),
                                   const SizedBox(width: 6),
-                                  EditorialButton(
-                                    key: Key('highlight_drawer_save_${hl.id}'),
-                                    label: '保存',
-                                    variant: EditorialButtonVariant.primary,
-                                    compact: true,
-                                    onPressed: _saving ? null : _save,
+                                  ValueListenableBuilder<TextEditingValue>(
+                                    valueListenable: _ctrl,
+                                    builder: (_, value, _) => EditorialButton(
+                                      key: Key(
+                                        'highlight_drawer_save_${hl.id}',
+                                      ),
+                                      label: '保存',
+                                      variant: hl.isAi
+                                          ? EditorialButtonVariant.ai
+                                          : EditorialButtonVariant.primary,
+                                      compact: true,
+                                      onPressed:
+                                          _saving ||
+                                              (hl.isAi &&
+                                                  value.text.trim().isEmpty)
+                                          ? null
+                                          : _save,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1001,6 +1082,8 @@ class _HighlightInlineAnnotationDrawerState
                         ],
                       ),
                     )
+                  else if (hl.isAi)
+                    _aiBody(tokens, type)
                   else ...<Widget>[
                     Text(
                       hl.noteText,
@@ -1058,6 +1141,127 @@ class _HighlightInlineAnnotationDrawerState
           ],
         ),
       ),
+    );
+  }
+
+  Widget _aiBody(DejavuThemeTokens tokens, DejavuTypography type) {
+    final hl = widget.highlight;
+    final live = widget.stream;
+    final active =
+        SelectionExplainMode.values
+            .where((m) => m.name == hl.aiMode)
+            .firstOrNull ??
+        SelectionExplainMode.explain;
+    final body = type.uiLabel.copyWith(
+      fontSize: 13.5,
+      height: 1.52,
+      fontWeight: FontWeight.w400,
+      color: tokens.inkPrimary,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 4,
+          runSpacing: 5,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final mode in SelectionExplainMode.values)
+              _AiPill(
+                key: Key('highlight_mode_${mode.name}_${hl.id}'),
+                label: mode.label,
+                active: active == mode,
+                onTap: widget.onMode == null || active == mode
+                    ? null
+                    : () => widget.onMode!(mode),
+              ),
+            if (live != null)
+              EditorialStageProgressCard(
+                inline: true,
+                stepIndex: live.stage.stepIndex,
+                totalSteps: live.stage.totalSteps,
+                fraction: live.stage.fraction,
+                title: live.stage.title,
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (live != null) ...[
+          ValueListenableBuilder<String>(
+            valueListenable: live.text,
+            builder: (_, text, _) =>
+                Text.rich(_aiNote(text, type), style: body),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _ToolbarTextButton(
+              key: Key('highlight_stop_${hl.id}'),
+              icon: FLucideIcons.square,
+              label: '停止',
+              tokens: tokens,
+              type: type,
+              colorOverride: tokens.accentAi,
+              onTap: live.stop,
+            ),
+          ),
+          const EditorialAiHairline(phase: EditorialAiProgressPhase.streaming),
+        ] else ...[
+          Text.rich(
+            _aiNote(hl.noteText, type),
+            key: Key('highlight_drawer_note_body_${hl.id}'),
+            style: body,
+          ),
+          const SizedBox(height: 8),
+          OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.end,
+            overflowSpacing: 5,
+            children: [
+              Wrap(
+                children: [
+                  _ToolbarTextButton(
+                    key: Key('highlight_drawer_edit_${hl.id}'),
+                    icon: FLucideIcons.penLine,
+                    label: '编辑',
+                    tokens: tokens,
+                    type: type,
+                    onTap: () {
+                      setState(() => _editing = true);
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        if (mounted) _focusNode.requestFocus();
+                      });
+                    },
+                  ),
+                  _ToolbarTextButton(
+                    key: Key('highlight_drawer_copy_${hl.id}'),
+                    icon: FLucideIcons.copy,
+                    label: '复制',
+                    tokens: tokens,
+                    type: type,
+                    onTap: widget.onCopyWithNote,
+                  ),
+                  _ToolbarTextButton(
+                    key: Key('highlight_drawer_delete_${hl.id}'),
+                    icon: FLucideIcons.trash2,
+                    label: '移除',
+                    tokens: tokens,
+                    type: type,
+                    colorOverride: tokens.semanticDanger,
+                    onTap: widget.onDelete,
+                  ),
+                ],
+              ),
+              if (widget.onEscalate != null)
+                _AiPill(
+                  key: Key('highlight_studio_${hl.id}'),
+                  label: '深挖 → AI 工作室',
+                  onTap: widget.onEscalate,
+                ),
+            ],
+          ),
+        ],
+      ],
     );
   }
 
@@ -1322,6 +1526,9 @@ class _ToolbarTextButton extends StatelessWidget {
     final fg = colorOverride ?? tokens.inkSecondary;
     return InkWell(
       onTap: onTap,
+      hoverColor: fg == tokens.semanticDanger
+          ? tokens.softTint(tokens.semanticDanger)
+          : null,
       borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
@@ -1343,4 +1550,129 @@ class _ToolbarTextButton extends StatelessWidget {
       ),
     );
   }
+}
+
+typedef HighlightStream = ({
+  ValueNotifier<String> text,
+  AiStageProgress stage,
+  VoidCallback stop,
+});
+
+class AiHighlightRule extends CustomPainter {
+  const AiHighlightRule(this.color, {this.width = 2});
+  final Color color;
+  final double width;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    for (double y = 0; y < size.height; y += 8) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, y, width, (size.height - y).clamp(0, 5)),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(AiHighlightRule oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.width != width;
+}
+
+class AiHighlightLabel extends StatelessWidget {
+  const AiHighlightLabel({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final color = DejavuThemeTokens.of(context).accentAi;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(FLucideIcons.sparkles, size: 11, color: color),
+        const SizedBox(width: 4),
+        Text(
+          'AI 划线批注',
+          style: DejavuTypography.of(
+            context,
+          ).metaMono.copyWith(fontSize: 11, color: color),
+        ),
+      ],
+    );
+  }
+}
+
+class _AiPill extends StatelessWidget {
+  const _AiPill({
+    super.key,
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.active,
+  });
+  final String label;
+  final VoidCallback? onTap;
+  final IconData? icon;
+  final bool? active;
+  @override
+  Widget build(BuildContext context) {
+    final t = DejavuThemeTokens.of(context);
+    final emphasized = active ?? true;
+    final radius = BorderRadius.circular(DejavuThemeTokens.rPill);
+    return Semantics(
+      button: true,
+      selected: active,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            color: emphasized ? t.accentAiSoft : null,
+            border: emphasized ? Border.all(color: t.accentAiBorder) : null,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 12, color: t.accentAi),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  style: DejavuTypography.of(context).uiLabel.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: emphasized ? t.accentAi : t.inkSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+TextSpan _aiNote(String text, DejavuTypography type) {
+  final spans = <InlineSpan>[];
+  final pattern = RegExp(r'\*\*([^*\n]+)\*\*|`([^`\n]+)`');
+  var offset = 0;
+  for (final match in pattern.allMatches(text)) {
+    spans.add(TextSpan(text: text.substring(offset, match.start)));
+    spans.add(
+      TextSpan(
+        text: match[1] ?? match[2],
+        style: match[1] != null
+            ? const TextStyle(fontWeight: FontWeight.w700)
+            : TextStyle(
+                fontFamily: type.metaMono.fontFamily,
+                fontFamilyFallback: type.metaMono.fontFamilyFallback,
+              ),
+      ),
+    );
+    offset = match.end;
+  }
+  spans.add(TextSpan(text: text.substring(offset)));
+  return TextSpan(children: spans);
 }

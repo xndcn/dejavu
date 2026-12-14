@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ai_core/ai_core.dart' show SelectionExplainMode;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,6 +14,7 @@ import '../../core/providers.dart';
 import '../gallery/image_gallery_page.dart';
 import '../reader/content_view.dart';
 import '../reader/highlight_widgets.dart';
+import '../reader/selection_explanation.dart';
 import 'notes_markdown_export_sheet.dart';
 
 /// Shows the minimal L1 single-field annotation editor.
@@ -756,7 +758,70 @@ class PostNoteSnapshotDetailPane extends ConsumerStatefulWidget {
 }
 
 class PostNoteSnapshotDetailPaneState
-    extends ConsumerState<PostNoteSnapshotDetailPane> {
+    extends ConsumerState<PostNoteSnapshotDetailPane>
+    with SelectionExplanation<PostNoteSnapshotDetailPane> {
+  Timer? _noticeTimer;
+  String? _notice;
+  VoidCallback? _undo;
+
+  @override
+  List<LocalPostHighlight> get savedExplanationRows => _threadHighlights;
+  @override
+  void displayExplanation(String? id) {
+    _expandedHighlightId = id;
+    _editingHighlightId = null;
+    _quickActionHighlightId = null;
+  }
+
+  @override
+  void explanationMessage(String message, {VoidCallback? undo}) {
+    _noticeTimer?.cancel();
+    setState(() {
+      _notice = message;
+      _undo = undo;
+    });
+    _noticeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) setState(() => _notice = null);
+    });
+  }
+
+  Future<void> _deleteHighlightWithUndo(LocalPostHighlight hl) async {
+    final store = ref.read(collectionsStoreProvider);
+    final result = await store.deleteHighlight(hl.id);
+    if (!mounted || result == null) return;
+    explanationMessage(
+      '已移除划线',
+      undo: () {
+        setState(() => _notice = null);
+        unawaited(store.restoreHighlight(result.highlight));
+      },
+    );
+  }
+
+  void _explain({
+    ResolvedHighlightSelection? selection,
+    LocalPostHighlight? existing,
+    SelectionExplainMode mode = SelectionExplainMode.explain,
+  }) {
+    final note = _activeNote;
+    unawaited(
+      explainSelection(
+        threadId: note.threadId,
+        threadTitle: note.threadTitle,
+        boardId: note.boardId,
+        boardName: note.boardName,
+        snapshot: note,
+        opExcerpt: widget.siblingNotes
+            .where((n) => n.threadId == note.threadId && n.floor == 1)
+            .firstOrNull
+            ?.plainText,
+        selection: selection,
+        existing: existing,
+        mode: mode,
+      ),
+    );
+  }
+
   late LocalPostNote _activeNote;
   bool _editingNote = false;
   bool _savingNote = false;
@@ -784,6 +849,7 @@ class PostNoteSnapshotDetailPaneState
       return true;
     }
     if (_expandedHighlightId != null || _quickActionHighlightId != null) {
+      cancelExplanation();
       setState(() {
         _expandedHighlightId = null;
         _editingHighlightId = null;
@@ -810,6 +876,7 @@ class PostNoteSnapshotDetailPaneState
     final threadChanged =
         oldWidget.initialNote.threadId != widget.initialNote.threadId;
     if (oldWidget.initialNote.postId != widget.initialNote.postId) {
+      cancelExplanation();
       _activeNote = widget.initialNote;
       _editingNote = false;
       _showLiveDiff = false;
@@ -832,10 +899,12 @@ class PostNoteSnapshotDetailPaneState
       }
       if (oldWidget.initialNote.noteText != widget.initialNote.noteText &&
           !_editingNote) {
+        cancelExplanation();
         _activeNote = widget.initialNote;
         _noteCtrl.text = _activeNote.noteText;
       } else if (oldWidget.initialNote.liveStatus !=
           widget.initialNote.liveStatus) {
+        cancelExplanation();
         _activeNote = widget.initialNote;
         _maybeLoadLiveText();
       }
@@ -844,6 +913,7 @@ class PostNoteSnapshotDetailPaneState
 
   @override
   void dispose() {
+    _noticeTimer?.cancel();
     unawaited(_threadHighlightsSub?.cancel());
     _noteCtrl.dispose();
     _noteFocus.dispose();
@@ -858,7 +928,10 @@ class PostNoteSnapshotDetailPaneState
       items,
     ) {
       if (!mounted || _activeNote.threadId != threadId) return;
-      setState(() => _threadHighlights = items);
+      setState(() {
+        _threadHighlights = items;
+        reconcileExplanation(items);
+      });
     });
   }
 
@@ -925,6 +998,7 @@ class PostNoteSnapshotDetailPaneState
       _selectedText = '';
       _selectionTracker.clearAll();
       if (openNoteEditor) {
+        cancelExplanation();
         _expandedHighlightId = created.id;
         _editingHighlightId = created.id;
         _quickActionHighlightId = null;
@@ -960,6 +1034,7 @@ class PostNoteSnapshotDetailPaneState
   void _switchSibling(LocalPostNote sibling) {
     if (sibling.postId == _activeNote.postId) return;
     setState(() {
+      cancelExplanation();
       _activeNote = sibling;
       _editingNote = false;
       _showLiveDiff = false;
@@ -1518,6 +1593,17 @@ class PostNoteSnapshotDetailPaneState
                             children: <Widget>[
                               HighlightSelectionFloatingBar(
                                 activeColor: _lastBrushColor,
+                                onExplainAi: () {
+                                  final range =
+                                      exact ??
+                                      resolveHighlightSelectionInContent(
+                                        note.content,
+                                        selected,
+                                      );
+                                  selectableRegionState.hideToolbar();
+                                  selectableRegionState.clearSelection();
+                                  _explain(selection: range);
+                                },
                                 onPickColor: (color) {
                                   selectableRegionState.hideToolbar();
                                   selectableRegionState.clearSelection();
@@ -1570,9 +1656,19 @@ class PostNoteSnapshotDetailPaneState
                         imageTagPrefix: 'snapshot_${note.postId}_',
                         dimImagesInDarkMode: settings.dimImagesInDarkMode,
                         mergeConsecutiveImages: settings.mergeConsecutiveImages,
-                        highlights: _threadHighlights
-                            .where((h) => h.postId == note.postId)
-                            .toList(),
+                        highlights: withPreview(
+                          note.postId,
+                          _threadHighlights
+                              .where((h) => h.postId == note.postId)
+                              .toList(),
+                        ),
+                        explanation: streamFor(note.postId),
+                        onExplainAi: (hl, mode) =>
+                            _explain(existing: hl, mode: mode),
+                        onEscalateToStudio: (hl) {
+                          prepareStudio(hl, note.floor);
+                          widget.onJumpToLivePost(note);
+                        },
                         inlineNoteDisplayMode:
                             settings.readerInlineNoteDisplayMode,
                         expandedHighlightId: _expandedHighlightId,
@@ -1580,6 +1676,12 @@ class PostNoteSnapshotDetailPaneState
                         quickActionHighlightId: _quickActionHighlightId,
                         selectionTracker: _selectionTracker,
                         onTapHighlight: (hl) => setState(() {
+                          final close = previewId == hl.id;
+                          cancelExplanation();
+                          if (close) {
+                            displayExplanation(null);
+                            return;
+                          }
                           if (hl.hasNote) {
                             if (_expandedHighlightId == hl.id &&
                                 _editingHighlightId != hl.id) {
@@ -1618,25 +1720,16 @@ class PostNoteSnapshotDetailPaneState
                             });
                           }
                         },
-                        onCopyHighlight: (hl) {
-                          final txt = hl.hasNote
-                              ? '${hl.exactText}\n\n${hl.noteText}'
-                              : hl.exactText;
-                          unawaited(
-                            Clipboard.setData(ClipboardData(text: txt)),
-                          );
-                        },
-                        onDeleteHighlight: (hl) => unawaited(
-                          ref
-                              .read(collectionsStoreProvider)
-                              .deleteHighlight(hl.id),
-                        ),
+                        onCopyHighlight: copyHighlight,
+                        onDeleteHighlight: (hl) =>
+                            unawaited(_deleteHighlightWithUndo(hl)),
                         onOpenHighlightAnnotate: (hl) => setState(() {
                           _expandedHighlightId = hl.id;
                           _editingHighlightId = hl.id;
                           _quickActionHighlightId = null;
                         }),
                         onCollapseHighlightOverlay: () => setState(() {
+                          cancelExplanation();
                           _expandedHighlightId = null;
                           _editingHighlightId = null;
                           _quickActionHighlightId = null;
@@ -1673,6 +1766,26 @@ class PostNoteSnapshotDetailPaneState
           ),
         ),
 
+        if (_notice != null)
+          Padding(
+            padding: const EdgeInsets.all(8),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  _notice!,
+                  style: type.uiLabel.copyWith(color: tokens.inkSecondary),
+                ),
+                if (_undo != null)
+                  EditorialButton(
+                    label: '撤销',
+                    variant: EditorialButtonVariant.ghost,
+                    compact: true,
+                    onPressed: _undo,
+                  ),
+              ],
+            ),
+          ),
         // Adaptive multiline annotation dock (warm vermilion note strip -> expanding editor)
         _buildAnnotationDock(tokens, type, note),
       ],

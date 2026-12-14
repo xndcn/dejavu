@@ -356,6 +356,7 @@ final class AgentLocalPostHighlight {
     required this.threadId,
     required this.postId,
     required this.color,
+    this.origin = 'user',
     required this.exactText,
     required this.createdAt,
     this.prefix = '',
@@ -367,6 +368,7 @@ final class AgentLocalPostHighlight {
   final String threadId;
   final String postId;
   final String color;
+  final String origin;
   final String exactText;
   final DateTime createdAt;
   final String prefix;

@@ -89,3 +89,7 @@
 ## 配图身份
 
 [forumImageKey](../../packages/forum_core/lib/src/image_key.dart) 在 URL 去片段后保留查询参数顺序与签名，按 UTF-8 字节执行 64 位 FNV-1a。磁盘缓存、VFS 和读图表共享 16 位十六进制键。见 [跨帖复用测试](../../packages/forum_store/test/image_reading_test.dart)。
+
+## 划线来源
+
+[LocalPostHighlight](../../packages/forum_core/lib/src/highlights.dart) 增加 `HighlightOrigin`（user / ai）和 `aiMode`，旧值与未知来源回退为手写。复制、相等性和散列包含两字段。[Markdown 导出](../../packages/forum_core/lib/src/notes_markdown_exporter.dart) 对 AI 原句使用 ✦，缩进项以 [AI 解读] 开头，手写保留原色点。[测试](../../packages/forum_core/test/highlights_test.dart)

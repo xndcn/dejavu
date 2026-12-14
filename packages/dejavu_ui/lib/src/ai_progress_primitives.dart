@@ -1491,9 +1491,11 @@ class EditorialStageProgressCard extends StatelessWidget {
     required this.title,
     this.detail,
     this.onStop,
+    this.inline = false,
     super.key,
   });
 
+  final bool inline;
   final int stepIndex;
   final int totalSteps;
   final double fraction;
@@ -1506,6 +1508,15 @@ class EditorialStageProgressCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final clamped = fraction.clamp(0.0, 1.0);
+    if (inline) {
+      return Semantics(
+        label: '$stepIndex/$totalSteps',
+        child: Text(
+          title,
+          style: type.metaMono.copyWith(fontSize: 11, color: tokens.accentAi),
+        ),
+      );
+    }
 
     return Container(
       decoration: BoxDecoration(

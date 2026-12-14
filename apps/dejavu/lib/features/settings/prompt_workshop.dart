@@ -291,7 +291,8 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       .where(
         (d) =>
             d.key != AiPromptKey.threadQaFollowups &&
-            d.key != AiPromptKey.floorExplainQuestion,
+            d.key != AiPromptKey.floorExplainQuestion &&
+            d.key != AiPromptKey.selectionExplain,
       )
       .toList();
 

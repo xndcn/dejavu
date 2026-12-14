@@ -16,7 +16,7 @@
 | Material + Forui 双主题桥接工厂（零硬编码反白字，统一使用 `inkOnAccent`） | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |
 | 出版级核心原语（Surface/Skeleton/Empty/Banner/Button/Citation[含悬浮引文预览]/KeyCap/主题微混 MonogramAvatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
 | 光学精密纯图标书签原语（`EditorialBookmarkGlyph` 1.5px Lucide 描边/实心朱砂/带批注右下角墨点切口 + `EditorialBookmarkIconButton` 支持紧凑 `visualSize` 与外扩 `≥ 40dp` 命中盒的零可见文字图标触发器） | [`bookmark_glyph.dart`](../../packages/dejavu_ui/lib/src/bookmark_glyph.dart) | `dejavu_ui_test.dart` |
-| 多色朱批划线原语（`EditorialHighlightSlot` / `EditorialHighlightStyle` 严格复用 15-Token 4 支纯色画笔并守护三主题 WCAG 2.2 AAA `>= 11:1` 柔底对比度；纯划线采用 `1.8px` 单实线下划线，含批注划线采用 `1.35px` 原生双下划线，同一基线零下沉） | [`highlight_primitives.dart`](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
+| 多色朱批划线原语（`EditorialHighlightSlot` / `EditorialHighlightStyle` 严格复用 15-Token 4 支纯色画笔并守护三主题 WCAG 2.2 AAA `>= 11:1` 柔底对比度；纯划线采用 `1.8px` 单实线下划线，手写批注采用 `1.35px` 原生双下划线，AI 批注采用 `1.6px` 花青虚线，同一基线零下沉） | [`highlight_primitives.dart`](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
 | 桌面共享锚定轻弹层原语（`showEditorialAnchoredPopover` / `editorialAnchorRectFromContext`：透明遮罩 + 暗色 `borderStrong` 与顶边 `1px` 微高光 + 亮色 `borderSubtle` 与纸面落影 + `Esc` 关闭，供 `Aa` 排印、批注编辑、阅读器视角筛选与收藏筛选下拉复用） | [`anchored_popover.dart`](../../packages/dejavu_ui/lib/src/anchored_popover.dart) | `apps/dejavu/test/reader_test.dart`、`collections_test.dart` |
 | 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、对角双色圆形印章色点（`EditorialThemeSwatchDot`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
 | 统一思考深度刻度胶囊与 M1 精装纸槽双材质裂变钮（`EditorialEffortSelector<T>`、`EditorialEffortSplitButton<T>`、`EditorialEffortSplitSendButton<T>` / `EditorialEffortOption<T>` / `EditorialEffortBarsIcon`：统一「左深度纸槽 \| 右执行或纯 `↑` 发送」结构，桌面共享不穿透锚定浮层 + `Esc` 优先关闭注册表，移动 `showEditorialAdaptiveSheet` 自适应底栏） | [`effort_selector.dart`](../../packages/dejavu_ui/lib/src/effort_selector.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/ai_studio_test.dart`、`edge_regressions_test.dart` |
@@ -58,3 +58,7 @@
 ## 检片条
 
 [EditorialLiveStepLedger](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart) 接受宿主注入的 thumbnailBuilder，36px 检片条最多显示四枚 48×36 图片与图号，展示运行扫描、跳过动作和完成微点。减少动画时使用静态发丝线。UI 包不访问数据库和网络。见 [组件回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart)。
+
+## 划线解读
+
+[EditorialHighlightStyle.underlineMetrics](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) 的 `isAi` 优先于 `hasNote`，流式未出字时也返回 dashed，沿用静息纸染 0.075 / 0.078 与展开 0.16。`expandedAiInk` 从 `inkPrimary` 微调明度，在画布和表面上均保持正文对比度至少 11:1。[EditorialStageProgressCard](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart) 的 inline 形态只显示阶段标题，语义保留进度，底边由抽屉绘制单条 `EditorialAiHairline`。[原语测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)

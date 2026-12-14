@@ -14278,6 +14278,26 @@ class $LocalPostHighlightTableTable extends LocalPostHighlightTable
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('user'),
+  );
+  static const VerificationMeta _aiModeMeta = const VerificationMeta('aiMode');
+  @override
+  late final GeneratedColumn<String> aiMode = GeneratedColumn<String>(
+    'ai_mode',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   static const VerificationMeta _blockIndexMeta = const VerificationMeta(
     'blockIndex',
   );
@@ -14383,6 +14403,8 @@ class $LocalPostHighlightTableTable extends LocalPostHighlightTable
     threadId,
     postId,
     color,
+    origin,
+    aiMode,
     blockIndex,
     startOffset,
     endOffset,
@@ -14441,6 +14463,18 @@ class $LocalPostHighlightTableTable extends LocalPostHighlightTable
       );
     } else if (isInserting) {
       context.missing(_colorMeta);
+    }
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    }
+    if (data.containsKey('ai_mode')) {
+      context.handle(
+        _aiModeMeta,
+        aiMode.isAcceptableOrUnknown(data['ai_mode']!, _aiModeMeta),
+      );
     }
     if (data.containsKey('block_index')) {
       context.handle(
@@ -14546,6 +14580,14 @@ class $LocalPostHighlightTableTable extends LocalPostHighlightTable
         DriftSqlType.string,
         data['${effectivePrefix}color'],
       )!,
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      aiMode: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ai_mode'],
+      )!,
       blockIndex: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}block_index'],
@@ -14598,6 +14640,8 @@ class LocalPostHighlightRow extends DataClass
   final String threadId;
   final String postId;
   final String color;
+  final String origin;
+  final String aiMode;
   final int blockIndex;
   final int startOffset;
   final int endOffset;
@@ -14613,6 +14657,8 @@ class LocalPostHighlightRow extends DataClass
     required this.threadId,
     required this.postId,
     required this.color,
+    required this.origin,
+    required this.aiMode,
     required this.blockIndex,
     required this.startOffset,
     required this.endOffset,
@@ -14631,6 +14677,8 @@ class LocalPostHighlightRow extends DataClass
     map['thread_id'] = Variable<String>(threadId);
     map['post_id'] = Variable<String>(postId);
     map['color'] = Variable<String>(color);
+    map['origin'] = Variable<String>(origin);
+    map['ai_mode'] = Variable<String>(aiMode);
     map['block_index'] = Variable<int>(blockIndex);
     map['start_offset'] = Variable<int>(startOffset);
     map['end_offset'] = Variable<int>(endOffset);
@@ -14650,6 +14698,8 @@ class LocalPostHighlightRow extends DataClass
       threadId: Value(threadId),
       postId: Value(postId),
       color: Value(color),
+      origin: Value(origin),
+      aiMode: Value(aiMode),
       blockIndex: Value(blockIndex),
       startOffset: Value(startOffset),
       endOffset: Value(endOffset),
@@ -14673,6 +14723,8 @@ class LocalPostHighlightRow extends DataClass
       threadId: serializer.fromJson<String>(json['threadId']),
       postId: serializer.fromJson<String>(json['postId']),
       color: serializer.fromJson<String>(json['color']),
+      origin: serializer.fromJson<String>(json['origin']),
+      aiMode: serializer.fromJson<String>(json['aiMode']),
       blockIndex: serializer.fromJson<int>(json['blockIndex']),
       startOffset: serializer.fromJson<int>(json['startOffset']),
       endOffset: serializer.fromJson<int>(json['endOffset']),
@@ -14693,6 +14745,8 @@ class LocalPostHighlightRow extends DataClass
       'threadId': serializer.toJson<String>(threadId),
       'postId': serializer.toJson<String>(postId),
       'color': serializer.toJson<String>(color),
+      'origin': serializer.toJson<String>(origin),
+      'aiMode': serializer.toJson<String>(aiMode),
       'blockIndex': serializer.toJson<int>(blockIndex),
       'startOffset': serializer.toJson<int>(startOffset),
       'endOffset': serializer.toJson<int>(endOffset),
@@ -14711,6 +14765,8 @@ class LocalPostHighlightRow extends DataClass
     String? threadId,
     String? postId,
     String? color,
+    String? origin,
+    String? aiMode,
     int? blockIndex,
     int? startOffset,
     int? endOffset,
@@ -14726,6 +14782,8 @@ class LocalPostHighlightRow extends DataClass
     threadId: threadId ?? this.threadId,
     postId: postId ?? this.postId,
     color: color ?? this.color,
+    origin: origin ?? this.origin,
+    aiMode: aiMode ?? this.aiMode,
     blockIndex: blockIndex ?? this.blockIndex,
     startOffset: startOffset ?? this.startOffset,
     endOffset: endOffset ?? this.endOffset,
@@ -14745,6 +14803,8 @@ class LocalPostHighlightRow extends DataClass
       threadId: data.threadId.present ? data.threadId.value : this.threadId,
       postId: data.postId.present ? data.postId.value : this.postId,
       color: data.color.present ? data.color.value : this.color,
+      origin: data.origin.present ? data.origin.value : this.origin,
+      aiMode: data.aiMode.present ? data.aiMode.value : this.aiMode,
       blockIndex: data.blockIndex.present
           ? data.blockIndex.value
           : this.blockIndex,
@@ -14773,6 +14833,8 @@ class LocalPostHighlightRow extends DataClass
           ..write('threadId: $threadId, ')
           ..write('postId: $postId, ')
           ..write('color: $color, ')
+          ..write('origin: $origin, ')
+          ..write('aiMode: $aiMode, ')
           ..write('blockIndex: $blockIndex, ')
           ..write('startOffset: $startOffset, ')
           ..write('endOffset: $endOffset, ')
@@ -14793,6 +14855,8 @@ class LocalPostHighlightRow extends DataClass
     threadId,
     postId,
     color,
+    origin,
+    aiMode,
     blockIndex,
     startOffset,
     endOffset,
@@ -14812,6 +14876,8 @@ class LocalPostHighlightRow extends DataClass
           other.threadId == this.threadId &&
           other.postId == this.postId &&
           other.color == this.color &&
+          other.origin == this.origin &&
+          other.aiMode == this.aiMode &&
           other.blockIndex == this.blockIndex &&
           other.startOffset == this.startOffset &&
           other.endOffset == this.endOffset &&
@@ -14830,6 +14896,8 @@ class LocalPostHighlightTableCompanion
   final Value<String> threadId;
   final Value<String> postId;
   final Value<String> color;
+  final Value<String> origin;
+  final Value<String> aiMode;
   final Value<int> blockIndex;
   final Value<int> startOffset;
   final Value<int> endOffset;
@@ -14846,6 +14914,8 @@ class LocalPostHighlightTableCompanion
     this.threadId = const Value.absent(),
     this.postId = const Value.absent(),
     this.color = const Value.absent(),
+    this.origin = const Value.absent(),
+    this.aiMode = const Value.absent(),
     this.blockIndex = const Value.absent(),
     this.startOffset = const Value.absent(),
     this.endOffset = const Value.absent(),
@@ -14863,6 +14933,8 @@ class LocalPostHighlightTableCompanion
     required String threadId,
     required String postId,
     required String color,
+    this.origin = const Value.absent(),
+    this.aiMode = const Value.absent(),
     required int blockIndex,
     required int startOffset,
     required int endOffset,
@@ -14890,6 +14962,8 @@ class LocalPostHighlightTableCompanion
     Expression<String>? threadId,
     Expression<String>? postId,
     Expression<String>? color,
+    Expression<String>? origin,
+    Expression<String>? aiMode,
     Expression<int>? blockIndex,
     Expression<int>? startOffset,
     Expression<int>? endOffset,
@@ -14907,6 +14981,8 @@ class LocalPostHighlightTableCompanion
       if (threadId != null) 'thread_id': threadId,
       if (postId != null) 'post_id': postId,
       if (color != null) 'color': color,
+      if (origin != null) 'origin': origin,
+      if (aiMode != null) 'ai_mode': aiMode,
       if (blockIndex != null) 'block_index': blockIndex,
       if (startOffset != null) 'start_offset': startOffset,
       if (endOffset != null) 'end_offset': endOffset,
@@ -14926,6 +15002,8 @@ class LocalPostHighlightTableCompanion
     Value<String>? threadId,
     Value<String>? postId,
     Value<String>? color,
+    Value<String>? origin,
+    Value<String>? aiMode,
     Value<int>? blockIndex,
     Value<int>? startOffset,
     Value<int>? endOffset,
@@ -14943,6 +15021,8 @@ class LocalPostHighlightTableCompanion
       threadId: threadId ?? this.threadId,
       postId: postId ?? this.postId,
       color: color ?? this.color,
+      origin: origin ?? this.origin,
+      aiMode: aiMode ?? this.aiMode,
       blockIndex: blockIndex ?? this.blockIndex,
       startOffset: startOffset ?? this.startOffset,
       endOffset: endOffset ?? this.endOffset,
@@ -14973,6 +15053,12 @@ class LocalPostHighlightTableCompanion
     }
     if (color.present) {
       map['color'] = Variable<String>(color.value);
+    }
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (aiMode.present) {
+      map['ai_mode'] = Variable<String>(aiMode.value);
     }
     if (blockIndex.present) {
       map['block_index'] = Variable<int>(blockIndex.value);
@@ -15015,6 +15101,8 @@ class LocalPostHighlightTableCompanion
           ..write('threadId: $threadId, ')
           ..write('postId: $postId, ')
           ..write('color: $color, ')
+          ..write('origin: $origin, ')
+          ..write('aiMode: $aiMode, ')
           ..write('blockIndex: $blockIndex, ')
           ..write('startOffset: $startOffset, ')
           ..write('endOffset: $endOffset, ')
@@ -27662,6 +27750,8 @@ typedef $$LocalPostHighlightTableTableCreateCompanionBuilder =
       required String threadId,
       required String postId,
       required String color,
+      Value<String> origin,
+      Value<String> aiMode,
       required int blockIndex,
       required int startOffset,
       required int endOffset,
@@ -27680,6 +27770,8 @@ typedef $$LocalPostHighlightTableTableUpdateCompanionBuilder =
       Value<String> threadId,
       Value<String> postId,
       Value<String> color,
+      Value<String> origin,
+      Value<String> aiMode,
       Value<int> blockIndex,
       Value<int> startOffset,
       Value<int> endOffset,
@@ -27723,6 +27815,16 @@ class $$LocalPostHighlightTableTableFilterComposer
 
   ColumnFilters<String> get color => $composableBuilder(
     column: $table.color,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get aiMode => $composableBuilder(
+    column: $table.aiMode,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -27806,6 +27908,16 @@ class $$LocalPostHighlightTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get aiMode => $composableBuilder(
+    column: $table.aiMode,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get blockIndex => $composableBuilder(
     column: $table.blockIndex,
     builder: (column) => ColumnOrderings(column),
@@ -27875,6 +27987,12 @@ class $$LocalPostHighlightTableTableAnnotationComposer
 
   GeneratedColumn<String> get color =>
       $composableBuilder(column: $table.color, builder: (column) => column);
+
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get aiMode =>
+      $composableBuilder(column: $table.aiMode, builder: (column) => column);
 
   GeneratedColumn<int> get blockIndex => $composableBuilder(
     column: $table.blockIndex,
@@ -27963,6 +28081,8 @@ class $$LocalPostHighlightTableTableTableManager
                 Value<String> threadId = const Value.absent(),
                 Value<String> postId = const Value.absent(),
                 Value<String> color = const Value.absent(),
+                Value<String> origin = const Value.absent(),
+                Value<String> aiMode = const Value.absent(),
                 Value<int> blockIndex = const Value.absent(),
                 Value<int> startOffset = const Value.absent(),
                 Value<int> endOffset = const Value.absent(),
@@ -27979,6 +28099,8 @@ class $$LocalPostHighlightTableTableTableManager
                 threadId: threadId,
                 postId: postId,
                 color: color,
+                origin: origin,
+                aiMode: aiMode,
                 blockIndex: blockIndex,
                 startOffset: startOffset,
                 endOffset: endOffset,
@@ -27997,6 +28119,8 @@ class $$LocalPostHighlightTableTableTableManager
                 required String threadId,
                 required String postId,
                 required String color,
+                Value<String> origin = const Value.absent(),
+                Value<String> aiMode = const Value.absent(),
                 required int blockIndex,
                 required int startOffset,
                 required int endOffset,
@@ -28013,6 +28137,8 @@ class $$LocalPostHighlightTableTableTableManager
                 threadId: threadId,
                 postId: postId,
                 color: color,
+                origin: origin,
+                aiMode: aiMode,
                 blockIndex: blockIndex,
                 startOffset: startOffset,
                 endOffset: endOffset,

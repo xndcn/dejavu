@@ -405,6 +405,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   // with buildAgentToolSystemPrompt.
   if (scenarioKey == AiPromptKey.imageReadingPrompt ||
       scenarioKey == AiPromptKey.threadQaFollowups ||
+      scenarioKey == AiPromptKey.selectionExplain ||
       scenarioKey == AiPromptKey.floorExplainQuestion ||
       scenarioKey == AiPromptKey.dailyCatchupTriage ||
       scenarioKey == AiPromptKey.dailyCatchupCard ||

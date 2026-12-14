@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v23（新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v22 无损升级）
+> 状态：Schema v24（划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v23 无损升级）
 > 核对日期：2026-12-14
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 30 表定义与数据库（Schema v23，支持 v1–v22 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 30 表定义与数据库（Schema v24，支持 v1–v23 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -147,3 +147,9 @@
 - [ForumRepository.loadThreadPostsForGist](../../packages/forum_store/lib/src/forum_repository.dart) 仅在缺首楼时取第 1 页，末页按 TTL、回复增量、末回时间或显式刷新决定是否请求 `LastPage`，新取的单页帖无需再请求。统一走 `refreshThreadPage` 的预取优先级，既不写阅读断点，也不调用列表刷新、提交或写入 `board_list_page_cache`。[冻结快照回归](../../packages/forum_store/test/forum_store_test.dart)
 
 - 列表悬停和触摸意图通过 [Prefetcher.prefetchThreadPage](../../packages/forum_store/lib/src/prefetcher.dart) 的 `reuseFresh` 选项复用正文 SWR 判断。右键菜单退场恢复悬停时，已有的首末页在有效期内不再重复抓取。需要更新时 [watchThreadPage](../../packages/forum_store/lib/src/forum_repository.dart) 保留预取优先级和取消作用域。阅读器预取沿用原有行为。[缓存复用测试](../../packages/forum_store/test/forum_store_test.dart)
+
+## Schema v24 · AI 划线批注
+
+[表定义](../../packages/forum_store/lib/src/tables.dart)与[迁移](../../packages/forum_store/lib/src/database.dart)在受保护的 `local_post_highlight` 上通过 `_addColumnIfMissing` 幂等补齐 `origin TEXT NOT NULL DEFAULT 'user'` 和 `ai_mode TEXT NOT NULL DEFAULT ''`。既有快照、索引和选择器保持不变。
+
+[CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 在正文与快照 upsert、读取、删除撤销中保留这两列。`updateHighlightAiContent` 按站点与 ID 单次更新非空解读、来源、模式、颜色与修改时间，保留锚点和创建时间。解读提交时用生成前的修改时间、正文、模式、来源与颜色做条件更新。目标已删改、同选区被抢先写入或快照已移除时抛出 `HighlightConflictException` 并回滚，避免覆盖新笔记或留下孤立划线。`highlightAt` 按当前正文重锚比较区间。来源与颜色组合筛选作用于同一行，楼层仍携带全部划线用于整楼撤销。[迁移、回读、撤销、来源与 Agent 投影测试](../../packages/forum_store/test/collections_store_test.dart)

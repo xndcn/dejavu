@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart' show SelectionExplainMode;
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:extended_image/extended_image.dart';
@@ -84,6 +85,9 @@ class PostContentView extends StatelessWidget {
     this.editingHighlightId,
     this.quickActionHighlightId,
     this.selectionTracker,
+    this.explanation,
+    this.onExplainAi,
+    this.onEscalateToStudio,
     this.onTapHighlight,
     this.onChangeHighlightColor,
     this.onSaveHighlightNote,
@@ -125,6 +129,9 @@ class PostContentView extends StatelessWidget {
   final String? editingHighlightId;
   final String? quickActionHighlightId;
   final HighlightSelectionTracker? selectionTracker;
+  final HighlightStream? explanation;
+  final void Function(LocalPostHighlight, SelectionExplainMode)? onExplainAi;
+  final ValueChanged<LocalPostHighlight>? onEscalateToStudio;
   final ValueChanged<LocalPostHighlight>? onTapHighlight;
   final void Function(LocalPostHighlight hl, HighlightColor color)?
   onChangeHighlightColor;
@@ -792,7 +799,7 @@ class PostContentView extends StatelessWidget {
       );
     }
 
-    if (isInsideQuote || blockHighlights.isEmpty) {
+    if (isInsideQuote || (blockHighlights.isEmpty && onExplainAi == null)) {
       return textWidget;
     }
 
@@ -825,6 +832,9 @@ class PostContentView extends StatelessWidget {
         HighlightQuickActionStrip(
           highlight: hl,
           onChangeColor: (color) => onChangeHighlightColor?.call(hl, color),
+          onExplainAi: onExplainAi == null
+              ? null
+              : () => onExplainAi!(hl, SelectionExplainMode.explain),
           onAnnotate: () => onOpenHighlightAnnotate?.call(hl),
           onCopy: () => onCopyHighlight?.call(hl),
           onDelete: () => onDeleteHighlight?.call(hl),
@@ -840,31 +850,37 @@ class PostContentView extends StatelessWidget {
     if (expandedMatch != null) {
       final hl = expandedMatch.highlight;
       belowParagraphWidgets.add(
-        AnimatedSize(
-          duration: reduceMotion ? Duration.zero : DejavuMotion.micro(context),
-          curve: DejavuMotion.microCurve,
-          alignment: Alignment.topCenter,
-          child: HighlightInlineAnnotationDrawer(
-            highlight: hl,
-            startInEditMode: editingHighlightId == hl.id,
-            onChangeColor: (color) => onChangeHighlightColor?.call(hl, color),
-            onSaveNote: (text) async {
-              if (onSaveHighlightNote != null) {
-                await onSaveHighlightNote!(hl, text);
-              }
-            },
-            onCopyWithNote: () => onCopyHighlight?.call(hl),
-            onDelete: () => onDeleteHighlight?.call(hl),
-            onCollapse: () => onCollapseHighlightOverlay?.call(),
-          ),
+        HighlightInlineAnnotationDrawer(
+          key: ValueKey(hl.id),
+          highlight: hl,
+          stream: explanation,
+          onMode: onExplainAi == null ? null : (mode) => onExplainAi!(hl, mode),
+          onEscalate: onEscalateToStudio == null
+              ? null
+              : () => onEscalateToStudio!(hl),
+          startInEditMode: editingHighlightId == hl.id,
+          onChangeColor: (color) => onChangeHighlightColor?.call(hl, color),
+          onSaveNote: (text) async {
+            if (onSaveHighlightNote != null) {
+              await onSaveHighlightNote!(hl, text);
+            }
+          },
+          onCopyWithNote: () => onCopyHighlight?.call(hl),
+          onDelete: () => onDeleteHighlight?.call(hl),
+          onCollapse: () => onCollapseHighlightOverlay?.call(),
         ),
       );
     }
 
-    if (belowParagraphWidgets.isEmpty) {
+    if (belowParagraphWidgets.isEmpty && onExplainAi == null) {
       return textWidget;
     }
 
+    final below = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: belowParagraphWidgets,
+    );
     return Column(
       key: ValueKey<String>('text_block_wrap_${postId}_$blockIndex'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -872,11 +888,14 @@ class PostContentView extends StatelessWidget {
       children: <Widget>[
         textWidget,
         SelectionContainer.disabled(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: belowParagraphWidgets,
-          ),
+          child: reduceMotion
+              ? below
+              : AnimatedSize(
+                  duration: DejavuMotion.micro(context),
+                  curve: DejavuMotion.microCurve,
+                  alignment: Alignment.topCenter,
+                  child: below,
+                ),
         ),
       ],
     );
@@ -1749,10 +1768,11 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
 
         final hl = covering!.highlight;
         final isExpanded = widget.expandedHighlightId == hl.id;
-        final brushColor = resolveHighlightBrushColor(tokens, hl.color);
+        final color = hl.isAi ? HighlightColor.c4 : hl.color;
+        final brushColor = resolveHighlightBrushColor(tokens, color);
         final washColor = resolveHighlightWashColor(
           tokens,
-          hl.color,
+          color,
           expanded: isExpanded,
         );
         final onTap = widget.onTapHighlight != null
@@ -1761,11 +1781,17 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
 
         final underline = EditorialHighlightStyle.underlineMetrics(
           hasNote: hl.hasNote,
+          isAi: hl.isAi,
         );
+        final ink = hl.isAi
+            ? (isExpanded
+                  ? EditorialHighlightStyle.expandedAiInk(tokens)
+                  : tokens.inkPrimary)
+            : base.style.color;
         final hlStyle = base.style.copyWith(
           color: isSearchHit && widget.isActiveSearchMatchFloor
               ? tokens.inkOnAccent
-              : (isSearchHit ? tokens.accentPrimary : base.style.color),
+              : (isSearchHit ? tokens.accentPrimary : ink),
           backgroundColor: isSearchHit
               ? (widget.isActiveSearchMatchFloor
                     ? tokens.accentPrimary

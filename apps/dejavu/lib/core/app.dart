@@ -998,11 +998,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           ref.read(aiSidePaneOpenProvider.notifier).set(true);
         },
         onOpenAiQa: () {
-          // Entering from an image citation already supplied the exact
-          // post and image. Do not replace that handoff with a blank QA tab.
+          // Preserve image and selection handoffs when opening the QA tab.
           final pending = ref.read(aiStudioLaunchIntentProvider);
           if (pending?.threadId == selection.threadId &&
-              pending?.focusedImage != null) {
+              (pending?.focusedImage != null ||
+                  pending?.prefilledQuestion != null)) {
             ref.read(aiSidePaneOpenProvider.notifier).set(true);
             return;
           }

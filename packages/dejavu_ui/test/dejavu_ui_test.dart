@@ -1890,8 +1890,42 @@ void main() {
     );
 
     test(
+      'expanded AI text and soft action labels retain contrast on both reading surfaces',
+      () {
+        for (final tokens in DejavuThemeTokens.builtInThemes) {
+          final ink = EditorialHighlightStyle.expandedAiInk(tokens);
+          final wash = EditorialHighlightStyle.washColor(
+            tokens,
+            EditorialHighlightSlot.c4,
+            expanded: true,
+          );
+          expect(wash.a, 0.16);
+          for (final surface in [tokens.bgCanvas, tokens.bgSurface]) {
+            expect(
+              contrastRatio(ink, Color.alphaBlend(wash, surface)),
+              greaterThanOrEqualTo(11),
+            );
+            expect(
+              contrastRatio(
+                tokens.accentAi,
+                Color.alphaBlend(tokens.accentAiSoft, surface),
+              ),
+              greaterThanOrEqualTo(4.5),
+            );
+          }
+        }
+      },
+    );
+
+    test(
       'EditorialHighlightStyle uses single solid underline for pure highlights and double underline for annotated highlights',
       () {
+        final ai = EditorialHighlightStyle.underlineMetrics(
+          hasNote: true,
+          isAi: true,
+        );
+        expect(ai.style, TextDecorationStyle.dashed);
+        expect(ai.thickness, 1.6);
         final pure = EditorialHighlightStyle.underlineMetrics(hasNote: false);
         expect(pure.style, TextDecorationStyle.solid);
         expect(pure.thickness, EditorialHighlightStyle.underlineThickness);

@@ -108,7 +108,7 @@
 4. `v_thread_snapshots`：`tid, ts, ts_ms, reply_count, view_count`
 5. `v_favorites`：`tid, board_id, board_name, title, reply_count, last_post_at, last_poster, synced_at`
 6. `v_notes`：`post_id, tid, floor, board_id, board_name, thread_title, author_id, author_name, is_op, explicit_bookmark, note_text, plain_text, saved_at, saved_ms`
-7. `v_highlights`：`id, tid, post_id, color, exact_text, prefix, suffix, note_text, created_at, created_ms`
+7. `v_highlights`：`id, tid, post_id, color, origin, exact_text, prefix, suffix, note_text, created_at, created_ms`
 8. `v_reading_log`：`date_key, tid, title, board_id, first_opened_at, last_opened_at, last_seen_replies, current_replies, reply_delta`
 9. `v_summaries`：`tid, title, mode, covered_posts, summary_md, created_at, created_ms`
 10. `v_artifacts`：`id, kind, title, brief, pinned, board_scope, updated_at, updated_ms, body_excerpt`
@@ -143,7 +143,7 @@
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`），默认 `maxTurns: 6`；
   - `ThreadSummaryService`（单帖总结启用工具路径）：挂载 `/current/thread/` 并默认关闭 `remoteForumEnabled`（本地 `sql`/`sh` + 按需 `view_image` + 可选联网 `web_search`/`fetch_url`）；
   - `DailyRecapService`：经 `DejavuVfsToolset` 提供 `sql`/`sh`/`forum_sync`（+ 可选联网）。
-- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，共 31 项（关闭交易扩展 30 项）：
+- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，共 33 项（关闭交易扩展 32 项）：
   - 工具 Schema：`toolSql`、`toolSh`、`toolForumSync`、`toolWebSearch`、`toolFetchUrl`、`toolViewImage`（6 个正交工具）；
   - 「全量系统提示词总览」直接展示生产态 6 工具拼装与 Schema Token 估算。
 - **开发者调试工作台（`DebugAiLabTab` & `DebugAiRunInspector`）**：
@@ -214,3 +214,5 @@ dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
 | 今日追平 Stage 2 | 2 张 | 2 次 | 仅在图载关键信息时抽检，最长边 1024px |
 
 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+
+[本地划线投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 将 `origin` 暴露给 `v_highlights` 与 `AgentLocalPostHighlight`。[VFS](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在索引末列保留来源，在正文和[日报材料](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)中明确标记 AI 批注，避免误作读者观点。

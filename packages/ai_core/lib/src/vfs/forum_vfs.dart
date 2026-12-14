@@ -307,7 +307,7 @@ name: dejavu-forum-vfs
   - `v_thread_snapshots(tid,ts,ts_ms,reply_count,view_count)`
   - `v_favorites(tid,board_id,board_name,title,reply_count,last_post_at,last_poster,synced_at)`
   - `v_notes(post_id,tid,floor,board_id,board_name,thread_title,author_id,author_name,is_op,explicit_bookmark,note_text,plain_text,saved_at)`
-  - `v_highlights(id,tid,post_id,color,exact_text,prefix,suffix,note_text,created_at)`
+  - `v_highlights(id,tid,post_id,color,origin,exact_text,prefix,suffix,note_text,created_at)`
   - `v_reading_log(date_key,tid,title,board_id,last_seen_replies,current_replies,reply_delta,last_opened_at,active_seconds)`
   - `v_summaries(tid,title,mode,covered_posts,summary_md,created_at)`
   - `v_image_readings(rowid,image_key,tid,post_id,floor,image_index,short_label,summary_text,ocr_text,detail_level,source,model,updated_at,updated_ms)` + ai_image_reading_fts
@@ -1289,7 +1289,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       for (final h in highlights) {
         buf.writeln(
           '- [${h.color}] (pid=${h.postId}) 「${h.exactText}」'
-          '${h.noteText.trim().isNotEmpty ? ' — 批注：${h.noteText.trim()}' : ''}',
+          '${h.noteText.trim().isNotEmpty ? ' — ${h.origin == 'ai' ? 'AI 划线批注' : '批注'}：${h.noteText.trim()}' : ''}',
         );
       }
       buf.writeln();
@@ -1488,7 +1488,9 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       final hls = await forum.loadLocalPostHighlights(limit: 300);
       if (segs[2] == 'index.tsv') {
         final buf = StringBuffer()
-          ..writeln('cite\tcreated_at\tcolor\ttid\tpost_id\texact_text\tnote');
+          ..writeln(
+            'cite\tcreated_at\tcolor\ttid\tpost_id\texact_text\tnote\torigin',
+          );
         for (final h in hls) {
           final cite = citations.registerThread(
             threadId: h.threadId,
@@ -1496,7 +1498,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
           );
           markThreadActive(h.threadId, aliasKey: cite.key);
           buf.writeln(
-            '[${cite.key}]\t${_ymd(h.createdAt.toLocal())}\t${h.color}\t${h.threadId}\t${h.postId}\t${_tsvCell(h.exactText)}\t${_tsvCell(h.noteText)}',
+            '[${cite.key}]\t${_ymd(h.createdAt.toLocal())}\t${h.color}\t${h.threadId}\t${h.postId}\t${_tsvCell(h.exactText)}\t${_tsvCell(h.noteText)}\t${h.origin}',
           );
         }
         return buf.toString();
@@ -1521,7 +1523,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
           for (final h in e.value) {
             buf.writeln(
               '- [${h.color}] (${_ymd(h.createdAt.toLocal())} pid=${h.postId}) 「${h.exactText}」'
-              '${h.noteText.trim().isNotEmpty ? ' — 批注：${h.noteText.trim()}' : ''}',
+              '${h.noteText.trim().isNotEmpty ? ' — ${h.origin == 'ai' ? 'AI 划线批注' : '批注'}：${h.noteText.trim()}' : ''}',
             );
           }
         }

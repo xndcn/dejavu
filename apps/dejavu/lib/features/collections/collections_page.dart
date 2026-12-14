@@ -62,6 +62,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   _NoteViewMode _noteViewMode = _NoteViewMode.grouped;
   bool _explicitBookmarkOnly = false;
   HighlightColor? _selectedHighlightColor;
+  HighlightOrigin? _origin;
   String? _selectedInitialHighlightId;
   NoteHighlightRailCounts _railCounts = const NoteHighlightRailCounts(
     totalFloors: 0,
@@ -145,7 +146,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           });
     }
     final noteKey =
-        '$_searchQuery|${_selectedNoteBoardId ?? ''}|$_annotatedOnly|$_explicitBookmarkOnly|${_selectedHighlightColor?.key ?? ''}';
+        '$_searchQuery|${_selectedNoteBoardId ?? ''}|$_annotatedOnly|$_explicitBookmarkOnly|$_origin|${_selectedHighlightColor?.key ?? ''}';
     if (!identical(_streamStore, store) || _noteStreamKey != noteKey) {
       _noteStreamKey = noteKey;
       unawaited(_noteSub?.cancel());
@@ -156,6 +157,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
             annotatedOnly: _annotatedOnly,
             explicitBookmarkOnly: _explicitBookmarkOnly,
             highlightColor: _selectedHighlightColor,
+            origin: _origin,
           )
           .listen((items) {
             if (!mounted) return;
@@ -379,6 +381,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       _annotatedOnly = false;
       _selectedNoteBoardId = null;
       _explicitBookmarkOnly = false;
+      _origin = null;
       _selectedHighlightColor = null;
     }
     if (intent.focusPostId != null) {
@@ -504,6 +507,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
     String? authorName,
     int? replyCount,
     bool openReplies = false,
+    bool openAiOnEnter = false,
   }) {
     final selection = ThreadSelection(
       threadId: threadId,
@@ -513,6 +517,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       authorName: authorName,
       replyCount: replyCount,
       openReplies: openReplies,
+      openAiOnEnter: openAiOnEnter,
       returnToCollections: true,
     );
     if (widget.onOpenThread != null) {
@@ -593,6 +598,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
       _annotatedOnly = false;
       _selectedNoteBoardId = null;
       _explicitBookmarkOnly = false;
+      _origin = null;
       _selectedHighlightColor = null;
     });
     final match = _latestNotes
@@ -691,6 +697,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
             _annotatedOnly = false;
             _selectedNoteBoardId = null;
             _explicitBookmarkOnly = false;
+            _origin = null;
             _selectedHighlightColor = null;
             if (pendingIntent.focusPostId == null) {
               final match = _latestNotes
@@ -1485,11 +1492,19 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                 counts: _railCounts,
                 explicitBookmarkOnly: _explicitBookmarkOnly,
                 selectedColor: _selectedHighlightColor,
-                onSelectAll: () => setState(() {
+                origin: _origin,
+                onOrigin: (origin) => setState(() {
+                  _origin = origin;
                   _explicitBookmarkOnly = false;
                   _selectedHighlightColor = null;
                 }),
+                onSelectAll: () => setState(() {
+                  _explicitBookmarkOnly = false;
+                  _origin = null;
+                  _selectedHighlightColor = null;
+                }),
                 onSelectExplicitOnly: () => setState(() {
+                  _origin = null;
                   _explicitBookmarkOnly = !_explicitBookmarkOnly;
                   if (_explicitBookmarkOnly) _selectedHighlightColor = null;
                 }),
@@ -1607,6 +1622,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
           return _CompactNoteRow(
             entry: entry,
             focusedHighlightColor: _selectedHighlightColor,
+            origin: _origin,
             showSourceTitle: true,
             selected: isMasterDetail && entry.note.postId == selectedPostId,
             highlightQuery: _searchQuery,
@@ -1667,6 +1683,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
               rowBuilder: (entry, isLast) => _CompactNoteRow(
                 entry: entry,
                 focusedHighlightColor: _selectedHighlightColor,
+                origin: _origin,
                 showSourceTitle: false,
                 showBottomBorder: !isLast,
                 selected: isMasterDetail && entry.note.postId == selectedPostId,
@@ -1916,8 +1933,13 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         return;
       }
     }
+    final intent = ref.read(aiStudioLaunchIntentProvider);
     _openThread(
       note.threadId,
+      openAiOnEnter:
+          intent?.threadId == note.threadId &&
+          intent?.focusedPostId == note.postId &&
+          intent?.prefilledQuestion != null,
       locator: ContainingPost(note.postId),
       title: note.threadTitle,
       boardId: note.boardId,
@@ -1987,6 +2009,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
         : (_annotatedOnly ||
               _selectedNoteBoardId != null ||
               _explicitBookmarkOnly ||
+              _origin != null ||
               _selectedHighlightColor != null);
 
     if (isFavoritesTab) {
@@ -2059,6 +2082,7 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                   _annotatedOnly = false;
                   _selectedNoteBoardId = null;
                   _explicitBookmarkOnly = false;
+                  _origin = null;
                   _selectedHighlightColor = null;
                 }),
               ),
@@ -2358,12 +2382,14 @@ class _CompactNoteRow extends StatefulWidget {
     required this.onJumpLive,
     required this.onDelete,
     this.focusedHighlightColor,
+    this.origin,
     this.onTapHighlight,
     this.showBottomBorder = true,
   });
 
   final LocalPostNoteWithHighlights entry;
   final HighlightColor? focusedHighlightColor;
+  final HighlightOrigin? origin;
   final bool showSourceTitle;
   final bool selected;
   final String highlightQuery;
@@ -2473,7 +2499,9 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
     final type = DejavuTypography.of(context);
     final isDesktop = DejavuMotion.isDesktopPlatform();
     final note = widget.entry.note;
-    final allHighlights = widget.entry.highlights;
+    final allHighlights = widget.entry.highlights
+        .where((h) => widget.origin == null || h.origin == widget.origin)
+        .toList();
     final visibleHighlights = widget.focusedHighlightColor == null
         ? allHighlights
         : allHighlights
@@ -2632,7 +2660,8 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
 
                     if (hasHighlights) ...<Widget>[
                       // State 1 & State 2: Floor-level note (if any) first, then nested colored highlight sub-rows.
-                      if (note.hasNote) ...<Widget>[
+                      if (note.hasNote &&
+                          widget.origin != HighlightOrigin.ai) ...<Widget>[
                         const SizedBox(height: 5),
                         Container(
                           key: ValueKey<String>(
@@ -2689,62 +2718,72 @@ class _CompactNoteRowState extends State<_CompactNoteRow> {
                           borderRadius: BorderRadius.circular(
                             DejavuThemeTokens.rXs,
                           ),
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
-                            decoration: BoxDecoration(
-                              color: resolveHighlightWashColor(
-                                tokens,
-                                hl.color,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rXs,
-                              ),
-                              border: Border(
-                                left: BorderSide(
-                                  color: resolveHighlightBrushColor(
-                                    tokens,
-                                    hl.color,
-                                  ),
-                                  width: 2.5,
+                          child: CustomPaint(
+                            foregroundPainter: hl.isAi
+                                ? AiHighlightRule(tokens.accentAi)
+                                : null,
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
+                              decoration: BoxDecoration(
+                                color: resolveHighlightWashColor(
+                                  tokens,
+                                  hl.color,
                                 ),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                _HighlightedText(
-                                  text: hl.exactText
-                                      .replaceAll(RegExp(r'\s+'), ' ')
-                                      .trim(),
-                                  query: widget.highlightQuery,
-                                  maxLines: 2,
-                                  style: type.readingBody.copyWith(
-                                    fontFamily: DejavuFonts.serif,
-                                    fontFamilyFallback:
-                                        DejavuFonts.serifFallback,
-                                    fontSize: 12.5,
-                                    height: 1.42,
-                                    fontWeight: FontWeight.w400,
-                                    color: tokens.inkPrimary,
-                                  ),
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
                                 ),
-                                if (hl.hasNote) ...<Widget>[
-                                  const SizedBox(height: 2.5),
+                                border: hl.isAi
+                                    ? null
+                                    : Border(
+                                        left: BorderSide(
+                                          color: resolveHighlightBrushColor(
+                                            tokens,
+                                            hl.color,
+                                          ),
+                                          width: 2.5,
+                                        ),
+                                      ),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  if (hl.isAi) const AiHighlightLabel(),
                                   _HighlightedText(
-                                    text: hl.noteText
+                                    text: hl.exactText
                                         .replaceAll(RegExp(r'\s+'), ' ')
                                         .trim(),
                                     query: widget.highlightQuery,
-                                    maxLines: 1,
-                                    style: type.uiLabel.copyWith(
-                                      fontSize: 11.5,
-                                      height: 1.32,
+                                    maxLines: 2,
+                                    style: type.readingBody.copyWith(
+                                      fontFamily: DejavuFonts.serif,
+                                      fontFamilyFallback:
+                                          DejavuFonts.serifFallback,
+                                      fontSize: 12.5,
+                                      height: 1.42,
                                       fontWeight: FontWeight.w400,
-                                      color: tokens.inkMuted,
+                                      color: tokens.inkPrimary,
                                     ),
                                   ),
+                                  if (hl.hasNote) ...<Widget>[
+                                    const SizedBox(height: 2.5),
+                                    _HighlightedText(
+                                      text: hl.noteText
+                                          .replaceAll(RegExp(r'\s+'), ' ')
+                                          .trim(),
+                                      query: widget.highlightQuery,
+                                      maxLines: 1,
+                                      style: type.uiLabel.copyWith(
+                                        fontSize: 11.5,
+                                        height: 1.32,
+                                        fontWeight: FontWeight.w400,
+                                        color: hl.isAi
+                                            ? tokens.inkSecondary
+                                            : tokens.inkMuted,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
                           ),
                         ),
@@ -3124,6 +3163,8 @@ class _NotesColorQuickFilterRail extends StatelessWidget {
     required this.counts,
     required this.explicitBookmarkOnly,
     required this.selectedColor,
+    required this.origin,
+    required this.onOrigin,
     required this.onSelectAll,
     required this.onSelectExplicitOnly,
     required this.onSelectColor,
@@ -3132,6 +3173,8 @@ class _NotesColorQuickFilterRail extends StatelessWidget {
   final NoteHighlightRailCounts counts;
   final bool explicitBookmarkOnly;
   final HighlightColor? selectedColor;
+  final HighlightOrigin? origin;
+  final ValueChanged<HighlightOrigin> onOrigin;
   final VoidCallback onSelectAll;
   final VoidCallback onSelectExplicitOnly;
   final ValueChanged<HighlightColor> onSelectColor;
@@ -3140,7 +3183,8 @@ class _NotesColorQuickFilterRail extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final isAll = !explicitBookmarkOnly && selectedColor == null;
+    final isAll =
+        !explicitBookmarkOnly && selectedColor == null && origin == null;
 
     return Container(
       key: const Key('collections_notes_quick_filter_rail'),
@@ -3149,111 +3193,142 @@ class _NotesColorQuickFilterRail extends StatelessWidget {
         color: tokens.bgCanvas,
         border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: <Widget>[
-            _RailPill(
-              key: const Key('notes_rail_all'),
-              selected: isAll,
-              onTap: onSelectAll,
-              child: Text(
-                '全部',
-                style: type.uiLabel.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: isAll ? FontWeight.w600 : FontWeight.w500,
-                  color: isAll ? tokens.accentPrimary : tokens.inkSecondary,
-                ),
+      child: Wrap(
+        runSpacing: 6,
+        spacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          _RailPill(
+            key: const Key('notes_rail_all'),
+            selected: isAll,
+            onTap: onSelectAll,
+            child: Text(
+              '全部',
+              style: type.uiLabel.copyWith(
+                fontSize: 11.5,
+                fontWeight: isAll ? FontWeight.w600 : FontWeight.w500,
+                color: isAll ? tokens.accentPrimary : tokens.inkSecondary,
               ),
             ),
-            const SizedBox(width: 6),
+          ),
+          for (final source in HighlightOrigin.values) ...[
             _RailPill(
-              key: const Key('notes_rail_explicit'),
-              selected: explicitBookmarkOnly,
-              onTap: onSelectExplicitOnly,
+              key: Key('notes_rail_origin_${source.key}'),
+              selected: origin == source,
+              onTap: () => onOrigin(source),
+              accentOverride: source == HighlightOrigin.ai
+                  ? tokens.accentAi
+                  : null,
               child: Row(
                 mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  EditorialBookmarkGlyph(
-                    saved: true,
-                    size: 10,
-                    cutoutColor: explicitBookmarkOnly
-                        ? tokens.accentPrimarySoft
-                        : tokens.bgSurface,
-                  ),
-                  const SizedBox(width: 4),
+                children: [
+                  if (source == HighlightOrigin.ai) ...[
+                    Icon(
+                      FLucideIcons.sparkles,
+                      size: 11,
+                      color: tokens.accentAi,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
                   Text(
-                    '整楼',
+                    source == HighlightOrigin.ai ? 'AI' : '手写',
                     style: type.uiLabel.copyWith(
                       fontSize: 11.5,
-                      fontWeight: explicitBookmarkOnly
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: explicitBookmarkOnly
+                      color: source == HighlightOrigin.ai
+                          ? tokens.accentAi
+                          : origin == source
                           ? tokens.accentPrimary
                           : tokens.inkSecondary,
-                    ),
-                  ),
-                  const SizedBox(width: 3),
-                  Text(
-                    '${counts.explicitBookmarkFloors}',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: explicitBookmarkOnly
-                          ? tokens.accentPrimary
-                          : tokens.inkMuted,
                     ),
                   ),
                 ],
               ),
             ),
-            Container(
-              width: 1,
-              height: 14,
-              margin: const EdgeInsets.symmetric(horizontal: 8),
-              color: tokens.borderSubtle,
-            ),
-            for (final color in HighlightColor.values) ...<Widget>[
-              Tooltip(
-                message: resolveHighlightTraditionalName(tokens, color),
-                child: _RailPill(
-                  key: Key('notes_rail_color_${color.key}'),
-                  selected: selectedColor == color,
-                  accentOverride: resolveHighlightBrushColor(tokens, color),
-                  onTap: () => onSelectColor(color),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: resolveHighlightBrushColor(tokens, color),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${counts.countForColor(color)}',
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          fontWeight: selectedColor == color
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: selectedColor == color
-                              ? tokens.inkPrimary
-                              : tokens.inkSecondary,
-                        ),
-                      ),
-                    ],
+          ],
+          _RailPill(
+            key: const Key('notes_rail_explicit'),
+            selected: explicitBookmarkOnly,
+            onTap: onSelectExplicitOnly,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                EditorialBookmarkGlyph(
+                  saved: true,
+                  size: 10,
+                  cutoutColor: explicitBookmarkOnly
+                      ? tokens.accentPrimarySoft
+                      : tokens.bgSurface,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  '整楼',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: explicitBookmarkOnly
+                        ? FontWeight.w600
+                        : FontWeight.w500,
+                    color: explicitBookmarkOnly
+                        ? tokens.accentPrimary
+                        : tokens.inkSecondary,
                   ),
                 ),
-              ),
-              const SizedBox(width: 5),
+                const SizedBox(width: 3),
+                Text(
+                  '${counts.explicitBookmarkFloors}',
+                  style: type.metaMono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: explicitBookmarkOnly
+                        ? tokens.accentPrimary
+                        : tokens.inkMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Wrap(
+            spacing: 5,
+            children: [
+              for (final color in HighlightColor.values) ...<Widget>[
+                Tooltip(
+                  message: resolveHighlightTraditionalName(tokens, color),
+                  child: _RailPill(
+                    key: Key('notes_rail_color_${color.key}'),
+                    selected: selectedColor == color,
+                    accentOverride: resolveHighlightBrushColor(tokens, color),
+                    onTap: () => onSelectColor(color),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: resolveHighlightBrushColor(tokens, color),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${counts.countForColor(color)}',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            fontWeight: selectedColor == color
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: selectedColor == color
+                                ? tokens.inkPrimary
+                                : tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ],
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }

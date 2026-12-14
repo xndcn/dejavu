@@ -44,6 +44,7 @@ export 'src/prompt_registry.dart';
 export 'src/editorial_request.dart';
 export 'src/followup_stream_filter.dart';
 export 'src/post_excerpt_builder.dart';
+export 'src/selection_explain_service.dart';
 export 'src/stores.dart';
 export 'src/usage_analytics.dart';
 export 'src/thread_gist_service.dart';

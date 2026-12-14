@@ -16,6 +16,7 @@ extension type const SummaryMode(String name) {
 enum AiFeature {
   threadSummary,
   threadGist,
+  selectionExplain,
   threadQa,
   hotRadar,
   dailyDigest,

@@ -41,6 +41,7 @@ import 'post_image.dart';
 import 'post_image_menu.dart';
 import 'reader_sheets.dart';
 import 'reply_ribbon.dart';
+import 'selection_explanation.dart';
 import 'thread_minimap_model.dart';
 import 'thread_minimap_scrubber.dart';
 import 'video_player_backend.dart';
@@ -239,7 +240,8 @@ typedef _AnchorPage = ({
   ForumException? refreshError,
 });
 
-class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
+class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
+    with SelectionExplanation<ThreadReaderPane> {
   final ScrollController _scrollController = ScrollController();
   final ListController _listController = ListController();
 
@@ -1137,6 +1139,51 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     });
   }
 
+  @override
+  List<LocalPostHighlight> get savedExplanationRows => _threadHighlights;
+  @override
+  void displayExplanation(String? id) {
+    _expandedHighlightId = id;
+    _editingHighlightId = null;
+    _quickActionHighlightId = null;
+    _bookmarkToast = null;
+  }
+
+  @override
+  void explanationMessage(String message) =>
+      _showBookmarkToast(message: message);
+
+  void _explain(
+    Post post, {
+    ResolvedHighlightSelection? selection,
+    LocalPostHighlight? existing,
+    SelectionExplainMode mode = SelectionExplainMode.explain,
+  }) {
+    final op = _allPosts.where((p) => p.floor == 1 && !p.isDeleted).firstOrNull;
+    unawaited(
+      explainSelection(
+        threadId: widget.selection.threadId,
+        threadTitle: _title,
+        boardId: _boardId,
+        boardName: ref.read(boardCatalogProvider).label(_boardId),
+        post: post,
+        page: _pageNumberForPost(post.id),
+        isOp:
+            post.floor == 1 ||
+            (_opAuthorId != null && post.authorId == _opAuthorId),
+        opExcerpt: op?.content.plainText() ?? _cachedSummary?.summaryMd,
+        selection: selection,
+        existing: existing,
+        mode: mode,
+      ),
+    );
+  }
+
+  void _escalateToStudio(LocalPostHighlight hl, Post post) {
+    prepareStudio(hl, post.floor);
+    widget.onOpenAiQa?.call();
+  }
+
   void _watchThreadHighlights() {
     unawaited(_threadHighlightsSub?.cancel());
     final store = ref.read(collectionsStoreProvider);
@@ -1151,8 +1198,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       }
       setState(() {
         _threadHighlights = items;
+        reconcileExplanation(items);
         _highlightsByPostId = byPost;
         if (_expandedHighlightId != null &&
+            previewId != _expandedHighlightId &&
             !items.any((h) => h.id == _expandedHighlightId)) {
           _expandedHighlightId = null;
           _editingHighlightId = null;
@@ -1281,6 +1330,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _lastSelectedText = '';
       _selectionTracker.clearAll();
       if (openNoteEditor) {
+        cancelExplanation();
         _expandedHighlightId = created.id;
         _editingHighlightId = created.id;
         _quickActionHighlightId = null;
@@ -1292,6 +1342,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         primaryLabel: '+ 写批注',
         onPrimary: () {
           setState(() {
+            cancelExplanation();
             _bookmarkToast = null;
             _expandedHighlightId = created.id;
             _editingHighlightId = created.id;
@@ -1314,6 +1365,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   void _handleTapHighlight(LocalPostHighlight hl) {
+    if (previewId == hl.id) {
+      setState(() {
+        cancelExplanation();
+        displayExplanation(null);
+      });
+      return;
+    }
+    cancelExplanation();
     setState(() {
       if (hl.hasNote) {
         if (_expandedHighlightId == hl.id && _editingHighlightId != hl.id) {
@@ -1367,15 +1426,6 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _showBookmarkToast(
       message: noteText.trim().isEmpty ? '已清空句级批注（保留划线）' : '已保存句级批注',
     );
-  }
-
-  void _copyHighlightWithOptionalNote(LocalPostHighlight hl) {
-    final text = hl.hasNote
-        ? '${hl.exactText}\n\n${hl.noteText}'
-        : hl.exactText;
-    unawaited(Clipboard.setData(ClipboardData(text: text)));
-    unawaited(HapticFeedback.lightImpact());
-    _showBookmarkToast(message: hl.hasNote ? '已复制划线原句与批注' : '已复制划线原句');
   }
 
   Future<void> _deleteHighlightWithUndo(LocalPostHighlight hl) async {
@@ -1447,6 +1497,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   bool _handleHighlightEscape() {
+    if (explanationActive) {
+      setState(() {
+        cancelExplanation();
+        displayExplanation(null);
+      });
+      return true;
+    }
     if (_minimapColorFocus != null || _minimapVideoFocus) {
       setState(() {
         _minimapColorFocus = null;
@@ -1496,6 +1553,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       });
     }
     setState(() {
+      cancelExplanation();
       _expandedHighlightId = highlight.id;
       _editingHighlightId = highlight.hasNote ? null : highlight.id;
       _quickActionHighlightId = null;
@@ -2009,6 +2067,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             ? '拉取第 $targetPage 页原帖'
             : '定位原楼 ↗',
         onJumpToLivePost: (selected) {
+          final intent = ref.read(aiStudioLaunchIntentProvider);
+          if (intent?.threadId == selected.threadId &&
+              intent?.focusedPostId == selected.postId &&
+              intent?.prefilledQuestion != null) {
+            widget.onOpenAiQa?.call();
+            return;
+          }
           if (selected.page != null && selected.page! >= 1) {
             _navigateToPage(PageNumber(selected.page!));
           } else {
@@ -2100,6 +2165,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       _dismissedInlineNudge = false;
       _watchThreadSummary();
       _watchThreadNotes();
+      cancelExplanation();
+      if (changedThread) {
+        _threadHighlights = const [];
+        _highlightsByPostId = const {};
+        _watchThreadHighlights();
+      }
       _expandedHighlightId = null;
       _editingHighlightId = null;
       _quickActionHighlightId = null;
@@ -2192,6 +2263,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final current = ModalRoute.isCurrentOf(context) ?? true;
+    if (!current && _wasCurrent && explanationActive) {
+      cancelExplanation();
+      displayExplanation(null);
+    }
     if (current && !_wasCurrent) {
       _readFlusher.register(
         _flushReadProgress,
@@ -4460,9 +4535,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                       ? savedItems[index - 1].post?.id
                                       : null),
                           ),
-                          highlights:
-                              _highlightsByPostId[post.id] ??
-                              const <LocalPostHighlight>[],
+                          highlights: withPreview(
+                            post.id,
+                            _highlightsByPostId[post.id] ?? const [],
+                          ),
+                          explanation: streamFor(post.id),
+                          onExplainAi: (hl, mode) =>
+                              _explain(post, existing: hl, mode: mode),
+                          onEscalateToStudio: (hl) =>
+                              _escalateToStudio(hl, post),
                           searchHighlightQuery: _findQuery.trim().isEmpty
                               ? null
                               : _findQuery,
@@ -4477,7 +4558,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           onChangeHighlightColor: (hl, color) =>
                               unawaited(_changeHighlightColor(hl, color)),
                           onSaveHighlightNote: _saveHighlightNote,
-                          onCopyHighlight: _copyHighlightWithOptionalNote,
+                          onCopyHighlight: copyHighlight,
                           onDeleteHighlight: (hl) =>
                               unawaited(_deleteHighlightWithUndo(hl)),
                           onOpenHighlightAnnotate: (hl) => setState(() {
@@ -4486,6 +4567,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             _quickActionHighlightId = null;
                           }),
                           onCollapseHighlightOverlay: () => setState(() {
+                            cancelExplanation();
                             _expandedHighlightId = null;
                             _editingHighlightId = null;
                             _quickActionHighlightId = null;
@@ -4716,9 +4798,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                 ? null
                                 : posts[index - 1].id,
                           ),
-                          highlights:
-                              _highlightsByPostId[post.id] ??
-                              const <LocalPostHighlight>[],
+                          highlights: withPreview(
+                            post.id,
+                            _highlightsByPostId[post.id] ?? const [],
+                          ),
+                          explanation: streamFor(post.id),
+                          onExplainAi: (hl, mode) =>
+                              _explain(post, existing: hl, mode: mode),
+                          onEscalateToStudio: (hl) =>
+                              _escalateToStudio(hl, post),
                           searchHighlightQuery: _findQuery.trim().isEmpty
                               ? null
                               : _findQuery,
@@ -4733,7 +4821,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           onChangeHighlightColor: (hl, color) =>
                               unawaited(_changeHighlightColor(hl, color)),
                           onSaveHighlightNote: _saveHighlightNote,
-                          onCopyHighlight: _copyHighlightWithOptionalNote,
+                          onCopyHighlight: copyHighlight,
                           onDeleteHighlight: (hl) =>
                               unawaited(_deleteHighlightWithUndo(hl)),
                           onOpenHighlightAnnotate: (hl) => setState(() {
@@ -4742,6 +4830,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             _quickActionHighlightId = null;
                           }),
                           onCollapseHighlightOverlay: () => setState(() {
+                            cancelExplanation();
                             _expandedHighlightId = null;
                             _editingHighlightId = null;
                             _quickActionHighlightId = null;
@@ -4887,6 +4976,17 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             children: <Widget>[
               HighlightSelectionFloatingBar(
                 activeColor: _lastBrushColor,
+                onExplainAi: () {
+                  final range =
+                      exactHit?.selection ??
+                      resolveHighlightSelectionInContent(
+                        targetPost.content,
+                        selected,
+                      );
+                  selectableRegionState.hideToolbar();
+                  selectableRegionState.clearSelection();
+                  _explain(targetPost, selection: range);
+                },
                 onPickColor: (color) {
                   selectableRegionState.hideToolbar();
                   selectableRegionState.clearSelection();

@@ -206,6 +206,11 @@ final class LocalPostNoteWithHighlights {
   bool get hasHighlights => highlights.isNotEmpty;
 }
 
+/// A local edit, insertion or deletion won the race with a pending model call.
+final class HighlightConflictException implements Exception {
+  const HighlightConflictException();
+}
+
 /// Outcome returned by [CollectionsStore.deleteHighlight] so callers can offer
 /// `[撤销]` and optionally clean up an empty implicit snapshot.
 final class DeletedHighlightResult {
@@ -1156,6 +1161,44 @@ class CollectionsStore {
   // Multi-color sentence highlights & inline notes (`local_post_highlight`)
   // ---------------------------------------------------------------------------
 
+  /// Compare against the current content, so even an edited post with shifted
+  /// offsets resolves to its original highlight.
+  Future<LocalPostHighlight?> highlightAt({
+    required String postId,
+    required Content content,
+    required String exactText,
+    required int blockIndex,
+    required int startOffset,
+    required int endOffset,
+  }) async {
+    final rows = await loadHighlightsForPost(postId);
+    return rows.where((row) {
+      if (row.exactText != exactText) return false;
+      final anchor = reanchorHighlight(content, row);
+      return anchor.blockIndex == blockIndex &&
+          anchor.startOffset == startOffset &&
+          anchor.endOffset == endOffset;
+    }).firstOrNull;
+  }
+
+  Future<void> _checkNewAiHighlight(
+    LocalPostHighlight hl,
+    Content content,
+  ) async {
+    if (!hl.isAi) return;
+    final existing = await highlightAt(
+      postId: hl.postId,
+      content: content,
+      exactText: hl.exactText,
+      blockIndex: hl.blockIndex,
+      startOffset: hl.startOffset,
+      endOffset: hl.endOffset,
+    );
+    if (existing != null && existing.id != hl.id) {
+      throw const HighlightConflictException();
+    }
+  }
+
   /// Creates or updates a sentence highlight inside a single transaction.
   /// If the target post has no `local_post_note` snapshot yet, automatically
   /// creates a permanent anti-rot snapshot with `explicitBookmark = false`;
@@ -1168,6 +1211,8 @@ class CollectionsStore {
     required String boardId,
     required Post post,
     required HighlightColor color,
+    HighlightOrigin origin = HighlightOrigin.user,
+    String aiMode = '',
     required int blockIndex,
     required int startOffset,
     required int endOffset,
@@ -1255,6 +1300,8 @@ class CollectionsStore {
         threadId: threadId,
         postId: post.id,
         color: color,
+        origin: origin,
+        aiMode: aiMode,
         blockIndex: blockIndex,
         startOffset: startOffset,
         endOffset: endOffset,
@@ -1268,6 +1315,7 @@ class CollectionsStore {
         ),
         updatedAt: now,
       );
+      await _checkNewAiHighlight(hl, post.content);
       await _insertHighlightRow(hl);
       return hl;
     });
@@ -1279,6 +1327,8 @@ class CollectionsStore {
     required String id,
     required LocalPostNote note,
     required HighlightColor color,
+    HighlightOrigin origin = HighlightOrigin.user,
+    String aiMode = '',
     required int blockIndex,
     required int startOffset,
     required int endOffset,
@@ -1301,6 +1351,8 @@ class CollectionsStore {
         threadId: note.threadId,
         postId: note.postId,
         color: color,
+        origin: origin,
+        aiMode: aiMode,
         blockIndex: blockIndex,
         startOffset: startOffset,
         endOffset: endOffset,
@@ -1314,11 +1366,18 @@ class CollectionsStore {
         ),
         updatedAt: now,
       );
+      await _checkNewAiHighlight(hl, note.content);
+      final touched =
+          await (db.update(db.localPostNoteTable)..where(
+                (t) => t.siteId.equals(siteId) & t.postId.equals(note.postId),
+              ))
+              .write(
+                LocalPostNoteTableCompanion(updatedAtMs: Value<int>(nowMs)),
+              );
+      if (touched != 1 || note.siteId != siteId) {
+        throw const HighlightConflictException();
+      }
       await _insertHighlightRow(hl);
-      await (db.update(db.localPostNoteTable)..where(
-            (t) => t.siteId.equals(note.siteId) & t.postId.equals(note.postId),
-          ))
-          .write(LocalPostNoteTableCompanion(updatedAtMs: Value<int>(nowMs)));
       return hl;
     });
   }
@@ -1375,6 +1434,42 @@ class CollectionsStore {
         ),
       );
     });
+  }
+
+  /// Replace only the annotation, keeping the original selector and snapshot.
+  Future<void> updateHighlightAiContent(
+    String id, {
+    required String noteText,
+    required String aiMode,
+    HighlightOrigin origin = HighlightOrigin.ai,
+    HighlightColor color = HighlightColor.c4,
+    LocalPostHighlight? expected,
+  }) async {
+    if (noteText.trim().isEmpty) return;
+    final changed =
+        await (db.update(db.localPostHighlightTable)..where((t) {
+              final target = t.siteId.equals(siteId) & t.id.equals(id);
+              if (expected == null) return target;
+              // A new edit can share the same millisecond with the request.
+              return target &
+                  t.updatedAtMs.equals(
+                    expected.updatedAt.millisecondsSinceEpoch,
+                  ) &
+                  t.noteText.equals(expected.noteText) &
+                  t.origin.equals(expected.origin.key) &
+                  t.aiMode.equals(expected.aiMode) &
+                  t.color.equals(expected.color.key);
+            }))
+            .write(
+              LocalPostHighlightTableCompanion(
+                noteText: Value(noteText.trim()),
+                aiMode: Value(aiMode),
+                origin: Value(origin.key),
+                color: Value(color.key),
+                updatedAtMs: Value(_clock().millisecondsSinceEpoch),
+              ),
+            );
+    if (changed != 1) throw const HighlightConflictException();
   }
 
   /// Deletes a single highlight and reports whether its owning snapshot was
@@ -1571,6 +1666,7 @@ class CollectionsStore {
     bool annotatedOnly = false,
     bool explicitBookmarkOnly = false,
     HighlightColor? highlightColor,
+    HighlightOrigin? origin,
   }) {
     final normalizedSearch = search?.trim() ?? '';
     final normalizedBoard = boardId?.trim() ?? '';
@@ -1584,12 +1680,24 @@ class CollectionsStore {
     if (explicitBookmarkOnly) {
       whereClauses.add('n.explicit_bookmark = 1');
     }
-    if (highlightColor != null) {
-      whereClauses.add(
+    if (highlightColor != null || origin != null) {
+      final filter = StringBuffer(
         'EXISTS (SELECT 1 FROM local_post_highlight h '
-        'WHERE h.site_id = n.site_id AND h.post_id = n.post_id AND h.color = ?)',
+        'WHERE h.site_id = n.site_id AND h.post_id = n.post_id',
       );
-      vars.add(Variable.withString(highlightColor.key));
+      if (highlightColor != null) {
+        filter.write(' AND h.color = ?');
+        vars.add(Variable.withString(highlightColor.key));
+      }
+      if (origin != null) {
+        filter.write(' AND h.origin = ?');
+        vars.add(Variable.withString(origin.key));
+      }
+      whereClauses.add(
+        origin == HighlightOrigin.user && highlightColor == null
+            ? '(LENGTH(TRIM(n.note_text)) > 0 OR $filter))'
+            : '$filter)',
+      );
     }
     if (annotatedOnly) {
       whereClauses.add(
@@ -1729,6 +1837,8 @@ class CollectionsStore {
             threadId: hl.threadId,
             postId: hl.postId,
             color: hl.color.key,
+            origin: Value(hl.origin.key),
+            aiMode: Value(hl.aiMode),
             blockIndex: hl.blockIndex,
             startOffset: hl.startOffset,
             endOffset: hl.endOffset,
@@ -1749,6 +1859,8 @@ class CollectionsStore {
       threadId: row.threadId,
       postId: row.postId,
       color: HighlightColor.parse(row.color),
+      origin: HighlightOrigin.parse(row.origin),
+      aiMode: row.aiMode,
       blockIndex: row.blockIndex,
       startOffset: row.startOffset,
       endOffset: row.endOffset,

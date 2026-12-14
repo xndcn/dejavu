@@ -16,46 +16,12 @@ final feedGistBackfillProvider = FutureProvider<void>((ref) async {
 });
 
 final threadGistServiceProvider = Provider<ThreadGistService?>((ref) {
-  // Appearance changes, including the inline toggle, should not close a live client.
-  ref.watch(
-    appSettingsProvider.select(
-      (s) => (
-        s.aiEnabled,
-        s.llmPresetId,
-        s.llmBaseUrl,
-        s.llmApiMode,
-        s.llmModel,
-        s.apiKey,
-        s.contextWindow,
-        s.maxOutputTokens,
-        s.dailyTokenLimit,
-        s.monthlyTokenLimit,
-        s.inputPricePerMillion,
-        s.outputPricePerMillion,
-      ),
-    ),
+  final request = ref.watch(
+    quickEditorialRequestProvider(AiFeature.threadGist),
   );
-  final settings = ref.read(appSettingsProvider);
-  if (settings.apiKey.trim().isEmpty) return null;
-  final provider = ref
-      .watch(appDependenciesProvider)
-      .createLlmProvider(
-        settings,
-        featureTag: AiFeature.threadGist.name,
-        reasoningEffortOverride: LlmReasoningEffort.none,
-      );
-  if (provider == null) return null;
-  ref.onDispose(provider.close);
+  if (request == null) return null;
   return ThreadGistService(
-    request: EditorialRequest(
-      provider: provider,
-      model: settings.llmModel,
-      usageLedger: ref.watch(usageLedgerProvider),
-      budget: settings.toBudgetConfig(),
-      prompts: ref
-          .watch(boardIntelligenceProvider)
-          .prompts(store: ref.watch(promptOverrideStoreProvider)),
-    ),
+    request: request,
     store: ref.watch(threadGistStoreProvider),
     loadPosts: ref.watch(forumRepositoryProvider).loadThreadPostsForGist,
   );

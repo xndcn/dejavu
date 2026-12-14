@@ -119,3 +119,7 @@
 [AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 将 `feedGistEnabled` 存入 `dejavu_feed_gist_enabled`，缺省关闭。[快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 仅在工作台版块 Tab 无输入焦点、无覆盖弹窗时用单键 `V` 切换。`gg` 与 `Shift+G` 继续由阅读器处理。`Esc` 在弹窗、失焦及编辑层之后，先收起当前 Feed 窥视，再处理 AI 侧栏及退回列表。[命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 和 [速查表](../../apps/dejavu/lib/features/command_palette/shortcuts_cheatsheet_dialog.dart) 同步登记。[快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)
 
 [providers.dart](../../apps/dejavu/lib/core/providers.dart) 通过 [FeedGistController](../../apps/dejavu/lib/core/feed_gist_controller.dart) 装配存储、仅本地回填、按需服务与任务状态。每帖使用同一个实现 `ForumCancellation` 的 `LlmCancelToken` 抓取和生成。单帖停止只影响本帖，批量停止同时传递给两个工作任务。速览在创建客户端之前拦截空白 API Key。模型未配置、认证或预算错误由列表提示，提供直达 AI 连接或预算设置的操作。批量的范围固定为发起时所在的版块、子版和排序，关闭速览或切换版块、子版、排序、主标签时停止该批次，避免按钮消失后继续消耗 Token。[开关取消测试](../../apps/dejavu/test/feed_gist_cases.dart) · [双端走查](../../apps/dejavu/integration_test/feed_gist_walkthrough_test.dart)
+
+## 原位解读与追问衔接
+
+[依赖注入](../../apps/dejavu/lib/core/providers.dart) 以功能区分速览和划词的模型客户端，二者共用预算和配置逻辑。[路由](../../apps/dejavu/lib/core/app.dart) 打开桌面追问时保留已有选区问题，移动侧由 AI 底抽屉消费相同意图。[Esc](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先取消正在聚焦的批注编辑。[回归](../../apps/dejavu/test/highlights_and_export_test.dart)

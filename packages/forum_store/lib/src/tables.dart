@@ -505,6 +505,8 @@ class LocalPostHighlightTable extends Table {
   TextColumn get threadId => text()();
   TextColumn get postId => text()();
   TextColumn get color => text()();
+  TextColumn get origin => text().withDefault(const Constant('user'))();
+  TextColumn get aiMode => text().withDefault(const Constant(''))();
   IntColumn get blockIndex => integer()();
   IntColumn get startOffset => integer()();
   IntColumn get endOffset => integer()();

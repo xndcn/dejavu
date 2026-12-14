@@ -188,7 +188,9 @@ abstract final class ThreadNotesMarkdownExporter {
         .toList();
     if (exactLines.isEmpty) return;
 
-    out.writeln('- ${hl.color.markdownDot} ${exactLines.first}');
+    out.writeln(
+      '- ${hl.isAi ? '✦' : hl.color.markdownDot} ${exactLines.first}',
+    );
     for (var i = 1; i < exactLines.length; i++) {
       out.writeln('  ${exactLines[i]}');
     }
@@ -196,7 +198,9 @@ abstract final class ThreadNotesMarkdownExporter {
     final note = hl.noteText.trim();
     if (note.isNotEmpty) {
       final noteLines = note.replaceAll('\r\n', '\n').split('\n');
-      out.writeln('  - ${noteLines.first.trimRight()}');
+      out.writeln(
+        '  - ${hl.isAi ? '[AI 解读] ' : ''}${noteLines.first.trimRight()}',
+      );
       for (var i = 1; i < noteLines.length; i++) {
         final line = noteLines[i].trimRight();
         if (line.isEmpty) {

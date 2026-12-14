@@ -1042,3 +1042,56 @@ final hudHandlesBackProvider = Provider<bool>(
       ref.watch(debugVisibleProvider) &&
       ref.watch(appSettingsProvider.select((s) => s.debugHudEnabled)),
 );
+
+/// Short local-context calls share the same settings, budget and prompt store.
+final quickEditorialRequestProvider =
+    Provider.family<EditorialRequest?, AiFeature>((ref, feature) {
+      // Appearance changes, including the inline toggle, should not close a live client.
+      ref.watch(
+        appSettingsProvider.select(
+          (s) => (
+            s.aiEnabled,
+            s.llmPresetId,
+            s.llmBaseUrl,
+            s.llmApiMode,
+            s.llmModel,
+            s.apiKey,
+            s.contextWindow,
+            s.maxOutputTokens,
+            s.dailyTokenLimit,
+            s.monthlyTokenLimit,
+            s.inputPricePerMillion,
+            s.outputPricePerMillion,
+          ),
+        ),
+      );
+      final settings = ref.read(appSettingsProvider);
+      if (settings.apiKey.trim().isEmpty) return null;
+      final provider = ref
+          .watch(appDependenciesProvider)
+          .createLlmProvider(
+            settings,
+            featureTag: feature.name,
+            reasoningEffortOverride: LlmReasoningEffort.none,
+          );
+      if (provider == null) return null;
+      ref.onDispose(provider.close);
+      return EditorialRequest(
+        provider: provider,
+        model: settings.llmModel,
+        usageLedger: ref.watch(usageLedgerProvider),
+        budget: settings.toBudgetConfig(),
+        prompts: ref
+            .watch(boardIntelligenceProvider)
+            .prompts(store: ref.watch(promptOverrideStoreProvider)),
+      );
+    });
+
+final selectionExplainServiceProvider = Provider<SelectionExplainService?>((
+  ref,
+) {
+  final request = ref.watch(
+    quickEditorialRequestProvider(AiFeature.selectionExplain),
+  );
+  return request == null ? null : SelectionExplainService(request: request);
+});

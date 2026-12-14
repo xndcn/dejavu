@@ -9,6 +9,7 @@ import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/feed/feed_page.dart';
 import '../features/feedback/quick_feedback_popover.dart';
+import '../features/reader/highlight_widgets.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/model_autocomplete_field.dart';
 import 'board_visibility_sheet.dart';
@@ -199,6 +200,7 @@ class _DejavuKeyboardShortcutsLayerState
         ref.read(hudExpandedProvider.notifier).set(false);
         return true;
       }
+      if (HighlightInlineAnnotationDrawer.cancelFocusedEdit()) return true;
       if (modalOpen) {
         if (ref
                 .read(unifiedSearchKeyboardHandleProvider)

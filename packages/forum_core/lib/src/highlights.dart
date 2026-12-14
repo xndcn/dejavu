@@ -40,6 +40,17 @@ enum HighlightColor {
   }
 }
 
+enum HighlightOrigin {
+  user('user'),
+  ai('ai');
+
+  const HighlightOrigin(this.key);
+  final String key;
+
+  static HighlightOrigin parse(String? raw) =>
+      raw?.trim().toLowerCase() == ai.key ? ai : user;
+}
+
 /// Sentence/span-level highlight attached to a forum post's canonical [Content] IR,
 /// storing W3C `TextQuoteSelector` context (`exactText` + 32-char `prefix`/`suffix`)
 /// for resilient re-anchoring across live post edits.
@@ -59,6 +70,8 @@ final class LocalPostHighlight {
     this.prefix = '',
     this.suffix = '',
     this.noteText = '',
+    this.origin = HighlightOrigin.user,
+    this.aiMode = '',
   });
 
   final String id;
@@ -87,6 +100,10 @@ final class LocalPostHighlight {
 
   /// Optional sentence-level note attached to this highlight.
   final String noteText;
+  final HighlightOrigin origin;
+  final String aiMode;
+
+  bool get isAi => origin == HighlightOrigin.ai;
 
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -102,6 +119,8 @@ final class LocalPostHighlight {
     String? prefix,
     String? suffix,
     String? noteText,
+    HighlightOrigin? origin,
+    String? aiMode,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -118,6 +137,8 @@ final class LocalPostHighlight {
       prefix: prefix ?? this.prefix,
       suffix: suffix ?? this.suffix,
       noteText: noteText ?? this.noteText,
+      origin: origin ?? this.origin,
+      aiMode: aiMode ?? this.aiMode,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -138,6 +159,8 @@ final class LocalPostHighlight {
       other.prefix == prefix &&
       other.suffix == suffix &&
       other.noteText == noteText &&
+      other.origin == origin &&
+      other.aiMode == aiMode &&
       other.createdAt == createdAt &&
       other.updatedAt == updatedAt;
 
@@ -155,6 +178,8 @@ final class LocalPostHighlight {
     prefix,
     suffix,
     noteText,
+    origin,
+    aiMode,
     createdAt,
     updatedAt,
   );

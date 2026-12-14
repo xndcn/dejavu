@@ -149,3 +149,7 @@ Dejavu 的色彩系统服务于 **Digital Broadsheet meets Precision Studio（�
 ## 读图标注与暗房
 
 [图注、柔雾和缩略图](../../apps/dejavu/lib/features/reader/image_reading_widgets.dart) 复用 accentAi、accentAiBorder、photoOverlayInk、photoOverlayBackground 与 darkPhotoFilter。暗房沿用玄漆，缩略图暗色降亮至 82%，画廊原图保持原色。未扩展存储色彩令牌。
+
+## 花青划线
+
+[划线原语](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) 沿用 `accentAi` 虚线、`accentAiSoft` 底与 `accentAiBorder` 边。展开态 0.16 纸染固定，`expandedAiInk` 仅在需要时调整 `inkPrimary` 的 HSL 明度，无新增存储色。[三主题双表面回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart) 验证正文至少 11:1，按钮文字至少 4.5:1。

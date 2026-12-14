@@ -37,6 +37,7 @@ String _formatUsd(double amount) {
 
 String _featureLabel(AiFeature feature) => switch (feature) {
   AiFeature.imageReading => 'AI 读图',
+  AiFeature.selectionExplain => '划词原位解读',
   AiFeature.threadGist => '列表速览微摘要',
   AiFeature.debugProbe => '调试探针',
   AiFeature.threadSummary => '单帖脉络总结',
