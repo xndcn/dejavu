@@ -264,6 +264,21 @@ class MemberTopicPageTable extends Table {
   Set<Column<Object>> get primaryKey => {siteId, userId, page};
 }
 
+@DataClassName('BoardListPageRow')
+class BoardListPageTable extends Table {
+  @override
+  String get tableName => 'board_list_page_cache';
+
+  TextColumn get siteId => text()();
+  TextColumn get boardId => text()();
+  IntColumn get page => integer()();
+  TextColumn get resultJson => text()();
+  IntColumn get fetchedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, boardId, page};
+}
+
 @DataClassName('DailyReadLogRow')
 @TableIndex(name: 'daily_read_log_date_idx', columns: {#siteId, #dateKey})
 class DailyReadLogTable extends Table {

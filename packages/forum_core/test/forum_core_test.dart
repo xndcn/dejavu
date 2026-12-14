@@ -396,6 +396,46 @@ void main() {
           threads: <ThreadSummary>[summary],
         ),
       );
+      final richListPage = ThreadListPage(
+        boardId: '6',
+        page: 1,
+        totalPages: 5,
+        mode: ThreadListMode.hot,
+        subforums: const <Board>[
+          Board(
+            id: '66',
+            name: '镜头交易',
+            subtitle: '摄影器材',
+            isSubforum: true,
+            parentId: '6',
+          ),
+        ],
+        threads: <ThreadSummary>[
+          ThreadSummary(
+            id: '11',
+            boardId: '6',
+            title: '[出] 相机 ¥4800 包邮',
+            typeLabel: '二手',
+            authorName: 'A',
+            authorId: '1',
+            createdDate: now,
+            replyCount: 3,
+            viewCount: 100,
+            lastPostAt: now,
+            lastPosterName: 'B',
+            isSticky: true,
+            hasImage: true,
+            hasAttachment: true,
+            isDigest: true,
+            tradeSignal: const TradeSignal(
+              kind: TradeKind.sell,
+              priceText: '¥4800',
+              isFreeShipping: true,
+            ),
+          ),
+        ],
+      );
+      expect(ThreadListPage.fromJson(richListPage.toJson()), richListPage);
 
       final post = Post(
         id: '99',

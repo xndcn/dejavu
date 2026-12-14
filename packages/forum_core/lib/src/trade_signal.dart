@@ -12,6 +12,30 @@ final class TradeSignal {
 
   bool get isEmpty => kind == null && priceText == null && !isFreeShipping;
 
+  Map<String, Object?> toJson() => <String, Object?>{
+    if (kind != null) 'kind': kind!.name,
+    if (priceText != null) 'priceText': priceText,
+    if (isFreeShipping) 'isFreeShipping': true,
+  };
+
+  factory TradeSignal.fromJson(Map<String, Object?> json) {
+    final kindName = json['kind'] as String?;
+    TradeKind? parsedKind;
+    if (kindName != null) {
+      for (final value in TradeKind.values) {
+        if (value.name == kindName) {
+          parsedKind = value;
+          break;
+        }
+      }
+    }
+    return TradeSignal(
+      kind: parsedKind,
+      priceText: json['priceText'] as String?,
+      isFreeShipping: json['isFreeShipping'] as bool? ?? false,
+    );
+  }
+
   @override
   bool operator ==(Object other) =>
       other is TradeSignal &&

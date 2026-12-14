@@ -35,6 +35,22 @@ final class Board {
   final bool isSubforum;
   final String? parentId;
 
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'name': name,
+    if (subtitle != null) 'subtitle': subtitle,
+    if (isSubforum) 'isSubforum': true,
+    if (parentId != null) 'parentId': parentId,
+  };
+
+  factory Board.fromJson(Map<String, Object?> json) => Board(
+    id: json['id']! as String,
+    name: json['name']! as String,
+    subtitle: json['subtitle'] as String?,
+    isSubforum: json['isSubforum'] as bool? ?? false,
+    parentId: json['parentId'] as String?,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is Board &&
@@ -124,6 +140,55 @@ final class ThreadSummary {
   final bool isDigest;
   final TradeSignal? tradeSignal;
 
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'boardId': boardId,
+    'title': title,
+    if (typeLabel != null) 'typeLabel': typeLabel,
+    'authorName': authorName,
+    'authorId': authorId,
+    'createdDateMs': createdDate.toUtc().millisecondsSinceEpoch,
+    'replyCount': replyCount,
+    'viewCount': viewCount,
+    'lastPostAtMs': lastPostAt.toUtc().millisecondsSinceEpoch,
+    'lastPosterName': lastPosterName,
+    if (isSticky) 'isSticky': true,
+    if (hasImage) 'hasImage': true,
+    if (hasAttachment) 'hasAttachment': true,
+    if (isDigest) 'isDigest': true,
+    if (tradeSignal != null) 'tradeSignal': tradeSignal!.toJson(),
+  };
+
+  factory ThreadSummary.fromJson(Map<String, Object?> json) {
+    final rawTrade = json['tradeSignal'];
+    return ThreadSummary(
+      id: json['id']! as String,
+      boardId: json['boardId']! as String,
+      title: json['title']! as String,
+      typeLabel: json['typeLabel'] as String?,
+      authorName: json['authorName']! as String,
+      authorId: json['authorId']! as String,
+      createdDate: DateTime.fromMillisecondsSinceEpoch(
+        (json['createdDateMs']! as num).toInt(),
+        isUtc: true,
+      ),
+      replyCount: (json['replyCount']! as num).toInt(),
+      viewCount: (json['viewCount']! as num).toInt(),
+      lastPostAt: DateTime.fromMillisecondsSinceEpoch(
+        (json['lastPostAtMs']! as num).toInt(),
+        isUtc: true,
+      ),
+      lastPosterName: json['lastPosterName']! as String,
+      isSticky: json['isSticky'] as bool? ?? false,
+      hasImage: json['hasImage'] as bool? ?? false,
+      hasAttachment: json['hasAttachment'] as bool? ?? false,
+      isDigest: json['isDigest'] as bool? ?? false,
+      tradeSignal: rawTrade is Map<String, Object?>
+          ? TradeSignal.fromJson(rawTrade)
+          : null,
+    );
+  }
+
   @override
   bool operator ==(Object other) =>
       other is ThreadSummary &&
@@ -182,6 +247,45 @@ final class ThreadListPage {
   final List<ThreadSummary> threads;
   final List<Board> subforums;
   final ThreadListMode mode;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'boardId': boardId,
+    'page': page,
+    'totalPages': totalPages,
+    'mode': mode.name,
+    'threads': <Map<String, Object?>>[for (final t in threads) t.toJson()],
+    'subforums': <Map<String, Object?>>[for (final b in subforums) b.toJson()],
+  };
+
+  factory ThreadListPage.fromJson(Map<String, Object?> json) {
+    final modeName = json['mode'] as String?;
+    var parsedMode = ThreadListMode.latest;
+    if (modeName != null) {
+      for (final value in ThreadListMode.values) {
+        if (value.name == modeName) {
+          parsedMode = value;
+          break;
+        }
+      }
+    }
+    final rawThreads = (json['threads'] as List<Object?>?) ?? const <Object?>[];
+    final rawSubforums =
+        (json['subforums'] as List<Object?>?) ?? const <Object?>[];
+    return ThreadListPage(
+      boardId: json['boardId']! as String,
+      page: (json['page']! as num).toInt(),
+      totalPages: (json['totalPages']! as num).toInt(),
+      mode: parsedMode,
+      threads: <ThreadSummary>[
+        for (final item in rawThreads)
+          ThreadSummary.fromJson(item! as Map<String, Object?>),
+      ],
+      subforums: <Board>[
+        for (final item in rawSubforums)
+          Board.fromJson(item! as Map<String, Object?>),
+      ],
+    );
+  }
 
   @override
   bool operator ==(Object other) =>

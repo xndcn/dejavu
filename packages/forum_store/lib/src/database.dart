@@ -35,13 +35,14 @@ part 'database.g.dart';
     MyThreadMirrorTable,
     MyPostMirrorTable,
     AuthoredPostSourceTable,
+    BoardListPageTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 20;
+  int get schemaVersion => 21;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -328,6 +329,14 @@ class DejavuDatabase extends _$DejavuDatabase {
           );
         }
       }
+      if (from < 21) {
+        await _createTableIfMissing(
+          m,
+          'board_list_page_cache',
+          boardListPageTable,
+        );
+        await _backfillBoardListPageCache();
+      }
     },
     beforeOpen: (details) async {
       // Defensive repair: ensure v12/v13 protected tables exist even if an
@@ -427,6 +436,10 @@ class DejavuDatabase extends _$DejavuDatabase {
         }
         if (existing.contains('ai_summary')) {
           await _migrateAiSummaryToCompositePk(m);
+        }
+        if (!existing.contains('board_list_page_cache')) {
+          await m.createTable(boardListPageTable);
+          await _backfillBoardListPageCache();
         }
       }
     },
@@ -572,6 +585,99 @@ class DejavuDatabase extends _$DejavuDatabase {
       for (final index in indices) {
         await m.createIndex(index);
       }
+    }
+  }
+
+  /// Freezes existing `thread_meta` list-page memberships (`list_page > 0`)
+  /// into `board_list_page_cache` on v20 → v21 upgrade so background SWR or
+  /// AI sync on first boot after upgrade cannot scramble legacy latest caches.
+  Future<void> _backfillBoardListPageCache() async {
+    final hasMeta = (await customSelect(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'thread_meta'",
+    ).get()).isNotEmpty;
+    if (!hasMeta) return;
+    final existingRows = await customSelect(
+      'SELECT site_id, board_id, page FROM board_list_page_cache',
+    ).get();
+    final existingKeys = <String>{
+      for (final row in existingRows)
+        '${row.read<String>('site_id')}\u0000${row.read<String>('board_id')}\u0000${row.read<int>('page')}',
+    };
+    final metaRows = await customSelect(
+      'SELECT site_id, thread_id, board_id, title, type_label, author_name, '
+      'author_id, created_date_ms, reply_count, view_count, last_post_at_ms, '
+      'last_poster_name, is_sticky, has_image, has_attachment, is_digest, '
+      'list_page, list_total_pages, list_fetched_at_ms, fetched_at_ms '
+      'FROM thread_meta '
+      'WHERE list_page IS NOT NULL AND list_page > 0 '
+      'ORDER BY site_id ASC, board_id ASC, list_page ASC, '
+      'is_sticky DESC, last_post_at_ms DESC',
+    ).get();
+    if (metaRows.isEmpty) return;
+
+    final grouped = <String, List<QueryRow>>{};
+    for (final row in metaRows) {
+      final key =
+          '${row.read<String>('site_id')}\u0000${row.read<String>('board_id')}\u0000${row.read<int>('list_page')}';
+      if (existingKeys.contains(key)) continue;
+      grouped.putIfAbsent(key, () => <QueryRow>[]).add(row);
+    }
+
+    for (final group in grouped.values) {
+      final first = group.first;
+      final siteId = first.read<String>('site_id');
+      final boardId = first.read<String>('board_id');
+      final page = first.read<int>('list_page');
+      var totalPages = page;
+      var fetchedAtMs = first.read<int>('fetched_at_ms');
+      final threads = <Map<String, Object?>>[];
+      for (final row in group) {
+        final rowTotal = row.readNullable<int>('list_total_pages');
+        if (rowTotal != null && rowTotal > totalPages) totalPages = rowTotal;
+        final rowFetched = row.readNullable<int>('list_fetched_at_ms');
+        if (rowFetched != null && rowFetched > fetchedAtMs) {
+          fetchedAtMs = rowFetched;
+        }
+        final typeLabel = row.readNullable<String>('type_label');
+        final isSticky = row.read<bool>('is_sticky');
+        final hasImage = row.read<bool>('has_image');
+        final hasAttachment = row.read<bool>('has_attachment');
+        final isDigest = row.read<bool>('is_digest');
+        threads.add(<String, Object?>{
+          'id': row.read<String>('thread_id'),
+          'boardId': row.read<String>('board_id'),
+          'title': row.read<String>('title'),
+          'typeLabel': ?typeLabel,
+          'authorName': row.read<String>('author_name'),
+          'authorId': row.read<String>('author_id'),
+          'createdDateMs': row.read<int>('created_date_ms'),
+          'replyCount': row.read<int>('reply_count'),
+          'viewCount': row.read<int>('view_count'),
+          'lastPostAtMs': row.read<int>('last_post_at_ms'),
+          'lastPosterName': row.read<String>('last_poster_name'),
+          if (isSticky) 'isSticky': true,
+          if (hasImage) 'hasImage': true,
+          if (hasAttachment) 'hasAttachment': true,
+          if (isDigest) 'isDigest': true,
+        });
+      }
+      final payload = <String, Object?>{
+        'boardId': boardId,
+        'page': page,
+        'totalPages': totalPages,
+        'mode': 'latest',
+        'threads': threads,
+        'subforums': const <Map<String, Object?>>[],
+      };
+      await into(boardListPageTable).insertOnConflictUpdate(
+        BoardListPageTableCompanion.insert(
+          siteId: siteId,
+          boardId: boardId,
+          page: page,
+          resultJson: jsonEncode(payload),
+          fetchedAtMs: fetchedAtMs,
+        ),
+      );
     }
   }
 

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ai_core/ai_core.dart' show LlmCancelToken;
 import 'package:drift/native.dart';
@@ -1486,6 +1487,291 @@ void main() {
           final daily = await repo.loadDailyReads(dateKey);
           final row = daily.firstWhere((r) => r.threadId == 't_dwell');
           expect(row.activeSeconds, 150);
+        },
+      );
+
+      test(
+        'deferred SWR revalidation and filtered syncs preserve persisted latest page snapshot across restart until committed',
+        () async {
+          final t1 = DateTime.utc(2026, 12, 14, 10, 0);
+          final t2 = DateTime.utc(2026, 12, 14, 9, 0);
+          final tFresh = DateTime.utc(2026, 12, 14, 10, 30);
+          final tBumped = DateTime.utc(2026, 12, 14, 10, 28);
+          final tAiLater = DateTime.utc(2026, 12, 14, 10, 45);
+
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 4,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'old_1',
+                boardId: boardId,
+                replies: 10,
+                lastPostAt: t1,
+              ),
+              _makeSummary(
+                'old_2',
+                boardId: boardId,
+                replies: 20,
+                lastPostAt: t2,
+              ),
+            ],
+          );
+          await repo.refreshThreadList('2', page: 1);
+
+          // Background SWR revalidation with deferRevalidationCommit=true yields
+          // cached first, then fresh, without overwriting persisted latest page.
+          now = now.add(const Duration(minutes: 30));
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 5,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'brand_new',
+                boardId: boardId,
+                replies: 5,
+                lastPostAt: tFresh,
+              ),
+              _makeSummary(
+                'old_2',
+                boardId: boardId,
+                replies: 42,
+                lastPostAt: tBumped,
+              ),
+              _makeSummary(
+                'old_1',
+                boardId: boardId,
+                replies: 10,
+                lastPostAt: t1,
+              ),
+            ],
+          );
+          final emits = await repo
+              .watchThreadList('2', deferRevalidationCommit: true)
+              .toList();
+          expect(emits, hasLength(2));
+          expect(emits.first.threads.map((t) => t.id).toList(), <String>[
+            'old_1',
+            'old_2',
+          ]);
+          expect(emits.last.threads.map((t) => t.id).toList(), <String>[
+            'brand_new',
+            'old_2',
+            'old_1',
+          ]);
+
+          // Simulate AI Intelligence daily sync updating thread_meta & snapshots
+          // with even newer activity on old_2.
+          now = now.add(const Duration(minutes: 15));
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 5,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'ai_only_new',
+                boardId: boardId,
+                replies: 9,
+                lastPostAt: tAiLater,
+              ),
+              _makeSummary(
+                'old_2',
+                boardId: boardId,
+                replies: 60,
+                lastPostAt: tAiLater,
+              ),
+            ],
+          );
+          await repo.fetchThreadsInTimeWindow('2', filterSeconds: 86400);
+          await repo.refreshThreadList('2', page: 1, updateListCache: false);
+
+          // Global thread_meta reflects fresher AI sync for AI/velocity queries.
+          final liveOld2 = await repo.cachedThread('old_2');
+          expect(liveOld2?.replyCount, 60);
+          expect(liveOld2?.lastPostAt, tAiLater);
+
+          // Simulate process restart with a brand new ForumRepository on same DB:
+          // cached latest page 1 MUST remain exact frozen [old_1, old_2] order & stats.
+          final reopened = ForumRepository(
+            adapter: adapter,
+            db: db,
+            scheduler: scheduler,
+            policy: const RevalidationPolicy(
+              listFirstPageTtl: Duration(seconds: 60),
+            ),
+            clock: () => now,
+          );
+          final restored = await reopened
+              .watchThreadList('2', deferRevalidationCommit: true)
+              .first;
+          expect(restored.threads.map((t) => t.id).toList(), <String>[
+            'old_1',
+            'old_2',
+          ]);
+          expect(restored.threads[1].replyCount, 20);
+          expect(restored.threads[1].lastPostAt, t2);
+          expect(restored.totalPages, 4);
+
+          // Explicit commit of the buffered SWR page persists it without regressing
+          // fresher thread_meta stats or appending duplicate stat snapshots.
+          final snapsBeforeCommit = (await reopened.loadStatSnapshots(<String>[
+            'old_2',
+          ]))['old_2']!.length;
+          await reopened.commitThreadListPage(emits.last);
+          final afterCommit = await reopened
+              .watchThreadList('2', deferRevalidationCommit: true)
+              .first;
+          expect(afterCommit.threads.map((t) => t.id).toList(), <String>[
+            'brand_new',
+            'old_2',
+            'old_1',
+          ]);
+          expect((await reopened.cachedThread('old_2'))?.replyCount, 60);
+          final snapsAfterCommit = (await reopened.loadStatSnapshots(<String>[
+            'old_2',
+          ]))['old_2']!.length;
+          expect(snapsAfterCommit, snapsBeforeCommit);
+
+          // Clearing thread_meta via StorageInspector also clears board_list_page_cache.
+          await StorageInspector(db).clearCacheTable('thread_meta');
+          expect(await db.select(db.boardListPageTable).get(), isEmpty);
+        },
+      );
+
+      test(
+        'v20 to v21 migration backfills board_list_page_cache so immediate AI sync never scrambles migrated latest cache',
+        () async {
+          final dir = Directory.systemTemp.createTempSync('dejavu_v20_v21_');
+          addTearDown(() {
+            if (dir.existsSync()) dir.deleteSync(recursive: true);
+          });
+          final file = File('${dir.path}/v20.sqlite');
+
+          final tA = DateTime.utc(2026, 12, 14, 9, 0);
+          final tB = DateTime.utc(2026, 12, 14, 8, 0);
+          final tBumped = DateTime.utc(2026, 12, 14, 11, 0);
+
+          final seedDb = DejavuDatabase(NativeDatabase(file));
+          final seedRepo = ForumRepository(
+            adapter: adapter,
+            db: seedDb,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 3,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'legacy_a',
+                boardId: boardId,
+                replies: 10,
+                lastPostAt: tA,
+              ),
+              _makeSummary(
+                'legacy_b',
+                boardId: boardId,
+                replies: 12,
+                lastPostAt: tB,
+              ),
+            ],
+          );
+          await seedRepo.refreshThreadList('2', page: 1);
+          await seedDb.customStatement('DROP TABLE board_list_page_cache');
+          await seedDb.customStatement('PRAGMA user_version = 20');
+          await seedDb.close();
+
+          final upgraded = DejavuDatabase(NativeDatabase(file));
+          addTearDown(upgraded.close);
+          expect(upgraded.schemaVersion, 21);
+          final upgradedRepo = ForumRepository(
+            adapter: adapter,
+            db: upgraded,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          // Migration immediately froze v20 thread_meta into board_list_page_cache.
+          expect(
+            await upgraded.select(upgraded.boardListPageTable).get(),
+            hasLength(1),
+          );
+
+          // Even if AI Intelligence sync runs BEFORE the user opens board '2',
+          // the migrated latest page 1 order & stats stay completely frozen.
+          now = now.add(const Duration(hours: 2));
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 4,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'ai_new',
+                boardId: boardId,
+                replies: 3,
+                lastPostAt: tBumped,
+              ),
+              _makeSummary(
+                'legacy_b',
+                boardId: boardId,
+                replies: 88,
+                lastPostAt: tBumped,
+              ),
+            ],
+          );
+          await upgradedRepo.fetchThreadsInTimeWindow(
+            '2',
+            filterSeconds: 86400,
+          );
+          await upgradedRepo.refreshThreadList(
+            '2',
+            page: 1,
+            updateListCache: false,
+          );
+
+          final legacyCached = await upgradedRepo
+              .watchThreadList('2', deferRevalidationCommit: true)
+              .first;
+          expect(legacyCached.threads.map((t) => t.id).toList(), <String>[
+            'legacy_a',
+            'legacy_b',
+          ]);
+          expect(legacyCached.threads[1].replyCount, 12);
+          expect(legacyCached.threads[1].lastPostAt, tB);
+          expect(legacyCached.totalPages, 3);
+
+          // Pagination moving threads onto page 2 never breaks hasCachedThreadList
+          // or cachedEntryBoard for page 1.
+          adapter.onList = (boardId, page, mode) async => ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 3,
+            mode: mode,
+            threads: <ThreadSummary>[
+              _makeSummary(
+                'legacy_a',
+                boardId: boardId,
+                replies: 10,
+                lastPostAt: tA,
+              ),
+              _makeSummary(
+                'legacy_b',
+                boardId: boardId,
+                replies: 12,
+                lastPostAt: tB,
+              ),
+            ],
+          );
+          await upgradedRepo.refreshThreadList('2', page: 2);
+          expect(await upgradedRepo.hasCachedThreadList('2'), isTrue);
+          expect(await upgradedRepo.cachedEntryBoard('2'), '2');
         },
       );
     },

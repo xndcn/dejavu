@@ -3277,4 +3277,464 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  testWidgets(
+    'Entering AI Intelligence, syncing board delta, and restarting process preserves 最新 tab snapshot until user accepts update pill',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(430, 860));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync(
+        'dejavu_feed_restart_preserve_',
+      );
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      var fakeClock = DateTime.utc(2026, 12, 14, 10, 0);
+      var serverPhase = 1;
+
+      ThreadSummary makeRow(
+        String id,
+        String title, {
+        required int replies,
+        required DateTime lastPostAt,
+      }) => ThreadSummary(
+        id: id,
+        boardId: '2',
+        title: title,
+        authorName: '作者$id',
+        authorId: 'u_$id',
+        createdDate: DateTime.utc(2026, 12, 14, 6, 0),
+        replyCount: replies,
+        viewCount: replies * 10,
+        lastPostAt: lastPostAt,
+        lastPosterName: '回帖$id',
+      );
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        if (serverPhase == 1) {
+          return ThreadListPage(
+            boardId: boardId,
+            page: page,
+            totalPages: 2,
+            mode: mode,
+            threads: <ThreadSummary>[
+              makeRow(
+                'init_a',
+                '初始最新帖 A',
+                replies: 10,
+                lastPostAt: DateTime.utc(2026, 12, 14, 10, 0),
+              ),
+              makeRow(
+                'init_b',
+                '初始最新帖 B',
+                replies: 20,
+                lastPostAt: DateTime.utc(2026, 12, 14, 9, 0),
+              ),
+            ],
+          );
+        }
+        return ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 2,
+          mode: mode,
+          threads: <ThreadSummary>[
+            makeRow(
+              'fresh_c',
+              '重启前未点更新的新帖 C',
+              replies: 5,
+              lastPostAt: DateTime.utc(2026, 12, 14, 10, 30),
+            ),
+            makeRow(
+              'init_b',
+              '初始最新帖 B',
+              replies: 45,
+              lastPostAt: DateTime.utc(2026, 12, 14, 10, 28),
+            ),
+            makeRow(
+              'init_a',
+              '初始最新帖 A',
+              replies: 10,
+              lastPostAt: DateTime.utc(2026, 12, 14, 10, 0),
+            ),
+          ],
+        );
+      });
+
+      Future<void> drain() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      ({
+        ProviderContainer container,
+        ForumRepository repo,
+        RequestScheduler scheduler,
+      })
+      bootProcess() {
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        final repo = ForumRepository(
+          adapter: adapter,
+          db: db,
+          scheduler: scheduler,
+          reparser: const DiscuzIsolateReparser(useIsolate: false),
+          policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
+          clock: () => fakeClock,
+        );
+        final deps = AppDependencies(
+          adapter: adapter,
+          database: db,
+          scheduler: scheduler,
+          repository: repo,
+          prefetcher: Prefetcher(repo),
+          summaryStore: DriftSummaryStore(db),
+          hotRadarStore: DriftHotRadarStore(db),
+          dailyDigestStore: DriftDailyDigestStore(db),
+          usageLedger: DriftUsageLedger(db),
+          cacheEvictor: CacheEvictor(db),
+          historyPruner: HistoryPruner(db),
+          avatarCache: AvatarDiskCache(tmp),
+          prefs: prefs,
+          secretStore: MemorySecretStore(),
+        );
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        return (container: container, repo: repo, scheduler: scheduler);
+      }
+
+      Widget buildHost(ProviderContainer container, {required bool showFeed}) =>
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: Scaffold(
+                body: showFeed
+                    ? EditorialFeedPane(isWide: false, onOpenThread: (_) {})
+                    : const Center(child: Text('AI_INTELLIGENCE_HUB')),
+              ),
+            ),
+          );
+
+      // Launch #1: initial cold load persists [init_a, init_b].
+      final run1 = bootProcess();
+      await tester.pumpWidget(buildHost(run1.container, showFeed: true));
+      await drain();
+      expect(find.text('初始最新帖 A'), findsOneWidget);
+      expect(find.text('初始最新帖 B'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      run1.container.dispose();
+      run1.scheduler.close();
+
+      // Server advances: fresh_c arrives and init_b gets bumped above init_a.
+      serverPhase = 2;
+      fakeClock = DateTime.utc(2026, 12, 14, 10, 35);
+
+      // Launch #2: feed shows cached [init_a, init_b] and buffers fresh_c behind
+      // the SWR pill. User clicks into AI Intelligence (without tapping pill)
+      // and AI Daily sync runs filtered fetches, then user kills the process.
+      final run2 = bootProcess();
+      await tester.pumpWidget(buildHost(run2.container, showFeed: true));
+      await drain();
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(find.text('重启前未点更新的新帖 C'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('初始最新帖 A')).dy,
+        lessThan(tester.getTopLeft(find.text('初始最新帖 B')).dy),
+      );
+      await tester.pumpWidget(buildHost(run2.container, showFeed: false));
+      await tester.pumpAndSettle();
+      expect(find.text('AI_INTELLIGENCE_HUB'), findsOneWidget);
+      await tester.runAsync(() async {
+        await run2.repo.fetchThreadsInTimeWindow('2', filterSeconds: 86400);
+        await run2.repo.refreshThreadList('2', page: 1, updateListCache: false);
+      });
+      await tester.pumpWidget(const SizedBox.shrink());
+      run2.container.dispose();
+      run2.scheduler.close();
+
+      // Launch #3 (after process restart): 最新 tab MUST STILL show frozen
+      // [init_a, init_b] in original order and NOT silently show fresh_c!
+      fakeClock = DateTime.utc(2026, 12, 14, 10, 40);
+      final run3 = bootProcess();
+      await tester.pumpWidget(buildHost(run3.container, showFeed: true));
+      await drain();
+      expect(find.text('重启前未点更新的新帖 C'), findsNothing);
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.text('初始最新帖 A')).dy,
+        lessThan(tester.getTopLeft(find.text('初始最新帖 B')).dy),
+      );
+
+      // Now user explicitly taps the SWR update pill -> commits fresh_c!
+      await tester.tap(find.byKey(const Key('feed_new_posts_pill')));
+      await drain();
+      expect(find.text('重启前未点更新的新帖 C'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      run3.container.dispose();
+      run3.scheduler.close();
+
+      // Launch #4 (restart AFTER accepting pill): fresh_c is now persisted.
+      fakeClock = DateTime.utc(2026, 12, 14, 10, 45);
+      final run4 = bootProcess();
+      await tester.pumpWidget(buildHost(run4.container, showFeed: true));
+      await drain();
+      expect(find.text('重启前未点更新的新帖 C'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      run4.container.dispose();
+      run4.scheduler.close();
+      await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
+    'Desktop walkthrough: external board switch preserves latest scroll/pill and accepting SWR pill cancels stale in-flight page-2 load',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 820));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync(
+        'dejavu_feed_desktop_walkthrough_',
+      );
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      var fakeClock = DateTime.utc(2026, 12, 14, 10, 0);
+      var serverPhase = 1;
+      final page2Gate = Completer<void>();
+
+      ThreadSummary makeRow(
+        String id,
+        String title, {
+        required int replies,
+        required DateTime lastPostAt,
+        String boardId = '2',
+      }) => ThreadSummary(
+        id: id,
+        boardId: boardId,
+        title: title,
+        authorName: '作者$id',
+        authorId: 'u_$id',
+        createdDate: DateTime.utc(2026, 12, 14, 6, 0),
+        replyCount: replies,
+        viewCount: replies * 10,
+        lastPostAt: lastPostAt,
+        lastPosterName: '回帖$id',
+      );
+
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        if (boardId == '6') {
+          return ThreadListPage(
+            boardId: '6',
+            page: page,
+            totalPages: 1,
+            mode: mode,
+            threads: <ThreadSummary>[
+              makeRow(
+                'bs_w1',
+                '交易区测试帖',
+                replies: 5,
+                lastPostAt: DateTime.utc(2026, 12, 14, 9, 30),
+                boardId: '6',
+              ),
+            ],
+          );
+        }
+        if (page == 2) {
+          await page2Gate.future;
+          return ThreadListPage(
+            boardId: '2',
+            page: 2,
+            totalPages: 2,
+            mode: mode,
+            threads: <ThreadSummary>[
+              makeRow(
+                'stale_p2',
+                '过期第二页不应混入',
+                replies: 7,
+                lastPostAt: DateTime.utc(2026, 12, 14, 7, 0),
+              ),
+            ],
+          );
+        }
+        if (serverPhase == 1) {
+          return ThreadListPage(
+            boardId: '2',
+            page: 1,
+            totalPages: 2,
+            mode: mode,
+            threads: <ThreadSummary>[
+              for (var i = 1; i <= 14; i++)
+                makeRow(
+                  'desk_$i',
+                  '桌面原帖 $i',
+                  replies: 10 + i,
+                  lastPostAt: DateTime.utc(
+                    2026,
+                    12,
+                    14,
+                    10,
+                    0,
+                  ).subtract(Duration(minutes: i * 3)),
+                ),
+            ],
+          );
+        }
+        return ThreadListPage(
+          boardId: '2',
+          page: 1,
+          totalPages: 2,
+          mode: mode,
+          threads: <ThreadSummary>[
+            makeRow(
+              'desk_fresh',
+              '桌面确认合入新帖',
+              replies: 99,
+              lastPostAt: DateTime.utc(2026, 12, 14, 10, 45),
+            ),
+            makeRow(
+              'desk_1',
+              '桌面原帖 1',
+              replies: 11,
+              lastPostAt: DateTime.utc(2026, 12, 14, 9, 57),
+            ),
+          ],
+        );
+      });
+
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
+        clock: () => fakeClock,
+      );
+      // Seed page 1 cache, then advance server so startup produces SWR pill.
+      await repo.refreshThreadList('2', page: 1);
+      serverPhase = 2;
+      fakeClock = DateTime.utc(2026, 12, 14, 10, 50);
+
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+
+      Future<void> drain() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: EditorialFeedPane(isWide: true, onOpenThread: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await drain();
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+
+      // Scroll to 180px, then switch board externally via activeParentBoardProvider
+      // (simulating Command Palette / forum link router), and switch back.
+      final ctrl = tester.widget<ListView>(find.byType(ListView)).controller!;
+      ctrl.jumpTo(180);
+      await tester.pumpAndSettle();
+      container.read(activeParentBoardProvider.notifier).set('6');
+      await drain();
+      expect(find.text('交易区测试帖'), findsOneWidget);
+      container.read(activeParentBoardProvider.notifier).set('2');
+      await drain();
+      expect(
+        tester.widget<ListView>(find.byType(ListView)).controller!.offset,
+        closeTo(180, 1.0),
+      );
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+
+      // Scroll past 80% to start an in-flight page-2 request, then tap the SWR pill
+      // before page-2 completes -> stale page-2 MUST be ignored!
+      final ctrl2 = tester.widget<ListView>(find.byType(ListView)).controller!;
+      ctrl2.jumpTo(ctrl2.position.maxScrollExtent);
+      await tester.pump(const Duration(milliseconds: 30));
+      await tester.tap(find.byKey(const Key('feed_new_posts_pill')));
+      await tester.pump(const Duration(milliseconds: 30));
+      page2Gate.complete();
+      await drain();
+      expect(find.text('桌面确认合入新帖'), findsOneWidget);
+      expect(find.text('过期第二页不应混入'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      container.dispose();
+      scheduler.close();
+      await tester.runAsync(() => db.close());
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
 }

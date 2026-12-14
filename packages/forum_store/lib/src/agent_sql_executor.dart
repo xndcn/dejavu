@@ -120,6 +120,7 @@ class AgentSqlExecutor {
     'ai_thread_qa_session',
     'user_profile_cache',
     'member_topic_page',
+    'board_list_page_cache',
   };
 
   /// Pure static SQL validator (safe to run without a DB handle).

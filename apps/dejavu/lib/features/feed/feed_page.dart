@@ -732,6 +732,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       mode: remoteMode,
       force: force,
       scope: _scopeKey,
+      deferRevalidationCommit: !force && remoteMode == ThreadListMode.latest,
       onProgress: (received, total) {
         if (!mounted || gen != _generation || op != _progressOp) return;
         if (total > 0) {
@@ -1029,10 +1030,21 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _nextPageFailed = false;
       _applyMemberPageOne(member);
     } else if (fresh != null) {
-      _applyPageOne(
-        fresh,
-        ref.read(activeFeedModeProvider).remoteMode ?? ThreadListMode.latest,
-      );
+      // Cancel any in-flight pagination for the superseded page 1 snapshot.
+      _generation++;
+      unawaited(_firstPageSub?.cancel());
+      _prefetcher.cancelScope(_scopeKey);
+      _networkBusy = false;
+      _loadingMore = false;
+      _nextPageFailed = false;
+      final mode =
+          ref.read(activeFeedModeProvider).remoteMode ?? ThreadListMode.latest;
+      _applyPageOne(fresh, mode);
+      if (mode == ThreadListMode.latest) {
+        unawaited(
+          ref.read(forumRepositoryProvider).commitThreadListPage(fresh),
+        );
+      }
     } else {
       return;
     }
@@ -1402,6 +1414,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         if (!mounted || widget.memberTopics != null) return;
         final currentBoard = _effectiveBoardId;
         if (currentBoard == _loadedBoardId) return;
+        _saveLatestSnapshot();
         _subforums = const <Board>[];
         _stickyThreads = const <ThreadSummary>[];
         _pinnedExpanded = false;

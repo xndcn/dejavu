@@ -196,6 +196,18 @@ class StorageInspector {
         !_cacheTables.contains(tableName)) {
       throw ArgumentError.value(tableName, 'tableName');
     }
+    if (tableName == 'thread_meta') {
+      return db.transaction(() async {
+        await db.customUpdate(
+          'DELETE FROM "board_list_page_cache"',
+          updates: {db.boardListPageTable},
+        );
+        return db.customUpdate(
+          'DELETE FROM "$tableName"',
+          updates: {_table(tableName)},
+        );
+      });
+    }
     return db.customUpdate(
       'DELETE FROM "$tableName"',
       updates: {_table(tableName)},

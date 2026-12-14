@@ -18117,6 +18117,378 @@ class AuthoredPostSourceTableCompanion
   }
 }
 
+class $BoardListPageTableTable extends BoardListPageTable
+    with TableInfo<$BoardListPageTableTable, BoardListPageRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BoardListPageTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _boardIdMeta = const VerificationMeta(
+    'boardId',
+  );
+  @override
+  late final GeneratedColumn<String> boardId = GeneratedColumn<String>(
+    'board_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pageMeta = const VerificationMeta('page');
+  @override
+  late final GeneratedColumn<int> page = GeneratedColumn<int>(
+    'page',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _resultJsonMeta = const VerificationMeta(
+    'resultJson',
+  );
+  @override
+  late final GeneratedColumn<String> resultJson = GeneratedColumn<String>(
+    'result_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _fetchedAtMsMeta = const VerificationMeta(
+    'fetchedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> fetchedAtMs = GeneratedColumn<int>(
+    'fetched_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    boardId,
+    page,
+    resultJson,
+    fetchedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'board_list_page_cache';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BoardListPageRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('board_id')) {
+      context.handle(
+        _boardIdMeta,
+        boardId.isAcceptableOrUnknown(data['board_id']!, _boardIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_boardIdMeta);
+    }
+    if (data.containsKey('page')) {
+      context.handle(
+        _pageMeta,
+        page.isAcceptableOrUnknown(data['page']!, _pageMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pageMeta);
+    }
+    if (data.containsKey('result_json')) {
+      context.handle(
+        _resultJsonMeta,
+        resultJson.isAcceptableOrUnknown(data['result_json']!, _resultJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_resultJsonMeta);
+    }
+    if (data.containsKey('fetched_at_ms')) {
+      context.handle(
+        _fetchedAtMsMeta,
+        fetchedAtMs.isAcceptableOrUnknown(
+          data['fetched_at_ms']!,
+          _fetchedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_fetchedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, boardId, page};
+  @override
+  BoardListPageRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BoardListPageRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      boardId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}board_id'],
+      )!,
+      page: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}page'],
+      )!,
+      resultJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}result_json'],
+      )!,
+      fetchedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}fetched_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $BoardListPageTableTable createAlias(String alias) {
+    return $BoardListPageTableTable(attachedDatabase, alias);
+  }
+}
+
+class BoardListPageRow extends DataClass
+    implements Insertable<BoardListPageRow> {
+  final String siteId;
+  final String boardId;
+  final int page;
+  final String resultJson;
+  final int fetchedAtMs;
+  const BoardListPageRow({
+    required this.siteId,
+    required this.boardId,
+    required this.page,
+    required this.resultJson,
+    required this.fetchedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['board_id'] = Variable<String>(boardId);
+    map['page'] = Variable<int>(page);
+    map['result_json'] = Variable<String>(resultJson);
+    map['fetched_at_ms'] = Variable<int>(fetchedAtMs);
+    return map;
+  }
+
+  BoardListPageTableCompanion toCompanion(bool nullToAbsent) {
+    return BoardListPageTableCompanion(
+      siteId: Value(siteId),
+      boardId: Value(boardId),
+      page: Value(page),
+      resultJson: Value(resultJson),
+      fetchedAtMs: Value(fetchedAtMs),
+    );
+  }
+
+  factory BoardListPageRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BoardListPageRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      boardId: serializer.fromJson<String>(json['boardId']),
+      page: serializer.fromJson<int>(json['page']),
+      resultJson: serializer.fromJson<String>(json['resultJson']),
+      fetchedAtMs: serializer.fromJson<int>(json['fetchedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'boardId': serializer.toJson<String>(boardId),
+      'page': serializer.toJson<int>(page),
+      'resultJson': serializer.toJson<String>(resultJson),
+      'fetchedAtMs': serializer.toJson<int>(fetchedAtMs),
+    };
+  }
+
+  BoardListPageRow copyWith({
+    String? siteId,
+    String? boardId,
+    int? page,
+    String? resultJson,
+    int? fetchedAtMs,
+  }) => BoardListPageRow(
+    siteId: siteId ?? this.siteId,
+    boardId: boardId ?? this.boardId,
+    page: page ?? this.page,
+    resultJson: resultJson ?? this.resultJson,
+    fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+  );
+  BoardListPageRow copyWithCompanion(BoardListPageTableCompanion data) {
+    return BoardListPageRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      boardId: data.boardId.present ? data.boardId.value : this.boardId,
+      page: data.page.present ? data.page.value : this.page,
+      resultJson: data.resultJson.present
+          ? data.resultJson.value
+          : this.resultJson,
+      fetchedAtMs: data.fetchedAtMs.present
+          ? data.fetchedAtMs.value
+          : this.fetchedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BoardListPageRow(')
+          ..write('siteId: $siteId, ')
+          ..write('boardId: $boardId, ')
+          ..write('page: $page, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(siteId, boardId, page, resultJson, fetchedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BoardListPageRow &&
+          other.siteId == this.siteId &&
+          other.boardId == this.boardId &&
+          other.page == this.page &&
+          other.resultJson == this.resultJson &&
+          other.fetchedAtMs == this.fetchedAtMs);
+}
+
+class BoardListPageTableCompanion extends UpdateCompanion<BoardListPageRow> {
+  final Value<String> siteId;
+  final Value<String> boardId;
+  final Value<int> page;
+  final Value<String> resultJson;
+  final Value<int> fetchedAtMs;
+  final Value<int> rowid;
+  const BoardListPageTableCompanion({
+    this.siteId = const Value.absent(),
+    this.boardId = const Value.absent(),
+    this.page = const Value.absent(),
+    this.resultJson = const Value.absent(),
+    this.fetchedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  BoardListPageTableCompanion.insert({
+    required String siteId,
+    required String boardId,
+    required int page,
+    required String resultJson,
+    required int fetchedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       boardId = Value(boardId),
+       page = Value(page),
+       resultJson = Value(resultJson),
+       fetchedAtMs = Value(fetchedAtMs);
+  static Insertable<BoardListPageRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? boardId,
+    Expression<int>? page,
+    Expression<String>? resultJson,
+    Expression<int>? fetchedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (boardId != null) 'board_id': boardId,
+      if (page != null) 'page': page,
+      if (resultJson != null) 'result_json': resultJson,
+      if (fetchedAtMs != null) 'fetched_at_ms': fetchedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  BoardListPageTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? boardId,
+    Value<int>? page,
+    Value<String>? resultJson,
+    Value<int>? fetchedAtMs,
+    Value<int>? rowid,
+  }) {
+    return BoardListPageTableCompanion(
+      siteId: siteId ?? this.siteId,
+      boardId: boardId ?? this.boardId,
+      page: page ?? this.page,
+      resultJson: resultJson ?? this.resultJson,
+      fetchedAtMs: fetchedAtMs ?? this.fetchedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (boardId.present) {
+      map['board_id'] = Variable<String>(boardId.value);
+    }
+    if (page.present) {
+      map['page'] = Variable<int>(page.value);
+    }
+    if (resultJson.present) {
+      map['result_json'] = Variable<String>(resultJson.value);
+    }
+    if (fetchedAtMs.present) {
+      map['fetched_at_ms'] = Variable<int>(fetchedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BoardListPageTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('boardId: $boardId, ')
+          ..write('page: $page, ')
+          ..write('resultJson: $resultJson, ')
+          ..write('fetchedAtMs: $fetchedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -18175,6 +18547,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $MyPostMirrorTableTable(this);
   late final $AuthoredPostSourceTableTable authoredPostSourceTable =
       $AuthoredPostSourceTableTable(this);
+  late final $BoardListPageTableTable boardListPageTable =
+      $BoardListPageTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -18271,6 +18645,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     myThreadMirrorTable,
     myPostMirrorTable,
     authoredPostSourceTable,
+    boardListPageTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -27621,6 +27996,234 @@ typedef $$AuthoredPostSourceTableTableProcessedTableManager =
       AuthoredPostSourceRow,
       PrefetchHooks Function()
     >;
+typedef $$BoardListPageTableTableCreateCompanionBuilder =
+    BoardListPageTableCompanion Function({
+      required String siteId,
+      required String boardId,
+      required int page,
+      required String resultJson,
+      required int fetchedAtMs,
+      Value<int> rowid,
+    });
+typedef $$BoardListPageTableTableUpdateCompanionBuilder =
+    BoardListPageTableCompanion Function({
+      Value<String> siteId,
+      Value<String> boardId,
+      Value<int> page,
+      Value<String> resultJson,
+      Value<int> fetchedAtMs,
+      Value<int> rowid,
+    });
+
+class $$BoardListPageTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $BoardListPageTableTable> {
+  $$BoardListPageTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BoardListPageTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $BoardListPageTableTable> {
+  $$BoardListPageTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get boardId => $composableBuilder(
+    column: $table.boardId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get page => $composableBuilder(
+    column: $table.page,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BoardListPageTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $BoardListPageTableTable> {
+  $$BoardListPageTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get boardId =>
+      $composableBuilder(column: $table.boardId, builder: (column) => column);
+
+  GeneratedColumn<int> get page =>
+      $composableBuilder(column: $table.page, builder: (column) => column);
+
+  GeneratedColumn<String> get resultJson => $composableBuilder(
+    column: $table.resultJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get fetchedAtMs => $composableBuilder(
+    column: $table.fetchedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$BoardListPageTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $BoardListPageTableTable,
+          BoardListPageRow,
+          $$BoardListPageTableTableFilterComposer,
+          $$BoardListPageTableTableOrderingComposer,
+          $$BoardListPageTableTableAnnotationComposer,
+          $$BoardListPageTableTableCreateCompanionBuilder,
+          $$BoardListPageTableTableUpdateCompanionBuilder,
+          (
+            BoardListPageRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $BoardListPageTableTable,
+              BoardListPageRow
+            >,
+          ),
+          BoardListPageRow,
+          PrefetchHooks Function()
+        > {
+  $$BoardListPageTableTableTableManager(
+    _$DejavuDatabase db,
+    $BoardListPageTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BoardListPageTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BoardListPageTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BoardListPageTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> boardId = const Value.absent(),
+                Value<int> page = const Value.absent(),
+                Value<String> resultJson = const Value.absent(),
+                Value<int> fetchedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => BoardListPageTableCompanion(
+                siteId: siteId,
+                boardId: boardId,
+                page: page,
+                resultJson: resultJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String boardId,
+                required int page,
+                required String resultJson,
+                required int fetchedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => BoardListPageTableCompanion.insert(
+                siteId: siteId,
+                boardId: boardId,
+                page: page,
+                resultJson: resultJson,
+                fetchedAtMs: fetchedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BoardListPageTableTable, BoardListPageRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $BoardListPageTableTable,
+                    BoardListPageRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BoardListPageTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $BoardListPageTableTable,
+      BoardListPageRow,
+      $$BoardListPageTableTableFilterComposer,
+      $$BoardListPageTableTableOrderingComposer,
+      $$BoardListPageTableTableAnnotationComposer,
+      $$BoardListPageTableTableCreateCompanionBuilder,
+      $$BoardListPageTableTableUpdateCompanionBuilder,
+      (
+        BoardListPageRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $BoardListPageTableTable,
+          BoardListPageRow
+        >,
+      ),
+      BoardListPageRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -27700,4 +28303,6 @@ class $DejavuDatabaseManager {
         _db,
         _db.authoredPostSourceTable,
       );
+  $$BoardListPageTableTableTableManager get boardListPageTable =>
+      $$BoardListPageTableTableTableManager(_db, _db.boardListPageTable);
 }
