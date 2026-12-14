@@ -25,7 +25,7 @@ Future<Map<String, Object?>> environmentInfo(
   AppDependencies deps,
   BuildContext c,
 ) async {
-  final width = MediaQuery.sizeOf(c).width;
+  final profile = DejavuLayoutProfile.of(c);
   final scale = MediaQuery.textScalerOf(c).scale(1);
   final reduced = MediaQuery.disableAnimationsOf(c);
   final db = await deps.database.customSelect('PRAGMA database_list').get();
@@ -36,11 +36,12 @@ Future<Map<String, Object?>> environmentInfo(
       : null;
   return {
     'os': Platform.operatingSystemVersion,
-    'shell': width < 760
+    'shell': !profile.usesMasterDetail
         ? 'Compact'
-        : width < 1200
+        : !profile.usesThreePaneDock
         ? 'Medium'
         : 'Expanded',
+    'formFactor': profile.formFactor.name,
     'textScale': scale,
     'disableAnimations': reduced,
     'database': db.first.data['file'],

@@ -863,6 +863,14 @@ final aiSidePaneOpenProvider = NotifierProvider<_BoolStateNotifier, bool>(
   name: 'aiSidePaneOpenProvider',
 );
 
+/// In touch Master-Detail mode (phone landscape / medium tablet), toggles the
+/// reading canvas between split dual-pane (`false`) and full-width 680px focus
+/// mode (`true`). Ephemeral per session (not persisted across restarts).
+final readerFocusExpandedProvider = NotifierProvider<_BoolStateNotifier, bool>(
+  () => _BoolStateNotifier(false),
+  name: 'readerFocusExpandedProvider',
+);
+
 class _AiStudioIntentNotifier extends Notifier<AiStudioLaunchIntent?> {
   @override
   AiStudioLaunchIntent? build() => null;
@@ -901,14 +909,35 @@ final threadSummarySelectedLensProvider =
       name: 'threadSummarySelectedLensProvider',
     );
 
-/// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.
+/// Callback registered by active reader so `AppLifecycleListener` can flush
+/// progress immediately and rotation sync can snapshot the live reading floor.
 class ActiveReadFlusher {
   Future<void> Function({bool pauseSession})? _flush;
+  ThreadSelection? Function()? _snapshot;
 
-  void register(Future<void> Function({bool pauseSession}) flush) =>
-      _flush = flush;
+  void register(
+    Future<void> Function({bool pauseSession}) flush, {
+    ThreadSelection? Function()? snapshot,
+  }) {
+    _flush = flush;
+    _snapshot = snapshot;
+  }
+
   void unregister(Future<void> Function({bool pauseSession}) flush) {
-    if (_flush == flush) _flush = null;
+    if (_flush == flush) {
+      _flush = null;
+      _snapshot = null;
+    }
+  }
+
+  ThreadSelection? snapshotActiveSelection() {
+    final fn = _snapshot;
+    if (fn == null) return null;
+    try {
+      return fn();
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> flushNow({bool pauseSession = false}) async {

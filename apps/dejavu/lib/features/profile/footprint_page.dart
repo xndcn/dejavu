@@ -272,8 +272,9 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
   }
 
   Future<void> _showFilterMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _filterBtnKey.currentContext,
     );

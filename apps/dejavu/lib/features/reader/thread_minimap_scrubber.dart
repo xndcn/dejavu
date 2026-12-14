@@ -188,6 +188,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
   // Bookmark quick-jump & directory popover state.
   int _lastBookmarkJumpIndex = -1;
   bool _bookmarkDirectoryOpen = false;
+  double _rightSafeInset = 0;
 
   /// Whether a scrub drag is currently active (used by keyboard Esc handling).
   bool get isDragging => _dragging;
@@ -803,8 +804,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         ),
         Positioned(
           key: const Key('minimap_bookmark_directory'),
-          right: widget.isWide ? _trackWidth + 8 : 12,
-          bottom: widget.isWide ? panelBottom : 74,
+          right: _rightSafeInset + (widget.isWide ? _trackWidth + 8 : 12),
+          bottom: widget.isWide
+              ? panelBottom
+              : math.min(74.0, math.max(12.0, overlayHeight * 0.14)),
           width: panelWidth,
           child: DejavuSurface(
             elevated: true,
@@ -1266,6 +1269,9 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final now = widget.now ?? DateTime.now();
 
+    final rightSafe = MediaQuery.paddingOf(context).right;
+    _rightSafeInset = rightSafe;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final overlayWidth = constraints.maxWidth;
@@ -1277,10 +1283,15 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
         // Always keep `viewportStartProgress` clamped cleanly in [0, 1].
         final liveStart = widget.viewportStartProgress.clamp(0.0, 1.0);
         final liveEnd = widget.viewportEndProgress.clamp(liveStart, 1.0);
-        final topMargin = widget.isWide ? 14.0 : 12.0 + widget.mobileTopInset;
-        final bottomMargin = widget.isWide ? 14.0 : 76.0;
+        final isShort = overlayHeight < 360;
+        final topMargin = isShort
+            ? (widget.isWide ? 6.0 : 6.0 + widget.mobileTopInset)
+            : (widget.isWide ? 14.0 : 12.0 + widget.mobileTopInset);
+        final bottomMargin = isShort
+            ? (widget.isWide ? 8.0 : 48.0)
+            : (widget.isWide ? 14.0 : 76.0);
         final availHeight = math.max(
-          140.0,
+          isShort ? 96.0 : 140.0,
           overlayHeight - topMargin - bottomMargin,
         );
         _fullRailTop = topMargin;
@@ -1434,7 +1445,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 duration: dockAnimDuration,
                 curve: Curves.easeOutQuart,
                 top: _dockTop,
-                right: _trackWidth + _leftPullThreshold,
+                right: _rightSafeInset + _trackWidth + _leftPullThreshold,
                 height: _dockHeight,
                 child: IgnorePointer(
                   child: CustomPaint(
@@ -1452,7 +1463,10 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
                 duration: animDuration,
                 curve: Curves.easeOutQuart,
                 top: cardTop,
-                right: _trackWidth + (_slowMode ? _slowCardGap : _fastCardGap),
+                right:
+                    _rightSafeInset +
+                    _trackWidth +
+                    (_slowMode ? _slowCardGap : _fastCardGap),
                 width: cardWidth,
                 child: IgnorePointer(
                   child: KeyedSubtree(
@@ -1549,7 +1563,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
       duration: duration,
       curve: Curves.easeOutQuart,
       top: railTop,
-      right: _trackWidth,
+      right: _rightSafeInset + _trackWidth,
       width: _dateRailWidth,
       height: railHeight,
       child: IgnorePointer(
@@ -1761,7 +1775,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
       duration: effectiveDockDuration,
       curve: Curves.easeOutQuart,
       top: railTop,
-      right: 0,
+      right: _rightSafeInset,
       width: hitWidth,
       height: railHeight,
       child: MouseRegion(
@@ -1916,7 +1930,7 @@ class ThreadMinimapOverlayState extends State<ThreadMinimapOverlay>
 
     return Positioned(
       top: boxTop,
-      right: 0,
+      right: _rightSafeInset,
       width: boxWidth,
       height: boxHeight,
       child: Listener(

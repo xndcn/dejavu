@@ -2179,10 +2179,30 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     super.didChangeDependencies();
     final current = ModalRoute.isCurrentOf(context) ?? true;
     if (current && !_wasCurrent) {
-      _readFlusher.register(_flushReadProgress);
+      _readFlusher.register(
+        _flushReadProgress,
+        snapshot: _snapshotActiveSelection,
+      );
       _bindKeyboardHandle();
     }
     _wasCurrent = current;
+  }
+
+  ThreadSelection _snapshotActiveSelection() {
+    final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
+    return ThreadSelection(
+      threadId: widget.selection.threadId,
+      locator: postId != null && postId.isNotEmpty
+          ? ContainingPost(postId)
+          : widget.selection.locator,
+      initialTitle: _title.isNotEmpty && _title != '加载中…'
+          ? _title
+          : widget.selection.initialTitle,
+      boardId: _boardId.isNotEmpty ? _boardId : widget.selection.boardId,
+      authorName: widget.selection.authorName,
+      replyCount: widget.selection.replyCount,
+      filterAuthorId: _filterAuthorId,
+    );
   }
 
   void _bindKeyboardHandle() {
@@ -2505,8 +2525,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   }
 
   Future<void> _showViewFilterMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _viewFilterButtonKey.currentContext,
     );
@@ -3388,13 +3409,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     if (!_scrollController.hasClients) return;
     _touchReadingInteraction();
     final pos = _scrollController.position;
-    if (!widget.isWide && pos.userScrollDirection != ScrollDirection.idle) {
+    final autoHideChrome =
+        !widget.isWide || DejavuLayoutProfile.of(context).isPhoneLandscape;
+    if (autoHideChrome && pos.userScrollDirection != ScrollDirection.idle) {
       _minimapScrollPulse.value++;
     }
     _syncMinimapViewport();
 
     var hidden = _chrome.value.hidden;
-    if (!widget.isWide) {
+    if (autoHideChrome) {
       final delta = pos.pixels - _lastScrollPixels;
       // Only a user scroll should dismiss the controls. A floor step or
       // citation jump must leave them available for the next tap.
@@ -3836,8 +3859,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final profile = DejavuLayoutProfile.of(context);
     final settings = ref.watch(appSettingsProvider);
     final aiPaneOpen = widget.isWide && ref.watch(aiSidePaneOpenProvider);
+    final autoHideChrome = !widget.isWide || profile.isPhoneLandscape;
     return ValueListenableBuilder(
       valueListenable: _chrome,
       child: _buildCanvas(
@@ -3856,7 +3881,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         type,
         canvas!,
         showTitle: chrome.showTitle,
-        hideChrome: !widget.isWide && chrome.hidden,
+        hideChrome: autoHideChrome && chrome.hidden,
         aiEnabled: settings.aiEnabled,
         aiPaneOpen: aiPaneOpen,
         minimapEnabled: settings.readerMinimapEnabled,
@@ -4949,6 +4974,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ? (widget.onOpenAiQa ?? widget.onOpenAiSummary)
         : widget.onOpenAiSummary;
 
+    final profile = DejavuLayoutProfile.of(context);
+    final minimapIsWide =
+        widget.isWide && (profile.isDesktopPlatform || profile.isTablet);
+    final showTouchFocusToggle =
+        widget.isWide && profile.isTouchWide && !profile.usesThreePaneDock;
+    final focusExpanded = showTouchFocusToggle
+        ? ref.watch(readerFocusExpandedProvider)
+        : false;
     final showMinimapOverlay =
         minimapEnabled &&
         !_positioningReply &&
@@ -4970,7 +5003,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
             return ThreadMinimapOverlay(
               key: _minimapKey,
               snapshot: snapshot,
-              isWide: widget.isWide,
+              isWide: minimapIsWide,
               desktopMode: minimapDesktopMode,
               dwellPrefetchEnabled: minimapDwellPrefetch,
               viewportStartProgress: vp.start,
@@ -5008,6 +5041,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ColoredBox(
           color: hideChrome ? tokens.bgCanvas : tokens.bgSurface,
           child: SafeArea(
+            top: !profile.showDesktopTitleBar,
+            left: !widget.isWide,
+            right: !profile.isDesktopPlatform,
             bottom: false,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
@@ -5023,7 +5059,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           final compactHeader =
                               !widget.isWide ||
                               headerConstraints.maxWidth < 460;
-                          if (!widget.isWide) {
+                          if (!minimapIsWide) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               if (!mounted) return;
                               final box =
@@ -5044,9 +5080,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                             });
                           }
                           return Container(
-                            key: widget.isWide ? null : _mobileHeaderKey,
-                            constraints: const BoxConstraints(minHeight: 50),
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            key: minimapIsWide ? null : _mobileHeaderKey,
+                            constraints: BoxConstraints(
+                              minHeight: profile.isPhoneLandscape ? 42 : 50,
+                            ),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: profile.isPhoneLandscape ? 8 : 10,
+                            ),
                             decoration: BoxDecoration(
                               color: tokens.bgSurface,
                               border: Border(
@@ -5068,6 +5108,90 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                                     ),
                                   ),
                                   const SizedBox(width: 2),
+                                ],
+                                if (showTouchFocusToggle) ...<Widget>[
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: Tooltip(
+                                      message: focusExpanded
+                                          ? '恢复分栏列表'
+                                          : '全幅专注阅读',
+                                      child: TactilePress(
+                                        child: InkWell(
+                                          key: const Key(
+                                            'reader_focus_expand_btn',
+                                          ),
+                                          onTap: () {
+                                            unawaited(
+                                              HapticFeedback.selectionClick(),
+                                            );
+                                            ref
+                                                .read(
+                                                  readerFocusExpandedProvider
+                                                      .notifier,
+                                                )
+                                                .toggle();
+                                          },
+                                          borderRadius: BorderRadius.circular(
+                                            DejavuThemeTokens.rPill,
+                                          ),
+                                          child: AnimatedContainer(
+                                            duration: DejavuMotion.micro(
+                                              context,
+                                            ),
+                                            constraints: const BoxConstraints(
+                                              minHeight: 34,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: focusExpanded
+                                                  ? tokens.accentPrimarySoft
+                                                  : tokens.bgSubtle,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    DejavuThemeTokens.rPill,
+                                                  ),
+                                              border: Border.all(
+                                                color: focusExpanded
+                                                    ? tokens.accentPrimaryBorder
+                                                    : tokens.borderSubtle,
+                                              ),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: <Widget>[
+                                                Icon(
+                                                  focusExpanded
+                                                      ? FLucideIcons.minimize2
+                                                      : FLucideIcons.maximize2,
+                                                  size: 13,
+                                                  color: focusExpanded
+                                                      ? tokens.accentPrimary
+                                                      : tokens.inkSecondary,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Text(
+                                                  focusExpanded ? '分栏' : '全幅',
+                                                  style: type.uiLabel.copyWith(
+                                                    fontSize: 11.5,
+                                                    fontWeight: focusExpanded
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w500,
+                                                    color: focusExpanded
+                                                        ? tokens.accentPrimary
+                                                        : tokens.inkSecondary,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ],
                                 if (widget.isWide)
                                   Builder(
@@ -5567,19 +5691,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                         // centered 680px reading canvas never collides with the
                         // 62px right-edge minimap rail on medium/narrow desktop panes.
                         final needGutter =
-                            widget.isWide &&
+                            minimapIsWide &&
                             minimapEnabled &&
                             minimapDesktopMode ==
                                 ReaderMinimapDesktopMode.always &&
                             (_allPosts.isNotEmpty ||
                                 _minimapCachedPages.isNotEmpty);
+                        final rightSafe = profile.isDesktopPlatform
+                            ? 0.0
+                            : MediaQuery.paddingOf(context).right;
                         final rightSlack =
                             (constraints.maxWidth -
+                                rightSafe -
                                 DejavuThemeTokens.maxReadingWidth) /
                             2;
-                        final rightPad = needGutter
-                            ? math.max(0.0, 68.0 - math.max(0.0, rightSlack))
-                            : 0.0;
+                        final rightPad =
+                            rightSafe +
+                            (needGutter
+                                ? math.max(
+                                    0.0,
+                                    68.0 - math.max(0.0, rightSlack),
+                                  )
+                                : 0.0);
                         return Padding(
                           padding: EdgeInsets.only(right: rightPad),
                           child: IgnorePointer(
@@ -5870,23 +6003,40 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                           _replyDockMode == ReplyDockMode.minimized))
                     Positioned(
                       left: 20,
-                      right: minimapEnabled ? 76 : 20,
+                      right:
+                          (minimapIsWide && minimapEnabled ? 76.0 : 20.0) +
+                          (profile.isDesktopPlatform
+                              ? 0.0
+                              : MediaQuery.paddingOf(context).right),
                       bottom: 20,
-                      child: Align(
-                        alignment: Alignment.bottomCenter,
-                        heightFactor: 1.0,
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(
-                            maxWidth: DejavuThemeTokens.maxReadingWidth,
-                          ),
+                      child: AnimatedSlide(
+                        duration: DejavuMotion.standard(context),
+                        curve: DejavuMotion.standardCurve,
+                        offset: (profile.isPhoneLandscape && hideChrome)
+                            ? const Offset(0, 2.2)
+                            : Offset.zero,
+                        child: SafeArea(
+                          top: false,
+                          left: false,
+                          right: false,
+                          bottom: !profile.isDesktopPlatform,
                           child: Align(
-                            alignment: Alignment.bottomRight,
+                            alignment: Alignment.bottomCenter,
                             heightFactor: 1.0,
-                            child: _DesktopReplyFloatingPill(
-                              draft: _threadDraft,
-                              minimized:
-                                  _replyDockMode == ReplyDockMode.minimized,
-                              onTap: () => _openReplyComposer(),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                maxWidth: DejavuThemeTokens.maxReadingWidth,
+                              ),
+                              child: Align(
+                                alignment: Alignment.bottomRight,
+                                heightFactor: 1.0,
+                                child: _DesktopReplyFloatingPill(
+                                  draft: _threadDraft,
+                                  minimized:
+                                      _replyDockMode == ReplyDockMode.minimized,
+                                  onTap: () => _openReplyComposer(),
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -5897,7 +6047,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                   // On wide desktop, mount inside the canvas stack; on mobile,
                   // mount at the outer frame stack (unless reply dock is open)
                   // so auto-hiding the header bar never shifts the minimap vertically.
-                  if (showMinimapOverlay && (widget.isWide || showDock))
+                  if (showMinimapOverlay && (minimapIsWide || showDock))
                     buildMinimapLayer(mobileTopInset: 0.0),
                 ],
               );
@@ -5924,7 +6074,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       child: Stack(
         children: <Widget>[
           frameColumn,
-          if (showMinimapOverlay && !widget.isWide && !showDock)
+          if (showMinimapOverlay && !minimapIsWide && !showDock)
             buildMinimapLayer(
               mobileTopInset: mobileTopSafeInset + _measuredMobileHeaderHeight,
             ),
@@ -5947,15 +6097,21 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final boardName = ref.read(boardCatalogProvider).label(boardId);
     final reduce = MediaQuery.disableAnimationsOf(context);
 
-    if (!widget.isWide) {
-      // Mobile: perspective quick-reply dock pinned above IME (~40% post remains visible)
-      // or expanded sheet capped to the exact remaining body height below header & banners.
+    final profile = DejavuLayoutProfile.of(context);
+    final useCompactTouchDock =
+        !widget.isWide || profile.prefersFullscreenCompactModals;
+    if (useCompactTouchDock) {
+      // Mobile & short-viewport touch: perspective quick-reply dock pinned
+      // above IME or expanded sheet capped to the exact remaining body height.
       final maxAvail = availableBodyHeight.isFinite
           ? math.max(0.0, availableBodyHeight)
           : media.size.height * 0.90;
       final compactCap = math.min(
         maxAvail,
-        math.max(220.0, availableBodyHeight * 0.62),
+        math.max(
+          profile.isShortViewport ? 100.0 : 220.0,
+          availableBodyHeight * (profile.isShortViewport ? 0.92 : 0.62),
+        ),
       );
       final targetHeight = isExpanded ? maxAvail : compactCap;
       return AnimatedContainer(
@@ -5984,6 +6140,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
         ),
         child: SafeArea(
           top: false,
+          left: !widget.isWide,
+          right: !profile.isDesktopPlatform,
+          bottom: media.viewInsets.bottom == 0,
           child: Column(
             mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
             children: <Widget>[
@@ -6050,10 +6209,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       );
     }
     // Desktop: Scheme A bottom-docked writing studio (compact or draggable split height)
-    final maxH = (media.size.height * 0.65).clamp(260.0, 560.0);
-    final dockHeight = isExpanded
-        ? _desktopDockHeight.clamp(260.0, maxH)
-        : null;
+    final availCap = availableBodyHeight.isFinite
+        ? math.max(140.0, availableBodyHeight * 0.78)
+        : 560.0;
+    final maxH = math.min(
+      availCap,
+      (media.size.height * 0.65).clamp(160.0, 560.0),
+    );
+    final minH = math.min(260.0, maxH);
+    final dockHeight = isExpanded ? _desktopDockHeight.clamp(minH, maxH) : null;
 
     return Container(
       key: const Key('desktop_reply_dock'),
@@ -6083,76 +6247,83 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
               height: 1,
               child: ColoredBox(color: tokens.floatingTopHighlight),
             ),
-          Column(
-            mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
-            children: <Widget>[
-              // Precision 8px vertical resize drag handle
-              MouseRegion(
-                cursor: SystemMouseCursors.resizeRow,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onVerticalDragUpdate: (details) {
-                    setState(() {
-                      if (_replyDockMode == ReplyDockMode.compact) {
-                        _replyDockMode = ReplyDockMode.expanded;
-                        _desktopDockHeight = 300;
-                      }
-                      _desktopDockHeight =
-                          (_desktopDockHeight - details.delta.dy).clamp(
-                            240.0,
-                            maxH,
-                          );
-                    });
-                  },
-                  child: SizedBox(
-                    height: 8,
-                    child: Center(
-                      child: Container(
-                        width: 32,
-                        height: 3,
-                        decoration: BoxDecoration(
-                          color: tokens.borderStrong.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(2),
+          SafeArea(
+            top: false,
+            left: false,
+            right: !profile.isDesktopPlatform,
+            bottom: !profile.isDesktopPlatform && media.viewInsets.bottom == 0,
+            child: Column(
+              mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
+              children: <Widget>[
+                // Precision 8px vertical resize drag handle
+                MouseRegion(
+                  cursor: SystemMouseCursors.resizeRow,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (details) {
+                      setState(() {
+                        if (_replyDockMode == ReplyDockMode.compact) {
+                          _replyDockMode = ReplyDockMode.expanded;
+                          _desktopDockHeight = math.min(300.0, maxH);
+                        }
+                        _desktopDockHeight =
+                            (_desktopDockHeight - details.delta.dy).clamp(
+                              math.min(240.0, maxH),
+                              maxH,
+                            );
+                      });
+                    },
+                    child: SizedBox(
+                      height: 8,
+                      child: Center(
+                        child: Container(
+                          width: 32,
+                          height: 3,
+                          decoration: BoxDecoration(
+                            color: tokens.borderStrong.withValues(alpha: 0.7),
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              Flexible(
-                fit: isExpanded ? FlexFit.tight : FlexFit.loose,
-                child: EditorialComposerWorkspace(
-                  key: _composerKey,
-                  kind: ComposeDraftKind.reply,
-                  boardId: boardId,
-                  boardName: boardName,
-                  threadId: widget.selection.threadId,
-                  threadTitle: _title,
-                  initialDraft: _threadDraft,
-                  initialTarget: _pendingReplyTarget,
-                  initialTargetMode: _pendingReplyMode,
-                  compact: !isExpanded,
-                  isMobile: false,
-                  allowSplit: isExpanded && media.size.width >= 900,
-                  isExpanded: isExpanded,
-                  onDraftSaved: (saved) {
-                    if (mounted) _threadDraft = saved;
-                  },
-                  onMinimize: () =>
-                      setState(() => _replyDockMode = ReplyDockMode.minimized),
-                  onToggleExpand: () {
-                    if (isExpanded) {
-                      unawaited(_openReplyFullModal());
-                    } else {
-                      setState(() => _replyDockMode = ReplyDockMode.expanded);
-                    }
-                  },
-                  onClose: () =>
-                      setState(() => _replyDockMode = ReplyDockMode.resting),
-                  onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
+                Flexible(
+                  fit: isExpanded ? FlexFit.tight : FlexFit.loose,
+                  child: EditorialComposerWorkspace(
+                    key: _composerKey,
+                    kind: ComposeDraftKind.reply,
+                    boardId: boardId,
+                    boardName: boardName,
+                    threadId: widget.selection.threadId,
+                    threadTitle: _title,
+                    initialDraft: _threadDraft,
+                    initialTarget: _pendingReplyTarget,
+                    initialTargetMode: _pendingReplyMode,
+                    compact: !isExpanded,
+                    isMobile: false,
+                    allowSplit: isExpanded && media.size.width >= 900,
+                    isExpanded: isExpanded,
+                    onDraftSaved: (saved) {
+                      if (mounted) _threadDraft = saved;
+                    },
+                    onMinimize: () => setState(
+                      () => _replyDockMode = ReplyDockMode.minimized,
+                    ),
+                    onToggleExpand: () {
+                      if (isExpanded) {
+                        unawaited(_openReplyFullModal());
+                      } else {
+                        setState(() => _replyDockMode = ReplyDockMode.expanded);
+                      }
+                    },
+                    onClose: () =>
+                        setState(() => _replyDockMode = ReplyDockMode.resting),
+                    onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ),

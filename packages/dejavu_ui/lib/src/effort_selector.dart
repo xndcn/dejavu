@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+import 'layout_profile.dart';
 
 import 'interaction_primitives.dart';
 import 'primitives.dart' show EditorialButtonVariant;
@@ -241,9 +242,10 @@ mixin _EffortPopoverHostMixin<T, W extends StatefulWidget> on State<W> {
       return;
     }
 
-    final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
-    if (!isWide) {
+    final profile = DejavuLayoutProfile.of(context);
+    final useAnchoredPopover =
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
+    if (!useAnchoredPopover) {
       await _openCompactEffortSheet();
       return;
     }

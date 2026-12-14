@@ -53,6 +53,17 @@ class PostImage extends StatefulWidget {
 
   static const maxInlineHeight = 480.0;
 
+  /// Viewport-adaptive inline collapse cap for tall images. Preserves the
+  /// `480px` editorial cap on tall/desktop screens while scaling cleanly to
+  /// ~260-285px on phone landscape viewports so parallax and the expand pill
+  /// fit inside a single screen.
+  static double effectiveMaxInlineHeight(double viewportHeight) {
+    if (!viewportHeight.isFinite || viewportHeight <= 0) {
+      return maxInlineHeight;
+    }
+    return math.min(maxInlineHeight, math.max(220.0, viewportHeight * 0.72));
+  }
+
   final ImageBlock block;
   final String heroTag, postId;
   final VoidCallback onTap;
@@ -290,6 +301,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   bool _visibilityScheduled = false, _attemptedPreview = false;
   bool _decodeFailed = false, _animateExpansion = false;
   double _expandedHeight = 0;
+  double _effectiveMaxInlineHeight = PostImage.maxInlineHeight;
   double _width = 0;
   double _parallaxOffsetAtExpand = 0;
   double _lastParallaxOffset = 0;
@@ -355,7 +367,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
 
   void _onScrollActivity() {
     _scheduleVisibility();
-    if (_expanded || _expandedHeight <= PostImage.maxInlineHeight) return;
+    if (_expanded || _expandedHeight <= _effectiveMaxInlineHeight) return;
     final disable = mounted && MediaQuery.disableAnimationsOf(context);
     _scrub.setScrolling(true);
     if (disable) {
@@ -626,7 +638,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
           final footer = _end.currentContext?.findRenderObject() as RenderBox?;
           final shrink =
               _expandedHeight -
-              PostImage.maxInlineHeight +
+              _effectiveMaxInlineHeight +
               (footer?.size.height ?? 0);
           unawaited(
             position.moveTo(
@@ -842,14 +854,20 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
           ? naturalH / naturalW
           : 10 / 16;
       _expandedHeight = _width * ratio;
+      final profile = DejavuLayoutProfile.of(context);
+      final maxInlineH = profile.isShortViewport
+          ? PostImage.effectiveMaxInlineHeight(
+              MediaQuery.sizeOf(context).height,
+            )
+          : PostImage.maxInlineHeight;
+      _effectiveMaxInlineHeight = maxInlineH;
       final long =
           widget.gridHeight == null &&
-          _expandedHeight > PostImage.maxInlineHeight &&
+          _expandedHeight > maxInlineH &&
           ratio > 1.35;
       final collapsed = long && !_expanded;
       final height =
-          widget.gridHeight ??
-          (collapsed ? PostImage.maxInlineHeight : _expandedHeight);
+          widget.gridHeight ?? (collapsed ? maxInlineH : _expandedHeight);
       final desktop = DejavuMotion.isDesktopPlatform();
       final tokens = DejavuThemeTokens.of(context);
       final ready = widget.builder != null || _decodedFull != null;

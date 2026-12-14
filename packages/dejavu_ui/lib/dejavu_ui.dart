@@ -11,6 +11,7 @@ export 'src/composer_primitives.dart';
 export 'src/effort_selector.dart';
 export 'src/highlight_primitives.dart';
 export 'src/interaction_primitives.dart';
+export 'src/layout_profile.dart';
 export 'src/markdown_highlight_controller.dart';
 export 'src/primitives.dart';
 export 'src/theme_bridge.dart';

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'primitives.dart';
 import 'tokens.dart';
+import 'layout_profile.dart';
 import 'typography.dart';
 
 /// Restrained tactile scale feedback (`0.982`) on pointer press without stealing
@@ -209,29 +210,38 @@ class EditorialSheetContainer extends StatelessWidget {
   }
 }
 
-/// Presents a sleek centered popover [Dialog] (`maxWidth`) on desktop/wide
-/// viewports (`>= mediumBreakpoint`), and a native [showModalBottomSheet] on
-/// compact mobile screens.
+/// Presents a sleek centered popover [Dialog] (`maxWidth`) on wide viewports
+/// (`usesMasterDetail`), and a native [showModalBottomSheet] on compact screens.
+/// On short viewports, tightens vertical inset padding and constrains height
+/// inside [SafeArea] so bottom actions never clip.
 Future<T?> showEditorialAdaptiveSheet<T>({
   required BuildContext context,
   required Widget Function(BuildContext context, bool isDialog) builder,
   double desktopMaxWidth = 440,
 }) {
-  final isWide =
-      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
-  if (isWide) {
+  final profile = DejavuLayoutProfile.of(context);
+  if (profile.usesMasterDetail) {
+    final insetV = profile.isShortViewport ? 12.0 : 32.0;
     return showDialog<T>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.36),
-      builder: (ctx) => Dialog(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: desktopMaxWidth),
-          child: builder(ctx, true),
-        ),
-      ),
+      builder: (ctx) {
+        final dialog = Dialog(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          insetPadding: EdgeInsets.symmetric(horizontal: 24, vertical: insetV),
+          child: LayoutBuilder(
+            builder: (layoutCtx, constraints) => ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: desktopMaxWidth,
+                maxHeight: constraints.maxHeight,
+              ),
+              child: builder(layoutCtx, true),
+            ),
+          ),
+        );
+        return profile.isShortViewport ? SafeArea(child: dialog) : dialog;
+      },
     );
   }
   return showModalBottomSheet<T>(

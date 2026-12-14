@@ -597,7 +597,9 @@ class DailyRecapView extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final anchor = editorialAnchorRectFromContext(context);
-    final isCompact = MediaQuery.sizeOf(context).width < 760;
+    final profile = DejavuLayoutProfile.of(context);
+    final isCompact =
+        !profile.usesMasterDetail || profile.prefersFullscreenCompactModals;
 
     Widget menuBody(BuildContext ctx, VoidCallback close) {
       return InkWell(

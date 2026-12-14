@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
@@ -39,8 +40,9 @@ Future<void> showPostNoteEditorSheet({
   ValueChanged<String>? onSaved,
 }) async {
   final floorLabel = note.floor != null ? '#${note.floor}' : '该楼';
+  final profile = DejavuLayoutProfile.of(context);
   final isWide =
-      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+      profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
   final popoverTitle = note.hasNote
       ? '$floorLabel 本机快照 · 编辑批注'
       : '$floorLabel 本机快照 · 添加批注';
@@ -605,13 +607,18 @@ Future<void> showPostNoteSnapshotSheet({
   VoidCallback? onDeleted,
   String? initialExpandedHighlightId,
 }) async {
-  final isWide = MediaQuery.sizeOf(context).width >= 760;
+  final profile = DejavuLayoutProfile.of(context);
+  final isWide =
+      profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
   if (isWide) {
     await showEditorialAdaptiveSheet<void>(
       context: context,
       desktopMaxWidth: 720,
       builder: (ctx, _) => SizedBox(
-        height: (MediaQuery.sizeOf(ctx).height * 0.82).clamp(380.0, 760.0),
+        height: math.min(
+          760.0,
+          math.max(240.0, MediaQuery.sizeOf(ctx).height * 0.82),
+        ),
         child: PostNoteSnapshotDetailPane(
           initialNote: initialNote,
           siblingNotes: siblingNotes,

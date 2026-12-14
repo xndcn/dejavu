@@ -153,174 +153,189 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
     });
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    final profile = DejavuLayoutProfile.of(context);
+    final short = profile.isShortViewport;
     final now = DateTime.now();
     final dateStr =
         '${now.year}年${now.month}月${now.day}日 · ${_weekdayZh(now.weekday)}';
     return ColoredBox(
       color: tokens.bgCanvas,
-      child: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 48),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                EditorialDatelineRule(
-                  leading: dateStr.toUpperCase(),
-                  trailing:
-                      '${ref.watch(forumAdapterProvider).displayName} EDITION',
-                ),
-                const SizedBox(height: 14),
-                Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 34)),
-                const SizedBox(height: 6),
-                Text(
-                  '从左侧选择一篇帖子开始沉浸阅读，或翻阅今日活版时间轴与历史回顾。',
-                  style: type.quoteBody.copyWith(color: tokens.inkSecondary),
-                ),
-                const SizedBox(height: 26),
-                // Daily Digest teaser card
-                DejavuSurface(
-                  padding: const EdgeInsets.all(18),
-                  color: tokens.accentAi.withValues(
-                    alpha: tokens.isDark ? 0.11 : 0.055,
+      child: SafeArea(
+        top: !profile.showDesktopTitleBar,
+        left: false,
+        right: !profile.isDesktopPlatform,
+        bottom: !profile.isDesktopPlatform,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: short
+                ? const EdgeInsets.symmetric(horizontal: 24, vertical: 18)
+                : const EdgeInsets.symmetric(horizontal: 40, vertical: 48),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  EditorialDatelineRule(
+                    leading: dateStr.toUpperCase(),
+                    trailing:
+                        '${ref.watch(forumAdapterProvider).displayName} EDITION',
                   ),
-                  borderColor: tokens.accentAi.withValues(alpha: 0.25),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        FLucideIcons.sparkles,
-                        size: 18,
-                        color: tokens.accentAi,
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              _coverKicker,
-                              style: type.microCaps.copyWith(
-                                color: tokens.accentAi,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              _recapLead ?? '查看今日活版时间轴与个人回顾',
-                              style: type.uiLabel.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      EditorialButton(
-                        label: '进入情报中心',
-                        compact: true,
-                        variant: EditorialButtonVariant.ai,
-                        onPressed: widget.onOpenIntelligence,
-                      ),
-                    ],
+                  SizedBox(height: short ? 8 : 14),
+                  Text(
+                    'DÉJÀ VU',
+                    style: type.masthead.copyWith(fontSize: short ? 26 : 34),
                   ),
-                ),
-                if (_recent.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 28),
-                  Text('继续上次阅读', style: type.microCaps),
-                  const SizedBox(height: 10),
+                  SizedBox(height: short ? 4 : 6),
+                  Text(
+                    '从左侧选择一篇帖子开始沉浸阅读，或翻阅今日活版时间轴与历史回顾。',
+                    style: type.quoteBody.copyWith(color: tokens.inkSecondary),
+                  ),
+                  SizedBox(height: short ? 14 : 26),
+                  // Daily Digest teaser card
                   DejavuSurface(
-                    child: Column(
+                    padding: EdgeInsets.all(short ? 14 : 18),
+                    color: tokens.accentAi.withValues(
+                      alpha: tokens.isDark ? 0.11 : 0.055,
+                    ),
+                    borderColor: tokens.accentAi.withValues(alpha: 0.25),
+                    child: Row(
                       children: <Widget>[
-                        for (var i = 0; i < _recent.length; i++) ...<Widget>[
-                          if (i > 0)
-                            Divider(height: 1, color: tokens.borderSubtle),
-                          InkWell(
-                            onTap: () {
-                              final item = _recent[i];
-                              widget.onSelectThread(
-                                ThreadSelection(
-                                  threadId: item.threadId,
-                                  locator: item.lastReadPostId != null
-                                      ? ContainingPost(item.lastReadPostId!)
-                                      : const PageNumber(1),
-                                  initialTitle: item.title,
-                                  boardId: item.boardId,
-                                  authorName: item.authorName,
-                                  replyCount: item.replyCount,
+                        Icon(
+                          FLucideIcons.sparkles,
+                          size: 18,
+                          color: tokens.accentAi,
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                _coverKicker,
+                                style: type.microCaps.copyWith(
+                                  color: tokens.accentAi,
                                 ),
-                              );
-                            },
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
                               ),
-                              child: Row(
-                                children: <Widget>[
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: <Widget>[
-                                        Text(
-                                          _recent[i].title,
-                                          style: type.uiLabel.copyWith(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          '${_recent[i].authorName} · ${_recent[i].replyCount} 回复',
-                                          style: type.metaMono,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  Icon(
-                                    FLucideIcons.arrowRight,
-                                    size: 14,
-                                    color: tokens.inkMuted,
-                                  ),
-                                ],
+                              const SizedBox(height: 4),
+                              Text(
+                                _recapLead ?? '查看今日活版时间轴与个人回顾',
+                                style: type.uiLabel.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
-                            ),
+                            ],
                           ),
-                        ],
+                        ),
+                        const SizedBox(width: 12),
+                        EditorialButton(
+                          label: '进入情报中心',
+                          compact: true,
+                          variant: EditorialButtonVariant.ai,
+                          onPressed: widget.onOpenIntelligence,
+                        ),
                       ],
                     ),
                   ),
-                ],
-                const SizedBox(height: 32),
-                Wrap(
-                  spacing: 14,
-                  runSpacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    const _ShortcutHint('J / K', '切帖'),
-                    const _ShortcutHint('Enter', '打开'),
-                    const _ShortcutHint('S', 'AI 侧栏'),
-                    const _ShortcutHint('T', '切主题'),
-                    const _ShortcutHint('Ctrl+K', '指令面板'),
-                    InkWell(
-                      onTap: widget.onOpenShortcutsCheatsheet,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rXs,
-                      ),
-                      child: const Padding(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: 2,
-                          vertical: 1,
-                        ),
-                        child: _ShortcutHint('?', '全部快捷键'),
+                  if (_recent.isNotEmpty) ...<Widget>[
+                    SizedBox(height: short ? 16 : 28),
+                    Text('继续上次阅读', style: type.microCaps),
+                    SizedBox(height: short ? 6 : 10),
+                    DejavuSurface(
+                      child: Column(
+                        children: <Widget>[
+                          for (var i = 0; i < _recent.length; i++) ...<Widget>[
+                            if (i > 0)
+                              Divider(height: 1, color: tokens.borderSubtle),
+                            InkWell(
+                              onTap: () {
+                                final item = _recent[i];
+                                widget.onSelectThread(
+                                  ThreadSelection(
+                                    threadId: item.threadId,
+                                    locator: item.lastReadPostId != null
+                                        ? ContainingPost(item.lastReadPostId!)
+                                        : const PageNumber(1),
+                                    initialTitle: item.title,
+                                    boardId: item.boardId,
+                                    authorName: item.authorName,
+                                    replyCount: item.replyCount,
+                                  ),
+                                );
+                              },
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: short ? 9 : 12,
+                                ),
+                                child: Row(
+                                  children: <Widget>[
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            _recent[i].title,
+                                            style: type.uiLabel.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '${_recent[i].authorName} · ${_recent[i].replyCount} 回复',
+                                            style: type.metaMono,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Icon(
+                                      FLucideIcons.arrowRight,
+                                      size: 14,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ),
                   ],
-                ),
-              ],
+                  if (profile.showKeyboardHints) ...<Widget>[
+                    const SizedBox(height: 32),
+                    Wrap(
+                      spacing: 14,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        const _ShortcutHint('J / K', '切帖'),
+                        const _ShortcutHint('Enter', '打开'),
+                        const _ShortcutHint('S', 'AI 侧栏'),
+                        const _ShortcutHint('T', '切主题'),
+                        const _ShortcutHint('Ctrl+K', '指令面板'),
+                        InkWell(
+                          onTap: widget.onOpenShortcutsCheatsheet,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rXs,
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 2,
+                              vertical: 1,
+                            ),
+                            child: _ShortcutHint('?', '全部快捷键'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),

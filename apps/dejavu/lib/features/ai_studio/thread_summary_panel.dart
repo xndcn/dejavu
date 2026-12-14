@@ -1186,6 +1186,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   void _lockCitation(EditorialCitationData citation) {
     unawaited(HapticFeedback.selectionClick());
+    if (citation.voice == EditorialCitationVoice.floor &&
+        DejavuLayoutProfile.of(context).isPhoneLandscape) {
+      // Phone landscape true dual-pane reference mode: jump left prose
+      // directly while keeping the right AI drawer open.
+      citation.onPrimaryAction?.call();
+      return;
+    }
     setState(() {
       if (_lockedCitation?.key == citation.key &&
           _lockedCitation?.voice == citation.voice) {
@@ -1276,8 +1283,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                           mode: ForumLinkOpenMode.peek,
                           currentThreadId: widget.selection.threadId,
                           pushOrigin:
-                              MediaQuery.sizeOf(context).width >=
-                                  DejavuThemeTokens.mediumBreakpoint
+                              DejavuLayoutProfile.of(context).usesMasterDetail
                               ? ReaderHistoryEntry(
                                   selection: widget.selection,
                                   title:
@@ -1817,11 +1823,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         summaryLimit == null &&
         !generating &&
         cachedSummary != null;
+    final shortViewport = DejavuLayoutProfile.of(context).isShortViewport;
     return Stack(
       children: <Widget>[
         Container(
-          constraints: const BoxConstraints(minHeight: 46),
-          padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+          constraints: BoxConstraints(minHeight: shortViewport ? 36 : 46),
+          padding: shortViewport
+              ? const EdgeInsets.fromLTRB(10, 3, 4, 3)
+              : const EdgeInsets.fromLTRB(12, 6, 6, 6),
           decoration: BoxDecoration(
             color: tokens.bgSurface,
             border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
@@ -2245,9 +2254,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
     final summaryLedger = summaryTask?.ledger;
     if (_loadingCache) {
-      return const Padding(
+      return const SingleChildScrollView(
         padding: EdgeInsets.all(20),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
             EditorialPulseSkeleton(width: 140, height: 14),
@@ -2421,14 +2431,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           : EditorialButtonVariant.subtle;
       return LayoutBuilder(
         builder: (context, bodyConstraints) {
+          final shortViewport = DejavuLayoutProfile.of(context).isShortViewport;
           final showBodyRefresh = bodyConstraints.maxWidth < 460;
           return ListView(
             controller: _summaryScrollController,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+            padding: shortViewport
+                ? const EdgeInsets.fromLTRB(12, 8, 12, 12)
+                : const EdgeInsets.fromLTRB(16, 12, 16, 20),
             children: <Widget>[
               if (showBodyRefresh)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
+                  padding: EdgeInsets.only(bottom: shortViewport ? 6 : 10),
                   child: Wrap(
                     spacing: 8,
                     runSpacing: 6,
@@ -3412,7 +3425,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       child: SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+          padding: DejavuLayoutProfile.of(context).isShortViewport
+              ? const EdgeInsets.fromLTRB(10, 5, 10, 6)
+              : const EdgeInsets.fromLTRB(12, 8, 12, 10),
           child: generating
               ? Row(
                   children: <Widget>[

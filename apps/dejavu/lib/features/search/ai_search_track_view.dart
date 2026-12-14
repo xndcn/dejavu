@@ -272,8 +272,9 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
   }
 
   Future<void> _showHistoryMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _historyBtnKey.currentContext,
     );

@@ -41,8 +41,7 @@ Future<void> showMemberDossier(
   VoidCallback? onOpenSettings,
   MemberDossierTab initialTab = MemberDossierTab.overview,
 }) {
-  final width = MediaQuery.sizeOf(context).width;
-  final isWide = width >= DejavuThemeTokens.mediumBreakpoint;
+  final isWide = DejavuLayoutProfile.of(context).usesSideDrawerPanels;
   final tokens = DejavuThemeTokens.of(context);
 
   if (!isWide) {
@@ -226,9 +225,16 @@ class _DesktopMemberDossierDrawerState
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final profile = DejavuLayoutProfile.of(context);
     final screenW = MediaQuery.sizeOf(context).width;
-    final expandedW = math.min(680.0, math.max(420.0, screenW - 48.0));
-    final targetW = _expanded ? expandedW : 420.0;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final baseW = profile.isPhoneLandscape
+        ? (screenW * 0.50).clamp(340.0, 440.0)
+        : 420.0;
+    final expandedW = profile.isPhoneLandscape
+        ? math.min(620.0, math.max(baseW, screenW - 72.0))
+        : math.min(680.0, math.max(420.0, screenW - 48.0));
+    final targetW = _expanded ? expandedW : baseW;
     final reduce = MediaQuery.disableAnimationsOf(context);
 
     return Shortcuts(
@@ -285,21 +291,28 @@ class _DesktopMemberDossierDrawerState
                     ),
                   ],
                 ),
-                child: SafeArea(
-                  child: MemberDossierView(
-                    userId: widget.userId,
-                    username: widget.username,
-                    initialPreview: widget.initialPreview,
-                    floorsInCurrentThread: widget.floorsInCurrentThread,
-                    initialTab: widget.initialTab,
-                    onOpenTopics: widget.onOpenTopics,
-                    onFilterOnlyAuthor: widget.onFilterOnlyAuthor,
-                    onOpenThread: widget.onOpenThread,
-                    onOpenSettings: widget.onOpenSettings,
-                    onClose: widget.onClose,
-                    isDesktopExpanded: _expanded,
-                    onToggleDesktopExpand: () =>
-                        setState(() => _expanded = !_expanded),
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: viewInsetsBottom),
+                  child: SafeArea(
+                    top: true,
+                    left: false,
+                    right: true,
+                    bottom: viewInsetsBottom == 0,
+                    child: MemberDossierView(
+                      userId: widget.userId,
+                      username: widget.username,
+                      initialPreview: widget.initialPreview,
+                      floorsInCurrentThread: widget.floorsInCurrentThread,
+                      initialTab: widget.initialTab,
+                      onOpenTopics: widget.onOpenTopics,
+                      onFilterOnlyAuthor: widget.onFilterOnlyAuthor,
+                      onOpenThread: widget.onOpenThread,
+                      onOpenSettings: widget.onOpenSettings,
+                      onClose: widget.onClose,
+                      isDesktopExpanded: _expanded,
+                      onToggleDesktopExpand: () =>
+                          setState(() => _expanded = !_expanded),
+                    ),
                   ),
                 ),
               ),
@@ -2167,8 +2180,9 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
   }
 
   Future<void> _showBoardFilterMenu(List<MemberBoardBreakdown> boards) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _boardFilterBtnKey.currentContext,
     );

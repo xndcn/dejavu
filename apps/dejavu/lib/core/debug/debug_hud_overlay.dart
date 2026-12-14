@@ -58,7 +58,7 @@ class _Hud extends ConsumerState<DebugHudOverlay> {
 
     final deps = ref.watch(appDependenciesProvider);
     final open = ref.watch(hudExpandedProvider);
-    final compact = MediaQuery.sizeOf(c).width < 760;
+    final compact = !DejavuLayoutProfile.of(c).usesMasterDetail;
     final hidden = compact && ref.watch(mobileChromeHiddenProvider);
     final tokens = DejavuThemeTokens.of(c);
     final type = DejavuTypography.of(c);

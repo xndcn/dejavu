@@ -25,9 +25,45 @@ Future<void> showEditorialTypographySheet(
   Rect? anchorRect,
   ValueChanged<AppearanceSettingsTab>? onOpenAppearanceSettings,
 }) {
-  final isWide =
-      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
-  if (isWide) {
+  final profile = DejavuLayoutProfile.of(context);
+  final tokens = DejavuThemeTokens.of(context);
+  if (profile.isPhoneLandscape) {
+    return showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭排印抽屉',
+      barrierColor: Colors.black.withValues(alpha: tokens.isDark ? 0.18 : 0.10),
+      transitionDuration: DejavuMotion.standard(context),
+      pageBuilder: (dialogCtx, animation, secondaryAnimation) =>
+          _PhoneLandscapeTypographyDrawer(
+            onClose: () => Navigator.of(dialogCtx).pop(),
+            onOpenAppearanceSettings: onOpenAppearanceSettings == null
+                ? null
+                : (tab) {
+                    Navigator.of(dialogCtx).pop();
+                    onOpenAppearanceSettings(tab);
+                  },
+          ),
+      transitionBuilder: (ctx, animation, secondaryAnimation, child) {
+        if (MediaQuery.disableAnimationsOf(ctx)) {
+          return FadeTransition(opacity: animation, child: child);
+        }
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: DejavuMotion.standardCurve,
+          reverseCurve: DejavuMotion.microCurve,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(1, 0),
+            end: Offset.zero,
+          ).animate(curved),
+          child: child,
+        );
+      },
+    );
+  }
+  if (profile.usesMasterDetail) {
     return showEditorialAnchoredPopover<void>(
       context: context,
       anchorRect: anchorRect,
@@ -51,7 +87,6 @@ Future<void> showEditorialTypographySheet(
     );
   }
 
-  final tokens = DejavuThemeTokens.of(context);
   return showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
@@ -67,6 +102,64 @@ Future<void> showEditorialTypographySheet(
             },
     ),
   );
+}
+
+class _PhoneLandscapeTypographyDrawer extends StatelessWidget {
+  const _PhoneLandscapeTypographyDrawer({
+    required this.onClose,
+    required this.onOpenAppearanceSettings,
+  });
+
+  final VoidCallback onClose;
+  final ValueChanged<AppearanceSettingsTab>? onOpenAppearanceSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final screenW = MediaQuery.sizeOf(context).width;
+    final drawerW = (screenW * 0.40).clamp(312.0, 340.0);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          key: const Key('aa_landscape_side_drawer'),
+          width: drawerW,
+          height: double.infinity,
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(
+              left: BorderSide(color: tokens.borderStrong),
+              top: tokens.isDark
+                  ? BorderSide(color: tokens.floatingTopHighlight)
+                  : BorderSide.none,
+            ),
+            boxShadow: <BoxShadow>[
+              BoxShadow(
+                color: tokens.floatingShadowColor,
+                blurRadius: 24,
+                offset: const Offset(-6, 0),
+              ),
+            ],
+          ),
+          child: SafeArea(
+            top: true,
+            left: false,
+            right: true,
+            bottom: true,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: _CompactTypographyStudioBody(
+                isDesktop: true,
+                onClose: onClose,
+                onOpenAppearanceSettings: onOpenAppearanceSettings,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _CompactTypographyBottomSheet extends StatelessWidget {

@@ -1920,4 +1920,168 @@ void main() {
       },
     );
   });
+
+  group('DejavuLayoutProfile 2D form factor matrix', () {
+    test(
+      'classifies Android phone portrait, landscape, ultra-narrow, and tablets accurately',
+      () {
+        final phonePortrait = DejavuLayoutProfile.fromSize(
+          const Size(393, 851),
+          platform: TargetPlatform.android,
+        );
+        expect(phonePortrait.formFactor, DejavuFormFactor.phonePortrait);
+        expect(phonePortrait.isDesktopPlatform, isFalse);
+        expect(phonePortrait.showDesktopTitleBar, isFalse);
+        expect(phonePortrait.showKeyboardHints, isFalse);
+        expect(phonePortrait.isPhonePortrait, isTrue);
+        expect(phonePortrait.isPhoneLandscape, isFalse);
+        expect(phonePortrait.isTouchWide, isFalse);
+        expect(phonePortrait.usesMasterDetail, isFalse);
+        expect(phonePortrait.usesThreePaneDock, isFalse);
+        expect(phonePortrait.isShortViewport, isFalse);
+        expect(phonePortrait.usesSideDrawerPanels, isFalse);
+        expect(phonePortrait.prefersFullscreenCompactModals, isTrue);
+
+        for (final landscapeSize in const <Size>[
+          Size(851, 393),
+          Size(915, 412),
+          Size(800, 360),
+        ]) {
+          final p = DejavuLayoutProfile.fromSize(
+            landscapeSize,
+            platform: TargetPlatform.android,
+          );
+          expect(p.formFactor, DejavuFormFactor.phoneLandscape);
+          expect(p.isDesktopPlatform, isFalse);
+          expect(p.showDesktopTitleBar, isFalse);
+          expect(p.showKeyboardHints, isFalse);
+          expect(p.isPhoneLandscape, isTrue);
+          expect(p.isTouchWide, isTrue);
+          expect(p.usesMasterDetail, isTrue);
+          expect(p.usesThreePaneDock, isFalse);
+          expect(p.isShortViewport, isTrue);
+          expect(p.usesSideDrawerPanels, isTrue);
+          expect(p.prefersFullscreenCompactModals, isTrue);
+        }
+
+        // Ultra-small phone landscape (< 640dp) gracefully falls back to single pane.
+        final tinyLandscape = DejavuLayoutProfile.fromSize(
+          const Size(600, 340),
+          platform: TargetPlatform.android,
+        );
+        expect(tinyLandscape.formFactor, DejavuFormFactor.phoneLandscape);
+        expect(tinyLandscape.usesMasterDetail, isFalse);
+        expect(tinyLandscape.usesSideDrawerPanels, isTrue);
+        expect(tinyLandscape.prefersFullscreenCompactModals, isTrue);
+
+        // Tablet medium (shortestSide >= 600, width < 1200)
+        final tabletMedium = DejavuLayoutProfile.fromSize(
+          const Size(1024, 768),
+          platform: TargetPlatform.android,
+        );
+        expect(tabletMedium.formFactor, DejavuFormFactor.tabletMedium);
+        expect(tabletMedium.isTablet, isTrue);
+        expect(tabletMedium.isTouchWide, isTrue);
+        expect(tabletMedium.showDesktopTitleBar, isFalse);
+        expect(tabletMedium.showKeyboardHints, isFalse);
+        expect(tabletMedium.usesMasterDetail, isTrue);
+        expect(tabletMedium.usesThreePaneDock, isFalse);
+        expect(tabletMedium.isShortViewport, isFalse);
+        expect(tabletMedium.prefersFullscreenCompactModals, isFalse);
+
+        // Tablet / foldable expanded (shortestSide >= 600, width >= 1200)
+        final tabletExpanded = DejavuLayoutProfile.fromSize(
+          const Size(1280, 800),
+          platform: TargetPlatform.android,
+        );
+        expect(tabletExpanded.formFactor, DejavuFormFactor.tabletExpanded);
+        expect(tabletExpanded.showDesktopTitleBar, isFalse);
+        expect(tabletExpanded.usesMasterDetail, isTrue);
+        expect(tabletExpanded.usesThreePaneDock, isTrue);
+      },
+    );
+
+    test(
+      'preserves Linux desktop 760 / 1200 breakpoints with zero regression',
+      () {
+        final desktopCompact = DejavuLayoutProfile.fromSize(
+          const Size(700, 600),
+          platform: TargetPlatform.linux,
+        );
+        expect(desktopCompact.formFactor, DejavuFormFactor.desktopCompact);
+        expect(desktopCompact.isDesktopPlatform, isTrue);
+        expect(desktopCompact.showDesktopTitleBar, isFalse);
+        expect(desktopCompact.showKeyboardHints, isTrue);
+        expect(desktopCompact.usesMasterDetail, isFalse);
+        expect(desktopCompact.usesThreePaneDock, isFalse);
+        expect(desktopCompact.prefersFullscreenCompactModals, isFalse);
+
+        final desktopMedium = DejavuLayoutProfile.fromSize(
+          const Size(900, 700),
+          platform: TargetPlatform.linux,
+        );
+        expect(desktopMedium.formFactor, DejavuFormFactor.desktopMedium);
+        expect(desktopMedium.showDesktopTitleBar, isTrue);
+        expect(desktopMedium.usesMasterDetail, isTrue);
+        expect(desktopMedium.usesThreePaneDock, isFalse);
+
+        final desktopExpanded = DejavuLayoutProfile.fromSize(
+          const Size(1360, 860),
+          platform: TargetPlatform.linux,
+        );
+        expect(desktopExpanded.formFactor, DejavuFormFactor.desktopExpanded);
+        expect(desktopExpanded.showDesktopTitleBar, isTrue);
+        expect(desktopExpanded.usesMasterDetail, isTrue);
+        expect(desktopExpanded.usesThreePaneDock, isTrue);
+        expect(desktopExpanded.isShortViewport, isFalse);
+      },
+    );
+
+    testWidgets('DejavuLayoutProfile.of honors Theme.of(context).platform', (
+      tester,
+    ) async {
+      late DejavuLayoutProfile captured;
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(851, 393);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(
+            DejavuThemeTokens.xuanPaper,
+          ).copyWith(platform: TargetPlatform.android),
+          home: Builder(
+            builder: (ctx) {
+              captured = DejavuLayoutProfile.of(ctx);
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      expect(captured.formFactor, DejavuFormFactor.phoneLandscape);
+      expect(captured.usesMasterDetail, isTrue);
+      expect(captured.showDesktopTitleBar, isFalse);
+    });
+  });
+  group('DejavuLayoutProfile equality', () {
+    test('equality and hashCode reflect size and platform', () {
+      final a = DejavuLayoutProfile.fromSize(
+        const Size(851, 393),
+        platform: TargetPlatform.android,
+      );
+      final b = DejavuLayoutProfile.fromSize(
+        const Size(851, 393),
+        platform: TargetPlatform.android,
+      );
+      final c = DejavuLayoutProfile.fromSize(
+        const Size(851, 393),
+        platform: TargetPlatform.linux,
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
+    });
+  });
 }

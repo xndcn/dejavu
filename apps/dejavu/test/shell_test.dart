@@ -275,6 +275,7 @@ void main() {
 
       await tester.binding.setSurfaceSize(null);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
   testWidgets(

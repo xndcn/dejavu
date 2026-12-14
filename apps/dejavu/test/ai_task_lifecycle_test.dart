@@ -1432,6 +1432,7 @@ void main() {
         });
         if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
       },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
     );
 
     testWidgets(

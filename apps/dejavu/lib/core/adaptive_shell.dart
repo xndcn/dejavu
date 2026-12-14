@@ -9,13 +9,25 @@ import 'idle_editorial_cover.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
 
-enum _WorkspaceSize { compact, medium, expanded }
+enum _WorkspaceMode {
+  compact,
+  touchDual,
+  touchExpanded,
+  desktopMedium,
+  desktopExpanded,
+}
 
-/// Adaptive 3-breakpoint shell:
-/// - Compact (<760px): Mobile edge-to-edge single pane + floating auto-hiding bottom bar
-/// - Medium (760..1199px): 64px Icon Rail + Master-Detail split
-/// - Expanded (>=1200px): Custom Desktop TitleBar + Icon Rail + Resizable Master Feed
-///                        + 680px Reading Canvas + Dockable 3rd-Pane AI Studio
+/// Adaptive multi-form-factor shell driven by [DejavuLayoutProfile]:
+/// - Compact (phone portrait / ultra-narrow / desktop `< 760px`): single pane
+///   + floating auto-hiding bottom bar.
+/// - Touch Dual (phone landscape `>= 640dp` / tablet `< 1200dp`): SafeArea
+///   52px touch rail + Plan B Master-Detail dual-pane with one-tap full-width
+///   focus mode (`680px` measure) + right slide-over AI reference drawer; zero
+///   desktop title bar.
+/// - Touch Expanded (tablet/foldable `>= 1200dp`): SafeArea touch rail +
+///   Master-Detail + dockable 3rd-pane AI Studio; zero desktop title bar.
+/// - Desktop Medium (`760..1199px`) & Expanded (`>= 1200px`): Custom 40px
+///   frameless desktop title bar + 60px icon rail + fixed/resizable panes.
 class AdaptiveWorkspaceShell extends StatelessWidget {
   const AdaptiveWorkspaceShell({
     required this.feedBuilder,
@@ -48,30 +60,41 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // Reuse the active subtree while resizing within a breakpoint. Its Consumer
-    // still rebuilds normally for provider and inherited theme changes.
-    late final compact = _workspace(_WorkspaceSize.compact);
-    late final medium = _workspace(_WorkspaceSize.medium);
-    late final expanded = _workspace(_WorkspaceSize.expanded);
+    // Reuse the active subtree while resizing within a workspace mode. Its
+    // Consumer still rebuilds normally for provider and inherited theme changes.
+    late final compact = _workspace(_WorkspaceMode.compact);
+    late final touchDual = _workspace(_WorkspaceMode.touchDual);
+    late final touchExpanded = _workspace(_WorkspaceMode.touchExpanded);
+    late final desktopMedium = _workspace(_WorkspaceMode.desktopMedium);
+    late final desktopExpanded = _workspace(_WorkspaceMode.desktopExpanded);
+    final platform = Theme.of(context).platform;
+    final fallbackHeight = MediaQuery.sizeOf(context).height;
     return LayoutBuilder(
       builder: (_, constraints) {
-        if (constraints.maxWidth < DejavuThemeTokens.mediumBreakpoint) {
+        final size = Size(
+          constraints.maxWidth,
+          constraints.maxHeight.isFinite
+              ? constraints.maxHeight
+              : fallbackHeight,
+        );
+        final profile = DejavuLayoutProfile.fromSize(size, platform: platform);
+        if (!profile.usesMasterDetail) {
           return compact;
         }
-        if (constraints.maxWidth < DejavuThemeTokens.expandedBreakpoint) {
-          return medium;
+        if (profile.isDesktopPlatform) {
+          return profile.usesThreePaneDock ? desktopExpanded : desktopMedium;
         }
-        return expanded;
+        return profile.usesThreePaneDock ? touchExpanded : touchDual;
       },
     );
   }
 
-  Widget _workspace(_WorkspaceSize size) {
+  Widget _workspace(_WorkspaceMode mode) {
     return Consumer(
       builder: (context, ref, _) {
         final tokens = DejavuThemeTokens.of(context);
         final activeTab = ref.watch(activeNavTabProvider);
-        if (size == _WorkspaceSize.compact) {
+        if (mode == _WorkspaceMode.compact) {
           return _buildCompactMobile(
             context,
             ref,
@@ -80,81 +103,106 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
           );
         }
 
+        final profile = DejavuLayoutProfile.of(context);
         final selection = ref.watch(selectedThreadProvider);
         final aiPaneOpen = ref.watch(aiSidePaneOpenProvider);
         final settings = ref.watch(appSettingsProvider);
-        final isExpanded = size == _WorkspaceSize.expanded;
+        final isDesktop =
+            mode == _WorkspaceMode.desktopMedium ||
+            mode == _WorkspaceMode.desktopExpanded;
+        final isExpanded =
+            mode == _WorkspaceMode.desktopExpanded ||
+            mode == _WorkspaceMode.touchExpanded;
+        final focusExpanded =
+            !isDesktop &&
+            !isExpanded &&
+            selection != null &&
+            ref.watch(readerFocusExpandedProvider);
         final showAiDock =
             activeTab == 0 &&
             selection != null &&
             aiPaneOpen &&
             settings.aiEnabled;
 
+        void onSelectNav(int index) {
+          ref.read(activeNavTabProvider.notifier).set(index);
+          ref
+              .read(aiTaskOrchestratorProvider.notifier)
+              .updateActiveViewContext(
+                AiActiveViewContext(
+                  navTab: index,
+                  onThreadRoute: false,
+                  activeThreadId: ref.read(selectedThreadProvider)?.threadId,
+                  threadStudioOpen:
+                      index == 0 && ref.read(aiSidePaneOpenProvider),
+                ),
+              );
+        }
+
         return Scaffold(
           backgroundColor: tokens.bgCanvas,
           body: Column(
             children: <Widget>[
-              DejavuDesktopTitleBar(
-                onOpenCommandPalette: onOpenCommandPalette,
-                onOpenUnifiedSearch: onOpenUnifiedSearch,
-                onOpenShortcutsCheatsheet: onOpenShortcutsCheatsheet,
-                onToggleTheme: () => ref
-                    .read(appSettingsProvider.notifier)
-                    .toggleThemeQuick(currentlyDark: tokens.isDark),
-                onToggleAiPane: () =>
-                    ref.read(aiSidePaneOpenProvider.notifier).toggle(),
-                aiStatusPill: DesktopTitleBarAiPill(
-                  onNavigateTask: (task) => ref
-                      .read(aiTaskNavigationHandleProvider)
-                      .navigateToTask
-                      ?.call(task),
+              if (isDesktop)
+                DejavuDesktopTitleBar(
+                  onOpenCommandPalette: onOpenCommandPalette,
+                  onOpenUnifiedSearch: onOpenUnifiedSearch,
+                  onOpenShortcutsCheatsheet: onOpenShortcutsCheatsheet,
+                  onToggleTheme: () => ref
+                      .read(appSettingsProvider.notifier)
+                      .toggleThemeQuick(currentlyDark: tokens.isDark),
+                  onToggleAiPane: () =>
+                      ref.read(aiSidePaneOpenProvider.notifier).toggle(),
+                  aiStatusPill: DesktopTitleBarAiPill(
+                    onNavigateTask: (task) => ref
+                        .read(aiTaskNavigationHandleProvider)
+                        .navigateToTask
+                        ?.call(task),
+                  ),
+                  aiPaneOpen: aiPaneOpen,
+                  showAiToggle:
+                      activeTab == 0 && selection != null && settings.aiEnabled,
+                  enableWindowControls: enableWindowControls,
                 ),
-                aiPaneOpen: aiPaneOpen,
-                showAiToggle:
-                    activeTab == 0 && selection != null && settings.aiEnabled,
-                enableWindowControls: enableWindowControls,
-              ),
               Expanded(
                 child: Row(
                   children: <Widget>[
-                    _DesktopIconRail(
-                      activeIndex: activeTab,
-                      onSelect: (index) {
-                        ref.read(activeNavTabProvider.notifier).set(index);
-                        ref
-                            .read(aiTaskOrchestratorProvider.notifier)
-                            .updateActiveViewContext(
-                              AiActiveViewContext(
-                                navTab: index,
-                                onThreadRoute: false,
-                                activeThreadId: ref
-                                    .read(selectedThreadProvider)
-                                    ?.threadId,
-                                threadStudioOpen:
-                                    index == 0 &&
-                                    ref.read(aiSidePaneOpenProvider),
-                              ),
-                            );
-                      },
-                    ),
+                    if (isDesktop)
+                      _DesktopIconRail(
+                        activeIndex: activeTab,
+                        onSelect: onSelectNav,
+                      )
+                    else
+                      _TouchSideRail(
+                        activeIndex: activeTab,
+                        onSelect: onSelectNav,
+                        onOpenSearch: onOpenUnifiedSearch,
+                      ),
                     VerticalDivider(width: 1, color: tokens.borderSubtle),
                     Expanded(
-                      child: switch (activeTab) {
-                        0 => _buildMasterDetailWorkspace(
-                          context,
-                          ref,
-                          tokens: tokens,
-                          selection: selection,
-                          masterWidth: isExpanded
-                              ? settings.masterPaneWidth
-                              : null,
-                          aiWidth: settings.aiPaneWidth,
-                          showAiDock: showAiDock && isExpanded,
-                          showAiOverlay: showAiDock && !isExpanded,
-                        ),
-                        1 => intelligenceHubBuilder(context),
-                        _ => settingsBuilder(context),
-                      },
+                      child: MediaQuery.removePadding(
+                        context: context,
+                        removeLeft: !isDesktop,
+                        child: switch (activeTab) {
+                          0 => _buildMasterDetailWorkspace(
+                            context,
+                            ref,
+                            tokens: tokens,
+                            profile: profile,
+                            selection: selection,
+                            isDesktop: isDesktop,
+                            focusExpanded: focusExpanded,
+                            masterWidth: mode == _WorkspaceMode.desktopExpanded
+                                ? settings.masterPaneWidth
+                                : null,
+                            aiWidth: settings.aiPaneWidth,
+                            showAiDock: showAiDock && isExpanded,
+                            showAiOverlay: showAiDock && !isExpanded,
+                          ),
+                          1 => intelligenceHubBuilder(context),
+                          _ => settingsBuilder(context),
+                        },
+                      ),
                     ),
                   ],
                 ),
@@ -170,7 +218,10 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
     BuildContext context,
     WidgetRef ref, {
     required DejavuThemeTokens tokens,
+    required DejavuLayoutProfile profile,
     required ThreadSelection? selection,
+    required bool isDesktop,
+    required bool focusExpanded,
     required double? masterWidth,
     required double aiWidth,
     required bool showAiDock,
@@ -197,18 +248,42 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
             ),
     );
 
+    final screenW = MediaQuery.sizeOf(context).width;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final overlayWidth = profile.isPhoneLandscape
+        ? (screenW * 0.48).clamp(330.0, 420.0)
+        : 380.0;
+
     return Stack(
       children: <Widget>[
-        _DesktopPanes(
-          masterWidth: masterWidth,
-          aiWidth: aiWidth,
-          feed: feedBuilder(context, true),
-          detail: detailPane,
-          ai: showAiDock && selection != null
-              ? aiSidePaneBuilder(context, selection)
-              : null,
-          onCommit: ref.read(appSettingsProvider.notifier).updatePaneWidths,
-        ),
+        if (isDesktop)
+          _DesktopPanes(
+            masterWidth: masterWidth,
+            aiWidth: aiWidth,
+            feed: feedBuilder(context, true),
+            detail: detailPane,
+            ai: showAiDock && selection != null
+                ? aiSidePaneBuilder(context, selection)
+                : null,
+            onCommit: ref.read(appSettingsProvider.notifier).updatePaneWidths,
+          )
+        else
+          _TouchDualPanes(
+            isPhoneLandscape: profile.isPhoneLandscape,
+            focusExpanded: focusExpanded,
+            aiWidth: aiWidth,
+            feed: feedBuilder(context, true),
+            detail: detailPane,
+            ai: showAiDock && selection != null
+                ? SafeArea(
+                    top: true,
+                    right: true,
+                    bottom: viewInsetsBottom == 0,
+                    left: false,
+                    child: aiSidePaneBuilder(context, selection),
+                  )
+                : null,
+          ),
         if (showAiOverlay && selection != null) ...<Widget>[
           Positioned.fill(
             child: GestureDetector(
@@ -225,11 +300,17 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
             top: 0,
             bottom: 0,
             right: 0,
-            width: 380,
+            width: overlayWidth,
             child: Container(
+              key: const Key('ai_side_overlay_drawer'),
               decoration: BoxDecoration(
                 color: tokens.bgSurface,
-                border: Border(left: BorderSide(color: tokens.borderStrong)),
+                border: Border(
+                  left: BorderSide(color: tokens.borderStrong),
+                  top: tokens.isDark
+                      ? BorderSide(color: tokens.floatingTopHighlight)
+                      : BorderSide.none,
+                ),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
                     color: tokens.floatingShadowColor,
@@ -238,7 +319,13 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                   ),
                 ],
               ),
-              child: aiSidePaneBuilder(context, selection),
+              child: SafeArea(
+                top: !isDesktop,
+                right: !isDesktop,
+                bottom: !isDesktop && viewInsetsBottom == 0,
+                left: false,
+                child: aiSidePaneBuilder(context, selection),
+              ),
             ),
           ),
         ],
@@ -434,6 +521,282 @@ class _DesktopIconRail extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// SafeArea-aware 52px touch side rail for phone landscape and tablets.
+/// Background extends behind display cutouts; controls stay inside SafeArea
+/// with >= 44x44dp touch targets.
+class _TouchSideRail extends ConsumerWidget {
+  const _TouchSideRail({
+    required this.activeIndex,
+    required this.onSelect,
+    this.onOpenSearch,
+  });
+
+  final int activeIndex;
+  final void Function(int index) onSelect;
+  final VoidCallback? onOpenSearch;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = DejavuThemeTokens.of(context);
+    final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final showIntelDot = aiState.hasAnyAttention;
+    final intelDotRunning = aiState.hasActiveTasks;
+    return ColoredBox(
+      key: const Key('touch_side_rail'),
+      color: tokens.bgSurface,
+      child: SafeArea(
+        top: true,
+        bottom: true,
+        left: true,
+        right: false,
+        child: SizedBox(
+          width: 52,
+          child: LayoutBuilder(
+            builder: (context, railConstraints) {
+              return SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: railConstraints.maxHeight,
+                  ),
+                  child: IntrinsicHeight(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Column(
+                        children: <Widget>[
+                          _TouchRailButton(
+                            icon: FLucideIcons.newspaper,
+                            label: '版块',
+                            selected: activeIndex == 0,
+                            accentColor: tokens.accentPrimary,
+                            onTap: () => onSelect(0),
+                          ),
+                          const SizedBox(height: 6),
+                          _TouchRailButton(
+                            icon: FLucideIcons.sparkles,
+                            label: '情报',
+                            selected: activeIndex == 1,
+                            accentColor: tokens.accentAi,
+                            showAttentionDot: showIntelDot,
+                            attentionDotRunning: intelDotRunning,
+                            onTap: () => onSelect(1),
+                          ),
+                          const Spacer(),
+                          if (onOpenSearch != null) ...<Widget>[
+                            _TouchRailButton(
+                              key: const Key('touch_rail_search_button'),
+                              icon: FLucideIcons.search,
+                              label: '搜索',
+                              selected: false,
+                              accentColor: tokens.accentPrimary,
+                              onTap: onOpenSearch!,
+                            ),
+                            const SizedBox(height: 6),
+                          ],
+                          _TouchRailButton(
+                            icon: FLucideIcons.user,
+                            label: '我的',
+                            selected: activeIndex == 2,
+                            accentColor: tokens.accentPrimary,
+                            onTap: () => onSelect(2),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TouchRailButton extends StatelessWidget {
+  const _TouchRailButton({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.accentColor,
+    required this.onTap,
+    super.key,
+    this.showAttentionDot = false,
+    this.attentionDotRunning = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final Color accentColor;
+  final VoidCallback onTap;
+  final bool showAttentionDot;
+  final bool attentionDotRunning;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final color = selected ? accentColor : tokens.inkSecondary;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: TactilePress(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              AnimatedContainer(
+                duration: DejavuMotion.micro(context),
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: selected
+                      ? accentColor.withValues(alpha: 0.13)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(icon, size: 17, color: color),
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 9,
+                        height: 1.1,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: color,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (showAttentionDot)
+                Positioned(
+                  top: 4,
+                  right: 5,
+                  child: AiStatusBreathingDot(
+                    key: const Key('touch_rail_ai_dot'),
+                    running: attentionDotRunning,
+                    size: 6,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Plan B touch dual-pane layout with smooth collapse/expand into 680px focus
+/// mode. Uses [ClipRect] + [OverflowBox] so the feed pane never shrinks below
+/// its layout width or loses Navigator state during the animation.
+class _TouchDualPanes extends StatelessWidget {
+  const _TouchDualPanes({
+    required this.isPhoneLandscape,
+    required this.focusExpanded,
+    required this.aiWidth,
+    required this.feed,
+    required this.detail,
+    required this.ai,
+  });
+
+  final bool isPhoneLandscape;
+  final bool focusExpanded;
+  final double aiWidth;
+  final Widget feed;
+  final Widget detail;
+  final Widget? ai;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final duration = reduceMotion
+        ? Duration.zero
+        : DejavuMotion.standard(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availW = constraints.maxWidth;
+        final feedWidth = isPhoneLandscape
+            ? (availW * 0.37).clamp(256.0, 320.0)
+            : (availW * 0.34).clamp(296.0, 340.0);
+        final effectiveAiWidth = ai == null
+            ? 0.0
+            : aiWidth.clamp(
+                320.0,
+                (availW - feedWidth - 380.0).clamp(320.0, 420.0),
+              );
+        return TweenAnimationBuilder<double>(
+          tween: Tween<double>(end: focusExpanded ? 0.0 : 1.0),
+          duration: duration,
+          curve: DejavuMotion.standardCurve,
+          child: feed,
+          builder: (context, factor, feedChild) {
+            final collapsed = factor <= 0.001;
+            return Row(
+              children: <Widget>[
+                ClipRect(
+                  child: SizedBox(
+                    width: feedWidth * factor,
+                    child: ExcludeSemantics(
+                      excluding: collapsed,
+                      child: IgnorePointer(
+                        ignoring: factor < 0.99,
+                        child: OverflowBox(
+                          alignment: AlignmentDirectional.centerEnd,
+                          minWidth: feedWidth,
+                          maxWidth: feedWidth,
+                          child: MediaQuery.removePadding(
+                            context: context,
+                            removeRight: true,
+                            child: SizedBox(width: feedWidth, child: feedChild),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!collapsed)
+                  VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: tokens.borderSubtle,
+                  ),
+                Expanded(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeRight: ai != null,
+                    child: detail,
+                  ),
+                ),
+                if (ai != null) ...<Widget>[
+                  VerticalDivider(
+                    width: 1,
+                    thickness: 1,
+                    color: tokens.borderSubtle,
+                  ),
+                  SizedBox(width: effectiveAiWidth, child: ai),
+                ],
+              ],
+            );
+          },
+        );
+      },
     );
   }
 }

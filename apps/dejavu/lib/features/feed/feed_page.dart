@@ -1531,15 +1531,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         : const <int, FeedDateBucket>{};
     final hasMorePages = _hasNextPage;
 
+    final profile = DejavuLayoutProfile.of(context);
     return ColoredBox(
       color: tokens.bgSurface,
       child: Column(
         children: <Widget>[
           if (widget.memberTopics case final source?)
             SafeArea(
+              top: !profile.showDesktopTitleBar,
+              left: !widget.isWide,
+              right: !widget.isWide,
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding: EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: profile.isPhoneLandscape ? 2 : 6,
+                ),
                 child: Row(
                   children: [
                     IconButton(
@@ -1573,6 +1580,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             // BC-1 Frameless Adaptive 2-Tier Editorial Masthead
             // (Collapses to 40px single-line bar on mobile scroll; search anchor locked far right)
             SafeArea(
+              top: !profile.showDesktopTitleBar,
+              left: !widget.isWide,
+              right: !widget.isWide,
               bottom: false,
               child: ValueListenableBuilder<bool>(
                 valueListenable: _chromeHidden,
@@ -2210,13 +2220,16 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       );
     }
 
+    final phoneLandscape = DejavuLayoutProfile.of(context).isPhoneLandscape;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         // Tier 1: Frameless Adaptive Scope (no left spine) + Fixed Right Actions (Search ALWAYS far right on mobile)
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+          padding: phoneLandscape
+              ? const EdgeInsets.fromLTRB(12, 4, 8, 2)
+              : const EdgeInsets.fromLTRB(16, 8, 12, 4),
           child: Row(
             children: <Widget>[
               Expanded(child: leftScope),
@@ -2224,7 +2237,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               if (isWritable)
                 _MastheadComposeButton(
                   key: const Key('feed_new_thread_button'),
-                  iconOnly: compactCompose,
+                  iconOnly: compactCompose || phoneLandscape,
                   onTap: () {
                     unawaited(HapticFeedback.selectionClick());
                     unawaited(_openNewThreadComposer());
@@ -2250,7 +2263,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         ),
         // Tier 2: Letterpress 2px Underline Sort Tabs + Fixed-Width Zero-Shift Quiet Stamps
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 2, 12, 0),
+          padding: phoneLandscape
+              ? const EdgeInsets.fromLTRB(12, 0, 8, 0)
+              : const EdgeInsets.fromLTRB(16, 2, 12, 0),
           child: LayoutBuilder(
             builder: (context, constraints) {
               final tScale = MediaQuery.textScalerOf(context).scale(12) / 12.0;

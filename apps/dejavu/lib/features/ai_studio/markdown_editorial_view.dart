@@ -237,8 +237,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     final container = _maybeContainer();
     if (container == null) return;
     final activeSelection = container.read(selectedThreadProvider);
-    final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+    final isWide = DejavuLayoutProfile.of(context).usesMasterDetail;
     final pushOrigin = (isWide && activeSelection != null)
         ? ReaderHistoryEntry(
             selection: activeSelection,

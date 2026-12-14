@@ -1695,8 +1695,9 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   }
 
   Future<void> _showFavFilterMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _favFilterBtnKey.currentContext,
     );
@@ -1778,8 +1779,9 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
   }
 
   Future<void> _showNoteFilterMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _noteFilterBtnKey.currentContext,
     );

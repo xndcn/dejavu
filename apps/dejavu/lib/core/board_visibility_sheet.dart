@@ -52,8 +52,9 @@ abstract final class BoardVisibilityManager {
     EditorialPopoverHorizontalAlign align =
         EditorialPopoverHorizontalAlign.right,
   }) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     if (isWide && anchorRect != null) {
       dismissActivePopover();
       VoidCallback? registeredClose;

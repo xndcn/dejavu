@@ -225,7 +225,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       );
     }
 
-    final isDesktop = DejavuMotion.isDesktopPlatform();
+    final profile = DejavuLayoutProfile.of(context);
+    final isDesktop = profile.isDesktopPlatform;
 
     return Scaffold(
       backgroundColor: tokens.bgCanvas,
@@ -242,11 +243,335 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               top: !isDesktop,
               child: Stack(
                 children: <Widget>[
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final useLandscapeSplit =
+                          profile.isShortViewport &&
+                          constraints.maxWidth >= 640;
+                      final securityNote = Row(
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.shieldCheck,
+                            size: 13,
+                            color: tokens.inkMuted,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              '密码仅在内存中计算一次性摘要，绝不落盘存储',
+                              style: type.metaMono.copyWith(fontSize: 11),
+                            ),
+                          ),
+                        ],
+                      );
+                      final expiredBanner = widget.sessionExpired
+                          ? const ClipRRect(
+                              borderRadius: BorderRadius.all(
+                                Radius.circular(DejavuThemeTokens.rSm),
+                              ),
+                              child: EditorialStatusBanner(
+                                message: '登录状态已过期，请重新登录（已缓存阅读进度与 AI 摘要完好保留）',
+                              ),
+                            )
+                          : null;
+
+                      Widget buildFormCard({required bool compact}) {
+                        return DejavuSurface(
+                          elevated: true,
+                          padding: EdgeInsets.all(compact ? 16 : 24),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              _fieldLabel('用户名', type, tokens),
+                              SizedBox(height: compact ? 4 : 6),
+                              TextField(
+                                key: const Key('login_username'),
+                                controller: _usernameController,
+                                enabled: !_submitting,
+                                textInputAction: TextInputAction.next,
+                                style: type.uiLabel.copyWith(fontSize: 14.5),
+                                decoration: _inputDecoration(
+                                  tokens,
+                                  hint: '$site 论坛账号',
+                                ),
+                              ),
+                              SizedBox(height: compact ? 10 : 16),
+                              _fieldLabel('密码', type, tokens),
+                              SizedBox(height: compact ? 4 : 6),
+                              TextField(
+                                key: const Key('login_password'),
+                                controller: _passwordController,
+                                enabled: !_submitting,
+                                obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _submit(),
+                                style: type.uiLabel.copyWith(fontSize: 14.5),
+                                decoration: _inputDecoration(
+                                  tokens,
+                                  hint: '输入密码',
+                                  suffix: IconButton(
+                                    onPressed: () => setState(
+                                      () =>
+                                          _obscurePassword = !_obscurePassword,
+                                    ),
+                                    icon: Icon(
+                                      _obscurePassword
+                                          ? FLucideIcons.eye
+                                          : FLucideIcons.eyeOff,
+                                      size: 16,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (!compact) ...<Widget>[
+                                const SizedBox(height: 8),
+                                securityNote,
+                              ],
+                              SizedBox(height: compact ? 8 : 14),
+                              InkWell(
+                                onTap: () => setState(
+                                  () => _showSecurityQuestion =
+                                      !_showSecurityQuestion,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    children: <Widget>[
+                                      Icon(
+                                        _showSecurityQuestion
+                                            ? FLucideIcons.chevronDown
+                                            : FLucideIcons.chevronRight,
+                                        size: 14,
+                                        color: tokens.inkSecondary,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Flexible(
+                                        child: Text(
+                                          '账号启用了安全提问？（可选）',
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 12.5,
+                                            color: tokens.inkSecondary,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (_showSecurityQuestion) ...<Widget>[
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: <Widget>[
+                                    SizedBox(
+                                      width: 110,
+                                      child: TextField(
+                                        key: const Key('login_question_id'),
+                                        controller: _questionIdController,
+                                        enabled: !_submitting,
+                                        keyboardType: TextInputType.number,
+                                        style: type.uiLabel,
+                                        decoration: _inputDecoration(
+                                          tokens,
+                                          hint: '提问 ID',
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: TextField(
+                                        key: const Key('login_answer'),
+                                        controller: _answerController,
+                                        enabled: !_submitting,
+                                        style: type.uiLabel,
+                                        decoration: _inputDecoration(
+                                          tokens,
+                                          hint: '安全提问答案',
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              if (_errorMessage != null) ...<Widget>[
+                                SizedBox(height: compact ? 8 : 14),
+                                Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: tokens.semanticDanger.withValues(
+                                      alpha: 0.10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rSm,
+                                    ),
+                                    border: Border.all(
+                                      color: tokens.semanticDanger.withValues(
+                                        alpha: 0.30,
+                                      ),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    _errorMessage!,
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 12.5,
+                                      color: tokens.semanticDanger,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              SizedBox(height: compact ? 12 : 20),
+                              SizedBox(
+                                height: compact ? 38 : 42,
+                                child: EditorialButton(
+                                  key: const Key('login_submit'),
+                                  label: _submitting ? '正在登录…' : '登录 $site',
+                                  icon: _submitting
+                                      ? FLucideIcons.loader
+                                      : FLucideIcons.arrowRight,
+                                  onPressed: _canSubmit ? _submit : null,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+
+                      if (useLandscapeSplit) {
+                        return Center(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 12,
+                            ),
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 680),
+                              child: Row(
+                                key: const Key('login_landscape_split'),
+                                crossAxisAlignment: CrossAxisAlignment.center,
+                                children: <Widget>[
+                                  Expanded(
+                                    flex: 44,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: <Widget>[
+                                        EditorialDatelineRule(
+                                          leading: 'A QUIET READER FOR $site',
+                                          trailing: 'EDITION',
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          'DÉJÀ VU',
+                                          style: type.masthead.copyWith(
+                                            fontSize: 30,
+                                            letterSpacing: 1.0,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          '精装阅读 · 零后端 · AI 原生社区客户端',
+                                          style: type.quoteBody.copyWith(
+                                            fontSize: 12.5,
+                                            color: tokens.inkMuted,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 14),
+                                        securityNote,
+                                        if (expiredBanner != null) ...<Widget>[
+                                          const SizedBox(height: 12),
+                                          expiredBanner,
+                                        ],
+                                        const SizedBox(height: 14),
+                                        Text(
+                                          'CLIENT-ONLY · ZERO BACKEND · LOCAL KEYSTORE',
+                                          style: type.metaMono.copyWith(
+                                            fontSize: 9.5,
+                                            letterSpacing: 0.7,
+                                            color: tokens.inkMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 24),
+                                  Expanded(
+                                    flex: 56,
+                                    child: buildFormCard(compact: true),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+
+                      return Center(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 32,
+                          ),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 400),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                EditorialDatelineRule(
+                                  leading: 'A QUIET READER FOR $site',
+                                  trailing: 'EDITION',
+                                ),
+                                const SizedBox(height: 16),
+                                Text(
+                                  'DÉJÀ VU',
+                                  style: type.masthead.copyWith(
+                                    fontSize: 38,
+                                    letterSpacing: 1.2,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  '精装阅读 · 零后端 · AI 原生社区客户端',
+                                  style: type.quoteBody.copyWith(
+                                    fontSize: 13,
+                                    color: tokens.inkMuted,
+                                  ),
+                                ),
+                                const SizedBox(height: 22),
+                                if (expiredBanner != null) ...<Widget>[
+                                  expiredBanner,
+                                  const SizedBox(height: 16),
+                                ],
+                                buildFormCard(compact: false),
+                                const SizedBox(height: 18),
+                                Center(
+                                  child: Text(
+                                    'CLIENT-ONLY · ZERO BACKEND · LOCAL KEYSTORE',
+                                    style: type.metaMono.copyWith(
+                                      fontSize: 10,
+                                      letterSpacing: 0.9,
+                                      color: tokens.inkMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                   if (!isDesktop)
                     Positioned(
-                      top: 12,
-                      right: 16,
+                      top: 8,
+                      right: 12,
                       child: IconButton(
+                        key: const Key('login_theme_toggle'),
                         tooltip: '切换主题',
                         onPressed: () => ref
                             .read(appSettingsProvider.notifier)
@@ -258,246 +583,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                         ),
                       ),
                     ),
-                  Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 32,
-                      ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 400),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            EditorialDatelineRule(
-                              leading: 'A QUIET READER FOR $site',
-                              trailing: 'EDITION',
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              'DÉJÀ VU',
-                              style: type.masthead.copyWith(
-                                fontSize: 38,
-                                letterSpacing: 1.2,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '精装阅读 · 零后端 · AI 原生社区客户端',
-                              style: type.quoteBody.copyWith(
-                                fontSize: 13,
-                                color: tokens.inkMuted,
-                              ),
-                            ),
-                            const SizedBox(height: 22),
-                            if (widget.sessionExpired) ...<Widget>[
-                              const ClipRRect(
-                                borderRadius: BorderRadius.all(
-                                  Radius.circular(DejavuThemeTokens.rSm),
-                                ),
-                                child: EditorialStatusBanner(
-                                  message: '登录状态已过期，请重新登录（已缓存阅读进度与 AI 摘要完好保留）',
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                            ],
-                            DejavuSurface(
-                              elevated: true,
-                              padding: const EdgeInsets.all(24),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: <Widget>[
-                                  _fieldLabel('用户名', type, tokens),
-                                  const SizedBox(height: 6),
-                                  TextField(
-                                    key: const Key('login_username'),
-                                    controller: _usernameController,
-                                    enabled: !_submitting,
-                                    textInputAction: TextInputAction.next,
-                                    style: type.uiLabel.copyWith(
-                                      fontSize: 14.5,
-                                    ),
-                                    decoration: _inputDecoration(
-                                      tokens,
-                                      hint: '$site 论坛账号',
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                  _fieldLabel('密码', type, tokens),
-                                  const SizedBox(height: 6),
-                                  TextField(
-                                    key: const Key('login_password'),
-                                    controller: _passwordController,
-                                    enabled: !_submitting,
-                                    obscureText: _obscurePassword,
-                                    textInputAction: TextInputAction.done,
-                                    onSubmitted: (_) => _submit(),
-                                    style: type.uiLabel.copyWith(
-                                      fontSize: 14.5,
-                                    ),
-                                    decoration: _inputDecoration(
-                                      tokens,
-                                      hint: '输入密码',
-                                      suffix: IconButton(
-                                        onPressed: () => setState(
-                                          () => _obscurePassword =
-                                              !_obscurePassword,
-                                        ),
-                                        icon: Icon(
-                                          _obscurePassword
-                                              ? FLucideIcons.eye
-                                              : FLucideIcons.eyeOff,
-                                          size: 16,
-                                          color: tokens.inkMuted,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Row(
-                                    children: <Widget>[
-                                      Icon(
-                                        FLucideIcons.shieldCheck,
-                                        size: 13,
-                                        color: tokens.inkMuted,
-                                      ),
-                                      const SizedBox(width: 6),
-                                      Expanded(
-                                        child: Text(
-                                          '密码仅在内存中计算一次性摘要，绝不落盘存储',
-                                          style: type.metaMono.copyWith(
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 14),
-                                  InkWell(
-                                    onTap: () => setState(
-                                      () => _showSecurityQuestion =
-                                          !_showSecurityQuestion,
-                                    ),
-                                    borderRadius: BorderRadius.circular(
-                                      DejavuThemeTokens.rXs,
-                                    ),
-                                    child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 4,
-                                      ),
-                                      child: Row(
-                                        children: <Widget>[
-                                          Icon(
-                                            _showSecurityQuestion
-                                                ? FLucideIcons.chevronDown
-                                                : FLucideIcons.chevronRight,
-                                            size: 14,
-                                            color: tokens.inkSecondary,
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Flexible(
-                                            child: Text(
-                                              '账号启用了安全提问？（可选）',
-                                              style: type.uiLabel.copyWith(
-                                                fontSize: 12.5,
-                                                color: tokens.inkSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  if (_showSecurityQuestion) ...<Widget>[
-                                    const SizedBox(height: 10),
-                                    Row(
-                                      children: <Widget>[
-                                        SizedBox(
-                                          width: 110,
-                                          child: TextField(
-                                            key: const Key('login_question_id'),
-                                            controller: _questionIdController,
-                                            enabled: !_submitting,
-                                            keyboardType: TextInputType.number,
-                                            style: type.uiLabel,
-                                            decoration: _inputDecoration(
-                                              tokens,
-                                              hint: '提问 ID',
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 10),
-                                        Expanded(
-                                          child: TextField(
-                                            key: const Key('login_answer'),
-                                            controller: _answerController,
-                                            enabled: !_submitting,
-                                            style: type.uiLabel,
-                                            decoration: _inputDecoration(
-                                              tokens,
-                                              hint: '安全提问答案',
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                  if (_errorMessage != null) ...<Widget>[
-                                    const SizedBox(height: 14),
-                                    Container(
-                                      padding: const EdgeInsets.all(10),
-                                      decoration: BoxDecoration(
-                                        color: tokens.semanticDanger.withValues(
-                                          alpha: 0.10,
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          DejavuThemeTokens.rSm,
-                                        ),
-                                        border: Border.all(
-                                          color: tokens.semanticDanger
-                                              .withValues(alpha: 0.30),
-                                        ),
-                                      ),
-                                      child: Text(
-                                        _errorMessage!,
-                                        style: type.uiLabel.copyWith(
-                                          fontSize: 12.5,
-                                          color: tokens.semanticDanger,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 20),
-                                  SizedBox(
-                                    height: 42,
-                                    child: EditorialButton(
-                                      key: const Key('login_submit'),
-                                      label: _submitting ? '正在登录…' : '登录 $site',
-                                      icon: _submitting
-                                          ? FLucideIcons.loader
-                                          : FLucideIcons.arrowRight,
-                                      onPressed: _canSubmit ? _submit : null,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 18),
-                            Center(
-                              child: Text(
-                                'CLIENT-ONLY · ZERO BACKEND · LOCAL KEYSTORE',
-                                style: type.metaMono.copyWith(
-                                  fontSize: 10,
-                                  letterSpacing: 0.9,
-                                  color: tokens.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
                 ],
               ),
             ),

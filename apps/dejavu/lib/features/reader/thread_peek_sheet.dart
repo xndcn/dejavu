@@ -45,8 +45,7 @@ Future<void> showThreadPeekSheet(
   ThreadPeekNestedUrlCallback? onOpenNestedUrl,
 }) {
   final sessionId = ++_nextPeekSessionId;
-  final width = MediaQuery.sizeOf(context).width;
-  final isWide = width >= DejavuThemeTokens.mediumBreakpoint;
+  final isWide = DejavuLayoutProfile.of(context).usesSideDrawerPanels;
   final tokens = DejavuThemeTokens.of(context);
 
   if (!isWide) {
@@ -209,9 +208,16 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    final profile = DejavuLayoutProfile.of(context);
     final screenW = MediaQuery.sizeOf(context).width;
-    final expandedW = math.min(680.0, math.max(420.0, screenW - 48.0));
-    final targetW = _expanded ? expandedW : 440.0;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+    final baseW = profile.isPhoneLandscape
+        ? (screenW * 0.50).clamp(340.0, 440.0)
+        : 440.0;
+    final expandedW = profile.isPhoneLandscape
+        ? math.min(620.0, math.max(baseW, screenW - 72.0))
+        : math.min(680.0, math.max(420.0, screenW - 48.0));
+    final targetW = _expanded ? expandedW : baseW;
     final reduce = MediaQuery.disableAnimationsOf(context);
 
     return Shortcuts(
@@ -252,23 +258,29 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
                     ),
                   ],
                 ),
-                child: SafeArea(
-                  left: false,
-                  child: _ThreadPeekBody(
-                    sessionId: widget.sessionId,
-                    target: widget.target,
-                    targetFloor: widget.targetFloor,
-                    sourceLabel: widget.sourceLabel,
-                    cachedMeta: widget.cachedMeta,
-                    isWide: true,
-                    isExpandedWidth: _expanded,
-                    onToggleExpandWidth: () =>
-                        setState(() => _expanded = !_expanded),
-                    imageWidgetBuilder: widget.imageWidgetBuilder,
-                    galleryImageBuilder: widget.galleryImageBuilder,
-                    onOpenNestedUrl: widget.onOpenNestedUrl,
-                    onEnterFullThread: widget.onEnterFullThread,
-                    onClose: widget.onClose,
+                child: Padding(
+                  padding: EdgeInsets.only(bottom: viewInsetsBottom),
+                  child: SafeArea(
+                    top: true,
+                    left: false,
+                    right: true,
+                    bottom: viewInsetsBottom == 0,
+                    child: _ThreadPeekBody(
+                      sessionId: widget.sessionId,
+                      target: widget.target,
+                      targetFloor: widget.targetFloor,
+                      sourceLabel: widget.sourceLabel,
+                      cachedMeta: widget.cachedMeta,
+                      isWide: true,
+                      isExpandedWidth: _expanded,
+                      onToggleExpandWidth: () =>
+                          setState(() => _expanded = !_expanded),
+                      imageWidgetBuilder: widget.imageWidgetBuilder,
+                      galleryImageBuilder: widget.galleryImageBuilder,
+                      onOpenNestedUrl: widget.onOpenNestedUrl,
+                      onEnterFullThread: widget.onEnterFullThread,
+                      onClose: widget.onClose,
+                    ),
                   ),
                 ),
               ),

@@ -134,6 +134,10 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   Route<dynamic>? _topNonPopupRoute;
   late final GlobalSearchLauncher _searchLauncher;
   late final ForumLinkNavigationHandle _linkNavHandle;
+  bool? _lastUsesMasterDetail;
+  bool _syncingLayoutRotation = false;
+  ThreadSelection? _lastMobileThreadSelection;
+  bool? _pendingUsesMasterDetail;
   void _openCommandPalette() {
     if (widget.onOpenCommandPalette != null) {
       widget.onOpenCommandPalette!();
@@ -211,6 +215,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   }
 
   void _pushMobileThread(ThreadSelection selection) {
+    _lastMobileThreadSelection = selection;
     final nav = _rootNavKey.currentState;
     if (nav != null && (_unifiedSearchRoute?.isActive ?? false)) {
       // Push directly onto the root Navigator above the active mobile search
@@ -279,8 +284,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final navContext = _rootNavKey.currentContext;
     final isWide =
         navContext != null &&
-        MediaQuery.sizeOf(navContext).width >=
-            DejavuThemeTokens.mediumBreakpoint;
+        DejavuLayoutProfile.of(navContext).usesMasterDetail;
     if (isWide) {
       ref.read(readerHistoryStackProvider.notifier).clear();
       ref.read(selectedThreadProvider.notifier).select(selection);
@@ -297,8 +301,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final navContext = _rootNavKey.currentContext;
     final isWide =
         navContext != null &&
-        MediaQuery.sizeOf(navContext).width >=
-            DejavuThemeTokens.mediumBreakpoint;
+        DejavuLayoutProfile.of(navContext).usesMasterDetail;
     if (isWide) {
       if (pushOrigin != null) {
         ref.read(readerHistoryStackProvider.notifier).push(pushOrigin);
@@ -454,8 +457,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     final navContext = _rootNavKey.currentContext;
     final isWide =
         navContext != null &&
-        MediaQuery.sizeOf(navContext).width >=
-            DejavuThemeTokens.mediumBreakpoint;
+        DejavuLayoutProfile.of(navContext).usesMasterDetail;
     ref.read(aiTaskOrchestratorProvider.notifier).markTaskRead(task.id);
     if (task.kind.isMemberProfileTask) {
       final uid = task.targetRoute.userId;
@@ -622,8 +624,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       final navContext = _rootNavKey.currentContext;
       final isWide =
           navContext != null &&
-          MediaQuery.sizeOf(navContext).width >=
-              DejavuThemeTokens.mediumBreakpoint;
+          DejavuLayoutProfile.of(navContext).usesMasterDetail;
       _openMemberTopics(source, inDesktopPane: isWide);
     };
     _linkNavHandle.navigateBackInReaderHistory = _navigateBackInReaderHistory;
@@ -692,6 +693,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
             final selection = extra is ThreadSelection
                 ? extra
                 : ThreadSelection(threadId: id, locator: const PageNumber(1));
+            _lastMobileThreadSelection = selection;
             return _buildMobileThreadRoute(context, selection);
           },
         ),
@@ -822,7 +824,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     MemberTopics? member,
     VoidCallback? onBack,
   }) => _feedPane(
-    MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint,
+    DejavuLayoutProfile.of(context).usesMasterDetail,
     member: member,
     onBack: onBack,
   );
@@ -1015,16 +1017,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         }
         return IntelligenceHubPage(
           onOpenThread: (selection) {
-            final isWide =
-                MediaQuery.sizeOf(ctx).width >=
-                DejavuThemeTokens.mediumBreakpoint;
+            final isWide = DejavuLayoutProfile.of(ctx).usesMasterDetail;
             if (isWide) {
               ref.read(selectedThreadProvider.notifier).select(selection);
               ref.read(activeNavTabProvider.notifier).set(0);
             } else {
-              unawaited(
-                _router.push('/thread/${selection.threadId}', extra: selection),
-              );
+              _pushMobileThread(selection);
             }
           },
           onOpenSettings: () {
@@ -1041,16 +1039,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         }
         return SettingsPage(
           onOpenThread: (selection) {
-            final isWide =
-                MediaQuery.sizeOf(ctx).width >=
-                DejavuThemeTokens.mediumBreakpoint;
+            final isWide = DejavuLayoutProfile.of(ctx).usesMasterDetail;
             if (isWide) {
               ref.read(selectedThreadProvider.notifier).select(selection);
               ref.read(activeNavTabProvider.notifier).set(0);
             } else {
-              unawaited(
-                _router.push('/thread/${selection.threadId}', extra: selection),
-              );
+              _pushMobileThread(selection);
             }
           },
           onLoggedOut: () {
@@ -1255,6 +1249,95 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     );
   }
 
+  /// Bidirectional portrait <-> landscape route synchronization for touch
+  /// devices crossing the [DejavuLayoutProfile.usesMasterDetail] boundary.
+  void _syncRotationState({
+    required bool fromMasterDetail,
+    required bool toMasterDetail,
+  }) {
+    if (!mounted) {
+      _syncingLayoutRotation = false;
+      return;
+    }
+    try {
+      final loc = _currentRouteLocation();
+      if (loc.startsWith('/login')) return;
+
+      if (!fromMasterDetail && toMasterDetail) {
+        // Portrait -> Landscape: migrate active mobile /thread/:id route into
+        // dual-pane selectedThreadProvider, preserving exact floor position.
+        final activeTid = _activeMobileThreadId();
+        if (activeTid == null) return;
+        final liveSnap = _readFlusher.snapshotActiveSelection();
+        unawaited(_readFlusher.flushNow());
+        final syncSelection =
+            (liveSnap != null && liveSnap.threadId == activeTid)
+            ? liveSnap
+            : (_lastMobileThreadSelection?.threadId == activeTid
+                  ? _lastMobileThreadSelection!
+                  : ThreadSelection(
+                      threadId: activeTid,
+                      locator: const PageNumber(1),
+                    ));
+        ref.read(readerHistoryStackProvider.notifier).clear();
+        ref.read(selectedThreadProvider.notifier).select(syncSelection);
+        ref.read(activeNavTabProvider.notifier).set(0);
+        ref.read(mobileChromeHiddenProvider.notifier).set(false);
+        _dismissTopModals();
+        _rootNavKey.currentState?.popUntil((route) => route.isFirst);
+        _router.go('/');
+      } else if (fromMasterDetail && !toMasterDetail) {
+        // Landscape -> Portrait: reset landscape-only focus/AI drawer states
+        // and push /thread/:id if actively reading in Tab 0 so user is never
+        // kicked back to the board list.
+        ref.read(readerHistoryStackProvider.notifier).clear();
+        ref.read(readerFocusExpandedProvider.notifier).set(false);
+        if (ref.read(aiSidePaneOpenProvider)) {
+          ref.read(aiSidePaneOpenProvider.notifier).set(false);
+        }
+        _dismissTopModals();
+        final hasImperativePageOnTop =
+            _rootNavKey.currentState?.canPop() ?? false;
+        final activeTab = ref.read(activeNavTabProvider);
+        final sel = ref.read(selectedThreadProvider);
+        if (activeTab == 0 &&
+            sel != null &&
+            _activeMobileThreadId() == null &&
+            _isOnWorkspace() &&
+            !hasImperativePageOnTop) {
+          final liveSnap = _readFlusher.snapshotActiveSelection();
+          unawaited(_readFlusher.flushNow());
+          final syncSelection =
+              (liveSnap != null && liveSnap.threadId == sel.threadId)
+              ? liveSnap
+              : sel;
+          _lastMobileThreadSelection = syncSelection;
+          unawaited(
+            _router.push(
+              '/thread/${syncSelection.threadId}',
+              extra: syncSelection,
+            ),
+          );
+        }
+      }
+    } finally {
+      _syncingLayoutRotation = false;
+      final pending = _pendingUsesMasterDetail;
+      _pendingUsesMasterDetail = null;
+      if (mounted &&
+          pending != null &&
+          _lastUsesMasterDetail != null &&
+          pending != _lastUsesMasterDetail) {
+        final prev = _lastUsesMasterDetail!;
+        _lastUsesMasterDetail = pending;
+        _syncingLayoutRotation = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _syncRotationState(fromMasterDetail: prev, toMasterDetail: pending);
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
@@ -1293,9 +1376,32 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       routerConfig: _router,
       builder: (context, child) {
         final tokens = DejavuThemeTokens.of(context);
+        final profile = DejavuLayoutProfile.of(context);
+        final usesMasterDetail = profile.usesMasterDetail;
+        if (!profile.isDesktopPlatform) {
+          if (_syncingLayoutRotation) {
+            _pendingUsesMasterDetail = usesMasterDetail;
+          } else if (_lastUsesMasterDetail != null &&
+              _lastUsesMasterDetail != usesMasterDetail) {
+            final prev = _lastUsesMasterDetail!;
+            _lastUsesMasterDetail = usesMasterDetail;
+            _syncingLayoutRotation = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              _syncRotationState(
+                fromMasterDetail: prev,
+                toMasterDetail: usesMasterDetail,
+              );
+            });
+          } else {
+            _lastUsesMasterDetail ??= usesMasterDetail;
+          }
+        } else {
+          _lastUsesMasterDetail = usesMasterDetail;
+          _pendingUsesMasterDetail = null;
+        }
         final fTheme = DejavuThemeFactory.foruiTheme(
           tokens,
-          isTouch: !DejavuMotion.isDesktopPlatform(),
+          isTouch: !profile.isDesktopPlatform,
         );
         Widget content = FTheme(
           data: fTheme,

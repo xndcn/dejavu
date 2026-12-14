@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -85,41 +86,50 @@ class UnifiedSearchSurface extends ConsumerStatefulWidget {
     UnifiedSearchLaunchArgs launchArgs = const UnifiedSearchLaunchArgs(),
     LlmProviderBuilder? providerBuilder,
   }) {
-    final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
-    if (isWide) {
+    final profile = DejavuLayoutProfile.of(context);
+    final isDialog =
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
+    if (isDialog) {
       return DialogRoute<void>(
         context: context,
         barrierColor: Colors.black.withValues(alpha: 0.45),
-        builder: (_) => Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 24,
-            vertical: 38,
-          ),
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 740, maxHeight: 620),
-            child: DejavuSurface(
-              elevated: true,
-              borderRadius: DejavuThemeTokens.rMd,
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                child: UnifiedSearchSurface(
-                  onOpenThread: onOpenThread,
-                  launchArgs: launchArgs,
-                  isDialog: true,
-                  providerBuilder: providerBuilder,
+        builder: (dialogCtx) {
+          final maxH = math.min(
+            620.0,
+            math.max(280.0, MediaQuery.sizeOf(dialogCtx).height - 80),
+          );
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 38,
+            ),
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 740, maxHeight: maxH),
+              child: DejavuSurface(
+                elevated: true,
+                borderRadius: DejavuThemeTokens.rMd,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                  child: UnifiedSearchSurface(
+                    onOpenThread: onOpenThread,
+                    launchArgs: launchArgs,
+                    isDialog: true,
+                    providerBuilder: providerBuilder,
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
     }
     return MaterialPageRoute<void>(
-      builder: (_) => Scaffold(
+      builder: (pageCtx) => Scaffold(
+        resizeToAvoidBottomInset: true,
         body: SafeArea(
+          bottom: MediaQuery.viewInsetsOf(pageCtx).bottom == 0,
           child: UnifiedSearchSurface(
             onOpenThread: onOpenThread,
             launchArgs: launchArgs,
@@ -1080,21 +1090,24 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         focusNode: _surfaceFocus,
         child: ColoredBox(
           color: tokens.bgCanvas,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (_track == UnifiedSearchTrack.ai)
-                _buildAiHeaderBar(
-                  tokens,
-                  type,
-                  aiTask: aiTask,
-                  aiRunning: aiRunning,
-                )
-              else
-                _buildHeaderBar(tokens, type, supportsRemote: supportsRemote),
-              if (_track != UnifiedSearchTrack.ai && _pastedForumLink != null)
-                _buildPastedForumLinkBanner(tokens, type, _pastedForumLink!),
-              _buildTrackTabs(
+          child: LayoutBuilder(
+            builder: (context, searchConstraints) {
+              final availH = searchConstraints.maxHeight;
+              final hideSecondaryStrips = availH.isFinite && availH < 185;
+              final ultraTightIme = availH.isFinite && availH < 88;
+              final headerBar = _track == UnifiedSearchTrack.ai
+                  ? _buildAiHeaderBar(
+                      tokens,
+                      type,
+                      aiTask: aiTask,
+                      aiRunning: aiRunning,
+                    )
+                  : _buildHeaderBar(
+                      tokens,
+                      type,
+                      supportsRemote: supportsRemote,
+                    );
+              final trackTabs = _buildTrackTabs(
                 tokens,
                 type,
                 localCount: localCount,
@@ -1102,65 +1115,92 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 supportsRemote: supportsRemote,
                 aiRunning: aiRunning,
                 aiUnread: aiUnread,
-              ),
-              if (_track == UnifiedSearchTrack.local) ...<Widget>[
-                _buildLocalScopeBar(tokens, type),
-                Expanded(
-                  child: _buildLocalBody(
-                    tokens,
-                    type,
-                    query: q,
-                    supportsRemote: supportsRemote,
+              );
+              if (ultraTightIme) {
+                return SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[headerBar, trackTabs],
                   ),
-                ),
-              ] else if (_track == UnifiedSearchTrack.ai) ...<Widget>[
-                _buildBoardScopeStrip(tokens, type, accentAi: true),
-                Expanded(
-                  child: AiSearchTrackView(
-                    draftController: _aiDraftCtrl,
-                    draftFocus: _aiDraftFocus,
-                    activeSession: _aiActiveSession,
-                    history: _aiHistory,
-                    includeRemote: _aiIncludeRemote,
-                    scopedBoardIds: _scopedBoardIdsForAi(),
-                    externalNotice: _aiStartNotice,
-                    onDismissExternalNotice: () =>
-                        setState(() => _aiStartNotice = null),
-                    onToggleIncludeRemote: _setAiIncludeRemote,
-                    onSelectHistorySession: (art) {
-                      setState(() {
-                        _aiActiveSession = art;
-                        _aiDockedCitation = null;
-                        _aiSourcesDrawerOpen = false;
-                        _aiStartNotice = null;
-                      });
-                      _syncAiSearchSheetVisibility();
-                    },
-                    onDeleteHistorySession: (art) =>
-                        unawaited(_deleteAiHistorySession(art)),
-                    onClearHistory: () => unawaited(_clearAiHistory()),
-                    onNewSession: _startNewAiSession,
-                    onOpenThread: widget.onOpenThread,
-                    onDismissSurface: widget.isDialog
-                        ? () => Navigator.of(context).pop()
-                        : () {},
-                    dockedCitation: _aiDockedCitation,
-                    onUpdateDockedCitation: (c) =>
-                        setState(() => _aiDockedCitation = c),
-                    sourcesDrawerOpen: _aiSourcesDrawerOpen,
-                    onToggleSourcesDrawer: (open) =>
-                        setState(() => _aiSourcesDrawerOpen = open),
-                    isDialog: widget.isDialog,
-                    providerBuilder: widget.providerBuilder,
-                  ),
-                ),
-              ] else ...<Widget>[
-                _buildRemoteFilterBar(tokens, type),
-                Expanded(child: _buildRemoteBody(tokens, type, query: q)),
-              ],
-              if (widget.isDialog)
-                _buildDesktopFooter(tokens, type, aiRunning: aiRunning),
-            ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  headerBar,
+                  if (_track != UnifiedSearchTrack.ai &&
+                      _pastedForumLink != null &&
+                      !hideSecondaryStrips)
+                    _buildPastedForumLinkBanner(
+                      tokens,
+                      type,
+                      _pastedForumLink!,
+                    ),
+                  trackTabs,
+                  if (_track == UnifiedSearchTrack.local) ...<Widget>[
+                    if (!hideSecondaryStrips) _buildLocalScopeBar(tokens, type),
+                    Expanded(
+                      child: _buildLocalBody(
+                        tokens,
+                        type,
+                        query: q,
+                        supportsRemote: supportsRemote,
+                      ),
+                    ),
+                  ] else if (_track == UnifiedSearchTrack.ai) ...<Widget>[
+                    if (!hideSecondaryStrips)
+                      _buildBoardScopeStrip(tokens, type, accentAi: true),
+                    Expanded(
+                      child: AiSearchTrackView(
+                        draftController: _aiDraftCtrl,
+                        draftFocus: _aiDraftFocus,
+                        activeSession: _aiActiveSession,
+                        history: _aiHistory,
+                        includeRemote: _aiIncludeRemote,
+                        scopedBoardIds: _scopedBoardIdsForAi(),
+                        externalNotice: _aiStartNotice,
+                        onDismissExternalNotice: () =>
+                            setState(() => _aiStartNotice = null),
+                        onToggleIncludeRemote: _setAiIncludeRemote,
+                        onSelectHistorySession: (art) {
+                          setState(() {
+                            _aiActiveSession = art;
+                            _aiDockedCitation = null;
+                            _aiSourcesDrawerOpen = false;
+                            _aiStartNotice = null;
+                          });
+                          _syncAiSearchSheetVisibility();
+                        },
+                        onDeleteHistorySession: (art) =>
+                            unawaited(_deleteAiHistorySession(art)),
+                        onClearHistory: () => unawaited(_clearAiHistory()),
+                        onNewSession: _startNewAiSession,
+                        onOpenThread: widget.onOpenThread,
+                        onDismissSurface: widget.isDialog
+                            ? () => Navigator.of(context).pop()
+                            : () {},
+                        dockedCitation: _aiDockedCitation,
+                        onUpdateDockedCitation: (c) =>
+                            setState(() => _aiDockedCitation = c),
+                        sourcesDrawerOpen: _aiSourcesDrawerOpen,
+                        onToggleSourcesDrawer: (open) =>
+                            setState(() => _aiSourcesDrawerOpen = open),
+                        isDialog: widget.isDialog,
+                        providerBuilder: widget.providerBuilder,
+                      ),
+                    ),
+                  ] else ...<Widget>[
+                    if (!hideSecondaryStrips)
+                      _buildRemoteFilterBar(tokens, type),
+                    Expanded(child: _buildRemoteBody(tokens, type, query: q)),
+                  ],
+                  if (widget.isDialog &&
+                      DejavuLayoutProfile.of(context).showKeyboardHints)
+                    _buildDesktopFooter(tokens, type, aiRunning: aiRunning),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -1184,11 +1224,15 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final scopeSummary = _aiIncludeRemote
         ? '$boardScopeTag · 本地知识库 + 4D4Y 全站'
         : '$boardScopeTag · 仅本地缓存与笔记';
+    final shortCompact =
+        !widget.isDialog && DejavuLayoutProfile.of(context).isShortViewport;
     return Stack(
       key: const Key('unified_search_ai_header'),
       children: <Widget>[
         Container(
-          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+          padding: shortCompact
+              ? const EdgeInsets.fromLTRB(8, 4, 8, 4)
+              : const EdgeInsets.fromLTRB(10, 10, 10, 10),
           decoration: BoxDecoration(
             color: tokens.bgSurface,
             border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
@@ -1241,15 +1285,16 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                         color: tokens.inkPrimary,
                       ),
                     ),
-                    Text(
-                      scopeSummary,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.inkMuted,
+                    if (!shortCompact)
+                      Text(
+                        scopeSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ),
@@ -1298,8 +1343,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required bool supportsRemote,
   }) {
     final isRemote = _track == UnifiedSearchTrack.remote;
+    final shortCompact =
+        !widget.isDialog && DejavuLayoutProfile.of(context).isShortViewport;
     return Container(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+      padding: shortCompact
+          ? const EdgeInsets.fromLTRB(8, 4, 8, 4)
+          : const EdgeInsets.fromLTRB(10, 10, 10, 10),
       decoration: BoxDecoration(
         color: tokens.bgSurface,
         border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
@@ -1347,7 +1396,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                       decoration: InputDecoration(
                         isDense: true,
                         border: InputBorder.none,
-                        contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                        contentPadding: EdgeInsets.symmetric(
+                          vertical: shortCompact ? 6 : 9,
+                        ),
                         hintText: isRemote
                             ? '输入关键词按回车检索 4D4Y 论坛 (search.php)…'
                             : '搜本地正文、主题、划线笔记、或粘贴 4D4Y 链接…',
@@ -1581,7 +1632,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           key: key,
           onTap: onTap,
           child: Container(
-            padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+            padding: EdgeInsets.symmetric(
+              vertical: DejavuLayoutProfile.of(context).isShortViewport ? 5 : 9,
+              horizontal: 6,
+            ),
             decoration: BoxDecoration(
               border: Border(
                 bottom: BorderSide(
@@ -2120,8 +2174,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   };
 
   Future<void> _showRemoteSortMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _remoteSortBtnKey.currentContext,
     );
@@ -2255,8 +2310,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   Future<void> _showRemoteFilterMenu(BuildContext context) async {
+    final profile = DejavuLayoutProfile.of(context);
     final isWide =
-        MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+        profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
     final anchorRect = editorialAnchorRectFromContext(
       _remoteFilterBtnKey.currentContext,
     );

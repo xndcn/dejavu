@@ -65,8 +65,9 @@ Future<void> showEditorialQuickFeedback(
   FeedbackLaunchContext launch = const FeedbackLaunchContext(),
   Rect? anchorRect,
 }) {
+  final profile = DejavuLayoutProfile.of(context);
   final isWide =
-      MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
+      profile.usesMasterDetail && !profile.prefersFullscreenCompactModals;
   if (isWide) {
     if (anchorRect != null) {
       QuickFeedbackManager.dismissActivePopover();

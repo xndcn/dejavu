@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -271,9 +270,6 @@ Future<void> launchExternalCitationUrl(String url) async {
 /// Computes whether the current platform/viewport should use desktop rich hover
 /// popovers (true) vs mobile bottom evidence sheet (false).
 bool shouldUseDesktopCitationPopover(BuildContext context) {
-  final width = MediaQuery.sizeOf(context).width;
-  if (width >= DejavuThemeTokens.mediumBreakpoint) return true;
-  return defaultTargetPlatform == TargetPlatform.macOS ||
-      defaultTargetPlatform == TargetPlatform.linux ||
-      defaultTargetPlatform == TargetPlatform.windows;
+  final profile = DejavuLayoutProfile.of(context);
+  return profile.isDesktopPlatform || profile.isTablet;
 }

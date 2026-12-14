@@ -582,15 +582,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final activeSection = ref.watch(meWorkspaceSectionProvider);
     final hudHandlesBack = ref.watch(hudHandlesBackProvider);
 
+    final profile = DejavuLayoutProfile.of(context);
     return ColoredBox(
       color: tokens.bgCanvas,
       child: SafeArea(
+        top: !profile.showDesktopTitleBar,
+        left: !profile.usesMasterDetail,
+        right: !profile.isDesktopPlatform,
         bottom: false,
         child: LayoutBuilder(
           builder: (context, constraints) {
             final isDesktopSplit = constraints.maxWidth >= 840;
             final desiredWeeks = isDesktopSplit ? 16 : 12;
-
             if (_splitView != isDesktopSplit) {
               _splitView = isDesktopSplit;
               if (_loadedHeatmapWeeks != desiredWeeks) {
@@ -648,8 +651,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final adapter = ref.watch(forumAdapterProvider);
     final avatarCache = ref.watch(avatarCacheProvider);
 
-    const masterWidth = 344.0;
-    const detailGutter = 28.0;
+    final isPhoneLandscape = DejavuLayoutProfile.of(context).isPhoneLandscape;
+    final masterWidth = isPhoneLandscape ? 280.0 : 344.0;
+    final detailGutter = isPhoneLandscape ? 10.0 : 28.0;
     final detailWidth =
         (activeSection == MeWorkspaceSection.debug ||
             activeSection == MeWorkspaceSection.collections ||
@@ -777,11 +781,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     )
                   : activeSection == MeWorkspaceSection.appearance
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: EdgeInsets.fromLTRB(
                         detailGutter,
-                        18,
+                        isPhoneLandscape ? 6 : 18,
                         detailGutter,
-                        16,
+                        isPhoneLandscape ? 8 : 16,
                       ),
                       child: Align(
                         alignment: Alignment.topLeft,
@@ -794,11 +798,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       ),
                     )
                   : ListView(
-                      padding: const EdgeInsets.fromLTRB(
+                      padding: EdgeInsets.fromLTRB(
                         detailGutter,
-                        22,
+                        isPhoneLandscape ? 10 : 22,
                         detailGutter,
-                        48,
+                        isPhoneLandscape ? 24 : 48,
                       ),
                       children: <Widget>[
                         Align(

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
@@ -149,40 +150,167 @@ class _TypographyAndBehaviorPanelState
       );
     }
 
-    // Mode 3: Full-canvas specimen + docked 3-tab typography drawer
-    final specimenCanvas = _LiveTypographyCanvas(
-      scrollController: _canvasScroll,
-      galleryAnchorKey: _galleryAnchorKey,
-      boundedScroll: widget.fillViewport,
-    );
-    final dockedDrawer = _DockedTypographyDrawer(
-      selectedTab: _drawerTab,
-      collapsed: _drawerCollapsed,
-      onSelectTab: (tab) {
-        setState(() {
-          _drawerTab = tab;
-          _drawerCollapsed = false;
-        });
-        if (tab == _TypographyDrawerTab.mediaLayout) {
-          _ensureGalleryVisible();
-        }
-      },
-      onToggleCollapsed: () {
-        unawaited(HapticFeedback.selectionClick());
-        setState(() => _drawerCollapsed = !_drawerCollapsed);
-      },
-      onResetDefaults: _resetTypographyDefaults,
-      onMediaSettingChanged: _ensureGalleryVisible,
-    );
+    final profile = DejavuLayoutProfile.of(context);
 
-    if (widget.fillViewport) {
+    Widget buildStudioBody({
+      required bool sideBySide,
+      required bool bounded,
+      double availableWidth = 600,
+      double availableHeight = 600,
+    }) {
+      final specimenCanvas = _LiveTypographyCanvas(
+        scrollController: _canvasScroll,
+        galleryAnchorKey: _galleryAnchorKey,
+        boundedScroll: bounded || sideBySide,
+      );
+      final dockedDrawer = _DockedTypographyDrawer(
+        selectedTab: _drawerTab,
+        collapsed: sideBySide ? false : _drawerCollapsed,
+        sideBySide: sideBySide,
+        onSelectTab: (tab) {
+          setState(() {
+            _drawerTab = tab;
+            _drawerCollapsed = false;
+          });
+          if (tab == _TypographyDrawerTab.mediaLayout) {
+            _ensureGalleryVisible();
+          }
+        },
+        onToggleCollapsed: () {
+          unawaited(HapticFeedback.selectionClick());
+          setState(() => _drawerCollapsed = !_drawerCollapsed);
+        },
+        onResetDefaults: _resetTypographyDefaults,
+        onMediaSettingChanged: _ensureGalleryVisible,
+      );
+      if (sideBySide) {
+        final previewFlex = availableWidth < 540 ? 52 : 57;
+        final controlsFlex = 100 - previewFlex;
+        return Row(
+          key: const Key('typography_side_by_side_studio'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              flex: previewFlex,
+              child: KeyedSubtree(
+                key: const Key('typography_preview_pane'),
+                child: specimenCanvas,
+              ),
+            ),
+            VerticalDivider(width: 1, thickness: 1, color: tokens.borderSubtle),
+            Expanded(
+              flex: controlsFlex,
+              child: SingleChildScrollView(child: dockedDrawer),
+            ),
+          ],
+        );
+      }
+      if (bounded) {
+        final drawerWidget = availableHeight < 420
+            ? ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: math.max(120.0, availableHeight * 0.56),
+                ),
+                child: SingleChildScrollView(child: dockedDrawer),
+              )
+            : dockedDrawer;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: KeyedSubtree(
+                key: const Key('typography_preview_pane'),
+                child: specimenCanvas,
+              ),
+            ),
+            drawerWidget,
+          ],
+        );
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          topSegment,
-          Expanded(
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 12),
+          KeyedSubtree(
+            key: const Key('typography_preview_pane'),
+            child: specimenCanvas,
+          ),
+          dockedDrawer,
+        ],
+      );
+    }
+
+    if (widget.fillViewport) {
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final sideBySide =
+              profile.isShortViewport && constraints.maxWidth >= 460;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              if (sideBySide)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                  child: EditorialSegmentedControl<AppearanceSettingsTab>(
+                    key: const Key('appearance_subtab_control'),
+                    maxLabelLines: 2,
+                    segments: const <EditorialSegment<AppearanceSettingsTab>>[
+                      EditorialSegment(
+                        value: AppearanceSettingsTab.typographyPreview,
+                        label: '排印与实时预览',
+                      ),
+                      EditorialSegment(
+                        value: AppearanceSettingsTab.behaviorAndExtensions,
+                        label: '行为、微图与扩展',
+                      ),
+                    ],
+                    selected: activeTab,
+                    onChanged: (tab) => ref
+                        .read(appearanceSettingsTabProvider.notifier)
+                        .set(tab),
+                  ),
+                )
+              else
+                topSegment,
+              Expanded(
+                child: Container(
+                  margin: EdgeInsets.fromLTRB(12, 0, 12, sideBySide ? 8 : 0),
+                  decoration: BoxDecoration(
+                    color: tokens.bgCanvas,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                    border: Border.all(color: tokens.borderSubtle),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                    child: buildStudioBody(
+                      sideBySide: sideBySide,
+                      bounded: true,
+                      availableWidth: constraints.maxWidth,
+                      availableHeight: constraints.maxHeight,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    }
+
+    // Embedded inside a parent SingleChildScrollView (e.g. unit tests or scroll panes)
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final sideBySide =
+            profile.isShortViewport && constraints.maxWidth >= 460;
+        final sideHeight = (MediaQuery.sizeOf(context).height - 110).clamp(
+          240.0,
+          420.0,
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            topSegment,
+            Container(
+              height: sideBySide ? sideHeight : null,
               decoration: BoxDecoration(
                 color: tokens.bgCanvas,
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
@@ -190,40 +318,15 @@ class _TypographyAndBehaviorPanelState
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(child: specimenCanvas),
-                    dockedDrawer,
-                  ],
+                child: buildStudioBody(
+                  sideBySide: sideBySide,
+                  bounded: sideBySide,
                 ),
               ),
             ),
-          ),
-        ],
-      );
-    }
-
-    // Embedded inside a parent SingleChildScrollView (e.g. unit tests or scroll panes)
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        topSegment,
-        Container(
-          decoration: BoxDecoration(
-            color: tokens.bgCanvas,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[specimenCanvas, dockedDrawer],
-            ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -661,15 +764,16 @@ class _DockedTypographyDrawer extends ConsumerWidget {
     required this.onToggleCollapsed,
     required this.onResetDefaults,
     required this.onMediaSettingChanged,
+    this.sideBySide = false,
   });
 
   final _TypographyDrawerTab selectedTab;
   final bool collapsed;
+  final bool sideBySide;
   final ValueChanged<_TypographyDrawerTab> onSelectTab;
   final VoidCallback onToggleCollapsed;
   final VoidCallback onResetDefaults;
   final VoidCallback onMediaSettingChanged;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
@@ -681,8 +785,10 @@ class _DockedTypographyDrawer extends ConsumerWidget {
       key: const Key('typography_docked_drawer'),
       decoration: BoxDecoration(
         color: tokens.bgSurface,
-        border: Border(top: BorderSide(color: tokens.borderStrong)),
-        boxShadow: tokens.isDark
+        border: sideBySide
+            ? null
+            : Border(top: BorderSide(color: tokens.borderStrong)),
+        boxShadow: (tokens.isDark || sideBySide)
             ? null
             : <BoxShadow>[
                 BoxShadow(
@@ -705,7 +811,9 @@ class _DockedTypographyDrawer extends ConsumerWidget {
           SafeArea(
             top: false,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              padding: sideBySide
+                  ? const EdgeInsets.fromLTRB(12, 8, 12, 12)
+                  : const EdgeInsets.fromLTRB(16, 8, 16, 14),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -713,50 +821,59 @@ class _DockedTypographyDrawer extends ConsumerWidget {
                   // Top grab handle + compact collapse / reset bar
                   Row(
                     children: <Widget>[
-                      InkWell(
-                        key: const Key('typography_drawer_toggle'),
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        onTap: onToggleCollapsed,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 4,
-                            vertical: 4,
+                      if (!sideBySide)
+                        InkWell(
+                          key: const Key('typography_drawer_toggle'),
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
                           ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Container(
-                                width: 22,
-                                height: 3,
-                                decoration: BoxDecoration(
-                                  color: tokens.borderStrong,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rPill,
+                          onTap: onToggleCollapsed,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                Container(
+                                  width: 22,
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: tokens.borderStrong,
+                                    borderRadius: BorderRadius.circular(
+                                      DejavuThemeTokens.rPill,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                collapsed ? '展开调参' : '收起',
-                                style: type.metaMono.copyWith(
-                                  fontSize: 10.5,
+                                const SizedBox(width: 8),
+                                Text(
+                                  collapsed ? '展开调参' : '收起',
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10.5,
+                                    color: tokens.inkMuted,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                Icon(
+                                  collapsed
+                                      ? FLucideIcons.chevronUp
+                                      : FLucideIcons.chevronDown,
+                                  size: 13,
                                   color: tokens.inkMuted,
                                 ),
-                              ),
-                              const SizedBox(width: 2),
-                              Icon(
-                                collapsed
-                                    ? FLucideIcons.chevronUp
-                                    : FLucideIcons.chevronDown,
-                                size: 13,
-                                color: tokens.inkMuted,
-                              ),
-                            ],
+                              ],
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          '排印参数',
+                          style: type.microCaps.copyWith(
+                            fontSize: 10,
+                            color: tokens.inkMuted,
                           ),
                         ),
-                      ),
                       const Spacer(),
                       InkWell(
                         key: const Key('typography_reset_defaults'),
