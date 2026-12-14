@@ -27,6 +27,10 @@ final class UnifiedLocalHit {
     this.artifactKind,
     this.noteExcerpt,
     this.metaLabel,
+    this.imageUrl,
+    this.imageKey,
+    this.sortKey,
+    this.imageIndex,
     this.isAiChannel = false,
   });
 
@@ -46,6 +50,9 @@ final class UnifiedLocalHit {
   final String? artifactKind;
   final String? noteExcerpt;
   final String? metaLabel;
+  final int? sortKey;
+  final String? imageKey, imageUrl;
+  final int? imageIndex;
   final bool isAiChannel;
 }
 
@@ -78,6 +85,7 @@ final class ThreadFloorSearchHit {
     required this.snippet,
     this.floor,
     this.page,
+    this.imageIndex,
     this.matchCount = 1,
   });
 
@@ -87,6 +95,7 @@ final class ThreadFloorSearchHit {
   final int? page;
   final String authorName;
   final String snippet;
+  final int? imageIndex;
   final int matchCount;
 }
 
@@ -220,6 +229,12 @@ class UnifiedLocalSearchStore {
         _searchFavorites(terms, boardId: cleanBoard, limit: perCategoryLimit),
         _searchFootprint(terms, boardId: cleanBoard, limit: perCategoryLimit),
         _searchAi(terms, boardId: cleanBoard, limit: perCategoryLimit),
+        _imageHits(
+          terms,
+          boardId: cleanBoard,
+          limit: perCategoryLimit,
+          allowed: allowedBoardIds,
+        ),
       ],
     );
 
@@ -250,7 +265,9 @@ class UnifiedLocalSearchStore {
     final notes = results[2].where(hitAllowed).toList(growable: false);
     final favorites = results[3].where(hitAllowed).toList(growable: false);
     final footprints = results[4].where(hitAllowed).toList(growable: false);
-    final aiHits = results[5].where(hitAllowed).toList(growable: false);
+    final aiHits = [...results[5].where(hitAllowed), ...results[6]]
+      ..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
+    if (aiHits.length > perCategoryLimit) aiHits.length = perCategoryLimit;
 
     final allHits = <UnifiedLocalHit>[
       ...posts,
@@ -372,6 +389,21 @@ class UnifiedLocalSearchStore {
       );
     }
 
+    for (final hit in await _imageHits(terms, threadId: threadId, limit: 400)) {
+      final sortKey = hit.sortKey!;
+      hits.add(
+        ThreadFloorSearchHit(
+          postId: hit.postId!,
+          sortKey: sortKey,
+          floor: hit.floor,
+          page: resolvePage(sortKey),
+          authorName: hit.authorName,
+          imageIndex: hit.imageIndex,
+          snippet: '图证 · 图${hit.imageIndex} · ${hit.snippet}',
+        ),
+      );
+    }
+    hits.sort((a, b) => a.sortKey.compareTo(b.sortKey));
     return ThreadCachedSearchResult(
       hits: List<ThreadFloorSearchHit>.unmodifiable(hits),
       cachedPagesCount: pages.length,
@@ -783,6 +815,89 @@ class UnifiedLocalSearchStore {
           );
         })
         .toList(growable: false);
+  }
+
+  Future<List<UnifiedLocalHit>> _imageHits(
+    List<String> terms, {
+    String? boardId,
+    String? threadId,
+    Set<String>? allowed,
+    required int limit,
+  }) async {
+    final where = ['i.site_id=?', 'coalesce(p.is_deleted,0)=0'];
+    final vars = <Variable<Object>>[Variable.withString(siteId)];
+    if (threadId != null) {
+      where.add('i.thread_id=? AND p.sort_key IS NOT NULL');
+      vars.add(Variable.withString(threadId));
+    }
+    if (boardId != null) {
+      where.add('m.board_id=?');
+      vars.add(Variable.withString(boardId));
+    }
+    if (allowed != null) {
+      if (allowed.isEmpty) return [];
+      where.add(
+        "m.board_id IN (${List.filled(allowed.length, '?').join(',')})",
+      );
+      vars.addAll(allowed.map(Variable.withString));
+    }
+    const body = "i.short_label||' '||i.summary_text||' '||i.ocr_text";
+    final long = terms.where((t) => t.runes.length >= 3);
+    final fts =
+        long.isNotEmpty &&
+        (await db
+                .customSelect(
+                  "SELECT 1 FROM sqlite_master WHERE name='ai_image_reading_fts'",
+                )
+                .get())
+            .isNotEmpty;
+    if (fts) {
+      where.add('ai_image_reading_fts MATCH ?');
+      vars.add(Variable.withString(long.map(_escapeFtsPhrase).join(' AND ')));
+    }
+    for (final term in terms) {
+      if (fts && term.runes.length >= 3) continue;
+      where.add('instr(lower($body),?)>0');
+      vars.add(Variable.withString(term));
+    }
+    final rows = await db
+        .customSelect(
+          '''
+ SELECT i.*, $body AS body, m.title,m.board_id,p.author_name,p.sort_key
+ FROM ai_image_reading i
+ ${fts ? 'JOIN main.ai_image_reading_fts ON ai_image_reading_fts.rowid=i.rowid' : ''}
+ LEFT JOIN thread_meta m ON m.site_id=i.site_id AND m.thread_id=i.thread_id
+ LEFT JOIN post_cache p ON p.site_id=i.site_id AND p.thread_id=i.thread_id AND p.post_id=i.post_id
+ WHERE ${where.join(' AND ')} ORDER BY i.updated_at_ms DESC LIMIT ?
+ ''',
+          variables: [...vars, Variable.withInt(limit)],
+        )
+        .get();
+    return rows.map((row) {
+      final floor = row.readNullable<int>('floor'),
+          idx = row.read<int>('image_index');
+      final key = row.read<String>('image_key');
+      return UnifiedLocalHit(
+        id: 'img_$key',
+        category: LocalSearchCategory.ai,
+        isAiChannel: true,
+        title:
+            row.readNullable<String>('title') ??
+            row.read<String>('short_label'),
+        snippet: buildContextSnippet(row.read<String>('body'), terms),
+        authorName: row.readNullable<String>('author_name') ?? '',
+        boardId: row.readNullable<String>('board_id') ?? '',
+        timestampMs: row.read<int>('updated_at_ms'),
+        threadId: row.read<String>('thread_id'),
+        postId: row.read<String>('post_id'),
+        floor: floor,
+        imageUrl: row.read<String>('image_url'),
+        imageKey: key,
+        imageIndex: idx,
+        sortKey: row.readNullable<int>('sort_key'),
+        metaLabel: '✦ 图证 · ${floor == null ? '' : '#$floor 楼'}图 $idx',
+      );
+    }).toList();
   }
 
   Future<List<UnifiedLocalHit>> _searchAi(

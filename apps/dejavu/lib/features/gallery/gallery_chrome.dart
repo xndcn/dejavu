@@ -70,7 +70,9 @@ class _GalleryIcon extends StatelessWidget {
 }
 
 class _GalleryControls extends StatelessWidget {
+  final List<Widget> buttons;
   const _GalleryControls({
+    required this.buttons,
     required this.transfer,
     required this.dimensions,
     required this.scale,
@@ -147,6 +149,7 @@ class _GalleryControls extends StatelessWidget {
       alignment: WrapAlignment.end,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        ...buttons,
         _GalleryPill(
           label: '${(scale * 100).round()}%',
           tooltip: '还原 100% (0)',
@@ -175,7 +178,9 @@ class _GalleryControls extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         if (constraints.maxWidth <
-            MediaQuery.textScalerOf(context).scale(610)) {
+            MediaQuery.textScalerOf(
+              context,
+            ).scale(buttons.isEmpty ? 610 : 880)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
@@ -225,7 +230,11 @@ class _GalleryPill extends StatelessWidget {
     final content = Material(
       color: background ?? tokens.bgSubtle,
       shape: RoundedRectangleBorder(
-        side: BorderSide(color: background ?? tokens.borderStrong),
+        side: BorderSide(
+          color: foreground == tokens.accentAi
+              ? tokens.accentAiBorder
+              : background ?? tokens.borderStrong,
+        ),
         borderRadius: radius,
       ),
       child: InkWell(

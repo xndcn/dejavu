@@ -36,6 +36,7 @@ String _formatUsd(double amount) {
 }
 
 String _featureLabel(AiFeature feature) => switch (feature) {
+  AiFeature.imageReading => 'AI 读图',
   AiFeature.debugProbe => '调试探针',
   AiFeature.threadSummary => '单帖脉络总结',
   AiFeature.threadQa => '追问本帖问答',

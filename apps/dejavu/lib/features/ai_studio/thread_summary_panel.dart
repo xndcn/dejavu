@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../reader/image_reading_widgets.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
@@ -282,6 +283,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         : fallbackProgress.title;
     final receipt = ledger?.buildReceiptSummary() ?? '';
     return EditorialLiveStepLedger(
+      thumbnailBuilder: ReadingThumbnail.new,
       key: key,
       phase: phase,
       headline: headline,
@@ -346,6 +348,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   AiTextBuffer? _attachedQaBuffer;
   String? _focusedPostId;
   int? _focusedFloor;
+  AiImageTarget? _imageFocus;
+
   int? _copiedTurnIndex;
   bool _copiedSummary = false;
   Timer? _copyFeedbackTimer;
@@ -551,6 +555,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       }
     });
     _activeTab = widget.initialTab;
+    _imageFocus = null;
     _focusedPostId = widget.initialFocusedPostId;
     _focusedFloor = widget.initialFocusedFloor;
     if (widget.initialQuestion != null && widget.initialQuestion!.isNotEmpty) {
@@ -596,6 +601,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       _dismissedQaLimit = false;
       _applySession(null);
       _qaPostIdsBySeq = const <int, String>{};
+      _imageFocus = null;
       _focusedPostId = widget.initialFocusedPostId;
       _focusedFloor = widget.initialFocusedFloor;
       _qaController.text = widget.initialQuestion ?? '';
@@ -1070,6 +1076,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final res = ref
         .read(aiTaskOrchestratorProvider.notifier)
         .startThreadQa(
+          focusedImageKey: _imageFocus?.key,
+          focusedImageRef: _imageFocus?.ref,
           threadId: widget.selection.threadId,
           question: question,
           threadTitle: widget.selection.initialTitle,
@@ -1083,6 +1091,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         );
     _handleStartResult(res);
     if (res.accepted) {
+      _imageFocus = null;
       _qaController.clear();
       _pinActiveTurnToTop();
     }
@@ -1186,7 +1195,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   void _lockCitation(EditorialCitationData citation) {
     unawaited(HapticFeedback.selectionClick());
-    if (citation.voice == EditorialCitationVoice.floor &&
+    if (citation.imageKey == null &&
+        citation.voice == EditorialCitationVoice.floor &&
         DejavuLayoutProfile.of(context).isPhoneLandscape) {
       // Phone landscape true dual-pane reference mode: jump left prose
       // directly while keeping the right AI drawer open.
@@ -1248,6 +1258,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         onSecondaryAction: () => setState(() {
           _lockedCitation = null;
           _activeTab = AiStudioTab.qa;
+          _imageFocus = null;
           _focusedPostId = postId;
           _focusedFloor = floorNum;
         }),
@@ -1256,7 +1267,29 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
     for (final src in extraCitations) {
       if (src.key.isEmpty) continue;
-      if (src.kind == AiCitationKind.web) {
+      if (src.imageKey != null) {
+        final data = imageEvidenceData(
+          src,
+          locate: () => widget.onLocatePost(src.postId!),
+          ask: () {
+            setState(() {
+              _imageFocus = imageTargetFromCitation(src);
+              _lockedCitation = null;
+              _focusedPostId = src.postId;
+              _focusedFloor = src.floor;
+              _activeTab = AiStudioTab.qa;
+            });
+            _qaInputFocusNode.requestFocus();
+          },
+        );
+        map[src.key] = data;
+        map[src.label] = data;
+        for (final entry in seqMap.entries.where(
+          (e) => e.value == src.postId,
+        )) {
+          map.putIfAbsent('图${src.imageIndex}·#${entry.key}', () => data);
+        }
+      } else if (src.kind == AiCitationKind.web) {
         final url = src.url ?? '';
         final forumTarget = resolveActiveForumLink(ref, url);
         map[src.key] = EditorialCitationData(
@@ -1315,7 +1348,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   void _consumeLaunchIntentIfMatching(AiStudioLaunchIntent? intent) {
     if (intent == null || intent.threadId != widget.selection.threadId) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      if (!mounted || ref.read(aiStudioLaunchIntentProvider) != intent) return;
       ref.read(aiStudioLaunchIntentProvider.notifier).set(null);
       final nextMode = intent.summaryMode;
       setState(() {
@@ -1328,6 +1361,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           _copiedSummary = false;
         }
         if (intent.focusedPostId != null) {
+          _imageFocus = intent.focusedImage;
           _focusedPostId = intent.focusedPostId;
           _focusedFloor = intent.focusedFloor;
         }
@@ -1438,6 +1472,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               if (nextQa.resultPostsById.isNotEmpty) {
                 _postIndexById = nextQa.resultPostsById;
               }
+              _imageFocus = null;
               _focusedPostId = null;
               _focusedFloor = null;
               _applySession(nextQa.resultSession);
@@ -1522,6 +1557,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         if (archived != null &&
             archived.threadId == widget.selection.threadId) {
           if (archived.kind == ExternalHandoffKind.singleFloor) {
+            _imageFocus = null;
             _focusedPostId = null;
             _focusedFloor = null;
           } else if (archived.kind == ExternalHandoffKind.threadSummary &&
@@ -1910,7 +1946,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     )
                   : null;
 
+              final tight =
+                  constraints.maxWidth <
+                  MediaQuery.textScalerOf(context).scale(250);
               final switcher = _CompactModeSwitcher(
+                tight: tight,
                 activeTab: _activeTab,
                 qaTurnCount: _qaTurns.length,
                 onChanged: (next) {
@@ -1942,17 +1982,35 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     if (_activeTab == AiStudioTab.qa &&
                         _qaTurns.isNotEmpty &&
                         !qaGenerating)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: EditorialButton(
+                      if (tight)
+                        IconButton(
                           key: const Key('ai_qa_new_chat'),
-                          label: '新对话',
-                          icon: FLucideIcons.rotateCcw,
-                          compact: true,
-                          variant: EditorialButtonVariant.ghost,
+                          tooltip: '新对话',
                           onPressed: _clearQa,
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 32,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: Icon(
+                            FLucideIcons.rotateCcw,
+                            size: 14,
+                            color: tokens.inkSecondary,
+                          ),
+                        )
+                      else
+                        Padding(
+                          padding: const EdgeInsets.only(right: 2),
+                          child: EditorialButton(
+                            key: const Key('ai_qa_new_chat'),
+                            label: '新对话',
+                            icon: FLucideIcons.rotateCcw,
+                            compact: true,
+                            variant: EditorialButtonVariant.ghost,
+                            onPressed: _clearQa,
+                          ),
                         ),
-                      ),
                     if (_activeTab == AiStudioTab.qa &&
                         ref.watch(debugVisibleProvider))
                       Tooltip(
@@ -2519,6 +2577,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: EditorialLiveStepLedger(
+                    thumbnailBuilder: ReadingThumbnail.new,
                     key: ValueKey<String>(
                       'summary_ledger_${cachedSummary.threadId}_${cachedSummary.mode.name}_${cachedSummary.createdAt.millisecondsSinceEpoch}',
                     ),
@@ -3149,6 +3208,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: EditorialLiveStepLedger(
+                                  thumbnailBuilder: ReadingThumbnail.new,
                                   key: ValueKey<String>(
                                     'qa_turn_ledger_${turn.id.isNotEmpty ? turn.id : index}',
                                   ),
@@ -3532,6 +3592,77 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final canAsk = !qaGenerating && !_loadingCache && hasInAppLlm;
     final isDesktop = DejavuMotion.isDesktopPlatform();
 
+    final focusPill = Container(
+      key: const Key('ai_qa_focused_floor_pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: tokens.accentAiSoft,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+        border: Border.all(color: tokens.accentAiBorder),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Flexible(
+            child: Text(
+              _imageFocus != null
+                  ? '✦ 聚焦 #${_focusedFloor ?? '–'} 楼 · 图 ${_imageFocus!.imageIndex}'
+                  : _focusedFloor != null
+                  ? '聚焦 #$_focusedFloor 楼'
+                  : '聚焦选中楼层',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.accentAi,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          GestureDetector(
+            onTap: () => setState(() {
+              _imageFocus = null;
+              _focusedPostId = null;
+              _focusedFloor = null;
+            }),
+            child: Icon(FLucideIcons.x, size: 12, color: tokens.accentAi),
+          ),
+        ],
+      ),
+    );
+    final handoff = InkWell(
+      key: const Key('byok_focused_floor_external_handoff_link'),
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      onTap: _handoffBusy
+          ? null
+          : () => unawaited(
+              _sendToExternalAi(kind: ExternalHandoffKind.singleFloor),
+            ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3.5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Flexible(
+              child: Text(
+                '发外部 AI 解读',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.accentAi,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(FLucideIcons.arrowUpRight, size: 11, color: tokens.accentAi),
+          ],
+        ),
+      ),
+    );
+
     return Container(
       decoration: BoxDecoration(
         color: tokens.bgSurface,
@@ -3684,135 +3815,64 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     // Row 2: Compact tool footer (optional focus pill + right M1 split send/stop)
                     Padding(
                       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: _focusedPostId == null
-                                ? const SizedBox.shrink()
-                                : Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: <Widget>[
-                                      Container(
-                                        key: const Key(
-                                          'ai_qa_focused_floor_pill',
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3.5,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: tokens.accentAiSoft,
-                                          borderRadius: BorderRadius.circular(
-                                            DejavuThemeTokens.rPill,
-                                          ),
-                                          border: Border.all(
-                                            color: tokens.accentAiBorder,
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: <Widget>[
-                                            Flexible(
-                                              child: Text(
-                                                _focusedFloor != null
-                                                    ? '聚焦 #$_focusedFloor 楼'
-                                                    : '聚焦选中楼层',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: type.metaMono.copyWith(
-                                                  fontSize: 10.5,
-                                                  color: tokens.accentAi,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                            GestureDetector(
-                                              onTap: () => setState(() {
-                                                _focusedPostId = null;
-                                                _focusedFloor = null;
-                                              }),
-                                              child: Icon(
-                                                FLucideIcons.x,
-                                                size: 12,
-                                                color: tokens.accentAi,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                      InkWell(
-                                        key: const Key(
-                                          'byok_focused_floor_external_handoff_link',
-                                        ),
-                                        borderRadius: BorderRadius.circular(
-                                          DejavuThemeTokens.rPill,
-                                        ),
-                                        onTap: _handoffBusy
-                                            ? null
-                                            : () => unawaited(
-                                                _sendToExternalAi(
-                                                  kind: ExternalHandoffKind
-                                                      .singleFloor,
-                                                ),
-                                              ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 6,
-                                            vertical: 3.5,
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                      child: LayoutBuilder(
+                        builder: (context, box) {
+                          final stackFocus =
+                              _imageFocus != null &&
+                              box.maxWidth <
+                                  MediaQuery.textScalerOf(context).scale(246);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (stackFocus)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: focusPill,
+                                ),
+                              Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: _focusedPostId == null
+                                        ? const SizedBox.shrink()
+                                        : Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
                                             children: <Widget>[
-                                              Flexible(
-                                                child: Text(
-                                                  '发外部 AI 解读',
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: type.metaMono.copyWith(
-                                                    fontSize: 10.5,
-                                                    color: tokens.accentAi,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 2),
-                                              Icon(
-                                                FLucideIcons.arrowUpRight,
-                                                size: 11,
-                                                color: tokens.accentAi,
-                                              ),
+                                              if (!stackFocus) focusPill,
+                                              handoff,
                                             ],
                                           ),
-                                        ),
-                                      ),
-                                    ],
                                   ),
-                          ),
-                          const SizedBox(width: 8),
-                          AiEffortSplitSendButton(
-                            selected: _effectiveQaEffort(settings),
-                            isLocalOverride: _qaEffortOverride != null,
-                            onEffortChanged: (effort) => setState(
-                              () => _qaEffortOverride =
-                                  effort == settings.llmReasoningEffort
-                                  ? null
-                                  : effort,
-                            ),
-                            canSend: canAsk && _qaHasText,
-                            generating: qaGenerating,
-                            effortKey: const Key('ai_qa_effort_selector'),
-                            sendKey: const Key('ai_qa_send'),
-                            stopKey: const Key('ai_qa_cancel'),
-                            onSend: () =>
-                                unawaited(_askQuestion(_qaController.text)),
-                            onStop: _cancelQaGeneration,
-                          ),
-                        ],
+                                  const SizedBox(width: 8),
+                                  AiEffortSplitSendButton(
+                                    selected: _effectiveQaEffort(settings),
+                                    isLocalOverride: _qaEffortOverride != null,
+                                    onEffortChanged: (effort) => setState(
+                                      () => _qaEffortOverride =
+                                          effort == settings.llmReasoningEffort
+                                          ? null
+                                          : effort,
+                                    ),
+                                    canSend: canAsk && _qaHasText,
+                                    generating: qaGenerating,
+                                    effortKey: const Key(
+                                      'ai_qa_effort_selector',
+                                    ),
+                                    sendKey: const Key('ai_qa_send'),
+                                    stopKey: const Key('ai_qa_cancel'),
+                                    onSend: () => unawaited(
+                                      _askQuestion(_qaController.text),
+                                    ),
+                                    onStop: _cancelQaGeneration,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -3829,11 +3889,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 /// Compact two-mode switcher in the single-row AI Studio header (`脉络总结` / `追问本帖 N`).
 class _CompactModeSwitcher extends StatelessWidget {
   const _CompactModeSwitcher({
+    required this.tight,
     required this.activeTab,
     required this.qaTurnCount,
     required this.onChanged,
   });
 
+  final bool tight;
   final AiStudioTab activeTab;
   final int qaTurnCount;
   final ValueChanged<AiStudioTab> onChanged;
@@ -3856,7 +3918,7 @@ class _CompactModeSwitcher extends StatelessWidget {
         child: AnimatedContainer(
           duration: reduce ? Duration.zero : DejavuMotion.micro(context),
           curve: DejavuMotion.microCurve,
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          padding: EdgeInsets.symmetric(horizontal: tight ? 4 : 9, vertical: 5),
           decoration: BoxDecoration(
             color: selected ? tokens.bgSurface : Colors.transparent,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
@@ -4095,6 +4157,9 @@ class _DockedCitationBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
+    if (citation.imageKey != null) {
+      return ImageEvidenceDock(citation, onClose: onClose);
+    }
     final (fg, soft, border) = resolveCitationColors(tokens, citation.voice);
     final primaryLabel = citation.primaryActionLabel.isNotEmpty
         ? citation.primaryActionLabel

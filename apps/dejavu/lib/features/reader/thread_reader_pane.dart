@@ -33,6 +33,7 @@ import '../gallery/image_gallery_page.dart';
 import '../profile/member_dossier_sheet.dart';
 import '../search/contextual_find_bar.dart';
 import 'content_view.dart';
+import 'image_reading_widgets.dart';
 import 'editorial_video_widgets.dart';
 import 'highlight_widgets.dart';
 import 'post_attachment.dart';
@@ -404,6 +405,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
   int _findMatchIndex = 0;
   Timer? _findDebounce;
   int _findGen = 0;
+  StreamSubscription<void>? _imageUpdates;
   String? get _activeFindHitPostId {
     final hits = _findResult?.hits;
     if (hits == null || hits.isEmpty) return null;
@@ -484,8 +486,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
           .searchThreadCachedPages(widget.selection.threadId, q);
       if (!mounted || gen != _findGen) return;
       setState(() {
+        final selected = jumpToFirst ? null : _activeFindHitPostId;
         _findResult = res;
-        _findMatchIndex = 0;
+        _findMatchIndex = selected == null
+            ? 0
+            : math.max(0, res.hits.indexWhere((h) => h.postId == selected));
       });
       if (jumpToFirst && res.hits.isNotEmpty) {
         unawaited(locatePost(res.hits.first.postId));
@@ -1030,6 +1035,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _prefetcher = ref.read(prefetcherProvider);
 
     _readingRepository = ref.read(forumRepositoryProvider);
+    _imageUpdates = _readingRepository.db
+        .tableUpdates()
+        .where((events) => events.any((e) => e.table == 'ai_image_reading'))
+        .listen((_) {
+          if (mounted && _findBarOpen && _findQuery.trim().isNotEmpty) {
+            unawaited(_runInThreadFind(_findQuery, jumpToFirst: false));
+          }
+        });
     unawaited(_readCachedOriginalPoster());
     unawaited(_loadAllLocalCachedPagesForMinimap());
     _entryProgress = _readingRepository.loadReadProgress(
@@ -2145,6 +2158,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     _jumpBackTimer?.cancel();
     _bookmarkToastTimer?.cancel();
     _findDebounce?.cancel();
+    unawaited(_imageUpdates?.cancel());
     _findCtrl.dispose();
     _findFocus.dispose();
     unawaited(_summarySub?.cancel());
@@ -3574,6 +3588,15 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
       for (var i = 0; i < imgs.length; i++) {
         gallery.add(
           GalleryImageItem(
+            target: AiImageTarget(
+              threadId: widget.selection.threadId,
+              postId: post.id,
+              floor: post.floor,
+              imageIndex: i + 1,
+              image: imgs[i],
+              ref: '#${post.floor ?? 1}·${i + 1}',
+            ),
+            askFloor: () => widget.onAskFloor?.call(post),
             url: imgs[i].url,
             thumbUrl: imgs[i].thumbUrl,
             attachmentId: imgs[i].attachmentId,
@@ -3865,15 +3888,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
     final autoHideChrome = !widget.isWide || profile.isPhoneLandscape;
     return ValueListenableBuilder(
       valueListenable: _chrome,
-      child: _buildCanvas(
-        tokens,
-        type,
-        aiEnabled: settings.aiEnabled,
-        dimImagesInDarkMode: settings.dimImagesInDarkMode,
-        mergeConsecutiveImages: settings.mergeConsecutiveImages,
-        autoFullImageMode: settings.autoFullImageMode,
-        isLlmConfigured: settings.isLlmConfigured,
-        minimapEnabled: settings.readerMinimapEnabled,
+      child: ReadingScope(
+        threadId: widget.selection.threadId,
+        child: _buildCanvas(
+          tokens,
+          type,
+          aiEnabled: settings.aiEnabled,
+          dimImagesInDarkMode: settings.dimImagesInDarkMode,
+          mergeConsecutiveImages: settings.mergeConsecutiveImages,
+          autoFullImageMode: settings.autoFullImageMode,
+          isLlmConfigured: settings.isLlmConfigured,
+          minimapEnabled: settings.readerMinimapEnabled,
+        ),
       ),
       builder: (context, chrome, canvas) => _buildReaderFrame(
         context,
@@ -5622,7 +5648,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane> {
                 focusNode: _findFocus,
                 query: _findQuery,
                 hintText: '在已缓存 $cachedCount/$totalCount 页中查找正文或作者…',
-                statusText: status,
+                statusText:
+                    hits.isNotEmpty &&
+                        hits[_findMatchIndex % hits.length].imageIndex != null
+                    ? '图证 · $status'
+                    : status,
                 secondaryNotice: notice,
                 onChanged: _onFindQueryChanged,
                 onSubmitted: (_) => _stepFindMatch(1),

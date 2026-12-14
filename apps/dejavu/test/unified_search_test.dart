@@ -403,6 +403,49 @@ void main() {
       );
       await tester.pump();
 
+      // A completed background image read lights up the current local query.
+      await tester.enterText(
+        find.byKey(const Key('unified_search_input')),
+        'AX9000',
+      );
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      const url = 'https://example.org/coffee.jpg';
+      final key = forumImageKey(url);
+      final result = find.byKey(Key('search_hit_img_$key'));
+      expect(result, findsNothing);
+      final readings = DriftImageReadingStore(h.deps.database);
+      await readings.upsert(
+        StoredImageReading(
+          siteId: '4d4y',
+          imageKey: key,
+          imageUrl: url,
+          threadId: '3479812',
+          postId: '75010001',
+          floor: 1,
+          imageIndex: 2,
+          shortLabel: '设备铭牌',
+          summaryText: '背面编号',
+          ocrText: 'AX9000',
+          detailLevel: 'standard',
+          source: 'auto_tool',
+          model: 'main',
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(result, findsOneWidget);
+      expect(find.textContaining('✦ 图证 · #1 楼图 2'), findsOneWidget);
+      await tester.ensureVisible(result);
+      await tester.tap(result);
+      expect(opened?.spotlightOnEnter, isTrue);
+      expect(opened?.spotlightIsAi, isTrue);
+      expect((opened?.locator as ContainingPost).postId, '75010001');
+      opened = null;
+      await readings.deleteByKey('4d4y', key);
+      await tester.pumpAndSettle();
+      expect(result, findsNothing);
       // 1. Typing searches local 6 sources instantly without firing remote search.php.
       await tester.enterText(
         find.byKey(const Key('unified_search_input')),
@@ -758,6 +801,78 @@ void main() {
   );
 
   testWidgets(
+    'desktop image evidence enters QA once without leaking into floor questions',
+    (tester) async {
+      final h = await createHarness();
+      await h.prefs.setString('llmModel', 'studio');
+      await h.prefs.setString('llmBaseUrl', 'https://example.invalid/v1');
+      await h.deps.secretStore.writeApiKey('fixture');
+      tester.view.physicalSize = const Size(1360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: h.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+        await h.deps.database.close();
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(enableWindowControls: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+      const target = AiImageTarget(
+        threadId: '3479812',
+        postId: '75010001',
+        floor: 1,
+        imageIndex: 2,
+        image: ImageBlock(url: 'https://example.org/coffee.jpg'),
+        ref: '#1·2',
+      );
+      final intent = container.read(aiStudioLaunchIntentProvider.notifier);
+      intent.set(AiStudioLaunchIntent.forImage(target));
+      container
+          .read(selectedThreadProvider.notifier)
+          .select(
+            const ThreadSelection(
+              threadId: '3479812',
+              locator: ContainingPost('75010001'),
+              openAiOnEnter: true,
+            ),
+          );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 聚焦 #1 楼 · 图 2'), findsOneWidget);
+      expect(container.read(aiStudioLaunchIntentProvider), isNull);
+      intent.set(
+        const AiStudioLaunchIntent(
+          threadId: '3479812',
+          startInQa: true,
+          focusedPostId: '75010001',
+          focusedFloor: 1,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('✦ 聚焦 #1 楼 · 图 2'), findsNothing);
+      expect(find.text('聚焦 #1 楼'), findsWidgets);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
     'Reader in-thread find highlights matching spans in PostContentView and 800px desktop titlebar adapts without overflow',
     (tester) async {
       final h = await createHarness();
@@ -929,7 +1044,13 @@ void main() {
           ),
         ],
       );
-      addTearDown(container.dispose);
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
 
       var llmCalls = 0;
       LlmProvider buildStubProvider(AppSettings _) => _StubSearchLlmProvider(

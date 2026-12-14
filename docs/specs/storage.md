@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v21（v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v20 无损升级）
+> 状态：Schema v22（新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v21 无损升级）
 > 核对日期：2026-12-14
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 28 表定义与数据库（Schema v21，支持 v1–v20 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 29 表定义与数据库（Schema v22，支持 v1–v21 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -52,7 +52,7 @@
 
 ## 调试器的只读视图与写入边界
 
-[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 从 19 张表中开放固定 11 张。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
+[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 按固定白名单暴露表统计和分页内容。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
 
 [RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。
 
@@ -121,7 +121,7 @@
 
 ## Agent 只读 SQL 语义层（`AgentSqlExecutor`）
 
-- [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 在会话级 `TEMP VIEW`（零 Schema 迁移、零落盘变更）暴露 10 个按当前 `site_id` 隔离的只读语义视图（`v_threads`、`v_posts`、`v_thread_snapshots`、`v_favorites`、`v_notes`、`v_highlights`、`v_reading_log`、`v_summaries`、`v_artifacts` 与 `post_cache_fts`），通过静态只读白名单校验 + `PRAGMA query_only = ON` + `500` 行/`600` 字单格裁剪上限，物理隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 与底层物理表。[回归测试](../../packages/forum_store/test/agent_sql_executor_test.dart) · [详细规格](agent-vfs.md)
+- [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 在会话级 `TEMP VIEW`（零 Schema 迁移、零落盘变更）暴露 11 个按当前 `site_id` 隔离的只读语义视图（`v_threads`、`v_posts`、`v_thread_snapshots`、`v_favorites`、`v_notes`、`v_highlights`、`v_reading_log`、`v_summaries`、`v_artifacts`、`v_image_readings` 与全文索引 `post_cache_fts`、`ai_image_reading_fts`），通过静态只读白名单校验 + `PRAGMA query_only = ON` + `500` 行/`600` 字单格裁剪上限，物理隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 与底层物理表。[回归测试](../../packages/forum_store/test/agent_sql_executor_test.dart) · [详细规格](agent-vfs.md)
 
 [AgentSqlExecutor.loadLivingArtifacts](../../packages/forum_store/lib/src/agent_sql_executor.dart) 渲染阅读记忆时使用可注入的 clock，默认读取当前时间。App 层由 [ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 传入仓库时钟，使 VFS 近期课题的剩余天数与模拟时间同步。仅影响投影，不改写记忆或迁移数据库。[离线时钟](agent-vfs.md#6-真实论坛快照与离线回放)
 
@@ -132,3 +132,9 @@
 - Schema v20 为 `read_state` 与 `daily_read_log` 新增 `active_seconds` 列（默认 0，无损升级并在 `beforeOpen` 防御性补列）；`ForumRepository.saveReadProgress` 新增可选 `activeSecondsDelta` 参数在单事务内同时累加 `read_state.active_seconds` 与当日 `daily_read_log.active_seconds`，`v_reading_log` 只读语义视图同步暴露 `active_seconds`；新增 `ForumRepository.loadRecentMyReplies` 供做梦记忆整理读取本地镜像回帖。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart) · [forum_repository.dart](../../packages/forum_store/lib/src/forum_repository.dart) · [agent_sql_executor.dart](../../packages/forum_store/lib/src/agent_sql_executor.dart) · [回归测试](../../packages/forum_store/test/forum_store_test.dart)
 - Schema v21 新增 `board_list_page_cache`（主键 `(site_id, board_id, page)`，无损升级并在 `onUpgrade(from < 21)` 与 `beforeOpen` 自动把旧库 `thread_meta(list_page > 0)` 回填冻结为初始页快照；列入 `AgentSqlExecutor` 物理表屏蔽列表，随 `StorageInspector.clearCacheTable('thread_meta')` 联动清理），以与 `member_topic_page` 一致的 JSON 页快照持久保存版块「最新」列表的精确顺序、末回时间与回复数；`hasCachedThreadList`、`cachedEntryBoard` 与 `_readCachedThreadList` 均优先读取 `board_list_page_cache`，遇缺失快照行时回退 `thread_meta` 并即时惰性冻结。`watchThreadList` 新增 `deferRevalidationCommit` 参数（默认 `false`）：当已有本地缓存且非强制刷新时仅更新全局 `thread_meta` 与 `thread_stat_snapshot`，不覆写 `board_list_page_cache` 与 `list_page` 槽位，直至调用 `commitThreadListPage`（用户点击更新胶囊）或显式 `force: true` 刷新才落盘提交（且 `commitThreadListPage` 保留 `thread_meta` 中更新的统计字段、不追加重复速度快照）。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart) · [forum_repository.dart](../../packages/forum_store/lib/src/forum_repository.dart) · [回归测试](../../packages/forum_store/test/forum_store_test.dart)
 - **「最新」列表缓存隔离红线（任何行为变更必须事先取得用户明确同意）**：`board_list_page_cache` 与 `thread_meta` 职责严格分离——全局 `thread_meta` / `thread_stat_snapshot` 可由后台 SWR、AI 情报同步、增速采样持续更新，但**严禁**任何非显式路径（`filtered: true` / `updateListCache: false` / 未经用户确认的后台 SWR）修改 `board_list_page_cache` 或影响重启后 `_readCachedThreadList` 返回的帖子集合、顺序、末回时间与回复数。
+
+## Schema v22 · 读图档案与本地检索
+
+- [表定义](../../packages/forum_store/lib/src/tables.dart) 与 [迁移](../../packages/forum_store/lib/src/database.dart) 在 v21 基础上增建 `ai_image_reading`。每个站点按 `(site_id, image_key)` 保留一份记录，保存来源帖、楼、图序、URL、可选附件号、图注、摘要、OCR、细节级别、来源、模型、提示词版本和两个时间戳。按站点与 thread_id、post_id、updated_at_ms 分别建索引。同图跨帖复用时，搜索定位记录存储的来源，正文展示当前楼的图序。
+- [DriftImageReadingStore](../../packages/forum_store/lib/src/ai_stores.dart) 提供按键单查、批查、订阅、按帖列表与订阅、最近档案、覆盖和显式删除。[StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 将表列为受保护、只读。清理原帖缓存、图片文件和过期历史不清理图注。
+- `beforeOpen` 检查 FTS5 trigram 外部内容表 `ai_image_reading_fts` 及三种同步触发器，修复后重建索引。[UnifiedLocalSearchStore](../../packages/forum_store/lib/src/unified_search_store.dart) 对短词或不支持 trigram 的环境使用 INSTR。全局结果在 SQL 限量前按可见版块过滤，归入 AI 分类并携带图键、图序、楼层和原帖位置。帖内检索限定未删除且仍有正文缓存的楼层，按 sortKey 合并。见 [v21 升级、检索、隔离与淘汰测试](../../packages/forum_store/test/image_reading_test.dart)。

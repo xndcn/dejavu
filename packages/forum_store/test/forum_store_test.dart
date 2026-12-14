@@ -1642,138 +1642,143 @@ void main() {
           expect(await db.select(db.boardListPageTable).get(), isEmpty);
         },
       );
-
-      test(
-        'v20 to v21 migration backfills board_list_page_cache so immediate AI sync never scrambles migrated latest cache',
-        () async {
-          final dir = Directory.systemTemp.createTempSync('dejavu_v20_v21_');
-          addTearDown(() {
-            if (dir.existsSync()) dir.deleteSync(recursive: true);
-          });
-          final file = File('${dir.path}/v20.sqlite');
-
-          final tA = DateTime.utc(2026, 12, 14, 9, 0);
-          final tB = DateTime.utc(2026, 12, 14, 8, 0);
-          final tBumped = DateTime.utc(2026, 12, 14, 11, 0);
-
-          final seedDb = DejavuDatabase(NativeDatabase(file));
-          final seedRepo = ForumRepository(
-            adapter: adapter,
-            db: seedDb,
-            scheduler: scheduler,
-            clock: () => now,
-          );
-          adapter.onList = (boardId, page, mode) async => ThreadListPage(
-            boardId: boardId,
-            page: page,
-            totalPages: 3,
-            mode: mode,
-            threads: <ThreadSummary>[
-              _makeSummary(
-                'legacy_a',
-                boardId: boardId,
-                replies: 10,
-                lastPostAt: tA,
-              ),
-              _makeSummary(
-                'legacy_b',
-                boardId: boardId,
-                replies: 12,
-                lastPostAt: tB,
-              ),
-            ],
-          );
-          await seedRepo.refreshThreadList('2', page: 1);
-          await seedDb.customStatement('DROP TABLE board_list_page_cache');
-          await seedDb.customStatement('PRAGMA user_version = 20');
-          await seedDb.close();
-
-          final upgraded = DejavuDatabase(NativeDatabase(file));
-          addTearDown(upgraded.close);
-          expect(upgraded.schemaVersion, 21);
-          final upgradedRepo = ForumRepository(
-            adapter: adapter,
-            db: upgraded,
-            scheduler: scheduler,
-            clock: () => now,
-          );
-          // Migration immediately froze v20 thread_meta into board_list_page_cache.
-          expect(
-            await upgraded.select(upgraded.boardListPageTable).get(),
-            hasLength(1),
-          );
-
-          // Even if AI Intelligence sync runs BEFORE the user opens board '2',
-          // the migrated latest page 1 order & stats stay completely frozen.
-          now = now.add(const Duration(hours: 2));
-          adapter.onList = (boardId, page, mode) async => ThreadListPage(
-            boardId: boardId,
-            page: page,
-            totalPages: 4,
-            mode: mode,
-            threads: <ThreadSummary>[
-              _makeSummary(
-                'ai_new',
-                boardId: boardId,
-                replies: 3,
-                lastPostAt: tBumped,
-              ),
-              _makeSummary(
-                'legacy_b',
-                boardId: boardId,
-                replies: 88,
-                lastPostAt: tBumped,
-              ),
-            ],
-          );
-          await upgradedRepo.fetchThreadsInTimeWindow(
-            '2',
-            filterSeconds: 86400,
-          );
-          await upgradedRepo.refreshThreadList(
-            '2',
-            page: 1,
-            updateListCache: false,
-          );
-
-          final legacyCached = await upgradedRepo
-              .watchThreadList('2', deferRevalidationCommit: true)
-              .first;
-          expect(legacyCached.threads.map((t) => t.id).toList(), <String>[
-            'legacy_a',
-            'legacy_b',
-          ]);
-          expect(legacyCached.threads[1].replyCount, 12);
-          expect(legacyCached.threads[1].lastPostAt, tB);
-          expect(legacyCached.totalPages, 3);
-
-          // Pagination moving threads onto page 2 never breaks hasCachedThreadList
-          // or cachedEntryBoard for page 1.
-          adapter.onList = (boardId, page, mode) async => ThreadListPage(
-            boardId: boardId,
-            page: page,
-            totalPages: 3,
-            mode: mode,
-            threads: <ThreadSummary>[
-              _makeSummary(
-                'legacy_a',
-                boardId: boardId,
-                replies: 10,
-                lastPostAt: tA,
-              ),
-              _makeSummary(
-                'legacy_b',
-                boardId: boardId,
-                replies: 12,
-                lastPostAt: tB,
-              ),
-            ],
-          );
-          await upgradedRepo.refreshThreadList('2', page: 2);
-          expect(await upgradedRepo.hasCachedThreadList('2'), isTrue);
-          expect(await upgradedRepo.cachedEntryBoard('2'), '2');
-        },
-      );
     },
   );
+  group('Board list snapshot migrations', () {
+    test(
+      'v20 to v21 migration backfills board_list_page_cache so immediate AI sync never scrambles migrated latest cache',
+      () async {
+        final adapter = _FakeAdapter();
+        final scheduler = RequestScheduler(
+          minSpacing: Duration.zero,
+          maxSpacing: Duration.zero,
+        );
+        addTearDown(scheduler.close);
+        var now = DateTime.utc(2026, 11, 26, 12);
+        final dir = Directory.systemTemp.createTempSync('dejavu_v20_v21_');
+        addTearDown(() {
+          if (dir.existsSync()) dir.deleteSync(recursive: true);
+        });
+        final file = File('${dir.path}/v20.sqlite');
+
+        final tA = DateTime.utc(2026, 12, 14, 9, 0);
+        final tB = DateTime.utc(2026, 12, 14, 8, 0);
+        final tBumped = DateTime.utc(2026, 12, 14, 11, 0);
+
+        final seedDb = DejavuDatabase(NativeDatabase(file));
+        final seedRepo = ForumRepository(
+          adapter: adapter,
+          db: seedDb,
+          scheduler: scheduler,
+          clock: () => now,
+        );
+        adapter.onList = (boardId, page, mode) async => ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 3,
+          mode: mode,
+          threads: <ThreadSummary>[
+            _makeSummary(
+              'legacy_a',
+              boardId: boardId,
+              replies: 10,
+              lastPostAt: tA,
+            ),
+            _makeSummary(
+              'legacy_b',
+              boardId: boardId,
+              replies: 12,
+              lastPostAt: tB,
+            ),
+          ],
+        );
+        await seedRepo.refreshThreadList('2', page: 1);
+        await seedDb.customStatement('DROP TABLE board_list_page_cache');
+        await seedDb.customStatement('PRAGMA user_version = 20');
+        await seedDb.close();
+
+        final upgraded = DejavuDatabase(NativeDatabase(file));
+        addTearDown(upgraded.close);
+        expect(upgraded.schemaVersion, 22);
+        final upgradedRepo = ForumRepository(
+          adapter: adapter,
+          db: upgraded,
+          scheduler: scheduler,
+          clock: () => now,
+        );
+        // Migration immediately froze v20 thread_meta into board_list_page_cache.
+        expect(
+          await upgraded.select(upgraded.boardListPageTable).get(),
+          hasLength(1),
+        );
+
+        // Even if AI Intelligence sync runs BEFORE the user opens board '2',
+        // the migrated latest page 1 order & stats stay completely frozen.
+        now = now.add(const Duration(hours: 2));
+        adapter.onList = (boardId, page, mode) async => ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 4,
+          mode: mode,
+          threads: <ThreadSummary>[
+            _makeSummary(
+              'ai_new',
+              boardId: boardId,
+              replies: 3,
+              lastPostAt: tBumped,
+            ),
+            _makeSummary(
+              'legacy_b',
+              boardId: boardId,
+              replies: 88,
+              lastPostAt: tBumped,
+            ),
+          ],
+        );
+        await upgradedRepo.fetchThreadsInTimeWindow('2', filterSeconds: 86400);
+        await upgradedRepo.refreshThreadList(
+          '2',
+          page: 1,
+          updateListCache: false,
+        );
+
+        final legacyCached = await upgradedRepo
+            .watchThreadList('2', deferRevalidationCommit: true)
+            .first;
+        expect(legacyCached.threads.map((t) => t.id).toList(), <String>[
+          'legacy_a',
+          'legacy_b',
+        ]);
+        expect(legacyCached.threads[1].replyCount, 12);
+        expect(legacyCached.threads[1].lastPostAt, tB);
+        expect(legacyCached.totalPages, 3);
+
+        // Pagination moving threads onto page 2 never breaks hasCachedThreadList
+        // or cachedEntryBoard for page 1.
+        adapter.onList = (boardId, page, mode) async => ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 3,
+          mode: mode,
+          threads: <ThreadSummary>[
+            _makeSummary(
+              'legacy_a',
+              boardId: boardId,
+              replies: 10,
+              lastPostAt: tA,
+            ),
+            _makeSummary(
+              'legacy_b',
+              boardId: boardId,
+              replies: 12,
+              lastPostAt: tB,
+            ),
+          ],
+        );
+        await upgradedRepo.refreshThreadList('2', page: 2);
+        expect(await upgradedRepo.hasCachedThreadList('2'), isTrue);
+        expect(await upgradedRepo.cachedEntryBoard('2'), '2');
+      },
+    );
+  });
 }

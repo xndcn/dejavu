@@ -54,3 +54,7 @@
 
 - `DejavuLayoutProfile.of(context)` 结合 `MediaQuery.sizeOf(context)` 与 `Theme.of(context).platform` 输出二维布局语义，彻底取代全站裸 `width >= 760` 判定：非桌面端按 `shortestSide >= 600` 分界进入平板工作台，手机横屏（`width >= 640`）启用触控 Master-Detail，`< 640dp` 优雅退化单栏；桌面端 100% 保留 `760 / 1200` 断点、无边框标题栏与键鼠提示。
 - `showEditorialAdaptiveSheet` 在 `isShortViewport`（`height < 520`）下将 Dialog 垂直 `insetPadding` 收紧至 `12px`，外层以 `SafeArea` + 按 `size.height - padding.vertical - viewInsets.bottom` 动态计算的 `ConstrainedBox(maxHeight)` 保护，杜绝短屏/弹键盘时底部裁切；`EditorialEffortSelector` 在 `prefersFullscreenCompactModals` 下自动走自适应底栏。
+
+## 检片条
+
+[EditorialLiveStepLedger](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart) 接受宿主注入的 thumbnailBuilder，36px 检片条最多显示四枚 48×36 图片与图号，展示运行扫描、跳过动作和完成微点。减少动画时使用静态发丝线。UI 包不访问数据库和网络。见 [组件回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart)。

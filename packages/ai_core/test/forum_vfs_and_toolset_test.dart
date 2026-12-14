@@ -317,7 +317,7 @@ void main() {
     );
 
     test(
-      'composeFullSystemPromptPreview uses unified 5-tool VFS architecture by default',
+      'composeFullSystemPromptPreview exposes view_image for search and single thread',
       () {
         const registry = PromptRegistry();
         final offline = composeFullSystemPromptPreview(
@@ -332,6 +332,7 @@ void main() {
         expect(offline.tools.map((t) => t.name), <String>[
           'sql',
           'sh',
+          'view_image',
           'forum_sync',
         ]);
 
@@ -340,10 +341,14 @@ void main() {
           scenarioKey: AiPromptKey.summaryStandard,
           webMode: FullPromptPreviewWebMode.offline,
         );
-        expect(summaryOffline.tools.map((t) => t.name), <String>['sql', 'sh']);
+        expect(summaryOffline.tools.map((t) => t.name), <String>[
+          'sql',
+          'sh',
+          'view_image',
+        ]);
 
         final tax = measureSchemaTax(registry: registry);
-        expect(tax.vfsToolCount, 3);
+        expect(tax.vfsToolCount, 4);
         expect(tax.vfsSchemaTokens, greaterThan(0));
         expect(tax.totalFixedTokensPerTurn, greaterThan(tax.vfsSchemaTokens));
       },

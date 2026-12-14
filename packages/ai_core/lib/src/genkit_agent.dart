@@ -6,6 +6,7 @@ import 'package:genkit/genkit.dart'
 import 'package:genkit/lite.dart' as gk;
 
 import 'citations.dart';
+import 'image_reading_service.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
@@ -180,6 +181,7 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
     this.presentStart,
     this.presentDone,
     this.onToolSkipRequested,
+    this.checkImageBudget,
     this.runTrace,
   });
 
@@ -187,6 +189,7 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
   final ToolStepPresenter? presentStart;
   final ToolStepResultPresenter? presentDone;
   final bool Function(String toolName)? onToolSkipRequested;
+  final Future<void> Function()? checkImageBudget;
   final AiRunTraceController? runTrace;
 
   bool _announcedStreaming = false;
@@ -293,7 +296,19 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
     final startedAt = DateTime.now().toUtc();
     final watch = Stopwatch()..start();
     try {
-      final result = await next(request, ctx);
+      if (name == 'view_image') await checkImageBudget?.call();
+      final result = name == 'view_image'
+          ? await runZoned(
+              () => next(request, ctx),
+              zoneValues: {
+                ImageToolStep: ImageToolStep(
+                  runTrace,
+                  (artifacts) =>
+                      ledger.updateStep(stepId, artifacts: artifacts),
+                ),
+              },
+            )
+          : await next(request, ctx);
       watch.stop();
       if (result is gk.ToolResponseResult) {
         final summary =
@@ -353,6 +368,11 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
 defaultToolStartMeta(String toolName, Object? input) {
   final map = input is Map ? input : const <Object?, Object?>{};
   return switch (toolName) {
+    'view_image' => (
+      runningTitle: '查验配图',
+      runningDetail: '主模型视觉子调用',
+      canSkip: true,
+    ),
     'sql' => (
       runningTitle: '正在执行本地只读 SQL 语义检索',
       runningDetail: _previewInline(map['query']?.toString(), 68),
@@ -638,6 +658,7 @@ class GenkitAgentRunner {
         onTraceEvent: runTrace.recordLlmTurn,
       );
       final stepMw = StepLedgerMiddleware(
+        checkImageBudget: budgetMw.checkBudgets,
         ledger: ledger,
         onToolSkipRequested: onToolSkipRequested,
         runTrace: runTrace,

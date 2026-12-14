@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'image_reading_service.dart';
 import 'citations.dart';
 import 'daily_catchup.dart';
 import 'daily_catchup_validator.dart';
@@ -27,12 +28,14 @@ import 'web_search_policy.dart';
 final class DailyCatchupPipeline {
   const DailyCatchupPipeline({
     required this.request,
+    this.imageService,
     required this.store,
     required this.forum,
     required this.prompts,
     required this.clock,
   });
 
+  final ImageReadingService? imageService;
   final EditorialRequest request;
   final LivingArtifactStore store;
   final AgentForumContext forum;
@@ -503,6 +506,14 @@ final class DailyCatchupPipeline {
       );
 
       final threadsByRef = <String, BriefThreadInputMeta>{};
+      final labels =
+          await imageService?.forPosts(
+            forum.siteId,
+            postsByTid.values.expand((p) => p),
+          ) ??
+          const <String, StoredImageReading>{};
+      final imageLines = <String, String>{};
+      final imageSequences = <String, Map<int, String>>{};
       final hydratedBlocks = <String>[];
       var freshTargetCount = 0;
       var deltaTargetCount = 0;
@@ -638,6 +649,24 @@ final class DailyCatchupPipeline {
             '  ${formatCatchupFloorLine(floor: e.floor, post: e.post, opAuthorId: opAuthorId, floorByPostId: floorByPostId)}',
           );
         }
+        if (imageService != null) {
+          final shown = [?opEntry, ...sampled];
+          imageSequences[cand.thread.id] = {
+            for (final e in shown) e.floor: e.post.id,
+          };
+          final lines = <String>[];
+          for (final e in shown) {
+            for (final (idx, block) in e.post.content.collectImages().indexed) {
+              final label = labels[forumImageKey(block.url)]?.shortLabel;
+              lines.add(
+                '[图 $ref#${e.floor}·${idx + 1}${label == null ? '' : '｜$label'}]',
+              );
+            }
+          }
+          if (lines.isNotEmpty) {
+            buf.writeln(imageLines[cand.thread.id] = lines.take(8).join(' '));
+          }
+        }
         hydratedBlocks.add(buf.toString().trimRight());
       }
 
@@ -677,7 +706,7 @@ final class DailyCatchupPipeline {
       final threadAliases = <String, String>{};
       final candidatesTsvBuf = StringBuffer()
         ..writeln(
-          'ref\ttid\tstatus\thydrated\tboard\twin_replies\ttotal_replies\ttitle',
+          'ref\ttid\tstatus\thydrated\tboard\twin_replies\ttotal_replies\ttitle\timages',
         );
       for (var i = 0; i < orderedCandidates.length; i++) {
         final c = orderedCandidates[i];
@@ -698,7 +727,7 @@ final class DailyCatchupPipeline {
         candidatesTsvBuf.writeln(
           '$ref\t${c.thread.id}\t$status\t$isHydrated\t'
           '${forum.catalog.label(c.thread.boardId)}\t'
-          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle',
+          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle\t${imageLines[c.thread.id] ?? ''}',
         );
       }
 
@@ -753,6 +782,10 @@ final class DailyCatchupPipeline {
         final collector = AiCitationCollector();
         final overrides = await prompts.loadOverrideMap();
         final toolset = DejavuVfsToolset(
+          imageService: imageService,
+          maxImages: 2,
+          maxImageCalls: 2,
+          dailyImages: true,
           forum: forum,
           citations: collector,
           cancelToken: token,
@@ -777,9 +810,20 @@ final class DailyCatchupPipeline {
             activate: false,
           );
         }
+        for (final e in imageSequences.entries) {
+          await toolset.vfs.indexImages(
+            e.key,
+            postsByTid[e.key]!
+                .where((p) => e.value.containsValue(p.id))
+                .toList(),
+            alias: refByTid[e.key]!,
+            sequences: e.value,
+          );
+        }
         final systemPrompt = await resolveAgentToolSystemPrompt(
           prompts: prompts,
-          basePrompt: resolvedBriefPrompt.text,
+          basePrompt:
+              '${resolvedBriefPrompt.text} 仅对纯图或关键事实在图中的头条抽检，最多 2 次，每次 2 张。',
           webSearchEnabled: false,
           useNativeWebSearch: false,
           isThreadScope: false,

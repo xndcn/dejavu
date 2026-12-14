@@ -18489,6 +18489,979 @@ class BoardListPageTableCompanion extends UpdateCompanion<BoardListPageRow> {
   }
 }
 
+class $AiImageReadingTableTable extends AiImageReadingTable
+    with TableInfo<$AiImageReadingTableTable, ImageReadingRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiImageReadingTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageKeyMeta = const VerificationMeta(
+    'imageKey',
+  );
+  @override
+  late final GeneratedColumn<String> imageKey = GeneratedColumn<String>(
+    'image_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageUrlMeta = const VerificationMeta(
+    'imageUrl',
+  );
+  @override
+  late final GeneratedColumn<String> imageUrl = GeneratedColumn<String>(
+    'image_url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _attachmentIdMeta = const VerificationMeta(
+    'attachmentId',
+  );
+  @override
+  late final GeneratedColumn<String> attachmentId = GeneratedColumn<String>(
+    'attachment_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _floorMeta = const VerificationMeta('floor');
+  @override
+  late final GeneratedColumn<int> floor = GeneratedColumn<int>(
+    'floor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _imageIndexMeta = const VerificationMeta(
+    'imageIndex',
+  );
+  @override
+  late final GeneratedColumn<int> imageIndex = GeneratedColumn<int>(
+    'image_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _shortLabelMeta = const VerificationMeta(
+    'shortLabel',
+  );
+  @override
+  late final GeneratedColumn<String> shortLabel = GeneratedColumn<String>(
+    'short_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _summaryTextMeta = const VerificationMeta(
+    'summaryText',
+  );
+  @override
+  late final GeneratedColumn<String> summaryText = GeneratedColumn<String>(
+    'summary_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ocrTextMeta = const VerificationMeta(
+    'ocrText',
+  );
+  @override
+  late final GeneratedColumn<String> ocrText = GeneratedColumn<String>(
+    'ocr_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _detailLevelMeta = const VerificationMeta(
+    'detailLevel',
+  );
+  @override
+  late final GeneratedColumn<String> detailLevel = GeneratedColumn<String>(
+    'detail_level',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelMeta = const VerificationMeta('model');
+  @override
+  late final GeneratedColumn<String> model = GeneratedColumn<String>(
+    'model',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _promptVersionMeta = const VerificationMeta(
+    'promptVersion',
+  );
+  @override
+  late final GeneratedColumn<int> promptVersion = GeneratedColumn<int>(
+    'prompt_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(1),
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    imageKey,
+    imageUrl,
+    attachmentId,
+    threadId,
+    postId,
+    floor,
+    imageIndex,
+    shortLabel,
+    summaryText,
+    ocrText,
+    detailLevel,
+    source,
+    model,
+    promptVersion,
+    createdAtMs,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_image_reading';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImageReadingRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('image_key')) {
+      context.handle(
+        _imageKeyMeta,
+        imageKey.isAcceptableOrUnknown(data['image_key']!, _imageKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageKeyMeta);
+    }
+    if (data.containsKey('image_url')) {
+      context.handle(
+        _imageUrlMeta,
+        imageUrl.isAcceptableOrUnknown(data['image_url']!, _imageUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageUrlMeta);
+    }
+    if (data.containsKey('attachment_id')) {
+      context.handle(
+        _attachmentIdMeta,
+        attachmentId.isAcceptableOrUnknown(
+          data['attachment_id']!,
+          _attachmentIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('floor')) {
+      context.handle(
+        _floorMeta,
+        floor.isAcceptableOrUnknown(data['floor']!, _floorMeta),
+      );
+    }
+    if (data.containsKey('image_index')) {
+      context.handle(
+        _imageIndexMeta,
+        imageIndex.isAcceptableOrUnknown(data['image_index']!, _imageIndexMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageIndexMeta);
+    }
+    if (data.containsKey('short_label')) {
+      context.handle(
+        _shortLabelMeta,
+        shortLabel.isAcceptableOrUnknown(data['short_label']!, _shortLabelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_shortLabelMeta);
+    }
+    if (data.containsKey('summary_text')) {
+      context.handle(
+        _summaryTextMeta,
+        summaryText.isAcceptableOrUnknown(
+          data['summary_text']!,
+          _summaryTextMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_summaryTextMeta);
+    }
+    if (data.containsKey('ocr_text')) {
+      context.handle(
+        _ocrTextMeta,
+        ocrText.isAcceptableOrUnknown(data['ocr_text']!, _ocrTextMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ocrTextMeta);
+    }
+    if (data.containsKey('detail_level')) {
+      context.handle(
+        _detailLevelMeta,
+        detailLevel.isAcceptableOrUnknown(
+          data['detail_level']!,
+          _detailLevelMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_detailLevelMeta);
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('model')) {
+      context.handle(
+        _modelMeta,
+        model.isAcceptableOrUnknown(data['model']!, _modelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelMeta);
+    }
+    if (data.containsKey('prompt_version')) {
+      context.handle(
+        _promptVersionMeta,
+        promptVersion.isAcceptableOrUnknown(
+          data['prompt_version']!,
+          _promptVersionMeta,
+        ),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, imageKey};
+  @override
+  ImageReadingRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImageReadingRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      imageKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_key'],
+      )!,
+      imageUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_url'],
+      )!,
+      attachmentId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}attachment_id'],
+      ),
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      floor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}floor'],
+      ),
+      imageIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}image_index'],
+      )!,
+      shortLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}short_label'],
+      )!,
+      summaryText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}summary_text'],
+      )!,
+      ocrText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ocr_text'],
+      )!,
+      detailLevel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}detail_level'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      model: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model'],
+      )!,
+      promptVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}prompt_version'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $AiImageReadingTableTable createAlias(String alias) {
+    return $AiImageReadingTableTable(attachedDatabase, alias);
+  }
+}
+
+class ImageReadingRow extends DataClass implements Insertable<ImageReadingRow> {
+  final String siteId;
+  final String imageKey;
+  final String imageUrl;
+  final String? attachmentId;
+  final String threadId;
+  final String postId;
+  final int? floor;
+  final int imageIndex;
+  final String shortLabel;
+  final String summaryText;
+  final String ocrText;
+  final String detailLevel;
+  final String source;
+  final String model;
+  final int promptVersion;
+  final int createdAtMs;
+  final int updatedAtMs;
+  const ImageReadingRow({
+    required this.siteId,
+    required this.imageKey,
+    required this.imageUrl,
+    this.attachmentId,
+    required this.threadId,
+    required this.postId,
+    this.floor,
+    required this.imageIndex,
+    required this.shortLabel,
+    required this.summaryText,
+    required this.ocrText,
+    required this.detailLevel,
+    required this.source,
+    required this.model,
+    required this.promptVersion,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['image_key'] = Variable<String>(imageKey);
+    map['image_url'] = Variable<String>(imageUrl);
+    if (!nullToAbsent || attachmentId != null) {
+      map['attachment_id'] = Variable<String>(attachmentId);
+    }
+    map['thread_id'] = Variable<String>(threadId);
+    map['post_id'] = Variable<String>(postId);
+    if (!nullToAbsent || floor != null) {
+      map['floor'] = Variable<int>(floor);
+    }
+    map['image_index'] = Variable<int>(imageIndex);
+    map['short_label'] = Variable<String>(shortLabel);
+    map['summary_text'] = Variable<String>(summaryText);
+    map['ocr_text'] = Variable<String>(ocrText);
+    map['detail_level'] = Variable<String>(detailLevel);
+    map['source'] = Variable<String>(source);
+    map['model'] = Variable<String>(model);
+    map['prompt_version'] = Variable<int>(promptVersion);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  AiImageReadingTableCompanion toCompanion(bool nullToAbsent) {
+    return AiImageReadingTableCompanion(
+      siteId: Value(siteId),
+      imageKey: Value(imageKey),
+      imageUrl: Value(imageUrl),
+      attachmentId: attachmentId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(attachmentId),
+      threadId: Value(threadId),
+      postId: Value(postId),
+      floor: floor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(floor),
+      imageIndex: Value(imageIndex),
+      shortLabel: Value(shortLabel),
+      summaryText: Value(summaryText),
+      ocrText: Value(ocrText),
+      detailLevel: Value(detailLevel),
+      source: Value(source),
+      model: Value(model),
+      promptVersion: Value(promptVersion),
+      createdAtMs: Value(createdAtMs),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory ImageReadingRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImageReadingRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      imageKey: serializer.fromJson<String>(json['imageKey']),
+      imageUrl: serializer.fromJson<String>(json['imageUrl']),
+      attachmentId: serializer.fromJson<String?>(json['attachmentId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      floor: serializer.fromJson<int?>(json['floor']),
+      imageIndex: serializer.fromJson<int>(json['imageIndex']),
+      shortLabel: serializer.fromJson<String>(json['shortLabel']),
+      summaryText: serializer.fromJson<String>(json['summaryText']),
+      ocrText: serializer.fromJson<String>(json['ocrText']),
+      detailLevel: serializer.fromJson<String>(json['detailLevel']),
+      source: serializer.fromJson<String>(json['source']),
+      model: serializer.fromJson<String>(json['model']),
+      promptVersion: serializer.fromJson<int>(json['promptVersion']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'imageKey': serializer.toJson<String>(imageKey),
+      'imageUrl': serializer.toJson<String>(imageUrl),
+      'attachmentId': serializer.toJson<String?>(attachmentId),
+      'threadId': serializer.toJson<String>(threadId),
+      'postId': serializer.toJson<String>(postId),
+      'floor': serializer.toJson<int?>(floor),
+      'imageIndex': serializer.toJson<int>(imageIndex),
+      'shortLabel': serializer.toJson<String>(shortLabel),
+      'summaryText': serializer.toJson<String>(summaryText),
+      'ocrText': serializer.toJson<String>(ocrText),
+      'detailLevel': serializer.toJson<String>(detailLevel),
+      'source': serializer.toJson<String>(source),
+      'model': serializer.toJson<String>(model),
+      'promptVersion': serializer.toJson<int>(promptVersion),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  ImageReadingRow copyWith({
+    String? siteId,
+    String? imageKey,
+    String? imageUrl,
+    Value<String?> attachmentId = const Value.absent(),
+    String? threadId,
+    String? postId,
+    Value<int?> floor = const Value.absent(),
+    int? imageIndex,
+    String? shortLabel,
+    String? summaryText,
+    String? ocrText,
+    String? detailLevel,
+    String? source,
+    String? model,
+    int? promptVersion,
+    int? createdAtMs,
+    int? updatedAtMs,
+  }) => ImageReadingRow(
+    siteId: siteId ?? this.siteId,
+    imageKey: imageKey ?? this.imageKey,
+    imageUrl: imageUrl ?? this.imageUrl,
+    attachmentId: attachmentId.present ? attachmentId.value : this.attachmentId,
+    threadId: threadId ?? this.threadId,
+    postId: postId ?? this.postId,
+    floor: floor.present ? floor.value : this.floor,
+    imageIndex: imageIndex ?? this.imageIndex,
+    shortLabel: shortLabel ?? this.shortLabel,
+    summaryText: summaryText ?? this.summaryText,
+    ocrText: ocrText ?? this.ocrText,
+    detailLevel: detailLevel ?? this.detailLevel,
+    source: source ?? this.source,
+    model: model ?? this.model,
+    promptVersion: promptVersion ?? this.promptVersion,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  ImageReadingRow copyWithCompanion(AiImageReadingTableCompanion data) {
+    return ImageReadingRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      imageKey: data.imageKey.present ? data.imageKey.value : this.imageKey,
+      imageUrl: data.imageUrl.present ? data.imageUrl.value : this.imageUrl,
+      attachmentId: data.attachmentId.present
+          ? data.attachmentId.value
+          : this.attachmentId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      floor: data.floor.present ? data.floor.value : this.floor,
+      imageIndex: data.imageIndex.present
+          ? data.imageIndex.value
+          : this.imageIndex,
+      shortLabel: data.shortLabel.present
+          ? data.shortLabel.value
+          : this.shortLabel,
+      summaryText: data.summaryText.present
+          ? data.summaryText.value
+          : this.summaryText,
+      ocrText: data.ocrText.present ? data.ocrText.value : this.ocrText,
+      detailLevel: data.detailLevel.present
+          ? data.detailLevel.value
+          : this.detailLevel,
+      source: data.source.present ? data.source.value : this.source,
+      model: data.model.present ? data.model.value : this.model,
+      promptVersion: data.promptVersion.present
+          ? data.promptVersion.value
+          : this.promptVersion,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImageReadingRow(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('imageUrl: $imageUrl, ')
+          ..write('attachmentId: $attachmentId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('imageIndex: $imageIndex, ')
+          ..write('shortLabel: $shortLabel, ')
+          ..write('summaryText: $summaryText, ')
+          ..write('ocrText: $ocrText, ')
+          ..write('detailLevel: $detailLevel, ')
+          ..write('source: $source, ')
+          ..write('model: $model, ')
+          ..write('promptVersion: $promptVersion, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    imageKey,
+    imageUrl,
+    attachmentId,
+    threadId,
+    postId,
+    floor,
+    imageIndex,
+    shortLabel,
+    summaryText,
+    ocrText,
+    detailLevel,
+    source,
+    model,
+    promptVersion,
+    createdAtMs,
+    updatedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImageReadingRow &&
+          other.siteId == this.siteId &&
+          other.imageKey == this.imageKey &&
+          other.imageUrl == this.imageUrl &&
+          other.attachmentId == this.attachmentId &&
+          other.threadId == this.threadId &&
+          other.postId == this.postId &&
+          other.floor == this.floor &&
+          other.imageIndex == this.imageIndex &&
+          other.shortLabel == this.shortLabel &&
+          other.summaryText == this.summaryText &&
+          other.ocrText == this.ocrText &&
+          other.detailLevel == this.detailLevel &&
+          other.source == this.source &&
+          other.model == this.model &&
+          other.promptVersion == this.promptVersion &&
+          other.createdAtMs == this.createdAtMs &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class AiImageReadingTableCompanion extends UpdateCompanion<ImageReadingRow> {
+  final Value<String> siteId;
+  final Value<String> imageKey;
+  final Value<String> imageUrl;
+  final Value<String?> attachmentId;
+  final Value<String> threadId;
+  final Value<String> postId;
+  final Value<int?> floor;
+  final Value<int> imageIndex;
+  final Value<String> shortLabel;
+  final Value<String> summaryText;
+  final Value<String> ocrText;
+  final Value<String> detailLevel;
+  final Value<String> source;
+  final Value<String> model;
+  final Value<int> promptVersion;
+  final Value<int> createdAtMs;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const AiImageReadingTableCompanion({
+    this.siteId = const Value.absent(),
+    this.imageKey = const Value.absent(),
+    this.imageUrl = const Value.absent(),
+    this.attachmentId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.floor = const Value.absent(),
+    this.imageIndex = const Value.absent(),
+    this.shortLabel = const Value.absent(),
+    this.summaryText = const Value.absent(),
+    this.ocrText = const Value.absent(),
+    this.detailLevel = const Value.absent(),
+    this.source = const Value.absent(),
+    this.model = const Value.absent(),
+    this.promptVersion = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiImageReadingTableCompanion.insert({
+    required String siteId,
+    required String imageKey,
+    required String imageUrl,
+    this.attachmentId = const Value.absent(),
+    required String threadId,
+    required String postId,
+    this.floor = const Value.absent(),
+    required int imageIndex,
+    required String shortLabel,
+    required String summaryText,
+    required String ocrText,
+    required String detailLevel,
+    required String source,
+    required String model,
+    this.promptVersion = const Value.absent(),
+    required int createdAtMs,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       imageKey = Value(imageKey),
+       imageUrl = Value(imageUrl),
+       threadId = Value(threadId),
+       postId = Value(postId),
+       imageIndex = Value(imageIndex),
+       shortLabel = Value(shortLabel),
+       summaryText = Value(summaryText),
+       ocrText = Value(ocrText),
+       detailLevel = Value(detailLevel),
+       source = Value(source),
+       model = Value(model),
+       createdAtMs = Value(createdAtMs),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<ImageReadingRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? imageKey,
+    Expression<String>? imageUrl,
+    Expression<String>? attachmentId,
+    Expression<String>? threadId,
+    Expression<String>? postId,
+    Expression<int>? floor,
+    Expression<int>? imageIndex,
+    Expression<String>? shortLabel,
+    Expression<String>? summaryText,
+    Expression<String>? ocrText,
+    Expression<String>? detailLevel,
+    Expression<String>? source,
+    Expression<String>? model,
+    Expression<int>? promptVersion,
+    Expression<int>? createdAtMs,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (imageKey != null) 'image_key': imageKey,
+      if (imageUrl != null) 'image_url': imageUrl,
+      if (attachmentId != null) 'attachment_id': attachmentId,
+      if (threadId != null) 'thread_id': threadId,
+      if (postId != null) 'post_id': postId,
+      if (floor != null) 'floor': floor,
+      if (imageIndex != null) 'image_index': imageIndex,
+      if (shortLabel != null) 'short_label': shortLabel,
+      if (summaryText != null) 'summary_text': summaryText,
+      if (ocrText != null) 'ocr_text': ocrText,
+      if (detailLevel != null) 'detail_level': detailLevel,
+      if (source != null) 'source': source,
+      if (model != null) 'model': model,
+      if (promptVersion != null) 'prompt_version': promptVersion,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiImageReadingTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? imageKey,
+    Value<String>? imageUrl,
+    Value<String?>? attachmentId,
+    Value<String>? threadId,
+    Value<String>? postId,
+    Value<int?>? floor,
+    Value<int>? imageIndex,
+    Value<String>? shortLabel,
+    Value<String>? summaryText,
+    Value<String>? ocrText,
+    Value<String>? detailLevel,
+    Value<String>? source,
+    Value<String>? model,
+    Value<int>? promptVersion,
+    Value<int>? createdAtMs,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return AiImageReadingTableCompanion(
+      siteId: siteId ?? this.siteId,
+      imageKey: imageKey ?? this.imageKey,
+      imageUrl: imageUrl ?? this.imageUrl,
+      attachmentId: attachmentId ?? this.attachmentId,
+      threadId: threadId ?? this.threadId,
+      postId: postId ?? this.postId,
+      floor: floor ?? this.floor,
+      imageIndex: imageIndex ?? this.imageIndex,
+      shortLabel: shortLabel ?? this.shortLabel,
+      summaryText: summaryText ?? this.summaryText,
+      ocrText: ocrText ?? this.ocrText,
+      detailLevel: detailLevel ?? this.detailLevel,
+      source: source ?? this.source,
+      model: model ?? this.model,
+      promptVersion: promptVersion ?? this.promptVersion,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (imageKey.present) {
+      map['image_key'] = Variable<String>(imageKey.value);
+    }
+    if (imageUrl.present) {
+      map['image_url'] = Variable<String>(imageUrl.value);
+    }
+    if (attachmentId.present) {
+      map['attachment_id'] = Variable<String>(attachmentId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (floor.present) {
+      map['floor'] = Variable<int>(floor.value);
+    }
+    if (imageIndex.present) {
+      map['image_index'] = Variable<int>(imageIndex.value);
+    }
+    if (shortLabel.present) {
+      map['short_label'] = Variable<String>(shortLabel.value);
+    }
+    if (summaryText.present) {
+      map['summary_text'] = Variable<String>(summaryText.value);
+    }
+    if (ocrText.present) {
+      map['ocr_text'] = Variable<String>(ocrText.value);
+    }
+    if (detailLevel.present) {
+      map['detail_level'] = Variable<String>(detailLevel.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (model.present) {
+      map['model'] = Variable<String>(model.value);
+    }
+    if (promptVersion.present) {
+      map['prompt_version'] = Variable<int>(promptVersion.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiImageReadingTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('imageUrl: $imageUrl, ')
+          ..write('attachmentId: $attachmentId, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('imageIndex: $imageIndex, ')
+          ..write('shortLabel: $shortLabel, ')
+          ..write('summaryText: $summaryText, ')
+          ..write('ocrText: $ocrText, ')
+          ..write('detailLevel: $detailLevel, ')
+          ..write('source: $source, ')
+          ..write('model: $model, ')
+          ..write('promptVersion: $promptVersion, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -18549,6 +19522,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $AuthoredPostSourceTableTable(this);
   late final $BoardListPageTableTable boardListPageTable =
       $BoardListPageTableTable(this);
+  late final $AiImageReadingTableTable aiImageReadingTable =
+      $AiImageReadingTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -18613,6 +19588,18 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'authored_post_source_thread_idx',
     'CREATE INDEX authored_post_source_thread_idx ON authored_post_source (site_id, thread_id)',
   );
+  late final Index aiImageReadingThreadIdx = Index(
+    'ai_image_reading_thread_idx',
+    'CREATE INDEX ai_image_reading_thread_idx ON ai_image_reading (site_id, thread_id)',
+  );
+  late final Index aiImageReadingPostIdx = Index(
+    'ai_image_reading_post_idx',
+    'CREATE INDEX ai_image_reading_post_idx ON ai_image_reading (site_id, post_id)',
+  );
+  late final Index aiImageReadingUpdatedIdx = Index(
+    'ai_image_reading_updated_idx',
+    'CREATE INDEX ai_image_reading_updated_idx ON ai_image_reading (site_id, updated_at_ms)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -18646,6 +19633,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     myPostMirrorTable,
     authoredPostSourceTable,
     boardListPageTable,
+    aiImageReadingTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -18662,6 +19650,9 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     myThreadMirrorOrderIdx,
     myPostMirrorOrderIdx,
     authoredPostSourceThreadIdx,
+    aiImageReadingThreadIdx,
+    aiImageReadingPostIdx,
+    aiImageReadingUpdatedIdx,
   ];
 }
 
@@ -28224,6 +29215,477 @@ typedef $$BoardListPageTableTableProcessedTableManager =
       BoardListPageRow,
       PrefetchHooks Function()
     >;
+typedef $$AiImageReadingTableTableCreateCompanionBuilder =
+    AiImageReadingTableCompanion Function({
+      required String siteId,
+      required String imageKey,
+      required String imageUrl,
+      Value<String?> attachmentId,
+      required String threadId,
+      required String postId,
+      Value<int?> floor,
+      required int imageIndex,
+      required String shortLabel,
+      required String summaryText,
+      required String ocrText,
+      required String detailLevel,
+      required String source,
+      required String model,
+      Value<int> promptVersion,
+      required int createdAtMs,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$AiImageReadingTableTableUpdateCompanionBuilder =
+    AiImageReadingTableCompanion Function({
+      Value<String> siteId,
+      Value<String> imageKey,
+      Value<String> imageUrl,
+      Value<String?> attachmentId,
+      Value<String> threadId,
+      Value<String> postId,
+      Value<int?> floor,
+      Value<int> imageIndex,
+      Value<String> shortLabel,
+      Value<String> summaryText,
+      Value<String> ocrText,
+      Value<String> detailLevel,
+      Value<String> source,
+      Value<String> model,
+      Value<int> promptVersion,
+      Value<int> createdAtMs,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$AiImageReadingTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $AiImageReadingTableTable> {
+  $$AiImageReadingTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageUrl => $composableBuilder(
+    column: $table.imageUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get attachmentId => $composableBuilder(
+    column: $table.attachmentId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get shortLabel => $composableBuilder(
+    column: $table.shortLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get summaryText => $composableBuilder(
+    column: $table.summaryText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ocrText => $composableBuilder(
+    column: $table.ocrText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get detailLevel => $composableBuilder(
+    column: $table.detailLevel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiImageReadingTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $AiImageReadingTableTable> {
+  $$AiImageReadingTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageUrl => $composableBuilder(
+    column: $table.imageUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get attachmentId => $composableBuilder(
+    column: $table.attachmentId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get shortLabel => $composableBuilder(
+    column: $table.shortLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get summaryText => $composableBuilder(
+    column: $table.summaryText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ocrText => $composableBuilder(
+    column: $table.ocrText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get detailLevel => $composableBuilder(
+    column: $table.detailLevel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiImageReadingTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $AiImageReadingTableTable> {
+  $$AiImageReadingTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get imageKey =>
+      $composableBuilder(column: $table.imageKey, builder: (column) => column);
+
+  GeneratedColumn<String> get imageUrl =>
+      $composableBuilder(column: $table.imageUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get attachmentId => $composableBuilder(
+    column: $table.attachmentId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<int> get floor =>
+      $composableBuilder(column: $table.floor, builder: (column) => column);
+
+  GeneratedColumn<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get shortLabel => $composableBuilder(
+    column: $table.shortLabel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get summaryText => $composableBuilder(
+    column: $table.summaryText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get ocrText =>
+      $composableBuilder(column: $table.ocrText, builder: (column) => column);
+
+  GeneratedColumn<String> get detailLevel => $composableBuilder(
+    column: $table.detailLevel,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get model =>
+      $composableBuilder(column: $table.model, builder: (column) => column);
+
+  GeneratedColumn<int> get promptVersion => $composableBuilder(
+    column: $table.promptVersion,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$AiImageReadingTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $AiImageReadingTableTable,
+          ImageReadingRow,
+          $$AiImageReadingTableTableFilterComposer,
+          $$AiImageReadingTableTableOrderingComposer,
+          $$AiImageReadingTableTableAnnotationComposer,
+          $$AiImageReadingTableTableCreateCompanionBuilder,
+          $$AiImageReadingTableTableUpdateCompanionBuilder,
+          (
+            ImageReadingRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $AiImageReadingTableTable,
+              ImageReadingRow
+            >,
+          ),
+          ImageReadingRow,
+          PrefetchHooks Function()
+        > {
+  $$AiImageReadingTableTableTableManager(
+    _$DejavuDatabase db,
+    $AiImageReadingTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiImageReadingTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiImageReadingTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$AiImageReadingTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> imageKey = const Value.absent(),
+                Value<String> imageUrl = const Value.absent(),
+                Value<String?> attachmentId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<int?> floor = const Value.absent(),
+                Value<int> imageIndex = const Value.absent(),
+                Value<String> shortLabel = const Value.absent(),
+                Value<String> summaryText = const Value.absent(),
+                Value<String> ocrText = const Value.absent(),
+                Value<String> detailLevel = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String> model = const Value.absent(),
+                Value<int> promptVersion = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiImageReadingTableCompanion(
+                siteId: siteId,
+                imageKey: imageKey,
+                imageUrl: imageUrl,
+                attachmentId: attachmentId,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                imageIndex: imageIndex,
+                shortLabel: shortLabel,
+                summaryText: summaryText,
+                ocrText: ocrText,
+                detailLevel: detailLevel,
+                source: source,
+                model: model,
+                promptVersion: promptVersion,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String imageKey,
+                required String imageUrl,
+                Value<String?> attachmentId = const Value.absent(),
+                required String threadId,
+                required String postId,
+                Value<int?> floor = const Value.absent(),
+                required int imageIndex,
+                required String shortLabel,
+                required String summaryText,
+                required String ocrText,
+                required String detailLevel,
+                required String source,
+                required String model,
+                Value<int> promptVersion = const Value.absent(),
+                required int createdAtMs,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => AiImageReadingTableCompanion.insert(
+                siteId: siteId,
+                imageKey: imageKey,
+                imageUrl: imageUrl,
+                attachmentId: attachmentId,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                imageIndex: imageIndex,
+                shortLabel: shortLabel,
+                summaryText: summaryText,
+                ocrText: ocrText,
+                detailLevel: detailLevel,
+                source: source,
+                model: model,
+                promptVersion: promptVersion,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiImageReadingTableTable, ImageReadingRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $AiImageReadingTableTable,
+                    ImageReadingRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiImageReadingTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $AiImageReadingTableTable,
+      ImageReadingRow,
+      $$AiImageReadingTableTableFilterComposer,
+      $$AiImageReadingTableTableOrderingComposer,
+      $$AiImageReadingTableTableAnnotationComposer,
+      $$AiImageReadingTableTableCreateCompanionBuilder,
+      $$AiImageReadingTableTableUpdateCompanionBuilder,
+      (
+        ImageReadingRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $AiImageReadingTableTable,
+          ImageReadingRow
+        >,
+      ),
+      ImageReadingRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -28305,4 +29767,6 @@ class $DejavuDatabaseManager {
       );
   $$BoardListPageTableTableTableManager get boardListPageTable =>
       $$BoardListPageTableTableTableManager(_db, _db.boardListPageTable);
+  $$AiImageReadingTableTableTableManager get aiImageReadingTable =>
+      $$AiImageReadingTableTableTableManager(_db, _db.aiImageReadingTable);
 }

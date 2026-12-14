@@ -149,7 +149,9 @@ void main() {
         expect(await store.watchDraftCount('4d4y').first, 1);
       },
     );
+  });
 
+  group('Independent Drift fixtures', () {
     test('upgrades smoothly from v12 SQLite schema to v13', () async {
       final raw = sqlite3.sqlite3.openInMemory();
       raw.execute('PRAGMA user_version = 12');
@@ -228,6 +230,9 @@ void main() {
     test(
       'MyActivityStore mirrors threads/posts, tracks Markdown sources, handles editPost drafts, and clears mirrors on logout',
       () async {
+        final db = DejavuDatabase(NativeDatabase.memory());
+        addTearDown(db.close);
+        final store = ComposeDraftStore(db);
         final activityStore = MyActivityStore(db);
         final now = DateTime.utc(2026, 12, 11, 8, 0);
 

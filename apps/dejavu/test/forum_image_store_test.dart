@@ -1,6 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/ai_image_loader_bridge.dart';
+import 'package:image/image.dart' as im;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/image_save_service.dart';
@@ -15,6 +18,32 @@ import 'support/image_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'vision preprocessing strips EXIF and bounds decoded RGB dimensions',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dj-rgb');
+      addTearDown(() => dir.delete(recursive: true));
+      final src = im.Image(width: 1600, height: 1600);
+      src.exif.imageIfd['Make'] = 'PrivateCamera';
+      final file = await File(
+        '${dir.path}/in.jpg',
+      ).writeAsBytes(im.encodeJpg(src));
+      expect(im.decodeJpg(await file.readAsBytes())!.exif.isEmpty, isFalse);
+      for (final (detail, max) in [
+        (LlmImageDetail.low, 768),
+        (LlmImageDetail.auto, 1024),
+        (LlmImageDetail.high, 1448),
+      ]) {
+        final prepared = await prepareImageAttachment(file.path, false, detail);
+        final output = im.decodeJpg(base64Decode(prepared.base64Data))!;
+        expect(output.width, max);
+        expect(output.height, max);
+        expect(prepared.width, output.width);
+        expect(output.exif.isEmpty, isTrue);
+        expect(output.numChannels, 3);
+      }
+    },
+  );
 
   test(
     'signed attachment WebP uses forum credentials and preserves the original bytes',
@@ -56,6 +85,12 @@ void main() {
       fixture.http.reply(source.fullUrl, bytes);
       final image = (await fixture.store.ensureFullImage(source))!;
       expect(image.info.mimeExt, 'avif');
+      final prepared = await prepareImageAttachment(
+        image.file.path,
+        true,
+        LlmImageDetail.high,
+      );
+      expect(im.decodeJpg(base64Decode(prepared.base64Data))!.width, 2);
       expect(image.info.dimensions, (width: 2, height: 2));
       for (final provider in [
         fixture.store.provider(image),

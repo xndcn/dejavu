@@ -31,6 +31,53 @@ double _apcaLc(Color foreground, Color background) {
 }
 
 void main() {
+  testWidgets('image film strip supports skip and reduced motion', (
+    tester,
+  ) async {
+    String? skipped;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanQi),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            disableAnimations: true,
+            textScaler: TextScaler.linear(1.5),
+          ),
+          child: Scaffold(
+            body: SizedBox(
+              width: 320,
+              child: EditorialLiveStepLedger(
+                phase: EditorialAiProgressPhase.tooling,
+                headline: '读图',
+                steps: const [
+                  EditorialLiveStep(
+                    id: '1',
+                    toolName: 'view_image',
+                    title: '读图',
+                    status: EditorialStepStatus.running,
+                    detail: '主模型解析',
+                    artifacts: ['img:a|#1·1|768', 'img:b|#1·2|768'],
+                    canSkip: true,
+                  ),
+                ],
+                onSkipTool: (tool) => skipped = tool,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.getSize(find.byKey(const ValueKey('image_strip_1'))).height,
+      36,
+    );
+    expect(find.text('#1·2'), findsOneWidget);
+    await tester.tap(find.text('跳过看图'));
+    expect(skipped, 'view_image');
+    expect(tester.takeException(), isNull);
+  });
+
   test('all three traditional themes lerp smoothly across every pair', () {
     final pairs = <(String, DejavuThemeTokens, DejavuThemeTokens)>[
       (

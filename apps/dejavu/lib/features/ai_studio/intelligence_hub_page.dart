@@ -10,6 +10,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../reader/image_reading_widgets.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
@@ -1616,6 +1617,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       ),
       child: running
           ? EditorialLiveStepLedger(
+              thumbnailBuilder: ReadingThumbnail.new,
               key: const Key('daily_catchup_progress_card'),
               phase: snap != null
                   ? mapAiRunPhase(snap.phase)
@@ -2887,6 +2889,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           : (p?.title ?? '正在封卷昨日手账');
       final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
       return EditorialLiveStepLedger(
+        thumbnailBuilder: ReadingThumbnail.new,
         key: const Key('daily_yesterday_slip_progress'),
         phase: snap != null
             ? mapAiRunPhase(snap.phase)

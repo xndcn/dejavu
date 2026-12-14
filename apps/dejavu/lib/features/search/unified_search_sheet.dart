@@ -18,6 +18,7 @@ import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/archive_toolbar_widgets.dart';
 import '../feed/feed_row.dart';
+import '../reader/image_reading_widgets.dart';
 import 'ai_search_track_view.dart';
 import 'contextual_find_bar.dart';
 
@@ -189,6 +190,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   bool _localLoading = false;
   int _localGeneration = 0;
   Timer? _localDebounce;
+  StreamSubscription<void>? _imageUpdates;
 
   // Remote search (`search.php`) state
   late ForumSearchType _remoteType;
@@ -235,6 +237,16 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _inputFocus.addListener(_onInputFocusChanged);
     _track = args.initialTrack;
     _localCategory = args.initialLocalCategory;
+    _imageUpdates = ref
+        .read(forumRepositoryProvider)
+        .db
+        .tableUpdates()
+        .where((events) => events.any((e) => e.table == 'ai_image_reading'))
+        .listen((_) {
+          if (mounted && _queryCtrl.text.trim().isNotEmpty) {
+            unawaited(_runLocalSearch(_queryCtrl.text));
+          }
+        });
     final visibleRoots = ref.read(visibleRootBoardsProvider);
     final visibleIds = <String>[for (final b in visibleRoots) b.id];
     if (args.initialBoardId != null && args.initialBoardId!.isNotEmpty) {
@@ -386,6 +398,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     if (handle != null && handle.handleEscape == _handleGlobalEscape) {
       handle.handleEscape = null;
     }
+    unawaited(_imageUpdates?.cancel());
     _aiDraftCtrl.removeListener(_onAiDraftChanged);
     _inputFocus.removeListener(_onInputFocusChanged);
     _localDebounce?.cancel();
@@ -876,13 +889,15 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         : (hit.page != null && hit.page! > 1
               ? PageNumber(hit.page!)
               : const PageNumber(1));
-    if (widget.isDialog) {
+    if (widget.isDialog || (hit.imageKey != null && nav.canPop())) {
       nav.pop();
     }
     widget.onOpenThread(
       ThreadSelection(
         threadId: tid,
         initialTitle: hit.title,
+        spotlightOnEnter: hit.imageKey != null,
+        spotlightIsAi: hit.imageKey != null,
         boardId: hit.boardId.isEmpty ? null : hit.boardId,
         locator: locator,
       ),
@@ -3131,143 +3146,166 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                     )
                   : null,
             ),
-            child: Column(
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 5.5,
-                        vertical: 1.5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tagBg,
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rXs,
-                        ),
-                        border: Border.all(color: tagBorder),
-                      ),
-                      child: Text(
-                        _categoryShortTag(hit.category),
-                        style: type.metaMono.copyWith(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          color: tagColor,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        '${_boardLabel(hit.boardId, hit.boardName)}${hit.floor != null ? ' · #${hit.floor}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkMuted,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      _formatTimestamp(hit.timestampMs),
-                      style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                RichText(
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  text: buildHighlightedSearchSpan(
-                    hit.title,
-                    query,
-                    baseStyle: type.uiLabel.copyWith(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
-                      height: 1.38,
-                    ),
-                    tokens: tokens,
-                    isAiChannel: isAi,
-                  ),
-                ),
-                if (hit.snippet.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 3.5),
-                  RichText(
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    text: buildHighlightedSearchSpan(
-                      hit.snippet,
-                      query,
-                      baseStyle: type.uiLabel.copyWith(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                        color: tokens.inkSecondary,
-                        height: 1.5,
-                      ),
-                      tokens: tokens,
-                      isAiChannel: isAi,
-                    ),
-                  ),
+              children: [
+                if (hit.imageKey != null) ...[
+                  ReadingThumbnail(hit.imageKey!, width: 56, height: 42),
+                  const SizedBox(width: 8),
                 ],
-                if (hit.noteExcerpt != null &&
-                    hit.noteExcerpt!.isNotEmpty) ...<Widget>[
-                  const SizedBox(height: 5),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(8, 4.5, 8, 4.5),
-                    decoration: BoxDecoration(
-                      color: tokens.bgCanvas,
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rXs,
-                      ),
-                      border: Border(
-                        left: BorderSide(color: tokens.accentPrimary, width: 2),
-                      ),
-                    ),
-                    child: RichText(
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      text: buildHighlightedSearchSpan(
-                        '批注：${hit.noteExcerpt!}',
-                        query,
-                        baseStyle: type.uiLabel.copyWith(
-                          fontSize: 11.5,
-                          color: tokens.inkPrimary,
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (hit.imageKey != null)
+                        Text(
+                          '${hit.metaLabel} · ${_boardLabel(hit.boardId, hit.boardName)}',
+                          style: type.metaMono.copyWith(
+                            color: tokens.accentAi,
+                            fontSize: 10.5,
+                          ),
+                        )
+                      else
+                        Row(
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5.5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tagBg,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                border: Border.all(color: tagBorder),
+                              ),
+                              child: Text(
+                                _categoryShortTag(hit.category),
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: tagColor,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${_boardLabel(hit.boardId, hit.boardName)}${hit.floor != null ? ' · #${hit.floor}' : ''}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _formatTimestamp(hit.timestampMs),
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ],
                         ),
-                        tokens: tokens,
-                      ),
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 4),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Flexible(
-                      child: Text(
-                        hit.authorName,
-                        maxLines: 1,
+                      const SizedBox(height: 4),
+                      RichText(
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkMuted,
+                        text: buildHighlightedSearchSpan(
+                          hit.title,
+                          query,
+                          baseStyle: type.uiLabel.copyWith(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.inkPrimary,
+                            height: 1.38,
+                          ),
+                          tokens: tokens,
+                          isAiChannel: isAi,
                         ),
                       ),
-                    ),
-                    if (hit.metaLabel != null)
-                      Text(
-                        hit.metaLabel!,
-                        style: type.metaMono.copyWith(
-                          fontSize: 10.5,
-                          color: tokens.inkMuted,
+                      if (hit.snippet.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 3.5),
+                        RichText(
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          text: buildHighlightedSearchSpan(
+                            hit.snippet,
+                            query,
+                            baseStyle: type.uiLabel.copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w400,
+                              color: tokens.inkSecondary,
+                              height: 1.5,
+                            ),
+                            tokens: tokens,
+                            isAiChannel: isAi,
+                          ),
                         ),
+                      ],
+                      if (hit.noteExcerpt != null &&
+                          hit.noteExcerpt!.isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 5),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(8, 4.5, 8, 4.5),
+                          decoration: BoxDecoration(
+                            color: tokens.bgCanvas,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            border: Border(
+                              left: BorderSide(
+                                color: tokens.accentPrimary,
+                                width: 2,
+                              ),
+                            ),
+                          ),
+                          child: RichText(
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            text: buildHighlightedSearchSpan(
+                              '批注：${hit.noteExcerpt!}',
+                              query,
+                              baseStyle: type.uiLabel.copyWith(
+                                fontSize: 11.5,
+                                color: tokens.inkPrimary,
+                              ),
+                              tokens: tokens,
+                            ),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              hit.authorName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                          ),
+                          if (hit.imageKey == null && hit.metaLabel != null)
+                            Text(
+                              hit.metaLabel!,
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                        ],
                       ),
-                  ],
+                    ],
+                  ),
                 ),
               ],
             ),

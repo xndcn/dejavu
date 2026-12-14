@@ -624,3 +624,34 @@ class AuthoredPostSourceTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => <Column<Object>>{siteId, postId};
 }
+
+@DataClassName('ImageReadingRow')
+@TableIndex(name: 'ai_image_reading_thread_idx', columns: {#siteId, #threadId})
+@TableIndex(name: 'ai_image_reading_post_idx', columns: {#siteId, #postId})
+@TableIndex(
+  name: 'ai_image_reading_updated_idx',
+  columns: {#siteId, #updatedAtMs},
+)
+class AiImageReadingTable extends Table {
+  @override
+  String get tableName => 'ai_image_reading';
+  TextColumn get siteId => text()();
+  TextColumn get imageKey => text()();
+  TextColumn get imageUrl => text()();
+  TextColumn get attachmentId => text().nullable()();
+  TextColumn get threadId => text()();
+  TextColumn get postId => text()();
+  IntColumn get floor => integer().nullable()();
+  IntColumn get imageIndex => integer()();
+  TextColumn get shortLabel => text()();
+  TextColumn get summaryText => text()();
+  TextColumn get ocrText => text()();
+  TextColumn get detailLevel => text()();
+  TextColumn get source => text()();
+  TextColumn get model => text()();
+  IntColumn get promptVersion => integer().withDefault(const Constant(1))();
+  IntColumn get createdAtMs => integer()();
+  IntColumn get updatedAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, imageKey};
+}

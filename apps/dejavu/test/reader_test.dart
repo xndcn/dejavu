@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/features/reader/image_reading_widgets.dart';
+import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
@@ -186,6 +189,7 @@ Future<
   ({
     ForumRepository repository,
     _ReaderStubAdapter adapter,
+    ProviderContainer container,
     ReaderKeyboardHandle keyboard,
     Future<void> Function(ThreadSelection, {bool settle}) open,
     Future<void> Function() close,
@@ -245,6 +249,7 @@ _newRepliesTestReader(
   });
   return (
     repository: repo,
+    container: container,
     adapter: adapter,
     keyboard: container.read(readerKeyboardHandleProvider),
     open: (ThreadSelection selection, {bool settle = true}) async {
@@ -287,6 +292,204 @@ Text _newRepliesLabel(WidgetTester tester, int floor) => tester.widget<Text>(
 );
 
 void main() {
+  for (final theme in [
+    DejavuThemeTokens.xuanPaper,
+    DejavuThemeTokens.songYan,
+    DejavuThemeTokens.xuanQi,
+  ]) {
+    testWidgets(
+      'image reading contact sheet, gallery and archive at 320 / 1.5 ${theme.bgCanvas}',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(320, 760));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final harness = await _newRepliesTestReader(
+          tester,
+          {},
+          clock: DateTime.now,
+        );
+        final store = DriftImageReadingStore(harness.repository.db);
+        const image = ImageBlock(
+          url: 'https://example.org/a',
+          width: 200,
+          height: 150,
+        );
+        const second = ImageBlock(
+          url: 'https://example.org/b',
+          width: 200,
+          height: 150,
+        );
+        final key = forumImageKey(image.url);
+        var opened = 0;
+        Widget wrap(Widget child) => UncontrolledProviderScope(
+          container: harness.container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 760),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  child: ReadingScope(threadId: '101', child: child),
+                ),
+              ),
+            ),
+          ),
+        );
+        Widget post(List<Block> blocks) => PostContentView(
+          postId: 'p',
+          content: Content(blocks),
+          imageFloor: (
+            floor: 1,
+            askAi: () {},
+            isBookmarked: false,
+            hasNote: false,
+            toggleBookmark: null,
+            editBookmarkNote: null,
+            removeBookmark: null,
+            copyText: () {},
+            copyLink: () {},
+            openBrowser: () {},
+          ),
+          imageWidgetBuilder: (_, _, _, _) => ColoredBox(color: theme.bgSubtle),
+          onLocatePost: (_) {},
+          onOpenImage: (tag, block) => opened++,
+        );
+        await tester.pumpWidget(wrap(post([image, second])));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('AI 读图'), findsNothing);
+        expect(find.byType(PlateLabel), findsNothing);
+        if (DejavuMotion.isDesktopPlatform()) {
+          await tester.tapAt(
+            tester.getCenter(find.byType(PostImage).first),
+            kind: PointerDeviceKind.mouse,
+            buttons: kSecondaryMouseButton,
+          );
+        } else {
+          await tester.longPress(find.byType(PostImage).first);
+        }
+        await tester.pumpAndSettle();
+        expect(find.text('✦ AI 读图'), findsOneWidget);
+        Navigator.of(tester.element(find.text('✦ AI 读图'))).pop();
+        await tester.pumpAndSettle();
+        await store.upsert(
+          StoredImageReading(
+            siteId: '4d4y',
+            imageKey: key,
+            imageUrl: image.url,
+            threadId: '101',
+            postId: 'p',
+            floor: 1,
+            imageIndex: 1,
+            shortLabel: '设备铭牌',
+            summaryText: '背面型号',
+            ocrText: 'X28',
+            detailLevel: 'high',
+            source: 'manual',
+            model: 'main',
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('设备铭牌'), findsOneWidget);
+        await tester.tap(find.byType(PostImage).first);
+        expect(opened, 1);
+        final rect = tester.getRect(find.byType(PostImage).first);
+        await tester.tapAt(rect.bottomLeft + const Offset(20, -12));
+        await tester.pumpAndSettle();
+        expect(find.text('✦ AI 读图档案 · #1 楼图 1'), findsOneWidget);
+        expect(opened, 1);
+        expect(
+          tester.getTopLeft(find.byType(ImageArchive)).dy,
+          greaterThanOrEqualTo(rect.bottom),
+        );
+        await tester.tap(find.text('按原比例展开'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PlateLabel), findsNothing);
+        expect(find.text('展开 ▾'), findsOneWidget);
+        await tester.pumpWidget(wrap(post([image])));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('展开 ▾'));
+        await tester.pumpAndSettle();
+        expect(find.text('X28'), findsOneWidget);
+        await tester.tap(find.text('收起 ▴'));
+        await tester.pumpAndSettle();
+        expect(find.byType(ImageArchive), findsNothing);
+        const target = AiImageTarget(
+          threadId: '101',
+          postId: 'p',
+          floor: 1,
+          imageIndex: 1,
+          image: image,
+          ref: '#1·1',
+        );
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: harness.container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: ImageGalleryPage(
+                items: const [
+                  GalleryImageItem(
+                    url: 'https://example.org/a',
+                    heroTag: 'a',
+                    target: target,
+                  ),
+                ],
+                imageBuilder: (_, _) => ColoredBox(color: theme.bgCanvas),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('✦ 图注 ▾'));
+        await tester.pumpAndSettle();
+        expect(find.text('X28'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.text('X28'), findsNothing);
+        expect(find.text('✦ 追问此图'), findsOneWidget);
+        await tester.pumpWidget(wrap(post([image])));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('展开 ▾'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('删除标注'));
+        await tester.pumpAndSettle();
+        expect(await store.loadByKey('4d4y', key), isNull);
+        expect(find.text('展开 ▾'), findsNothing);
+        var selected = 0;
+        const data = EditorialCitationData(
+          key: 'I1',
+          voice: EditorialCitationVoice.floor,
+          code: '图1·#1',
+          title: '读图',
+          imageKey: 'abc',
+        );
+        await tester.pumpWidget(
+          wrap(
+            AiEditorialMarkdownView(
+              markdown: '核验 [图1·#1] 和 [I1]',
+              citationsByKey: const {'I1': data, '图1·#1': data},
+              onSelectCitation: (_) => selected++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('[图1·#1]').last);
+        expect(selected, 1);
+        expect(tester.takeException(), isNull);
+        await harness.close();
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.linux,
+        TargetPlatform.android,
+      }),
+    );
+  }
+
   final attachment = FileBlock(
     attachmentId: '42',
     filename:
@@ -3557,8 +3760,11 @@ void main() {
       // Clean shutdown
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(() => db.close());
+      // Drain auto-disposed Drift subscriptions on the widget clock
+      // before closing SQLite in the real async zone.
       container.dispose();
+      await tester.pump(const Duration(milliseconds: 1));
+      await tester.runAsync(() => db.close());
       await tester.binding.setSurfaceSize(null);
     },
   );

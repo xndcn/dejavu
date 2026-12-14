@@ -1,6 +1,7 @@
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'image_reading_service.dart';
 import 'citations.dart';
 import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
@@ -49,6 +50,7 @@ final class ThreadSummaryResult {
 class ThreadSummaryService {
   ThreadSummaryService({
     required this.provider,
+    this.imageService,
     required this.summaryStore,
     required this.usageLedger,
     required this.model,
@@ -66,6 +68,7 @@ class ThreadSummaryService {
   static DateTime _defaultClock() => DateTime.now().toUtc();
 
   final PromptRegistry prompts;
+  final ImageReadingService? imageService;
   final LlmProvider provider;
   final SummaryStore summaryStore;
   final UsageLedger usageLedger;
@@ -185,6 +188,9 @@ class ThreadSummaryService {
     final notices = <SummaryNotice>{};
     var aggregatedUsage = const LlmUsage(promptTokens: 0, completionTokens: 0);
 
+    final labels =
+        await imageService?.forPosts(siteId, posts) ??
+        const <String, StoredImageReading>{};
     final CompressedThread compressed;
     final String? previousSummaryMd;
     final int coveredPostCount;
@@ -199,13 +205,14 @@ class ThreadSummaryService {
       };
       compressed = PostCompressor.compress(
         newPosts,
+        imageReadingsByKey: labels,
         startingSequence: existing.coveredPostCount + 1,
         existingSeqByPostId: existingSeqByPostId,
       );
       previousSummaryMd = existing.summaryMd;
       coveredPostCount = existing.coveredPostCount + newPosts.length;
     } else {
-      compressed = PostCompressor.compress(posts);
+      compressed = PostCompressor.compress(posts, imageReadingsByKey: labels);
       previousSummaryMd = null;
       coveredPostCount = posts.length;
     }
@@ -267,92 +274,112 @@ class ThreadSummaryService {
     }
 
     final hasLinks = extractThreadLinks(posts).isNotEmpty;
+    final hasImages =
+        imageService != null &&
+        posts.any((p) => p.content.collectImages().isNotEmpty);
     final useSummaryTools =
-        provider is GenkitCapableProvider &&
+        genkitProvider != null &&
         agentForum != null &&
-        estimatedSingle <= inputBudget &&
-        (webSearchEnabled ||
+        (hasImages ||
+            webSearchEnabled ||
             mode == SummaryMode.trade ||
             (posts.length >= 25 && hasLinks));
 
+    // Oversized threads keep the existing map/reduce budget. Only the
+    // final editor sees the toolset, so quotas apply to the entire summary.
+    Future<({String text, LlmUsage usage})> runEditor(
+      List<LlmMessage> messages,
+    ) async {
+      final collector = AiCitationCollector();
+      final token = cancelToken ?? LlmCancelToken();
+      final useNativeSearch = genkitProvider!.supportsNativeWebSearchFor(
+        config: webSearchConfig,
+        modelName: model,
+        webSearchEnabled: webSearchEnabled,
+      );
+      final toolOverrides = await prompts.loadOverrideMap();
+      final vfsToolset = DejavuVfsToolset(
+        imageService: imageService,
+        forum: agentForum!,
+        citations: collector,
+        cancelToken: token,
+        focus: ForumVfsFocus(
+          taskTitle: '单帖总结 #$threadId',
+          currentThreadId: threadId,
+        ),
+        webSearchConfig: webSearchConfig,
+        webSearchEngine: webSearchEngine,
+        urlFetcher: urlFetcher,
+        prompts: prompts,
+        promptOverrides: toolOverrides,
+        clock: _clock,
+      );
+      if (imageService != null) {
+        await vfsToolset.vfs.indexImages(
+          threadId,
+          posts,
+          sequences: compressed.postIdsBySequence,
+        );
+      }
+      final tools = vfsToolset.buildTools(
+        webEnabled: webSearchEnabled,
+        remoteForumEnabled: false,
+      );
+      onProgress?.call(
+        AiStageProgress(
+          stepIndex: 2,
+          totalSteps: 2,
+          fraction: estimatedSingle > inputBudget ? .9 : .5,
+          title: '正在生成总结',
+          detail: '按需核验图文证据',
+        ),
+      );
+      onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
+      final agentSystemPrompt = await resolveAgentToolSystemPrompt(
+        prompts: prompts,
+        basePrompt: messages.first.content,
+        webSearchEnabled: webSearchEnabled,
+        useNativeWebSearch: useNativeSearch,
+        isThreadScope: true,
+        vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
+      );
+      final agentResult =
+          await GenkitAgentRunner(
+            provider: provider,
+            usageLedger: usageLedger,
+            modelName: model,
+            budget: budget,
+            clock: _clock,
+            webSearchConfig: webSearchConfig,
+            prompts: prompts,
+          ).run(
+            siteId: siteId,
+            feature: AiFeature.threadSummary,
+            systemPrompt: agentSystemPrompt,
+            messages: messages.skip(1).toList(),
+            tools: tools,
+            maxTurns: 5,
+            webSearchEnabled: webSearchEnabled,
+            citationCollector: collector,
+            ledgerController: ledgerController,
+            cancelToken: token,
+            onToolSkipRequested: onToolSkipRequested,
+            onTextDelta: emitFilteredDelta,
+            runTraceController: runTrace,
+            runTitle: '单帖总结 #$threadId',
+          );
+      collectedCitations = agentResult.citations;
+      return (text: agentResult.text, usage: agentResult.usage);
+    }
+
     try {
-      if (useSummaryTools) {
-        final collector = AiCitationCollector();
-        final token = cancelToken ?? LlmCancelToken();
-        final useNativeSearch = genkitProvider!.supportsNativeWebSearchFor(
-          config: webSearchConfig,
-          modelName: model,
-          webSearchEnabled: webSearchEnabled,
-        );
-        final toolOverrides = await prompts.loadOverrideMap();
-        final vfsToolset = DejavuVfsToolset(
-          forum: agentForum!,
-          citations: collector,
-          cancelToken: token,
-          focus: ForumVfsFocus(
-            taskTitle: '单帖总结 #$threadId',
-            currentThreadId: threadId,
-          ),
-          webSearchConfig: webSearchConfig,
-          webSearchEngine: webSearchEngine,
-          urlFetcher: urlFetcher,
-          prompts: prompts,
-          promptOverrides: toolOverrides,
-          clock: _clock,
-        );
-        final tools = vfsToolset.buildTools(
-          webEnabled: webSearchEnabled,
-          remoteForumEnabled: false,
-        );
-        onProgress?.call(
-          const AiStageProgress(
-            stepIndex: 2,
-            totalSteps: 2,
-            fraction: .5,
-            title: '正在生成总结',
-            detail: '按需核验外链与本地参考',
-          ),
-        );
-        onStageChange?.call(canIncremental ? '正在增量更新总结…' : '正在生成总结…');
-        final agentSystemPrompt = await resolveAgentToolSystemPrompt(
-          prompts: prompts,
-          basePrompt: singleMessages.first.content,
-          webSearchEnabled: webSearchEnabled,
-          useNativeWebSearch: useNativeSearch,
-          isThreadScope: true,
-          vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
-        );
-        final agentResult =
-            await GenkitAgentRunner(
-              provider: provider,
-              usageLedger: usageLedger,
-              modelName: model,
-              budget: budget,
-              clock: _clock,
-              webSearchConfig: webSearchConfig,
-              prompts: prompts,
-            ).run(
-              siteId: siteId,
-              feature: AiFeature.threadSummary,
-              systemPrompt: agentSystemPrompt,
-              messages: singleMessages.skip(1).toList(),
-              tools: tools,
-              maxTurns: 5,
-              webSearchEnabled: webSearchEnabled,
-              citationCollector: collector,
-              ledgerController: ledgerController,
-              cancelToken: token,
-              onToolSkipRequested: onToolSkipRequested,
-              onTextDelta: emitFilteredDelta,
-              runTraceController: runTrace,
-              runTitle: '单帖总结 #$threadId',
-            );
+      if (useSummaryTools && estimatedSingle <= inputBudget) {
+        final agentResult = await runEditor(singleMessages);
         aggregatedUsage = aggregatedUsage + agentResult.usage;
         rawFinalOutput = agentResult.text;
-        collectedCitations = agentResult.citations;
-        auditSummary = agentResult.ledger.buildReceiptSummary();
-        ledgerSteps = agentResult.ledger.steps;
-        ledgerElapsedMs = agentResult.ledger.elapsedMs;
+        auditSummary = ledgerController.snapshot.buildReceiptSummary();
+        ledgerSteps = ledgerController.snapshot.steps;
+        ledgerElapsedMs = ledgerController.snapshot.elapsedMs;
       } else if (estimatedSingle <= inputBudget) {
         final stepId = ledgerController.startStep(
           phase: AiRunPhase.streaming,
@@ -436,6 +463,7 @@ class ThreadSummaryService {
           previousSummary: previousSummaryMd,
           estimator: estimator,
           inputBudget: inputBudget,
+          finalEditor: hasImages && useSummaryTools ? runEditor : null,
           onDelta: emitFilteredDelta,
           onStageChange: onStageChange,
           onProgress: onProgress,
@@ -511,6 +539,8 @@ class ThreadSummaryService {
   Future<({String text, LlmUsage usage})> _runChunked({
     required String title,
     required List<CompressedPostUnit> units,
+    Future<({String text, LlmUsage usage})> Function(List<LlmMessage>)?
+    finalEditor,
     required String system,
     required String? previousSummary,
     required TokenEstimator estimator,
@@ -629,15 +659,17 @@ class ThreadSummaryService {
           detail: '归并 ${level.length} 段中间摘要',
         );
         onStageChange?.call('正在合并最终总结…');
-        final res = await _runStreamed(
-          finalMessages,
-          estimatedPrompt: est,
-          onDelta: onDelta,
-          cancelToken: cancelToken,
-          notices: notices,
-          runTrace: runTrace,
-          stageLabel: '合并最终总结',
-        );
+        final res = finalEditor != null
+            ? await finalEditor(finalMessages)
+            : await _runStreamed(
+                finalMessages,
+                estimatedPrompt: est,
+                onDelta: onDelta,
+                cancelToken: cancelToken,
+                notices: notices,
+                runTrace: runTrace,
+                stageLabel: '合并最终总结',
+              );
         mergeWatch.stop();
         if (mergeStepId != null) {
           ledgerController?.updateStep(
@@ -755,15 +787,17 @@ class ThreadSummaryService {
       isFinal: true,
       mergeHeader: finalMergeHeader,
     );
-    final res = await _runStreamed(
-      finalMsg,
-      estimatedPrompt: estimator.estimateMessages(finalMsg),
-      onDelta: onDelta,
-      cancelToken: cancelToken,
-      notices: notices,
-      runTrace: runTrace,
-      stageLabel: '合并最终总结',
-    );
+    final res = finalEditor != null
+        ? await finalEditor(finalMsg)
+        : await _runStreamed(
+            finalMsg,
+            estimatedPrompt: estimator.estimateMessages(finalMsg),
+            onDelta: onDelta,
+            cancelToken: cancelToken,
+            notices: notices,
+            runTrace: runTrace,
+            stageLabel: '合并最终总结',
+          );
     totalUsage = totalUsage + res.usage;
     return (text: res.text, usage: totalUsage);
   }

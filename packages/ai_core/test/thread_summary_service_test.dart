@@ -186,7 +186,7 @@ void main() {
     expect(compressed.units.length, page.posts.length);
     expect(compressed.postIdsBySequence[1], page.posts.first.id);
     expect(compressed.joinUnits(), contains('[1] '));
-    expect(compressed.joinUnits(), contains('[图]'));
+    expect(compressed.joinUnits(), contains('[图 #'));
 
     const estimator = TokenEstimator(calibrationFactor: 1.1);
     final tokens = estimator.estimateText(compressed.joinUnits());

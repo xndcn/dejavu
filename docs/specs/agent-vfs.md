@@ -1,6 +1,6 @@
 # Agent VFS、只读 SQL 语义层与虚拟 Shell（`agent-vfs`）
 
-> 状态：Phase 2 已全面切流至全站生产路径（移除旧 17 工具 `DejavuAgentToolset` 与 15 项遗留工具 Schema，全站 AI 工作流统一运行在 5 工具正交架构 `sql` + `sh` + `forum_sync` + 可选 `web_search`/`fetch_url` 上）
+> 状态：Phase 2 已全面切流至全站生产路径（移除旧 17 工具 `DejavuAgentToolset` 与 15 项遗留工具 Schema，全站 AI 工作流统一运行在 6 工具正交架构 `sql` + `sh` + `forum_sync` + 可选 `web_search`/`fetch_url` 与按需 `view_image` 上）
 > 核对日期：2026-12-14
 > 上游设计：[`docs/specs/ai.md`](ai.md)、[`docs/specs/storage.md`](storage.md)、[`docs/specs/ai-studio.md`](ai-studio.md)
 
@@ -11,11 +11,11 @@
 | 纯 Dart 虚拟文件系统抽象与会话内存 `/tmp` 叠加层（`VfsBackend`、`VfsOverlay`、`VfsEntry`、`VfsSearchHit`） | [`packages/ai_core/lib/src/vfs/vfs_backend.dart`](../../packages/ai_core/lib/src/vfs/vfs_backend.dart) | `packages/ai_core/test/virtual_shell_test.dart` |
 | 纯 Dart 虚拟 Shell 解释器（Lexer → AST → 管道/逻辑链/重定向/变量 + 16 个高频只读与文本命令 + 配额/超长溢写 `/tmp/`） | [`packages/ai_core/lib/src/vfs/virtual_shell.dart`](../../packages/ai_core/lib/src/vfs/virtual_shell.dart) | `packages/ai_core/test/virtual_shell_test.dart` |
 | 论坛虚拟文件系统投影（`/VFS.md`、`/current/`、`/boards/`、`/threads/<tid>/`、`/me/`、`/members/<uid>/`、`/memory/`、`/tmp/` 与自动引用挂钩） | [`packages/ai_core/lib/src/vfs/forum_vfs.dart`](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart` |
-| 5 工具正交工具集（`sql`、`sh`、`forum_sync`、`web_search`、`fetch_url`）全站生产接线与 `StepLedger` 语义翻译 | [`packages/ai_core/lib/src/vfs/vfs_toolset.dart`](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart)、[`packages/ai_core/lib/src/genkit_agent.dart`](../../packages/ai_core/lib/src/genkit_agent.dart)、[`packages/ai_core/lib/src/step_ledger.dart`](../../packages/ai_core/lib/src/step_ledger.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`packages/ai_core/test/genkit_agent_and_tools_test.dart` |
-| 只读 SQL 语义层（10 张 `v_*` 语义视图 + `PRAGMA query_only` + 白名单语法校验 + 500 行/单格裁剪上限） | [`packages/forum_store/lib/src/agent_sql_executor.dart`](../../packages/forum_store/lib/src/agent_sql_executor.dart) | `packages/forum_store/test/agent_sql_executor_test.dart` |
+| 6 工具正交工具集（`sql`、`sh`、`forum_sync`、`web_search`、`fetch_url`、`view_image`）全站生产接线与 `StepLedger` 语义翻译 | [`packages/ai_core/lib/src/vfs/vfs_toolset.dart`](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart)、[`packages/ai_core/lib/src/genkit_agent.dart`](../../packages/ai_core/lib/src/genkit_agent.dart)、[`packages/ai_core/lib/src/step_ledger.dart`](../../packages/ai_core/lib/src/step_ledger.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`packages/ai_core/test/genkit_agent_and_tools_test.dart` |
+| 只读 SQL 语义层（11 张 `v_*` 语义视图 + `PRAGMA query_only` + 白名单语法校验 + 500 行/单格裁剪上限） | [`packages/forum_store/lib/src/agent_sql_executor.dart`](../../packages/forum_store/lib/src/agent_sql_executor.dart) | `packages/forum_store/test/agent_sql_executor_test.dart` |
 | `AgentForumContext` 只读 SQL 与 `/me/` 个人资产查询契约及 App 层接线 | [`packages/ai_core/lib/src/agent_tools.dart`](../../packages/ai_core/lib/src/agent_tools.dart)、[`apps/dejavu/lib/features/ai_studio/forum_agent_context.dart`](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) | `packages/forum_store/test/agent_sql_executor_test.dart`、`apps/dejavu/test/debug_workbench_test.dart`、`apps/dejavu/test/forum_agent_context_test.dart` |
 | 全站 AI 服务切流（`ForumResearchAgent`、`ThreadQaService`、`ThreadSummaryService`、`DailyRecapService`、`TopicBroadsheetService`、`WatchlistRadarService`） | [`packages/ai_core/lib/src/forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`packages/ai_core/lib/src/thread_qa_service.dart`](../../packages/ai_core/lib/src/thread_qa_service.dart)、[`packages/ai_core/lib/src/thread_summary_service.dart`](../../packages/ai_core/lib/src/thread_summary_service.dart) | `packages/ai_core/test/forum_research_agent_test.dart`、`packages/ai_core/test/thread_qa_service_test.dart` |
-| 提示词工坊统一 5 工具 Schema / VFS 协作规范与全量系统提示词拼装预览 | [`packages/ai_core/lib/src/prompt_registry.dart`](../../packages/ai_core/lib/src/prompt_registry.dart)、[`packages/ai_core/lib/src/web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart)、[`apps/dejavu/lib/features/settings/prompt_workshop.dart`](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`apps/dejavu/test/settings_test.dart` |
+| 提示词工坊统一 6 工具 Schema / VFS 协作规范与全量系统提示词拼装预览 | [`packages/ai_core/lib/src/prompt_registry.dart`](../../packages/ai_core/lib/src/prompt_registry.dart)、[`packages/ai_core/lib/src/web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart)、[`apps/dejavu/lib/features/settings/prompt_workshop.dart`](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`apps/dejavu/test/settings_test.dart` |
 | 开发者调试工作台「VFS / SQL / Shell 交互沙盒」与 `AiRunTrace`（SQL 行数 / sh exitCode+溢写 / forum_sync 同步数徽标） | [`apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart`](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)、[`apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart`](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) | `apps/dejavu/test/debug_workbench_test.dart` |
 | VFS Benchmark CLI 与 16 道回归题 | [独立基准入口](../../tool/bench_vfs_agent.dart)、[题库与运行器](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) | [题库、引用和运行器测试](../../packages/ai_core/test/vfs_benchmark_test.dart) |
 | 真实论坛快照采集与导入 | [采集](../../apps/dejavu/tool/capture_forum.dart)、[编码](../../apps/dejavu/tool/simulated_forum/capture.dart)、[解码](../../apps/dejavu/tool/simulated_forum/snapshot.dart) | [原页回归](../../apps/dejavu/test/simulated_forum_test.dart) |
@@ -24,15 +24,16 @@
 
 ---
 
-## 1. 设计原则与五工具正交边界
+## 1. 设计原则与六工具正交边界
 
-基于业界 2025–2026 实证（Vercel × Braintrust `bash-agent-evals`、Arize `PostgresFS vs SQL Skill`、AgentVFS `VFS-Bench 1.0`、Knock `just-bash`、Cursor Dynamic Context Discovery），Dejavu 全站生产 AI 工作流采用 **Hybrid SQL + 纯 Dart VFS/Shell + 显式远端工具** 五工具正交架构（不再保留旧 `DejavuAgentToolset`）：
+基于业界 2025–2026 实证（Vercel × Braintrust `bash-agent-evals`、Arize `PostgresFS vs SQL Skill`、AgentVFS `VFS-Bench 1.0`、Knock `just-bash`、Cursor Dynamic Context Discovery），Dejavu 全站生产 AI 工作流采用 **Hybrid SQL + 纯 Dart VFS/Shell + 显式远端工具** 六工具正交架构（不再保留旧 `DejavuAgentToolset`）：
 
 | 工具 | 领域与网络边界 | 核心职责 |
 |---|---|---|
-| `sql(query, save_to?)` | **纯本地 · 零网络** | 面向 10 个只读语义视图（`v_*`）+ `post_cache_fts` 执行结构化筛选、时间窗、分组统计、跨表关联与全文召回；支持将完整 TSV 物化至 `/tmp/*.tsv` 供 `sh` 二次分析 |
+| `sql(query, save_to?)` | **纯本地 · 零网络** | 面向 11 个只读语义视图（`v_*`）+ `post_cache_fts` 执行结构化筛选、时间窗、分组统计、跨表关联与全文召回；支持将完整 TSV 物化至 `/tmp/*.tsv` 供 `sh` 二次分析 |
 | `sh(command)` | **纯本地 · 零网络** | 纯 Dart 虚拟 Shell，操作只读投影目录与会话可写 `/tmp/`，支持管道组合、正文精读、正则检索、对比去重与中间笔记暂存 |
-| `forum_sync(action, ...)` | **4D4Y 站内远端 I/O** | 唯一触碰 4D4Y 站点的远端通道，支持 `fetch_thread`（支持批量 `thread_ids`、`mode: peek|page|tail|delta`）、`search_remote`（3 次/会话冷却）、`fetch_author`、`board_delta`；遵循礼貌并发限流与 `canSkip: true`，离线时可从工具集直接摘除 |
+| `forum_sync(action, ...)` | **4D4Y 站内远端 I/O** | 论坛页面的远端同步通道，支持 `fetch_thread`（支持批量 `thread_ids`、`mode: peek|page|tail|delta`）、`search_remote`（3 次/会话冷却）、`fetch_author`、`board_delta`；遵循礼貌并发限流与 `canSkip: true`，离线时可从工具集直接摘除 |
+| `view_image(images, question, detail?)` | 本地优先，按需取图和主模型单次视觉调用 | 核查尚未解决的图内事实 |
 | `web_search(query)` | **站外实时联网** | 复用既有 Tier 1 原生 / Tier 2 端侧免 Key 瀑布流 |
 | `fetch_url(url)` | **站外链接直读** | 复用既有 SSRF 防护与本地正文提取 |
 
@@ -42,7 +43,7 @@
 
 ```text
 /
-├── VFS.md                           # 动态生成的目录地图、10 个 SQL 视图、命令清单与引用协议
+├── VFS.md                           # 动态生成的目录地图、11 个 SQL 视图、命令清单与引用协议
 ├── current/                         # 任务焦点目录（动态挂载，减少摸索轮次）
 │   ├── context.md                   # 当前日期、焦点帖/成员/任务说明、预登记 [T#]/[P#]
 │   ├── thread/                      # 单帖模式映射到 /threads/<currentTid>/
@@ -59,6 +60,7 @@
 │       ├── op.md                    # 高信噪比快读：首楼 + 楼主全部后续补充楼层
 │       ├── posts.md                 # PostCompressor 无损渲染的已缓存全部楼层（[#n pid=...]）
 │       ├── pages/p01.md ...         # 按页切分正文（每页默认 50 楼切片或按缓存页分组）
+│       ├── images.tsv               # 配图授权编号、缓存和已读摘录
 │       ├── links.tsv                # 帖内提取的外链与视频（floor, kind, title, url）
 │       ├── summary.md               # 已有 AI 摘要（本地存在时可见）
 │       └── notes.md                 # 用户在该帖的收藏楼层、划线与批注（本地存在时可见）
@@ -79,6 +81,7 @@
 │       ├── threads.tsv              # 发起的主题索引
 │       └── posts.tsv                # 本地缓存的全部发言索引（自动绑定 [P#]）
 ├── memory/
+│   ├── images.tsv                   # 本地已读图索引
 │   ├── reader_profile.md            # 读者阅读记忆档案（置顶偏好 + 做梦沉淀完整证据）
 │   ├── dailies/
 │   │   ├── index.tsv
@@ -98,7 +101,7 @@
 
 ## 3. 只读 SQL 语义层与四重安全锁（`AgentSqlExecutor`）
 
-### 暴露的 10 张只读语义视图（动态绑定当前 `site_id`）
+### 暴露的 11 张只读语义视图（动态绑定当前 `site_id`）
 1. `v_threads`：`tid, board_id, board_name, title, type_label, author_id, author_name, created_at, created_ms, reply_count, view_count, last_post_at, last_post_ms, is_sticky, is_digest, has_image, has_attachment, cached_posts, is_favorite, is_read, last_read_replies, unread_reply_delta`
 2. `v_posts`：`post_id, tid, floor, sort_key, author_id, author_name, posted_at, posted_ms, is_op, plain_text, edit_note, client_tag`（自动过滤 `is_deleted = 0`，不暴露 `raw_html` 与 `content_json`）
 3. `v_posts_fts`：与 `post_cache_fts` 对齐的 FTS5 `trigram` 检索支持（通过安全改写或绑定当前 `site_id` 的 JOIN 视图 `v_posts`）
@@ -110,11 +113,13 @@
 9. `v_summaries`：`tid, title, mode, covered_posts, summary_md, created_at, created_ms`
 10. `v_artifacts`：`id, kind, title, brief, pinned, board_scope, updated_at, updated_ms, body_excerpt`
 
+11. `v_image_readings` 暴露 `rowid, image_key, tid, post_id, floor, image_index, short_label, summary_text, ocr_text, detail_level, source, model, updated_at, updated_ms`。图片 FTS 仅暴露本站内容，禁止访问物理表或指定 main 库绕开隔离。
+
 ### 四重安全与性能护栏
 1. **引擎级只读与并发互斥**：通过单库异步互斥锁串行化 TEMP 视图建立与 `PRAGMA query_only = ON` 执行（`finally` 复位），避免多任务并发（编排器上限 3 槽位）时 `PRAGMA query_only` 与 `TEMP VIEW` 竞态，物理禁止任何写操作。
 2. **严格语法与标识白名单**：
    - 仅允许单条 `SELECT` 或 `WITH ... SELECT`；拒绝多语句分号、`PRAGMA`、`ATTACH`、`DETACH`、`VACUUM`、`INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER`/`CREATE`/`REPLACE`、`sqlite_master`/`sqlite_schema`/`sqlite_temp_master`；
-   - 仅放行 10 个 `v_*` 视图名、`post_cache_fts` 及当前查询内定义的 CTE 别名；默认彻底隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 及其他站点的行。
+   - 仅放行 11 个 `v_*` 视图名、`post_cache_fts`、`ai_image_reading_fts` 及当前查询内定义的 CTE 别名；默认彻底隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 及其他站点的行。
 3. **行数与单元格体积硬上限**：单次查询上限 `500` 行；单个文本列上限 `600` 字符（避免 `plain_text`/`summary_md` 单次撑爆内存）；LLM 上下文默认内联展示前 `40` 行（≤ 8 KiB），超出自动溢写 `/tmp/sql_<n>.tsv`。
 4. **取消与超时守卫**：执行前后检查 `LlmCancelToken`；所有结果字段经 `DiagnosticText.redact` 脱敏。
 
@@ -134,16 +139,16 @@
 ## 5. 全站生产切流、提示词工坊与开发者调试工具集成
 
 - **全站生产服务统一接线**：
-  - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验，追平 `maxTurns: 5`、回顾 `maxTurns: 4`；成员画像挂载 `/current/member/`；全局搜索 `maxTurns: 8`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
+  - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验，追平 `maxTurns: 5`、回顾 `maxTurns: 4`；成员画像挂载 `/current/member/`；全局搜索 `maxTurns: 8`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，已授权图仍可由图片缓存按需下载，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`），默认 `maxTurns: 6`；
-  - `ThreadSummaryService`（单帖总结启用工具路径）：挂载 `/current/thread/` 并默认关闭 `remoteForumEnabled`（仅用本地 `sql`/`sh` + 可选联网 `web_search`/`fetch_url`）；
+  - `ThreadSummaryService`（单帖总结启用工具路径）：挂载 `/current/thread/` 并默认关闭 `remoteForumEnabled`（本地 `sql`/`sh` + 按需 `view_image` + 可选联网 `web_search`/`fetch_url`）；
   - `DailyRecapService`：经 `DejavuVfsToolset` 提供 `sql`/`sh`/`forum_sync`（+ 可选联网）。
-- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，收敛为 29 项（关闭交易扩展 28 项）：
-  - 工具 Schema：`toolSql`、`toolSh`、`toolForumSync`、`toolWebSearch`、`toolFetchUrl`（5 个正交工具）；
-  - 「全量系统提示词总览」直接展示生产态 5 工具拼装与 Schema Token 估算。
+- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，共 31 项（关闭交易扩展 30 项）：
+  - 工具 Schema：`toolSql`、`toolSh`、`toolForumSync`、`toolWebSearch`、`toolFetchUrl`、`toolViewImage`（6 个正交工具）；
+  - 「全量系统提示词总览」直接展示生产态 6 工具拼装与 Schema Token 估算。
 - **开发者调试工作台（`DebugAiLabTab` & `DebugAiRunInspector`）**：
   - `DebugVfsSandboxCard` 支持零 Token 实时预览 `/VFS.md`、在本机 Drift 库上执行只读 `sql` 语义视图与虚拟 `sh` 命令，检验目录投影、安全护栏与自动引用芯片登记；
-  - `AiRunTrace` 与 `StepLedger` 仅保留 5 工具语义标题与审计回执（`N 次 SQL 检索` / `N 次 VFS 查阅` / `N 次远端同步` / `N 处外链` / `实时联网检索`），工具结果徽标直接解析 `row_count`、`exit_code`（含溢写标记）、`fetched/total`、`returned` 与 `total_scanned`。
+  - `AiRunTrace` 与 `StepLedger` 仅保留 6 工具语义标题与审计回执（`N 次 SQL 检索` / `N 次 VFS 查阅` / `N 次远端同步` / `N 处外链` / `实时联网检索`），工具结果徽标直接解析 `row_count`、`exit_code`（含溢写标记）、`fetched/total`、`returned` 与 `total_scanned`。
 
 ---
 
@@ -197,3 +202,15 @@ dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
 
 - [AgentForumContext](../../packages/ai_core/lib/src/agent_tools.dart) 新增可选 `visibleBoardIds`，[ForumVfsFocus](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 新增可选 `scopedBoardIds`，App 层 [ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 与 `ForumResearchAgent.askForumGlobal` 透传当前可见订阅版块或统一搜索选定版块。
 - `ForumVfs.visibleBoards` 按 `scopedBoardIds ?? visibleBoardIds`（含其子版）统一过滤 `/VFS.md` 顶部 `Boards` 清单、`/boards/index.tsv`、`/boards/` 目录列表与 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 工具说明变量 `board_list`，并在 `/current/context.md` 与系统提示词中注入 `Scoped boards: ...` 范围指引，避免已隐藏或非当前版块帖子渗入 AI 检索回答。
+
+## 8. 授权配图、图证与读图限额
+
+[ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 只从本轮已注入或已读取的帖子 IR 建立授权表。单帖支持 `#1·2`，跨帖使用 `T1#1·2`。帖子图片表按 ref、floor、idx、dim、cached、read、short_label、excerpt 输出。记忆索引列出本站最近的已读图，读索引不授予下载权限。SQL 返回的文本及模型传入的 URL 都不能作为图片源。
+
+| 工作流 | 每次最多 | 每轮最多 | 细节 |
+|---|---:|---:|---|
+| 单帖总结与追问 | 4 张 | 3 次 | auto 或 high |
+| AI 搜索 | 3 张 | 2 次 | 先查 v_image_readings |
+| 今日追平 Stage 2 | 2 张 | 2 次 | 仅在图载关键信息时抽检，最长边 1024px |
+
+[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。

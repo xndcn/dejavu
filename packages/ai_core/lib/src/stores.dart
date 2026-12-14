@@ -26,6 +26,7 @@ enum AiFeature {
   forumGlobalQa,
   memberProfile,
   debugProbe,
+  imageReading,
 }
 
 final class AiBudgetConfig {
@@ -536,3 +537,62 @@ abstract interface class DailyRecapStore implements EditionStore {}
 abstract interface class TopicBroadsheetStore implements EditionStore {}
 
 abstract interface class WatchlistBriefingStore implements EditionStore {}
+
+final class StoredImageReading {
+  const StoredImageReading({
+    required this.siteId,
+    required this.imageKey,
+    required this.imageUrl,
+    this.attachmentId,
+    required this.threadId,
+    required this.postId,
+    this.floor,
+    required this.imageIndex,
+    required this.shortLabel,
+    required this.summaryText,
+    required this.ocrText,
+    required this.detailLevel,
+    required this.source,
+    required this.model,
+    this.promptVersion = 1,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  final String siteId;
+  final String imageKey;
+  final String imageUrl;
+  final String? attachmentId;
+  final String threadId;
+  final String postId;
+  final int? floor;
+  final int imageIndex;
+  final String shortLabel;
+  final String summaryText;
+  final String ocrText;
+  final String detailLevel;
+  final String source;
+  final String model;
+  final int promptVersion;
+  final int createdAtMs;
+  final int updatedAtMs;
+}
+
+abstract interface class AiImageReadingStore {
+  Stream<StoredImageReading?> watchByKey(String siteId, String imageKey);
+  Future<StoredImageReading?> loadByKey(String siteId, String imageKey);
+  Future<Map<String, StoredImageReading>> loadByKeys(
+    String siteId,
+    Iterable<String> keys,
+  );
+  Future<List<StoredImageReading>> loadForThread(
+    String siteId,
+    String threadId,
+  );
+  Stream<List<StoredImageReading>> watchForThread(
+    String siteId,
+    String threadId,
+  );
+  Future<List<StoredImageReading>> listRecent(String siteId, {int limit = 500});
+  Future<void> upsert(StoredImageReading reading);
+  Future<void> deleteByKey(String siteId, String imageKey);
+}

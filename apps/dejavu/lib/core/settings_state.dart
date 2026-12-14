@@ -167,6 +167,7 @@ class AppSettings {
     this.llmModel = '',
     this.llmApiMode = LlmApiMode.auto,
     this.llmReasoningEffort = LlmReasoningEffort.auto,
+    this.visionExpiry = const {},
     this.negotiatedProtocols = const <String, LlmResolvedProtocol>{},
     this.contextWindow = 128000,
     this.maxOutputTokens = AiBudgetConfig.defaultMaxOutputTokens,
@@ -211,6 +212,15 @@ class AppSettings {
   final String llmModel;
   final LlmApiMode llmApiMode;
   final LlmReasoningEffort llmReasoningEffort;
+  final Map<String, int> visionExpiry;
+  DateTime? textOnlyUntil(String url, String model) {
+    final ms =
+        visionExpiry[OpenAiCompatibleProvider.negotiationKey(url, model)];
+    return ms == null || ms <= DateTime.now().millisecondsSinceEpoch
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
   final Map<String, LlmResolvedProtocol> negotiatedProtocols;
   final int contextWindow;
   final int maxOutputTokens;
@@ -313,6 +323,7 @@ class AppSettings {
     String? llmModel,
     LlmApiMode? llmApiMode,
     LlmReasoningEffort? llmReasoningEffort,
+    Map<String, int>? visionExpiry,
     Map<String, LlmResolvedProtocol>? negotiatedProtocols,
     int? contextWindow,
     int? maxOutputTokens,
@@ -367,6 +378,7 @@ class AppSettings {
       llmModel: llmModel ?? this.llmModel,
       llmApiMode: llmApiMode ?? this.llmApiMode,
       llmReasoningEffort: llmReasoningEffort ?? this.llmReasoningEffort,
+      visionExpiry: visionExpiry ?? this.visionExpiry,
       negotiatedProtocols: negotiatedProtocols ?? this.negotiatedProtocols,
       contextWindow: contextWindow ?? this.contextWindow,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
@@ -551,6 +563,36 @@ class AppSettingsController extends Notifier<AppSettings> {
     });
   }
 
+  static const _visionKey = 'llmNegotiatedVision';
+  Map<String, int> _readVision() {
+    try {
+      final map =
+          jsonDecode(prefs.getString(_visionKey) ?? '{}')
+              as Map<String, dynamic>;
+      return {
+        for (final e in map.entries)
+          if (e.value is int &&
+              (e.value as int) > _clock().millisecondsSinceEpoch)
+            e.key: e.value as int,
+      };
+    } on Object {
+      return {};
+    }
+  }
+
+  Future<void> recordVision(String url, String model, bool supported) async {
+    final key = OpenAiCompatibleProvider.negotiationKey(url, model);
+    final updated = _readVision()..remove(key);
+    if (!supported) {
+      updated[key] = _clock().add(negotiatedProtocolTtl).millisecondsSinceEpoch;
+    }
+    while (updated.length > maxNegotiatedProtocolEntries) {
+      updated.remove(updated.keys.first);
+    }
+    state = state.copyWith(visionExpiry: updated);
+    await prefs.setString(_visionKey, jsonEncode(updated));
+  }
+
   Future<void> recordNegotiatedProtocol(
     String baseUrl,
     String model,
@@ -650,6 +692,7 @@ class AppSettingsController extends Notifier<AppSettings> {
         (e) => e.name == prefs.getString('llmReasoningEffort'),
         orElse: () => LlmReasoningEffort.auto,
       ),
+      visionExpiry: _readVision(),
       negotiatedProtocols: readNegotiatedProtocols(prefs, now: _clock()),
       contextWindow: contextWindow,
       maxOutputTokens:

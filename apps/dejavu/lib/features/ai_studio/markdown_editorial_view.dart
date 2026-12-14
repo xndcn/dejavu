@@ -103,11 +103,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   static final RegExp _citationScanRegex = RegExp(
-    r'(\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
+    r'(\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\]|\[(I\d+|图\d+·#\d+)\])',
   );
 
   static final RegExp _inlineCitationRegex = RegExp(
-    r'(\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\])',
+    r'(\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\]|\[(I\d+|图\d+·#\d+)\])',
   );
 
   static final RegExp _brTagRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
@@ -275,7 +275,11 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     final ordered = <EditorialCitationData>[];
     for (final match in _citationScanRegex.allMatches(widget.markdown)) {
       final key =
-          match.group(4) ?? match.group(5) ?? match.group(6) ?? match.group(7);
+          match.group(4) ??
+          match.group(5) ??
+          match.group(6) ??
+          match.group(7) ??
+          match.group(8);
       if (key != null) {
         if (!seen.add(key)) continue;
         final data = widget.citationsByKey[key];
@@ -1507,7 +1511,53 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       final webTag = match.group(4);
       final memberPostTag = match.group(5);
 
-      if (floorSeqStr != null &&
+      final imageTag = match.group(6);
+      if (imageTag != null && widget.citationsByKey[imageTag] != null) {
+        final data = widget.citationsByKey[imageTag]!;
+        final t = DejavuThemeTokens.of(context);
+        spans.add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Material(
+              color: t.accentAiSoft,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(4),
+                side: BorderSide(color: t.accentAiBorder),
+              ),
+              child: InkWell(
+                onTap: () {
+                  if (widget.onSelectCitation != null) {
+                    widget.onSelectCitation!(data);
+                  } else {
+                    data.onPrimaryAction?.call();
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 1,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(FLucideIcons.eye, size: 10, color: t.accentAi),
+                      const SizedBox(width: 3),
+                      Text(
+                        '[${data.code}]',
+                        style: type.metaMono.copyWith(
+                          color: t.accentAi,
+                          fontSize: 10.5,
+                          height: 1.2,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      } else if (floorSeqStr != null &&
           (widget.onTapFloorCitation != null ||
               widget.citationsByKey.containsKey(floorSeqStr))) {
         final seq = int.tryParse(floorSeqStr);

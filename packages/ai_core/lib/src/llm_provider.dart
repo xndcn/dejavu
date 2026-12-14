@@ -118,6 +118,22 @@ final class LlmChunk {
 
 /// Cooperative cancellation token enabling instant stream & request abort.
 class LlmCancelToken implements ForumCancellation {
+  final _visualCalls = <LlmCancelToken>{};
+  void skipImages() {
+    for (final token in _visualCalls.toList()) {
+      token.cancel();
+    }
+  }
+
+  void Function() attachImageCall(LlmCancelToken child) {
+    _visualCalls.add(child);
+    final detach = addListener(child.cancel);
+    return () {
+      detach();
+      _visualCalls.remove(child);
+    };
+  }
+
   bool _cancelled = false;
   final List<void Function()> _listeners = <void Function()>[];
 
@@ -268,4 +284,38 @@ abstract interface class LlmProvider {
   Future<Duration> testConnection({LlmCancelToken? cancelToken});
 
   void close();
+}
+
+enum LlmImageDetail { auto, low, high }
+
+final class LlmImageAttachment {
+  const LlmImageAttachment({
+    required this.mimeType,
+    required this.base64Data,
+    this.detail = LlmImageDetail.auto,
+    this.width = 0,
+    this.height = 0,
+  });
+  final String mimeType, base64Data;
+  final int width, height;
+  final LlmImageDetail detail;
+  String get traceLabel =>
+      '[$mimeType · $width×$height · ${(base64Data.length * 3 / 4096).ceil()}KB]';
+}
+
+final class LlmVisionUnsupportedException extends LlmException {
+  const LlmVisionUnsupportedException()
+    : super('当前主模型仅支持文本，请更换支持图片的主模型或在引擎连接中测试连接后重试。', statusCode: 400);
+}
+
+/// Only this isolated, single-turn entry point accepts binary content.
+abstract interface class LlmVisionProvider {
+  bool get visionSupported;
+  Future<LlmResponse> inspectImages({
+    required String system,
+    required String question,
+    required List<LlmImageAttachment> images,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  });
 }

@@ -8,14 +8,14 @@ import 'package:flutter/painting.dart';
 
 Future<({int width, int height})> describeForumAvif(String path) =>
     Isolate.run(() {
-      final frame = _firstFrame(path);
+      final frame = firstForumAvifFrame(path);
       return (width: frame.width, height: frame.height);
     });
 
 Future<AvifFrame> _decodeFirst(String path) =>
-    Isolate.run(() => _firstFrame(path));
+    Isolate.run(() => firstForumAvifFrame(path));
 
-AvifFrame _firstFrame(String path) {
+AvifFrame firstForumAvifFrame(String path) {
   final decoder = AvifDecoder(
     File(path).readAsBytesSync(),
     premultiplyAlpha: true,

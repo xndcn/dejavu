@@ -32,6 +32,142 @@ void main() {
     await server.close(force: true);
   });
 
+  for (final mode in [LlmApiMode.chatCompletions, LlmApiMode.responses]) {
+    test(
+      'isolated image request, trace and negotiation ${mode.name}',
+      () async {
+        var error = '', status = 400, calls = 0;
+        final bodies = <Map<String, dynamic>>[];
+        handler = (req) async {
+          calls++;
+          bodies.add(
+            jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>,
+          );
+          req.response.headers.contentType = ContentType.json;
+          if (error.isNotEmpty) {
+            req.response.statusCode = status;
+            req.response.write(
+              jsonEncode({
+                'error': {'message': error},
+              }),
+            );
+          } else if (mode == LlmApiMode.responses) {
+            req.response.write(
+              jsonEncode({
+                'id': 'resp1',
+                'object': 'response',
+                'created_at': 1700000000,
+                'status': 'completed',
+                'output': [
+                  {
+                    'type': 'message',
+                    'id': 'o1',
+                    'role': 'assistant',
+                    'content': [
+                      {'type': 'output_text', 'text': 'OK'},
+                    ],
+                  },
+                ],
+              }),
+            );
+          } else {
+            req.response.write(
+              jsonEncode({
+                'id': 'cmpl',
+                'object': 'chat.completion',
+                'model': 'main',
+                'created': 1700000000,
+                'choices': [
+                  {
+                    'index': 0,
+                    'message': {'role': 'assistant', 'content': 'OK'},
+                    'finish_reason': 'stop',
+                  },
+                ],
+              }),
+            );
+          }
+          await req.response.close();
+        };
+        final negotiated = <bool>[];
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'private-key',
+          baseUrl: baseUrl,
+          model: 'main',
+          apiMode: mode,
+          traceObserver: observer,
+          onVisionNegotiated: (url, model, ok) => negotiated.add(ok),
+        );
+        addTearDown(provider.close);
+        const data = 'c2VjcmV0cGl4ZWxz';
+        Future<LlmResponse> inspect() async => provider.inspectImages(
+          system: 'rules',
+          question: 'check',
+          images: const [
+            LlmImageAttachment(
+              mimeType: 'image/jpeg',
+              base64Data: data,
+              width: 100,
+              height: 45,
+              detail: LlmImageDetail.high,
+            ),
+          ],
+          opts: const LlmOptions(runId: 'image_run', stageLabel: '读图'),
+        );
+        expect((await inspect()).text, 'OK');
+        final body = bodies.single;
+        expect(body.containsKey('tools'), isFalse);
+        expect(jsonEncode(body), contains('data:image/jpeg;base64,$data'));
+        final messages = (body['input'] ?? body['messages']) as List;
+        expect(
+          messages.whereType<Map<String, dynamic>>().where(
+            (m) => m['role'] == 'user',
+          ),
+          hasLength(1),
+        );
+        expect(
+          jsonEncode(body),
+          contains(mode == LlmApiMode.responses ? 'input_image' : 'image_url'),
+        );
+        final trace = jsonEncode(observer.events.single.toJson());
+        expect(trace, isNot(contains(data)));
+        expect(trace, contains('100×45'));
+        expect(trace, contains('image_run'));
+        for (error in [
+          'unsupported image format',
+          'unsupported parameter reasoning_effort on vision model',
+          'image_url: unsupported detail',
+          'image input resolution not supported',
+          'vision model does not support custom parameters',
+        ]) {
+          await expectLater(inspect(), throwsA(isA<LlmOtherException>()));
+          expect(provider.visionSupported, isTrue, reason: error);
+        }
+        status = 401;
+        error = 'model does not support image_url';
+        await expectLater(inspect(), throwsA(isA<LlmAuthException>()));
+        expect(provider.visionSupported, isTrue);
+        status = 429;
+        await expectLater(inspect(), throwsA(isA<LlmRateLimitException>()));
+        expect(provider.visionSupported, isTrue);
+        status = 400;
+        await expectLater(
+          inspect(),
+          throwsA(isA<LlmVisionUnsupportedException>()),
+        );
+        expect(negotiated, [false]);
+        final before = calls;
+        await expectLater(
+          inspect(),
+          throwsA(isA<LlmVisionUnsupportedException>()),
+        );
+        expect(calls, before);
+        error = '';
+        await provider.testConnection();
+        expect(provider.visionSupported, isTrue);
+      },
+    );
+  }
   test('chat, testConnection, listModels, and token-limit negotiation', () async {
     final bodies = <Map<String, dynamic>>[];
     var rejectMaxTokensOnce = true;

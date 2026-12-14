@@ -8,6 +8,8 @@ import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
+import 'package:forum_core/forum_core.dart'
+    show forumImageKey, normalizeImageUrl, ForumCancellation;
 import 'package:path/path.dart' as p;
 
 import 'forum_avif.dart';
@@ -20,10 +22,16 @@ typedef ImageDimensions = ({int width, int height});
 typedef ImageCacheStats = ({int totalBytes, int fileCount});
 
 final class ForumImageSource {
-  const ForumImageSource(this.fullUrl, {this.thumbUrl, this.referer});
+  const ForumImageSource(
+    this.fullUrl, {
+    this.thumbUrl,
+    this.referer,
+    this.validate,
+  });
   final String fullUrl;
   final String? thumbUrl;
   final Uri? referer;
+  final Future<String?> Function(Uri)? validate;
 }
 
 final class CachedForumImage {
@@ -143,21 +151,8 @@ final class ForumImageStore {
   Future<void>? _trim;
   bool _trimRequested = false;
 
-  /// Preserve query order/escaping and signed URLs. Fragments never identify
-  /// the bytes the HTTP server returns.
-  static String normalize(String url) =>
-      Uri.parse(url).removeFragment().toString();
-
-  static String fileKey(String url) {
-    // Stable 64-bit FNV-1a. Split the signed VM integer when rendering hex.
-    var hash = 0xcbf29ce484222325;
-    for (final unit in utf8.encode(normalize(url))) {
-      hash = (hash ^ unit) * 0x100000001b3;
-    }
-    final high = (hash >>> 32).toRadixString(16).padLeft(8, '0');
-    final low = (hash & 0xffffffff).toRadixString(16).padLeft(8, '0');
-    return '$high$low';
-  }
+  static String normalize(String url) => normalizeImageUrl(url);
+  static String fileKey(String url) => forumImageKey(url);
 
   String? thumbnailUrl(ForumImageSource source) {
     final raw = source.thumbUrl;
@@ -333,7 +328,7 @@ final class ForumImageStore {
 
     final task = _tasks[url];
     if (task == null || task.started) return;
-    if (_gallery.containsKey(url)) return;
+    if (_gallery.containsKey(url) || _visionWaiters.containsKey(url)) return;
     final explicit = task.explicitPriority;
     if (_visible.containsKey(url) &&
         (explicit == null || explicit == ImagePriority.background)) {
@@ -342,6 +337,40 @@ final class ForumImageStore {
       task.priority = explicit;
     } else {
       _cancel(task);
+    }
+  }
+
+  CachedForumImage? byKey(String key) => _images[key];
+  final _visionWaiters = <String, int>{};
+  Future<CachedForumImage?> ensureVisionImage(
+    ForumImageSource source,
+    ForumCancellation token,
+  ) async {
+    final url = normalize(source.fullUrl);
+    _visionWaiters[url] = (_visionWaiters[url] ?? 0) + 1;
+    final stop = Completer<CachedForumImage?>();
+    final detach = token.addListener(() => stop.complete(null));
+    try {
+      register(source);
+      return await Future.any([
+        stop.future,
+        _request(source, url, false, ImagePriority.urgent, explicit: false),
+      ]);
+    } finally {
+      detach();
+      if (_visionWaiters[url] == 1) {
+        _visionWaiters.remove(url);
+        final task = _tasks[url];
+        if (token.isCancelled &&
+            task != null &&
+            task.explicitPriority == null &&
+            !_visible.containsKey(url) &&
+            !_gallery.containsKey(url)) {
+          _cancel(task);
+        }
+      } else {
+        _visionWaiters[url] = _visionWaiters[url]! - 1;
+      }
     }
   }
 
@@ -554,6 +583,10 @@ final class ForumImageStore {
           uri.userInfo.isNotEmpty) {
         throw const FormatException('Invalid image URL');
       }
+      if (await task.source.validate?.call(uri) != null) {
+        throw const FormatException('无法安全加载配图');
+      }
+      _checkCancelled(task);
       final base = forumBase;
       final sameOrigin = base != null && uri.origin == base.origin;
       // Forum-owned CDN attachments use their own origin as a Referer. Login

@@ -1101,3 +1101,124 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
     );
   }
 }
+
+final class DriftImageReadingStore implements AiImageReadingStore {
+  DriftImageReadingStore(this.db);
+  final DejavuDatabase db;
+  $AiImageReadingTableTable get _table => db.aiImageReadingTable;
+  StoredImageReading _decode(ImageReadingRow r) => StoredImageReading(
+    siteId: r.siteId,
+    imageKey: r.imageKey,
+    imageUrl: r.imageUrl,
+    attachmentId: r.attachmentId,
+    threadId: r.threadId,
+    postId: r.postId,
+    floor: r.floor,
+    imageIndex: r.imageIndex,
+    shortLabel: r.shortLabel,
+    summaryText: r.summaryText,
+    ocrText: r.ocrText,
+    detailLevel: r.detailLevel,
+    source: r.source,
+    model: r.model,
+    promptVersion: r.promptVersion,
+    createdAtMs: r.createdAtMs,
+    updatedAtMs: r.updatedAtMs,
+  );
+  @override
+  Stream<StoredImageReading?> watchByKey(String siteId, String imageKey) =>
+      (db.select(_table)..where(
+            (t) => t.siteId.equals(siteId) & t.imageKey.equals(imageKey),
+          ))
+          .map(_decode)
+          .watchSingleOrNull();
+
+  @override
+  Future<StoredImageReading?> loadByKey(String siteId, String imageKey) async =>
+      (await loadByKeys(siteId, [imageKey]))[imageKey];
+  @override
+  Future<Map<String, StoredImageReading>> loadByKeys(
+    String siteId,
+    Iterable<String> keys,
+  ) async {
+    final ids = keys.toSet().toList();
+    final result = <String, StoredImageReading>{};
+    for (var i = 0; i < ids.length; i += 500) {
+      final rows =
+          await (db.select(_table)..where(
+                (t) =>
+                    t.siteId.equals(siteId) &
+                    t.imageKey.isIn(ids.skip(i).take(500)),
+              ))
+              .get();
+      for (final row in rows) {
+        result[row.imageKey] = _decode(row);
+      }
+    }
+    return result;
+  }
+
+  SimpleSelectStatement<$AiImageReadingTableTable, ImageReadingRow> _thread(
+    String site,
+    String thread,
+  ) => db.select(_table)
+    ..where((t) => t.siteId.equals(site) & t.threadId.equals(thread))
+    ..orderBy([
+      (t) => OrderingTerm.asc(t.floor),
+      (t) => OrderingTerm.asc(t.imageIndex),
+    ]);
+  @override
+  Future<List<StoredImageReading>> loadForThread(
+    String siteId,
+    String threadId,
+  ) => _thread(siteId, threadId).map(_decode).get();
+  @override
+  Stream<List<StoredImageReading>> watchForThread(
+    String siteId,
+    String threadId,
+  ) => _thread(siteId, threadId).map(_decode).watch();
+  @override
+  Future<List<StoredImageReading>> listRecent(
+    String siteId, {
+    int limit = 500,
+  }) =>
+      (db.select(_table)
+            ..where((t) => t.siteId.equals(siteId))
+            ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)])
+            ..limit(limit))
+          .map(_decode)
+          .get();
+  @override
+  Future<void> upsert(StoredImageReading r) async {
+    await db
+        .into(_table)
+        .insertOnConflictUpdate(
+          ImageReadingRow(
+            siteId: r.siteId,
+            imageKey: r.imageKey,
+            imageUrl: r.imageUrl,
+            attachmentId: r.attachmentId,
+            threadId: r.threadId,
+            postId: r.postId,
+            floor: r.floor,
+            imageIndex: r.imageIndex,
+            shortLabel: r.shortLabel,
+            summaryText: r.summaryText,
+            ocrText: r.ocrText,
+            detailLevel: r.detailLevel,
+            source: r.source,
+            model: r.model,
+            promptVersion: r.promptVersion,
+            createdAtMs: r.createdAtMs,
+            updatedAtMs: r.updatedAtMs,
+          ),
+        );
+  }
+
+  @override
+  Future<void> deleteByKey(String siteId, String imageKey) async {
+    await (db.delete(_table)
+          ..where((t) => t.siteId.equals(siteId) & t.imageKey.equals(imageKey)))
+        .go();
+  }
+}

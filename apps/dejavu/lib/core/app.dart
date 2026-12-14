@@ -492,6 +492,32 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       );
       return;
     }
+    if (task.kind == AiTaskKind.imageReading) {
+      final route = task.targetRoute;
+      if (route.threadId == null || route.focusedPostId == null) return;
+      _dismissTopModals();
+      final selection = ThreadSelection(
+        threadId: route.threadId!,
+        locator: ContainingPost(route.focusedPostId!),
+        spotlightOnEnter: true,
+        spotlightIsAi: true,
+      );
+      if (isWide) {
+        _returnToWorkspace();
+        ref.read(activeNavTabProvider.notifier).set(0);
+        ref.read(selectedThreadProvider.notifier).select(selection);
+      } else if (_activeMobileThreadId() == route.threadId) {
+        unawaited(
+          ref
+              .read(readerKeyboardHandleProvider)
+              .locatePost
+              ?.call(route.focusedPostId!, isAiCitation: true),
+        );
+      } else {
+        _pushMobileThread(selection);
+      }
+      return;
+    }
     if (task.kind.isThreadTask) {
       final tid = task.targetRoute.threadId;
       if (tid == null || tid.isEmpty) return;
@@ -972,6 +998,14 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
           ref.read(aiSidePaneOpenProvider.notifier).set(true);
         },
         onOpenAiQa: () {
+          // Entering from an image citation already supplied the exact
+          // post and image. Do not replace that handoff with a blank QA tab.
+          final pending = ref.read(aiStudioLaunchIntentProvider);
+          if (pending?.threadId == selection.threadId &&
+              pending?.focusedImage != null) {
+            ref.read(aiSidePaneOpenProvider.notifier).set(true);
+            return;
+          }
           ref
               .read(aiStudioLaunchIntentProvider.notifier)
               .set(
@@ -1077,6 +1111,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   }
 
   Future<void> _launchAskFloor(ThreadSelection selection, Post post) async {
+    final target = ref.read(aiStudioLaunchIntentProvider)?.focusedImage;
+    if (target?.threadId == selection.threadId && target?.postId == post.id) {
+      ref.read(aiSidePaneOpenProvider.notifier).set(true);
+      return;
+    }
     final question = await _resolveFloorExplainQuestion(selection, post);
     if (!mounted) return;
     ref
@@ -1118,7 +1157,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     SummaryMode? initialSummaryMode,
     Post? focusedPost,
   }) async {
-    final initialQuestion = focusedPost != null
+    final focus = ref.read(aiStudioLaunchIntentProvider)?.focusedImage;
+    final fromImage =
+        focus != null &&
+        focus.threadId == selection.threadId &&
+        (focusedPost == null || focus.postId == focusedPost.id);
+    final initialQuestion = focusedPost != null && !fromImage
         ? await _resolveFloorExplainQuestion(selection, focusedPost)
         : null;
     if (!context.mounted) return;
@@ -1169,7 +1213,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                     ),
                   ),
                   child: DraggableScrollableSheet(
-                    initialChildSize: keyboardBottom > 0 ? 0.92 : 0.68,
+                    // Leave room for the film strip above a scaled composer.
+                    initialChildSize: keyboardBottom > 0
+                        ? 0.92
+                        : fromImage
+                        ? 0.84
+                        : 0.68,
                     minChildSize: 0.40,
                     maxChildSize: 0.92,
                     expand: false,

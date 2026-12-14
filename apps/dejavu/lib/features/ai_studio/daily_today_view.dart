@@ -3,6 +3,7 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../reader/image_reading_widgets.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'daily_brief_view.dart';
 import 'daily_catchup_card.dart';
@@ -227,6 +228,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           ? snap!.headline!
           : (p?.title ?? '正在同步版块');
       return EditorialLiveStepLedger(
+        thumbnailBuilder: ReadingThumbnail.new,
         key: const Key('daily_catchup_progress_card'),
         phase: snap != null
             ? mapAiRunPhase(snap.phase)
@@ -458,6 +460,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             if (edition.steps.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               EditorialLiveStepLedger(
+                thumbnailBuilder: ReadingThumbnail.new,
                 key: Key('catchup_edition_ledger_${edition.id}'),
                 phase: EditorialAiProgressPhase.completed,
                 headline: edition.auditSummary.isNotEmpty
@@ -600,6 +603,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         if (!isLiveStreaming && edition.steps.isNotEmpty) ...<Widget>[
           const SizedBox(height: 8),
           EditorialLiveStepLedger(
+            thumbnailBuilder: ReadingThumbnail.new,
             key: Key('catchup_edition_ledger_${edition.id}'),
             phase: EditorialAiProgressPhase.completed,
             headline: edition.auditSummary.isNotEmpty

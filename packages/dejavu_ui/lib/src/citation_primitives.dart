@@ -20,6 +20,8 @@ enum EditorialCitationVoice { floor, thread, web }
 class EditorialCitationData {
   const EditorialCitationData({
     required this.key,
+    this.imageKey,
+    this.imageUrl,
     required this.voice,
     required this.code,
     required this.title,
@@ -33,6 +35,7 @@ class EditorialCitationData {
   });
 
   /// Canonical key such as `'14'`, `'T3'`, `'W1'`.
+  final String? imageKey, imageUrl;
   final String key;
   final EditorialCitationVoice voice;
 

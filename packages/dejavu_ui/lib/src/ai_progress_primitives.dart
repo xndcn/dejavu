@@ -349,6 +349,7 @@ class EditorialLiveStepLedger extends StatefulWidget {
     this.effortLabel,
     this.onStop,
     this.onSkipTool,
+    this.thumbnailBuilder,
     this.initiallyExpanded,
     this.maxTimelineHeight,
     super.key,
@@ -365,6 +366,7 @@ class EditorialLiveStepLedger extends StatefulWidget {
   /// tool/reasoning turns keep the active effort tier visible.
   final String? effortLabel;
   final VoidCallback? onStop;
+  final Widget Function(String)? thumbnailBuilder;
   final void Function(String toolName)? onSkipTool;
   final bool? initiallyExpanded;
 
@@ -665,6 +667,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
       return <Widget>[
         for (var i = 0; i < items.length; i++)
           _StepTimelineRow(
+            thumbnailBuilder: widget.thumbnailBuilder,
             step: items[i].step,
             isLast: i == items.length - 1,
             reduceMotion: reduceMotion,
@@ -851,6 +854,8 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                 ],
               ),
             ),
+          if (!showTimeline && activeRunningStep?.toolName == 'view_image')
+            _ImageStrip(activeRunningStep!, widget.thumbnailBuilder),
           () {
             Widget timelineBody = const SizedBox.shrink();
             if (timelineRows.isNotEmpty) {
@@ -930,7 +935,7 @@ class _SkipPillButton extends StatelessWidget {
           border: Border.all(color: tokens.accentAiBorder),
         ),
         child: Text(
-          '跳过',
+          toolName == 'view_image' ? '跳过看图' : '跳过',
           style: type.uiLabel.copyWith(
             fontSize: 10.5,
             color: tokens.accentAi,
@@ -1093,7 +1098,9 @@ class _LedgerStatusIndicatorState extends State<_LedgerStatusIndicator>
 
 /// Single step node on the 1px vertical architectural axis.
 class _StepTimelineRow extends StatelessWidget {
+  final Widget Function(String)? thumbnailBuilder;
   const _StepTimelineRow({
+    this.thumbnailBuilder,
     required this.step,
     required this.isLast,
     required this.reduceMotion,
@@ -1257,7 +1264,9 @@ class _StepTimelineRow extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (step.artifacts.isNotEmpty) ...<Widget>[
+                  if (step.toolName == 'view_image')
+                    _ImageStrip(step, thumbnailBuilder)
+                  else if (step.artifacts.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 4),
                     Wrap(
                       spacing: 5,
@@ -1598,6 +1607,102 @@ class EditorialStageProgressCard extends StatelessWidget {
             phase: EditorialAiProgressPhase.tooling,
             determinateProgress: clamped > 0 ? clamped : null,
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ImageStrip extends StatelessWidget {
+  const _ImageStrip(this.step, this.builder);
+  final EditorialLiveStep step;
+  final Widget Function(String)? builder;
+  @override
+  Widget build(BuildContext context) {
+    final t = DejavuThemeTokens.of(context),
+        type = DejavuTypography.of(context);
+    final items = step.artifacts
+        .where((a) => a.startsWith('img:'))
+        .map((a) => a.substring(4).split('|'))
+        .where((a) => a.length >= 3)
+        .take(4)
+        .toList();
+    if (items.isEmpty) return const SizedBox.shrink();
+    final running = step.status == EditorialStepStatus.running;
+    return SizedBox(
+      key: ValueKey('image_strip_${step.id}'),
+      height: 36,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        primary: false,
+        children: [
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                child: SizedBox(
+                  width: 48,
+                  height: 36,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      builder?.call(item.first) ??
+                          ColoredBox(
+                            color: t.bgSubtle,
+                            child: Icon(
+                              FLucideIcons.image,
+                              size: 14,
+                              color: t.inkMuted,
+                            ),
+                          ),
+                      if (running)
+                        const RotatedBox(
+                          quarterTurns: 1,
+                          child: EditorialAiHairline(
+                            phase: EditorialAiProgressPhase.tooling,
+                          ),
+                        ),
+                      Positioned(
+                        right: 1,
+                        bottom: 1,
+                        child: ColoredBox(
+                          color: t.photoOverlayBackground,
+                          child: Text(
+                            item[1],
+                            textScaler: TextScaler.noScaling,
+                            style: type.metaMono.copyWith(
+                              color: t.photoOverlayInk,
+                              fontSize: 8,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (step.status == EditorialStepStatus.done)
+                        Positioned(
+                          right: 3,
+                          top: 3,
+                          child: Container(
+                            width: 5,
+                            height: 5,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: t.semanticPositive,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          if (running)
+            Center(
+              child: Text(
+                '${items.first[2]}px · 子调用',
+                style: type.metaMono.copyWith(color: t.inkMuted, fontSize: 10),
+              ),
+            ),
         ],
       ),
     );

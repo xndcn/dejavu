@@ -145,9 +145,16 @@ final class AiStepLedgerSnapshot {
     var forumSyncs = 0;
     var links = 0;
     var searches = 0;
+    final images = <String>{};
     for (final s in steps) {
       if (s.status != AiStepStatus.done) continue;
       switch (s.toolName) {
+        case 'view_image':
+          images.addAll(
+            s.artifacts
+                .where((a) => a.startsWith('img:'))
+                .map((a) => a.split('|').first),
+          );
         case 'sql':
           sqlQueries++;
         case 'sh':
@@ -161,6 +168,7 @@ final class AiStepLedgerSnapshot {
       }
     }
     final parts = <String>[
+      if (images.isNotEmpty) '${images.length} 张配图',
       if (sqlQueries > 0) '$sqlQueries 次 SQL 检索',
       if (shellCommands > 0) '$shellCommands 次 VFS 查阅',
       if (forumSyncs > 0) '$forumSyncs 次远端同步',

@@ -555,6 +555,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       _connectionStatus = null;
     });
     try {
+      await settingsCtrl.recordVision(draft.llmBaseUrl, draft.llmModel, true);
       final latency = await provider.testConnection();
       if (!mounted) return;
       var status = '连接正常 · ${latency.inMilliseconds}ms';
@@ -945,7 +946,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                                 unawaited(_saveLlmSettings());
                               },
                             ),
-                            if (_apiMode == LlmApiMode.auto) ...<Widget>[
+                            ...<Widget>[
                               const SizedBox(height: 8),
                               ListenableBuilder(
                                 listenable: Listenable.merge(<Listenable>[
@@ -957,9 +958,19 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                                     _baseUrlCtrl.text,
                                     _modelCtrl.text,
                                   );
-                                  final text = cached != null
-                                      ? '已缓存自动协商：${cached.displayLabel}（点击「测试连接」可重新探测）'
-                                      : '尚未探测当前模型协议，点击「测试连接」或首次请求将优先尝试 Responses API';
+                                  final vision =
+                                      settings.textOnlyUntil(
+                                            _baseUrlCtrl.text,
+                                            _modelCtrl.text,
+                                          ) ==
+                                          null
+                                      ? '视觉可用'
+                                      : '仅文本';
+                                  final text = _apiMode != LlmApiMode.auto
+                                      ? '${_apiMode == LlmApiMode.responses ? 'Responses API' : 'Chat Completions'} · $vision'
+                                      : cached != null
+                                      ? '已缓存自动协商：${cached.displayLabel} · $vision（点击「测试连接」可重新探测）'
+                                      : '尚未探测当前模型协议，点击「测试连接」或首次请求将优先尝试 Responses API · $vision';
                                   return Text(
                                     text,
                                     key: const Key(

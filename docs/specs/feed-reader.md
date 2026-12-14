@@ -1,7 +1,7 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
 > 状态：M3.4–M3.5、v4.0 双端走查精修、S3-C 列表读态、C1 增速榜及 B1·L1 收藏与读书笔记已实现\
-> 核对日期：2026-12-08\
+> 核对日期：2026-12-14\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
 ## 实现锚点
@@ -169,3 +169,11 @@
 - **阅读画布与报头**：手机横屏下 `EditorialFeedPane` 左栏报头收紧内边距与图标发帖钮避免 `~256–320px` 窄栏溢出；`ThreadReaderPane` 顶栏收紧至 `42px`（`SafeArea` 避让状态栏与右侧挖孔），启用滚动驱动自动隐匿（下滚 `> 40px` 收起留 `2px` 进度条，上滑 `> 14px` 唤出）并将 `94%+` 垂高还给正文；正文区右侧叠加 `MediaQuery.paddingOf(context).right` 防挖孔裁切，手机横屏 Minimap 复用触控收起手柄且全部右锚点叠加 `padding.right`，`overlayHeight < 360` 自动收敛上下边距。
 - **右侧滑出对照抽屉与自适应长图**：手机横屏下 `Aa` 排印浮层改从右侧滑出（`312–340px`，低浓度遮罩 `0.18`/`0.10`，垂直可滚），站内速览与成员档案右抽屉限宽 `(screenW * 0.50).clamp(340, 440)`（展宽上限 `min(620, screenW - 72)`）并补齐 `SafeArea` 与 `viewInsets.bottom` 键盘避让；`PostImage.effectiveMaxInlineHeight(viewportHeight)` 以 `min(480, max(220, viewportHeight * 0.72))` 适配横屏折叠高度（桌面与竖屏保持 `480px` 不变）。
 - **矮屏全屏紧凑模态**：在 `prefersFullscreenCompactModals` 下，新帖/编辑主题在手机横屏推入全屏 `38px` 单行顶栏 + `680px` 居中触控页（桌面 Dialog 高度上限同步修为 `min(780, max(280, h - 64))`），快速回复复用触控自适应底坞（取消 `260px` 硬下限），统一搜索与批注快照均走全屏/高度自适应触控路由并保障 `800×360 + IME 170dp` 零溢出。
+
+## 正文配图与暗房读图
+
+[PostImage](../../apps/dejavu/lib/features/reader/post_image.dart) 和 [PostImageRun](../../apps/dejavu/lib/features/reader/post_image_group.dart) 使用 [图片档案原语](../../apps/dejavu/lib/features/reader/image_reading_widgets.dart) 订阅同站点图键。未读图不增加按钮或标识。运行中沿底边显示 2px 扫描线。单列在图下显示可展开的图注眉条，拼版已读格的径向柔雾以实际绘制矩形的左下角为锚，滚动、分栏和非首列偏移不改变图注落点，图注与主体点击分离。选中格高亮并在整组下展开，切换单列后恢复每图独立眉条。档案显示摘要、可复制 OCR、聚焦追问、重读和显式删除。重排复用 ImageReflowAnchorHost。
+
+[图片菜单](../../apps/dejavu/lib/features/reader/post_image_menu.dart) 支持长按和桌面右键。[暗房底栏](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) 支持主动读图、取消、抽屉对照和聚焦追问，路由层通过 PopScope 统一处理桌面 Esc 和 Android 系统返回。只有可见的图注抽屉消耗第一次返回，读图中仍可离开画廊。帖内查找显示图证来源。标注变化时重查已打开的查找条，保留当前楼层并避免主动跳页。见 [三主题、320dp × 1.5 回归](../../apps/dejavu/test/reader_test.dart)。
+
+[双端集成走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 使用合成铭牌、临时缓存、内存数据库和本机回环模型。进入 `apps/dejavu` 后执行 `flutter test -d linux integration_test/image_reading_walkthrough_test.dart`，Android 将设备名换为测试模拟器 ID。可加 `--dart-define=IMAGE_WALK_CAPTURE=true` 保存过程截图。走查涵盖菜单读图、取消重试、逐层返回、聚焦追问、图证放大、帖内查找和全站搜索回跳。

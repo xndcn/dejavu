@@ -237,6 +237,51 @@ class _SettingsStubAdapter implements UserProfileAdapter {
 
 void main() {
   test(
+    'text-only capability uses endpoint and model key and expires after fourteen days',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var now = DateTime.now();
+      ProviderContainer restart() {
+        final c = ProviderContainer(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: MemorySecretStore(),
+                clock: () => now,
+              ),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        return c;
+      }
+
+      const url = 'https://example.org/v1';
+      final first = restart();
+      await first
+          .read(appSettingsProvider.notifier)
+          .recordVision(url, 'model', false);
+      final cached = restart().read(appSettingsProvider);
+      expect(cached.textOnlyUntil('$url/', 'MODEL'), isNotNull);
+      expect(cached.textOnlyUntil(url, 'other'), isNull);
+      now = now.add(const Duration(days: 14));
+      expect(
+        restart().read(appSettingsProvider).textOnlyUntil(url, 'model'),
+        isNull,
+      );
+      await first
+          .read(appSettingsProvider.notifier)
+          .recordVision(url, 'model', true);
+      expect(
+        first.read(appSettingsProvider).textOnlyUntil(url, 'model'),
+        isNull,
+      );
+    },
+  );
+
+  test(
     'output settings reserve input space and survive configuration reload',
     () async {
       SharedPreferences.setMockInitialValues({
@@ -889,7 +934,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('置顶 1 条'), findsOneWidget);
 
-      final workshop = find.text('提示词工坊 · 已自定义 0/29 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/31 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
@@ -3037,7 +3082,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/29 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/31 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
@@ -3115,7 +3160,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/29 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/31 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3147,7 +3192,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/29 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/31 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3168,7 +3213,7 @@ void main() {
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/28 项'), findsOneWidget);
+      expect(find.text('已自定义 1/30 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
       final fullPreviewBtn = find.byKey(
@@ -4274,7 +4319,7 @@ void main() {
       );
 
       // Open inline desktop PromptWorkshop and verify full-assembly preview slices
-      await tester.tap(find.text('提示词工坊 · 已自定义 0/29 项'));
+      await tester.tap(find.text('提示词工坊 · 已自定义 0/31 项'));
       await tester.pumpAndSettle();
       final fullBtn = find.text('查看全量拼装');
       await tester.ensureVisible(fullBtn);

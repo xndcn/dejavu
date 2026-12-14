@@ -1,4 +1,5 @@
 import 'package:forum_core/forum_core.dart';
+import 'stores.dart';
 
 final class CompressedPostUnit {
   const CompressedPostUnit({
@@ -31,6 +32,7 @@ final class CompressedThread {
 abstract final class PostCompressor {
   static CompressedThread compress(
     List<Post> posts, {
+    Map<String, StoredImageReading> imageReadingsByKey = const {},
     bool reuseSequences = false,
     int startingSequence = 1,
     Map<String, int> existingSeqByPostId = const <String, int>{},
@@ -59,7 +61,12 @@ abstract final class PostCompressor {
     for (final post in posts) {
       final currentSeq = reuseSequences ? seqByPostId[post.id]! : seq++;
       final ts = _formatTimestamp(post.postedAt);
-      final body = _compressContent(post.content, seqByPostId);
+      final body = _compressContent(
+        post.content,
+        seqByPostId,
+        currentSeq,
+        imageReadingsByKey,
+      );
       final header = '[$currentSeq] ${post.authorName} | $ts';
       final unitText = body.isEmpty ? header : '$header\n$body';
       units.add(
@@ -78,12 +85,30 @@ abstract final class PostCompressor {
   static String _compressContent(
     Content content,
     Map<String, int> seqByPostId,
+    int seq,
+    Map<String, StoredImageReading> readings,
   ) {
+    var index = 0;
     final parts = <String>[];
+    void imageMarker(ImageBlock block) {
+      final label = readings.isEmpty
+          ? null
+          : readings[forumImageKey(block.url)]?.shortLabel;
+      parts.add('[图 #$seq·${++index}${label == null ? '' : '｜$label'}]');
+    }
+
     for (final block in content.blocks) {
+      if (block is ImageBlock) {
+        imageMarker(block);
+        continue;
+      }
       final rendered = _compressBlock(block, seqByPostId);
       if (rendered.isNotEmpty) {
         parts.add(rendered);
+      }
+      // The gallery and reader number quoted photos in document order too.
+      if (block is QuoteBlock) {
+        Content(block.blocks).collectImages().forEach(imageMarker);
       }
     }
     return parts

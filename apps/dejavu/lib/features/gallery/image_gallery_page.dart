@@ -12,6 +12,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
 import 'image_actions.dart';
+import 'package:ai_core/ai_core.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../reader/image_reading_widgets.dart';
 import 'image_progress.dart';
 
 part 'gallery_chrome.dart';
@@ -26,9 +29,13 @@ final class GalleryImageItem {
     this.floor,
     this.authorName,
     this.attachmentId,
+    this.target,
+    this.askFloor,
     this.referer,
   });
 
+  final AiImageTarget? target;
+  final VoidCallback? askFloor;
   final String url, heroTag;
   final String? thumbUrl, postId, authorName, attachmentId;
   final int? floor;
@@ -153,7 +160,10 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     }
   }
 
-  void _close() => unawaited(Navigator.of(context).maybePop());
+  bool _drawer = false;
+  void _close() {
+    unawaited(Navigator.of(context).maybePop());
+  }
 
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
@@ -294,7 +304,10 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                   onPageChanged: (index) {
                     if (index == _index) return;
                     store?.setGalleryCurrent(_item.source, this, false);
-                    setState(() => _index = index);
+                    setState(() {
+                      _drawer = false;
+                      _index = index;
+                    });
                     _zoom.value = _slide?.scale ?? 1;
                     _activateCurrent();
                     unawaited(HapticFeedback.selectionClick());
@@ -422,6 +435,64 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   }
 
   Widget _bottomBar(bool desktop) {
+    final target = _item.target;
+    if (target == null) return _controls(desktop, null);
+    return Consumer(
+      builder: (context, ref, _) {
+        final ai = ImageActions(target, ref, _item.askFloor);
+        // The shell sends Escape to Navigator.maybePop before the gallery's
+        // own Focus handler. System back must peel off the same layer.
+        final visible = _drawer && !ai.running && ai.reading != null;
+        return PopScope<void>(
+          canPop: !visible,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && visible) setState(() => _drawer = false);
+          },
+          child: _controls(desktop, ai),
+        );
+      },
+    );
+  }
+
+  Widget _controls(bool desktop, ImageActions? ai) {
+    const tokens = DejavuThemeTokens.xuanQi;
+    final buttons = <Widget>[
+      if (ai != null) ...[
+        _GalleryPill(
+          label: ai.running
+              ? '取消读图'
+              : ai.reading == null
+              ? '✦ AI 读图'
+              : _drawer
+              ? '✦ 图注 ▴'
+              : '✦ 图注 ▾',
+          foreground: tokens.accentAi,
+          background: tokens.accentAiSoft,
+          onTap: () {
+            if (ai.running) {
+              ai.cancel();
+              setState(() => _drawer = false);
+              return;
+            }
+            if (ai.reading == null) {
+              if (ai.read()) setState(() => _drawer = true);
+            } else {
+              setState(() => _drawer = !_drawer);
+            }
+          },
+        ),
+        _GalleryPill(
+          label: '✦ 追问此图',
+          foreground: tokens.accentAi,
+          background: tokens.accentAiSoft,
+          onTap: () {
+            Navigator.of(context).pop();
+            ai.ask();
+          },
+        ),
+      ],
+    ];
+
     final store = widget.store;
     final source = _item.source;
     final info = store?.imageInfo(source);
@@ -429,6 +500,38 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          if (ai != null)
+            AnimatedSize(
+              duration: DejavuMotion.standard(context),
+              alignment: Alignment.bottomCenter,
+              child: ai.running
+                  ? const EditorialAiHairline(
+                      phase: EditorialAiProgressPhase.tooling,
+                    )
+                  : _drawer && ai.reading != null
+                  ? ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: MediaQuery.sizeOf(context).height * .32,
+                            maxWidth: 680,
+                          ),
+                          child: SingleChildScrollView(
+                            child: ImageArchive(
+                              ai,
+                              gallery: true,
+                              onClose: () => setState(() => _drawer = false),
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          if (store == null || widget.imageBuilder != null)
+            Wrap(spacing: 6, children: buttons),
           if (store != null && widget.imageBuilder == null)
             ValueListenableBuilder<ImageTransfer>(
               valueListenable: store.watch(_item.url),
@@ -439,6 +542,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                 return ValueListenableBuilder<double>(
                   valueListenable: _zoom,
                   builder: (context, scale, _) => _GalleryControls(
+                    buttons: buttons,
                     transfer: transfer,
                     dimensions: dimensions,
                     scale: scale,

@@ -205,7 +205,41 @@ abstract interface class GenkitCapableProvider implements LlmProvider {
 /// `max_tokens` / `max_completion_tokens` negotiation, full Tool Calling,
 /// DeepSeek `reasoning_content` replay, Tier 1 native web search pass-through,
 /// and Genkit [gk_model.Model] adapter support.
-final class OpenAiCompatibleProvider implements GenkitCapableProvider {
+final class OpenAiCompatibleProvider
+    implements GenkitCapableProvider, LlmVisionProvider {
+  final void Function(String baseUrl, String model, bool supported)?
+  onVisionNegotiated;
+  static final _unsupportedUntil = <String, DateTime>{};
+  String get _visionKey => negotiationKey(_baseUrl, _model);
+  @override
+  bool get visionSupported =>
+      _unsupportedUntil[_visionKey]?.isAfter(DateTime.now()) != true;
+  @override
+  Future<LlmResponse> inspectImages({
+    required String system,
+    required String question,
+    required List<LlmImageAttachment> images,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) {
+    if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
+    if (!visionSupported) throw const LlmVisionUnsupportedException();
+    if (images.isEmpty ||
+        images.any(
+          (i) => !const {'image/jpeg', 'image/png'}.contains(i.mimeType),
+        ) ||
+        opts?.model != null && opts!.model != _model) {
+      throw ArgumentError('请使用当前主模型与 JPEG 或 PNG 图片');
+    }
+    return _observedChat(
+      'inspectImages',
+      [LlmMessage.system(system), LlmMessage.user(question)],
+      opts,
+      cancelToken,
+      images: images,
+    );
+  }
+
   OpenAiCompatibleProvider({
     required String apiKey,
     required String baseUrl,
@@ -218,6 +252,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     this.reasoningEffort = LlmReasoningEffort.auto,
     LlmResolvedProtocol? initialResolvedProtocol,
     this.onProtocolNegotiated,
+    this.onVisionNegotiated,
+    DateTime? visionUnsupportedUntil,
     Duration timeout = const Duration(minutes: 2),
     http.Client Function()? clientFactory,
   }) : _apiKey = apiKey,
@@ -229,6 +265,10 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
        _useCompletionTokens = _isOfficialOpenAi(baseUrl),
        _initialResolvedProtocol = initialResolvedProtocol {
     final key = negotiationKey(baseUrl, model);
+    if (visionUnsupportedUntil != null &&
+        visionUnsupportedUntil.isAfter(DateTime.now())) {
+      _unsupportedUntil[key] = visionUnsupportedUntil;
+    }
     if (initialResolvedProtocol != null &&
         !_negotiatedProtocols.containsKey(key)) {
       _negotiatedProtocols[key] = initialResolvedProtocol;
@@ -258,7 +298,10 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
   }
 
   /// Clears cached endpoint wire-protocol negotiations (primarily for tests).
-  static void clearNegotiatedCapabilities() => _negotiatedProtocols.clear();
+  static void clearNegotiatedCapabilities() {
+    _negotiatedProtocols.clear();
+    _unsupportedUntil.clear();
+  }
 
   /// The wire protocol resolved for [defaultModel] (from explicit [apiMode],
   /// persisted/in-memory cache, or live probe / fallback).
@@ -442,6 +485,30 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
           msg.contains('null');
     }
     return false;
+  }
+
+  // A vision model may reject an option (e.g. reasoning_effort) or an
+  // individual file. Only a rejection of image input itself lasts 14 days.
+  static bool _explicitlyRejectsImages(String message) {
+    final text = message.replaceAll(RegExp(r'''[\s_'"`-]+'''), ' ');
+    if (RegExp(
+      r'format|mime|dimension|size|file type|encoding|base64|resolution|'
+      r'reasoning|temperature|detail|image count|格式|大小|尺寸|分辨率|数量',
+    ).hasMatch(text)) {
+      return false;
+    }
+    const input =
+        r'(?:image(?: url| input)?s?|input image|vision|multimodal)\b';
+    const rejects =
+        r'(?:not support(?:ed)?|unsupported|doesn.t support|not capable of)'
+        r'\s+(?:the |an |this |processing |receiving )?';
+    const rejected =
+        r'\s+(?:(?:is|are) )?(?:not supported|unsupported|not enabled|not allowed)';
+    return RegExp(
+      '$rejects$input|$input$rejected'
+      r'|only supports? text(?: inputs?)?\b|text only model'
+      r'|不支持(?:输入|处理)?(?:图片|图像|视觉|多模态)|仅支持文本',
+    ).hasMatch(text);
   }
 
   static bool _isReasoningEffortUnsupported(Object error) {
@@ -1931,17 +1998,45 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     String operation,
     List<LlmMessage> messages,
     LlmOptions? opts,
-    LlmCancelToken? cancelToken,
-  ) async {
-    final trace = _trace(operation, messages, opts);
+    LlmCancelToken? cancelToken, {
+    List<LlmImageAttachment> images = const [],
+  }) async {
+    final trace = _trace(
+      operation,
+      images.isEmpty
+          ? messages
+          : [
+              messages.first,
+              LlmMessage.user(
+                [
+                  messages.last.content,
+                  ...images.map((i) => i.traceLabel),
+                ].join('\n'),
+              ),
+            ],
+      opts,
+    );
     Object? failure;
     try {
-      final result = await _chat(messages, opts, cancelToken, trace);
+      final result = await _chat(
+        messages,
+        opts,
+        cancelToken,
+        trace,
+        images: images,
+      );
+      final safe = images.isEmpty
+          ? result
+          : LlmResponse(
+              text: redactSecrets(result.text),
+              usage: result.usage,
+              finishReason: result.finishReason,
+            );
       trace
-        ?..add(result.text)
+        ?..add(safe.text)
         ..usage = result.usage
         ..reason = result.finishReason;
-      return result;
+      return safe;
     } catch (e) {
       failure = e;
       rethrow;
@@ -1954,15 +2049,18 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     List<LlmMessage> messages,
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
-    LlmTraceRecorder? trace,
-  ) async {
+    LlmTraceRecorder? trace, {
+    List<LlmImageAttachment> images = const [],
+  }) async {
     if (cancelToken?.isCancelled == true) {
       throw const LlmCancelledException();
     }
     final modelName = opts?.model ?? _model;
     var useCompletionTokens = _useCompletionTokens;
     var useResponses = _shouldStartWithResponses(modelName);
-    var effectiveReasoning = _toOaiReasoningEffort(reasoningEffort);
+    var effectiveReasoning = images.isEmpty
+        ? _toOaiReasoningEffort(reasoningEffort)
+        : oai.ReasoningEffort.none;
     var attemptedFallback = false;
     var attemptedResponsesFallback = false;
     var attemptedOmitReasoning = false;
@@ -1989,6 +2087,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
               reasoningEffort: effectiveReasoning,
               temperatureOverride: effectiveTemperature,
               omitTemperature: attemptedOmitTemperature,
+              images: images,
             ),
             abortTrigger: abortCompleter.future,
           );
@@ -2029,6 +2128,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
             reasoningEffort: effectiveReasoning,
             temperatureOverride: effectiveTemperature,
             omitTemperature: attemptedOmitTemperature,
+            images: images,
           ),
         );
         if (cancelToken?.isCancelled == true) {
@@ -2054,6 +2154,18 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       } catch (error) {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
+        }
+        if (images.isNotEmpty &&
+            error is oai.ApiException &&
+            error.statusCode == 400) {
+          final msg = '${error.code} ${error.message}'.toLowerCase();
+          if (_explicitlyRejectsImages(msg)) {
+            _unsupportedUntil[_visionKey] = DateTime.now().add(
+              const Duration(days: 14),
+            );
+            onVisionNegotiated?.call(_baseUrl, _model, false);
+            throw const LlmVisionUnsupportedException();
+          }
         }
         if (!attemptedOmitReasoning &&
             effectiveReasoning != null &&
@@ -2090,6 +2202,19 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
           attemptedFallback = true;
           useCompletionTokens = !useCompletionTokens;
           continue;
+        }
+        if (images.isNotEmpty &&
+            error is oai.ApiException &&
+            error.statusCode == 429) {
+          throw const LlmRateLimitException('模型请求频率超限，请稍后重试。', statusCode: 429);
+        }
+        if (images.isNotEmpty &&
+            error is oai.ApiException &&
+            error.statusCode != 401) {
+          throw LlmOtherException(
+            '图片解析请求失败（HTTP ${error.statusCode}），请重试。',
+            statusCode: error.statusCode,
+          );
         }
         throw _mapError(error);
       } finally {
@@ -2371,6 +2496,8 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
 
   @override
   Future<Duration> testConnection({LlmCancelToken? cancelToken}) async {
+    _unsupportedUntil.remove(_visionKey);
+    onVisionNegotiated?.call(_baseUrl, _model, true);
     if (apiMode == LlmApiMode.auto) {
       final key = negotiationKey(_baseUrl, _model);
       _negotiatedProtocols.remove(key);
@@ -2415,9 +2542,29 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     oai.ReasoningEffort? reasoningEffort,
     double? temperatureOverride,
     bool omitTemperature = false,
+    List<LlmImageAttachment> images = const [],
   }) => oai.ChatCompletionCreateRequest(
     model: opts?.model ?? _model,
-    messages: messages.map(_message).toList(growable: false),
+    messages: messages
+        .map(
+          (m) => m.role == LlmRole.user && images.isNotEmpty
+              ? oai.ChatMessage.fromJson({
+                  'role': 'user',
+                  'content': [
+                    {'type': 'text', 'text': m.content},
+                    for (final i in images)
+                      {
+                        'type': 'image_url',
+                        'image_url': {
+                          'url': 'data:${i.mimeType};base64,${i.base64Data}',
+                          'detail': i.detail.name,
+                        },
+                      },
+                  ],
+                })
+              : _message(m),
+        )
+        .toList(growable: false),
     maxTokens: useCompletionTokens ? null : opts?.maxTokens,
     maxCompletionTokens: useCompletionTokens ? opts?.maxTokens : null,
     temperature: omitTemperature
@@ -2433,6 +2580,7 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
     oai.ReasoningEffort? reasoningEffort,
     double? temperatureOverride,
     bool omitTemperature = false,
+    List<LlmImageAttachment> images = const [],
   }) {
     final sysParts = <String>[];
     final items = <oai.Item>[];
@@ -2441,7 +2589,24 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
         case LlmRole.system:
           if (m.content.trim().isNotEmpty) sysParts.add(m.content.trim());
         case LlmRole.user:
-          items.add(oai.MessageItem.userText(m.content));
+          items.add(
+            images.isEmpty
+                ? oai.MessageItem.userText(m.content)
+                : oai.Item.fromJson({
+                    'type': 'message',
+                    'role': 'user',
+                    'content': [
+                      {'type': 'input_text', 'text': m.content},
+                      for (final i in images)
+                        {
+                          'type': 'input_image',
+                          'image_url':
+                              'data:${i.mimeType};base64,${i.base64Data}',
+                          'detail': i.detail.name,
+                        },
+                    ],
+                  }),
+          );
         case LlmRole.assistant:
           items.add(oai.MessageItem.assistantText(m.content));
       }
@@ -2568,8 +2733,16 @@ final class OpenAiCompatibleProvider implements GenkitCapableProvider {
       error is TimeoutException ||
       error is IOException;
 
-  String redactSecrets(String raw) =>
-      DiagnosticText.redact(raw, secret: _apiKey);
+  String redactSecrets(String raw) => DiagnosticText.redact(
+    raw.replaceAll(
+      RegExp(
+        r'data:image/[^;\s]+;base64,[A-Za-z0-9+/=]+',
+        caseSensitive: false,
+      ),
+      '[图片]',
+    ),
+    secret: _apiKey,
+  );
 }
 
 class _StreamingToolCall {

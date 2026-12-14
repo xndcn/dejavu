@@ -17,6 +17,8 @@ import '../gallery/image_progress.dart';
 import '../gallery/photo_hero_flight.dart';
 import 'content_view.dart' show ContentImageWidgetBuilder;
 import 'post_image_menu.dart';
+import 'image_reading_widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 typedef ReaderImageEnvironment = ({
   ForumImageStore store,
@@ -43,6 +45,8 @@ class PostImage extends StatefulWidget {
     this.builder,
     this.floor,
     this.gridHeight,
+    this.selected = false,
+    this.selectCaption,
     this.borderRadius,
     this.fillAvailableWidth = false,
     this.topLeftBadge,
@@ -71,6 +75,8 @@ class PostImage extends StatefulWidget {
   final ReaderImageEnvironment? environment;
   final ContentImageWidgetBuilder? builder;
   final ImageFloorActions? floor;
+  final bool selected;
+  final ValueChanged<bool>? selectCaption;
   final double? gridHeight;
   final BorderRadius? borderRadius;
   final bool fillAvailableWidth;
@@ -781,6 +787,17 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     showImageSaveFeedback(messenger, result, tokens);
   }
 
+  bool _expandedCaption = false;
+  ImageActions? _actions;
+  void _caption(bool open) {
+    if (widget.gridHeight != null) {
+      widget.selectCaption?.call(open);
+      return;
+    }
+    _preserveAboveViewport();
+    setState(() => _expandedCaption = open);
+  }
+
   void _menu([Offset? position]) {
     final floor = widget.floor;
     if (floor == null) return;
@@ -788,6 +805,8 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
       showPostImageMenu(
         context,
         floor: floor,
+        ai: _actions,
+        showArchive: () => _caption(true),
         image: _source,
         transfer: _transfer,
         info: _info,
@@ -829,7 +848,35 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) {
+    final scope = ReadingScope.of(context);
+    if (scope == null || widget.floor == null) {
+      _actions = null;
+      return _photo(null);
+    }
+    return Consumer(
+      builder: (context, ref, _) {
+        final actions = ImageActions(
+          scope.target(
+            widget.postId,
+            widget.floor?.floor,
+            widget.heroTag,
+            widget.block,
+          ),
+          ref,
+          widget.floor?.askAi,
+        );
+        if ((_actions?.reading != null) != (actions.reading != null) ||
+            _actions?.running != actions.running) {
+          _preserveAboveViewport();
+        }
+        _actions = actions;
+        return _photo(actions);
+      },
+    );
+  }
+
+  Widget _photo(ImageActions? ai) => LayoutBuilder(
     builder: (context, constraints) {
       final maxWidth = constraints.maxWidth.isFinite
           ? constraints.maxWidth
@@ -1204,6 +1251,36 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
                                   ),
                                 ),
                               ),
+                            if (ai != null &&
+                                widget.gridHeight != null &&
+                                (ai.running || ai.reading != null))
+                              PlateLabel(
+                                ai,
+                                onTap: () => _caption(!widget.selected),
+                              ),
+                            if (widget.selected && ai?.reading != null)
+                              Positioned.fill(
+                                child: IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      border: Border.all(
+                                        color: tokens.accentAi,
+                                        width: 2,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            if (ai?.running == true)
+                              const Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: 0,
+                                height: 2,
+                                child: EditorialAiHairline(
+                                  phase: EditorialAiProgressPhase.tooling,
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1211,6 +1288,12 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
                   ),
                 ),
               ),
+              if (ai != null && widget.gridHeight == null)
+                ReadingCaption(
+                  ai,
+                  expanded: _expandedCaption,
+                  toggle: () => _caption(!_expandedCaption),
+                ),
               SizedBox(
                 key: _end,
                 child: long && _expanded

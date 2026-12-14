@@ -1,6 +1,7 @@
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'image_reading_service.dart';
 import 'citations.dart';
 import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
@@ -50,6 +51,7 @@ final class ThreadQaResult {
 class ThreadQaService {
   ThreadQaService({
     required this.provider,
+    this.imageService,
     required this.usageLedger,
     required this.model,
     this.store,
@@ -65,6 +67,7 @@ class ThreadQaService {
 
   static DateTime _defaultClock() => DateTime.now().toUtc();
 
+  final ImageReadingService? imageService;
   final LlmProvider provider;
   final UsageLedger usageLedger;
   final ThreadQaStore? store;
@@ -108,6 +111,8 @@ class ThreadQaService {
     String threadId = '',
     int? turnIndex,
     int? focusedFloor,
+    String? focusedImageKey,
+    String? focusedImageRef,
     bool webSearchEnabled = false,
     StepLedgerCallback? onStepLedger,
     bool Function(String toolName)? onToolSkipRequested,
@@ -136,6 +141,8 @@ class ThreadQaService {
 
     final compressed = PostCompressor.compress(
       posts,
+      imageReadingsByKey:
+          await imageService?.forPosts(siteId, posts) ?? const {},
       existingSeqByPostId: {
         for (final e
             in (previous?.postIdsBySequence ?? <int, String>{}).entries)
@@ -157,8 +164,22 @@ class ThreadQaService {
               .map((e) => e.key)
               .firstOrNull;
 
+    String? ref = focusedImageKey == null ? focusedImageRef : null;
+    if (focusedImageKey != null) {
+      for (final (index, unit) in compressed.units.indexed) {
+        final p = posts[index];
+        if (focusedPostId != null && focusedPostId != p.id) continue;
+        final i = p.content.collectImages().indexWhere(
+          (b) => forumImageKey(b.url) == focusedImageKey,
+        );
+        if (i >= 0) {
+          ref = '#${unit.sequence}·${i + 1}';
+          break;
+        }
+      }
+    }
     final query = LlmMessage.user(
-      focusedSeq != null ? '（重点参考 [$focusedSeq] 楼）$trimmedQ' : trimmedQ,
+      "${ref == null ? '' : '聚焦配图 $ref，必要时调用 view_image 使用 detail: high 核查。'}${focusedSeq != null ? '（重点参考 [$focusedSeq] 楼）' : ''}$trimmedQ",
     );
     final nowMs = _clock().toUtc().millisecondsSinceEpoch;
     final readerMemory = await _loadReaderMemory(siteId);
@@ -243,6 +264,7 @@ class ThreadQaService {
           : const <AiPromptKey, PromptOverride>{};
       final vfsToolset = agentForum != null
           ? DejavuVfsToolset(
+              imageService: imageService,
               forum: agentForum!,
               citations: collector,
               cancelToken: token,
@@ -261,6 +283,13 @@ class ThreadQaService {
               clock: _clock,
             )
           : null;
+      if (imageService != null) {
+        await vfsToolset?.vfs.indexImages(
+          threadId,
+          posts,
+          sequences: compressed.postIdsBySequence,
+        );
+      }
       final tools = vfsToolset != null
           ? vfsToolset.buildTools(webEnabled: webSearchEnabled)
           : const <Never>[];

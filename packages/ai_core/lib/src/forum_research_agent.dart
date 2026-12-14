@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'image_reading_service.dart';
 import 'citations.dart';
 import 'daily_catchup.dart';
 import 'daily_catchup_pipeline.dart';
@@ -32,6 +33,7 @@ import 'web_tools.dart';
 class ForumResearchAgent {
   ForumResearchAgent({
     required this.request,
+    this.imageService,
     required this.store,
     required this.forum,
     this.prompts = const PromptRegistry(),
@@ -40,6 +42,7 @@ class ForumResearchAgent {
     this.urlFetcher,
   });
 
+  final ImageReadingService? imageService;
   final EditorialRequest request;
   final LivingArtifactStore store;
   final AgentForumContext forum;
@@ -58,6 +61,7 @@ class ForumResearchAgent {
   }
 
   DailyCatchupPipeline get _catchupPipeline => DailyCatchupPipeline(
+    imageService: imageService,
     request: request,
     store: store,
     forum: forum,
@@ -329,8 +333,8 @@ class ForumResearchAgent {
   /// [LivingArtifact] (`kind == LivingArtifactKind.adHocQa`).
   ///
   /// - When [includeRemoteForum] is `false` (default pure-local mode),
-  ///   `forum_sync` is physically removed from [DejavuVfsToolset] so zero
-  ///   remote 4D4Y requests can occur; the agent searches only local cache,
+  ///   `forum_sync` is physically removed from [DejavuVfsToolset]. Authorized images may still
+  ///   be downloaded. The agent searches only local cache,
   ///   personal `/me/` notes/highlights/favorites/footprints, and local AI
   ///   memory (`/memory/`).
   /// - When [existingSession] is provided, appends a multi-turn follow-up to
@@ -416,8 +420,8 @@ class ForumResearchAgent {
     final scopeGuard = includeRemoteForum
         ? '\n\n【当前检索范围：本地知识库 + 4D4Y 全站远端】\n'
               '本地缓存不足时允许调用 `forum_sync(action="search_remote"|"fetch_thread"|"fetch_author")` 向 4D4Y 站点补充检索与抽读原帖。$boardScopeHint'
-        : '\n\n【当前检索范围：仅本地缓存与个人笔记（零站内远端请求）】\n'
-              '本轮未开放 `forum_sync` 工具，请仅使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。$boardScopeHint';
+        : '\n\n【当前检索范围：仅本地缓存与个人笔记（不远端同步帖子）】\n'
+              '本轮未开放 `forum_sync` 工具，请使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。$boardScopeHint';
     final messages = <LlmMessage>[];
     if (baseSession != null &&
         (baseSession.qaTurns.isNotEmpty ||
@@ -442,9 +446,11 @@ class ForumResearchAgent {
 
     final run = await _executeAgentMessages(
       feature: AiFeature.forumGlobalQa,
-      basePrompt: '${resolvedPrompt.text}$scopeGuard',
+      basePrompt:
+          '${resolvedPrompt.text}$scopeGuard 先查 v_image_readings，仅按需使用 view_image 查验已授权帖子的配图。',
       messages: messages,
       webSearchEnabled: webSearchEnabled,
+      enableImages: true,
       remoteForumEnabled: includeRemoteForum,
       readerMemorySlice: ReaderMemorySlice.core,
       cancelToken: cancelToken,
@@ -1088,7 +1094,7 @@ class ForumResearchAgent {
         ): s,
     };
     for (final c in incoming) {
-      if (c.key.isEmpty) continue;
+      if (c.key.isEmpty || c.imageKey != null) continue;
       final id = identityOf(
         key: c.key,
         postId: c.postId,
@@ -1130,6 +1136,7 @@ class ForumResearchAgent {
     required String basePrompt,
     required List<LlmMessage> messages,
     required bool webSearchEnabled,
+    bool enableImages = false,
     bool remoteForumEnabled = true,
     ReaderMemorySlice readerMemorySlice = ReaderMemorySlice.none,
     LlmCancelToken? cancelToken,
@@ -1154,6 +1161,9 @@ class ForumResearchAgent {
         );
     final overrides = await prompts.loadOverrideMap();
     final toolset = DejavuVfsToolset(
+      imageService: enableImages ? imageService : null,
+      maxImages: 3,
+      maxImageCalls: 2,
       forum: forum,
       citations: collector,
       cancelToken: token,
@@ -1250,7 +1260,7 @@ class ForumResearchAgent {
         identityOf(key: s.key, threadId: s.threadId, url: s.url): s,
     };
     for (final c in incoming) {
-      if (c.key.isEmpty) continue;
+      if (c.key.isEmpty || c.imageKey != null) continue;
       final id = identityOf(key: c.key, threadId: c.threadId, url: c.url);
       final origin = c.kind == AiCitationKind.web
           ? ArtifactSourceOrigin.web

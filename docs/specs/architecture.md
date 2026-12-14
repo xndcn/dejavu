@@ -31,7 +31,7 @@
 调试传输层和存储检查器继续使用纯 Dart。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
 
 
-AVIF 解码仅由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_avif.dart) 调用。[工作区配置](../../pubspec.yaml)选择 libavif/dav1d 的仅解码原生资产。纯 Dart 领域包继续仅处理图片 IR。
+AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_avif.dart) 和 [AiImageLoaderBridge](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 共享首帧解码实现。[工作区配置](../../pubspec.yaml)选择 libavif/dav1d 的仅解码原生资产。纯 Dart 领域包继续仅处理图片 IR。
 
 [站点配置](../../packages/forum_core/lib/src/site_boards.dart)提供离线目录、扩展绑定、默认摘要视角与 AI 选材范围。[应用组合根](../../apps/dejavu/lib/core/providers.dart)把已安装的编译期扩展注册到 [BoardIntelligence](../../packages/ai_core/lib/src/board_intelligence.dart)。站点归属和用户的开关共同决定扩展是否生效。
 

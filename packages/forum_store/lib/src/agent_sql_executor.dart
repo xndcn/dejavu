@@ -1,6 +1,6 @@
 /// Site-scoped read-only SQL semantic layer & safety guard for AI Agents.
 ///
-/// Exposes 10 curated semantic views (`v_threads`, `v_posts`,
+/// Exposes 11 curated semantic views (`v_threads`, `v_posts`,
 /// `v_thread_snapshots`, `v_favorites`, `v_notes`, `v_highlights`,
 /// `v_reading_log`, `v_summaries`, `v_artifacts`, plus FTS5 `post_cache_fts`
 /// joined with `v_posts`) while physically preventing mutations, multi-statement
@@ -28,6 +28,8 @@ const Set<String> kAgentAllowedSqlViews = <String>{
   'v_reading_log',
   'v_summaries',
   'v_artifacts',
+  'v_image_readings',
+  'ai_image_reading_fts',
   'post_cache_fts',
 };
 
@@ -118,6 +120,7 @@ class AgentSqlExecutor {
     'local_post_note',
     'local_post_highlight',
     'ai_summary',
+    'ai_image_reading',
     'ai_living_artifact',
     'ai_thread_qa_session',
     'user_profile_cache',
@@ -148,6 +151,11 @@ class AgentSqlExecutor {
       );
     }
 
+    // SQLite also accepts a single-quoted table identifier in a relation
+    // position. Do not let the literal scrubber hide physical image tables.
+    if (RegExp(r"'ai_image_reading'", caseSensitive: false).hasMatch(trimmed)) {
+      return const AgentSqlValidation.denied('请使用 v_image_readings');
+    }
     final words = RegExp(
       r'\b([A-Za-z_][A-Za-z0-9_]*)\b',
     ).allMatches(withoutTrailingSemi).map((m) => m.group(1)!.toLowerCase());
@@ -163,6 +171,15 @@ class AgentSqlExecutor {
       }
     }
 
+    // In SQLite, quoted identifiers and comments can also qualify a table.
+    // Keep the image index unqualified so TEMP isolation cannot be skipped.
+    if (RegExp(
+          r'\bai_image_reading_fts\b',
+          caseSensitive: false,
+        ).hasMatch(trimmed) &&
+        RegExp(r'\bmain\b', caseSensitive: false).hasMatch(trimmed)) {
+      return const AgentSqlValidation.denied('请使用当前站点的图片索引');
+    }
     // Collect CTE names declared in WITH clauses so FROM/JOIN checks allow them.
     final cteNames = <String>{};
     for (final m in RegExp(
@@ -237,7 +254,7 @@ class AgentSqlExecutor {
   }
 
   /// Executes [sql] inside a read-only guarded context after ensuring the
-  /// 10 site-scoped TEMP semantic views exist.
+  /// 11 site-scoped TEMP semantic views exist.
   Future<AgentSqlResult> execute(
     String sql, {
     int maxRows = 500,
@@ -264,6 +281,21 @@ class AgentSqlExecutor {
           throw const LlmCancelledException();
         }
         await _ensureTempSemanticViews();
+        // FTS5 MATCH needs a virtual table. Shadow the physical index so
+        // even an unjoined MATCH cannot return another site's OCR.
+        if (validation.normalizedSql.toLowerCase().contains(
+          'ai_image_reading_fts',
+        )) {
+          await db.customStatement(
+            'DROP TABLE IF EXISTS temp.ai_image_reading_fts',
+          );
+          await db.customStatement(
+            "CREATE VIRTUAL TABLE temp.ai_image_reading_fts USING fts5(short_label,summary_text,ocr_text,tokenize='trigram')",
+          );
+          await db.customStatement(
+            'INSERT INTO temp.ai_image_reading_fts(rowid,short_label,summary_text,ocr_text) SELECT rowid,short_label,summary_text,ocr_text FROM v_image_readings',
+          );
+        }
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }
@@ -331,7 +363,7 @@ class AgentSqlExecutor {
     return 'CASE $columnExpr ${cases.join(' ')} ELSE $columnExpr END';
   }
 
-  /// Creates or refreshes the 9 site-scoped TEMP semantic views (`v_*`).
+  /// Creates or refreshes the 11 site-scoped TEMP semantic views (`v_*`).
   /// TEMP views are session-local and do not mutate schema version or disk tables.
   Future<void> _ensureTempSemanticViews() async {
     final s = _sqlQuote(siteId);
@@ -504,6 +536,15 @@ class AgentSqlExecutor {
       LEFT JOIN thread_meta tm
         ON tm.site_id = s.site_id AND tm.thread_id = s.thread_id
       WHERE s.site_id = $s
+      ''',
+      'DROP VIEW IF EXISTS temp.v_image_readings',
+      '''
+      CREATE TEMP VIEW temp.v_image_readings AS
+      SELECT rowid,image_key,thread_id AS tid,post_id,floor,image_index,short_label,
+       summary_text,ocr_text,detail_level,source,model,
+       datetime(updated_at_ms / 1000,'unixepoch','localtime') AS updated_at,
+       updated_at_ms AS updated_ms
+      FROM ai_image_reading WHERE site_id=$s
       ''',
       'DROP VIEW IF EXISTS temp.v_artifacts',
       '''

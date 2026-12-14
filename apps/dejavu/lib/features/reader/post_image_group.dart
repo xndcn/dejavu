@@ -12,6 +12,9 @@ import 'content_view.dart' show ContentImageWidgetBuilder;
 import 'post_image.dart';
 import 'post_image_layout.dart';
 import 'post_image_menu.dart';
+import 'image_reading_widgets.dart';
+import '../../core/providers.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 typedef PostImageRunItem = ({ImageBlock block, String heroTag});
 
@@ -303,12 +306,19 @@ class _PostImageRunState extends State<PostImageRun> {
     return existing;
   }
 
+  String? _selectedTag;
+  void _select(String? tag) {
+    _preserveAboveViewport();
+    setState(() => _selectedTag = tag);
+  }
+
   void _setGroupMode(String groupKey, _ImageGroupDisplayMode mode) {
     PageStorage.maybeOf(context)?.writeState(context, (
       mode,
       widget.mergeConsecutiveImages,
     ), identifier: 'post_image_group_mode_$groupKey');
     setState(() {
+      _selectedTag = null;
       _groupModes[groupKey] = mode;
     });
   }
@@ -360,6 +370,8 @@ class _PostImageRunState extends State<PostImageRun> {
             _ImageGroupSection(
               key: ValueKey('image_group_$groupKey'),
               groupKey: groupKey,
+              selectedTag: _selectedTag,
+              select: _select,
               postId: widget.postId,
               items: [for (final idx in indices) widget.items[idx]],
               ratios: [for (final idx in indices) _ratios[idx]],
@@ -389,6 +401,8 @@ class _PostImageRunState extends State<PostImageRun> {
 
 class _ImageGroupSection extends StatelessWidget {
   const _ImageGroupSection({
+    required this.selectedTag,
+    required this.select,
     required this.groupKey,
     required this.postId,
     required this.items,
@@ -404,6 +418,8 @@ class _ImageGroupSection extends StatelessWidget {
     this.imageFloor,
   });
 
+  final String? selectedTag;
+  final ValueChanged<String?> select;
   final String groupKey;
   final String postId;
   final List<PostImageRunItem> items;
@@ -419,6 +435,43 @@ class _ImageGroupSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scope = ReadingScope.of(context);
+    if (scope == null) return _section(context, 0, null);
+    return Consumer(
+      builder: (context, ref, _) {
+        final count = items
+            .where(
+              (item) =>
+                  ref
+                      .watch(
+                        imageReadingProvider(forumImageKey(item.block.url)),
+                      )
+                      .asData
+                      ?.value !=
+                  null,
+            )
+            .length;
+        final selected = items
+            .where((e) => e.heroTag == selectedTag)
+            .firstOrNull;
+        final a = selected == null
+            ? null
+            : ImageActions(
+                scope.target(
+                  postId,
+                  imageFloor?.floor,
+                  selected.heroTag,
+                  selected.block,
+                ),
+                ref,
+                imageFloor?.askAi,
+              );
+        return _section(context, count, a);
+      },
+    );
+  }
+
+  Widget _section(BuildContext context, int count, ImageActions? a) {
     final total = items.length;
     final canFold = total > kMaxFoldedGroupItems;
     final foldedCount = canFold ? total - kMaxFoldedGroupItems : 0;
@@ -438,6 +491,7 @@ class _ImageGroupSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _ImageGroupHeaderBar(
+          readCount: count,
           groupKey: groupKey,
           totalCount: total,
           foldedCount: isFolded ? foldedCount : 0,
@@ -465,6 +519,20 @@ class _ImageGroupSection extends StatelessWidget {
             alignment: Alignment.topCenter,
             child: body,
           ),
+        AnimatedSize(
+          duration: DejavuMotion.standard(context),
+          alignment: Alignment.topCenter,
+          child: a?.reading == null || isExpandedColumn
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: ImageArchive(
+                    a!,
+                    key: ValueKey(selectedTag),
+                    onClose: () => select(null),
+                  ),
+                ),
+        ),
       ],
     );
   }
@@ -554,6 +622,8 @@ class _ImageGroupSection extends StatelessWidget {
       builder: imageWidgetBuilder,
       floor: imageFloor,
       gridHeight: tile.height,
+      selected: selectedTag == item.heroTag,
+      selectCaption: (open) => select(open ? item.heroTag : null),
       borderRadius: BorderRadius.zero,
       manageReflowAnchor: false,
       showLoadOriginalBadge: false,
@@ -741,7 +811,9 @@ class _FoldOverlayMaskState extends State<_FoldOverlayMask> {
 }
 
 class _ImageGroupHeaderBar extends StatelessWidget {
+  final int readCount;
   const _ImageGroupHeaderBar({
+    required this.readCount,
     required this.groupKey,
     required this.totalCount,
     required this.foldedCount,
@@ -808,6 +880,18 @@ class _ImageGroupHeaderBar extends StatelessWidget {
             ),
           ),
         ),
+        if (readCount > 0)
+          Flexible(
+            child: Text(
+              ' · ✦ $readCount 已读',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: type.metaMono.copyWith(
+                color: tokens.accentAi,
+                fontSize: 10,
+              ),
+            ),
+          ),
       ],
     );
 

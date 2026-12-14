@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
-> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 5 工具切流 + Run 级调试台已实现
-> 核对日期：2026-12-13
+> 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 6 工具切流 + Run 级调试台已实现
+> 核对日期：2026-12-14
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -31,7 +31,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 27 项，关闭时 26 项）呈现全部生产提示词、内部控制语与全部 5 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 31 项，关闭时 30 项）呈现全部生产提示词、内部控制语与全部 6 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 在同一次打开提示词工坊期间，重选场景保留当前输入和光标，切换场景再返回会恢复该场景的草稿。只有点击「保存」才写入自定义提示词并更新计数，确认恢复默认只清理当前场景。[工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) · [草稿切换回归](../../apps/dejavu/test/settings_test.dart)
 - 追问编辑栏的替换说明和账本的预算、费用数字在窄屏按可用宽度换行。[追问编辑栏](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)
@@ -94,7 +94,7 @@
 
 ## Agent VFS 提示词工坊与开发者沙盒集成（Phase 2 全面切流）
 
-- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与退役旧日报/专题/关注雷达模板，统一纳管三项新日报提示词（`dailyCatchupTriage` / `dailyCatchupCard` / `dailyDayRecap`）、`agentVfsToolGuide` 与 5 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl`，开启交易扩展总计 `27` 项，关闭 `26` 项），「全量系统提示词总览」弹层直接按生产态架构实时拼装与对比。
+- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与退役旧日报/专题/关注雷达模板，统一纳管三项新日报提示词（`dailyCatchupTriage` / `dailyCatchupCard` / `dailyDayRecap`）、`agentVfsToolGuide` 与 6 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl` / `toolViewImage`，开启交易扩展总计 `31` 项，关闭 `30` 项），「全量系统提示词总览」弹层直接按生产态架构实时拼装与对比。
 - 开发者调试工作台 [DebugAiLabTab](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 嵌入零 Token 的 [DebugVfsSandboxCard](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)，支持在本机 Drift 数据库上直接预览 `/VFS.md`、执行只读 `sql` 语义视图查询与纯 Dart `sh` 命令，实时检验目录投影、安全护栏与自动引用芯片登记；[DebugAiRunInspector](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 为 `sql`（`row_count`）、`sh`（`exit_code` 与溢写标记）与 `forum_sync`（`synced_count`）提供紧凑工具结果徽标。[调试工作台回归](../../apps/dejavu/test/debug_workbench_test.dart) · [详细规格](agent-vfs.md)
 
 ## Android 端 AI 日报与单帖工作台交互精修
@@ -123,3 +123,9 @@
 - **单帖 AI 右侧对照抽屉（[adaptive_shell.dart](../../apps/dejavu/lib/core/adaptive_shell.dart)、[thread_summary_panel.dart](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)）**：手机横屏下 `showAiOverlay` 右抽屉宽度为 `(screenW * 0.48).clamp(330, 420)`，带 `SafeArea` 与 `viewInsets.bottom` 键盘避让；点击 `[#n]` 楼层引用芯片直接定位并脉冲高亮左侧原文楼层，**不关闭右侧 AI 抽屉**，实现真双栏对照。
 - **AI 日报单行 42px 融合报头（[intelligence_hub_page.dart](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)）**：手机横屏下以单行 `42px` `hub_landscape_fused_masthead` 合并「`✦ 日报` + 版块眉带 + `今日追平 | 昨日回顾`」与右侧「`往期 ▾` + `✦ 追平` + `🔍`」（底边叠印 `2px EditorialAiHairline`），正文居中锁定 `680px` 并避让右侧 `SafeArea`。
 - **排印设置左右分栏与设置页断点（[typography_studio_panel.dart](../../apps/dejavu/lib/features/settings/typography_studio_panel.dart)、[settings_page.dart](../../apps/dejavu/lib/features/settings/settings_page.dart)）**：`isShortViewport && maxWidth >= 560` 时「排印与实时预览」自动切换为左 `57%` 实时样帖画布 + `1px` 发丝竖线 + 右 `43%` 独立滚动调参栏；`SettingsPage` 按 `DejavuLayoutProfile` 判定双栏（桌面 `>= 840`、平板/手机横屏 `>= 760`，手机横屏左导航收窄至 `280px`）。[移动端横屏回归](../../apps/dejavu/test/mobile_landscape_test.dart)
+
+## 读图任务、检片条和图证坞
+
+- [AiTaskOrchestrator](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 按图键去重主动读图。准备图片、主模型解析和保存阶段反映在全局任务进度中，关画廊或切帖不会取消。[设置](../../apps/dejavu/lib/features/settings/settings_subpages.dart) 仅在协议状态显示视觉可用或仅文本，测试连接清除负缓存并允许下次读图重试。账本显示「AI 读图」。
+- [单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)、[日报](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 和 [AI 搜索](../../apps/dejavu/lib/features/search/ai_search_track_view.dart) 提供缓存缩略图构建器，随步骤轨自动折叠。[Markdown](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) 识别 `[图2·#1]` 和 `[I1]`，只在有证据映射时渲染眼睛芯片。图文坞提供 72×54 缩略图、暗房、楼层定位和聚焦追问，正文不嵌入缩略图。从证据坞打开暗房时携带原图楼层、图号和追问操作。窄屏大字下聚焦胶囊独占一行，避免省略图号。页签减小水平内边距，新对话保留带提示的线性图标。移动端图片追问初始展开到可用高度的 84%，为检片条留出空间。
+- [本地搜索](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) 将图证混排至全部及 AI，磁盘缺图时显示线性图标。入库或删除后自动重查当前关键词，点击命中通过 ContainingPost 定位楼层并显示 AI 高亮。AI 搜索关闭远端搜帖时仍可按需取图，由检索范围提示说明。验证见 [阅读交互](../../apps/dejavu/test/reader_test.dart) 、[后台续跑与取消](../../apps/dejavu/test/ai_task_lifecycle_test.dart)、[图证实时检索与楼层高亮](../../apps/dejavu/test/unified_search_test.dart) 与 [协议缓存](../../apps/dejavu/test/settings_test.dart)。

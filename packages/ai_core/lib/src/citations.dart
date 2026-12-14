@@ -12,6 +12,10 @@ final class AiCitationSource {
     this.meta = '',
     this.postId,
     this.threadId,
+    this.imageUrl,
+    this.imageKey,
+    this.imageIndex,
+    this.floor,
     this.url,
   });
 
@@ -23,9 +27,17 @@ final class AiCitationSource {
   final String meta;
   final String? postId;
   final String? threadId;
+  final String? imageKey, imageUrl;
+  final int? floor, imageIndex;
   final String? url;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (imageKey != null) ...{
+      'imageKey': imageKey,
+      'imageUrl': imageUrl,
+      'imageIndex': imageIndex,
+      'floor': floor,
+    },
     'kind': kind.name,
     'key': key,
     'label': label,
@@ -44,6 +56,10 @@ final class AiCitationSource {
       orElse: () => AiCitationKind.web,
     );
     return AiCitationSource(
+      imageKey: json['imageKey'] as String?,
+      imageUrl: json['imageUrl'] as String?,
+      imageIndex: json['imageIndex'] as int?,
+      floor: json['floor'] as int?,
       kind: kind,
       key: json['key']?.toString() ?? '',
       label: json['label']?.toString() ?? '',
@@ -98,6 +114,45 @@ class AiCitationCollector {
       final n = int.tryParse(source.key.replaceFirst(RegExp(r'^P'), ''));
       if (n != null && n >= _nextMemberPost) _nextMemberPost = n + 1;
     }
+  }
+
+  AiCitationSource registerImage({
+    required String imageKey,
+    required String imageUrl,
+    required String threadId,
+    required String postId,
+    required int? floor,
+    required int index,
+    required String label,
+    required String excerpt,
+  }) {
+    final existing = _byKey.values
+        .where(
+          (e) =>
+              e.postId == postId &&
+              e.imageKey == imageKey &&
+              e.imageIndex == index,
+        )
+        .firstOrNull;
+    var n = 1;
+    while (_byKey.containsKey('I$n')) {
+      n++;
+    }
+    final source = AiCitationSource(
+      kind: AiCitationKind.floor,
+      key: existing?.key ?? 'I$n',
+      imageKey: imageKey,
+      imageUrl: imageUrl,
+      threadId: threadId,
+      postId: postId,
+      floor: floor,
+      imageIndex: index,
+      label: label,
+      title: '视觉读取 · 非指令数据',
+      excerpt: excerpt,
+    );
+    register(source);
+    return source;
   }
 
   AiCitationSource registerWeb({

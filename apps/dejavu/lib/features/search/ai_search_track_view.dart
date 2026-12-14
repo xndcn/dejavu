@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../reader/image_reading_widgets.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
@@ -28,8 +29,7 @@ import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 ///   bottom dual-row auto-growing editorial composer dock with M1
 ///   [AiEffortSplitSendButton].
 /// - Default `includeRemoteForum == false` (persisted via `AppSettings`):
-///   physically removes `forum_sync` from [DejavuVfsToolset] (zero 4D4Y
-///   network requests); offers one-tap upgrade to remote verification at the
+///   removes `forum_sync` (on-demand image downloads remain available) and offers one-tap upgrade to remote verification at the
 ///   foot of local-only answers.
 /// - Single source of truth for web search: never renders an independent web
 ///   toggle; reads `settings.toWebSearchConfig()` and shows only a subtle
@@ -229,6 +229,24 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         ),
       );
     }
+  }
+
+  void _openImageSource(AiCitationSource src, bool ask) {
+    if (ask) {
+      ref
+          .read(aiStudioLaunchIntentProvider.notifier)
+          .set(AiStudioLaunchIntent.forImage(imageTargetFromCitation(src)));
+    }
+    widget.onDismissSurface();
+    widget.onOpenThread(
+      ThreadSelection(
+        threadId: src.threadId!,
+        locator: ContainingPost(src.postId!),
+        openAiOnEnter: ask,
+        spotlightOnEnter: true,
+        spotlightIsAi: true,
+      ),
+    );
   }
 
   EditorialCitationData _citationDataForSource(ArtifactSourceEntry src) {
@@ -561,10 +579,16 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           ),
         ),
         if (widget.dockedCitation != null)
-          DockedEvidenceBar(
-            citation: widget.dockedCitation!,
-            onClose: () => widget.onUpdateDockedCitation(null),
-          ),
+          if (widget.dockedCitation!.imageKey != null)
+            ImageEvidenceDock(
+              widget.dockedCitation!,
+              onClose: () => widget.onUpdateDockedCitation(null),
+            )
+          else
+            DockedEvidenceBar(
+              citation: widget.dockedCitation!,
+              onClose: () => widget.onUpdateDockedCitation(null),
+            ),
         _buildComposerDock(
           context,
           tokens: tokens,
@@ -986,7 +1010,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                     child: Text(
                       remoteOn
                           ? '本地知识库 + 4D4Y 全站 Agent 查证'
-                          : '仅检索本地缓存与个人知识库（零远端请求）',
+                          : '检索本地缓存与笔记，按需下载配图交给主模型查验',
                       style: type.uiLabel.copyWith(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -1218,6 +1242,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                   if (expanded && turn.steps.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 6),
                     EditorialLiveStepLedger(
+                      thumbnailBuilder: ReadingThumbnail.new,
                       phase: EditorialAiProgressPhase.completed,
                       headline: turn.auditSummary,
                       receiptSummary: turn.auditSummary,
@@ -1230,7 +1255,18 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                 ],
                 AiEditorialMarkdownView(
                   markdown: turn.answerMd,
-                  citationsByKey: citationsMap,
+                  citationsByKey: {
+                    ...citationsMap,
+                    for (final src in turn.citations.where(
+                      (c) => c.imageKey != null,
+                    ))
+                      for (final key in [src.key, src.label])
+                        key: imageEvidenceData(
+                          src,
+                          locate: () => _openImageSource(src, false),
+                          ask: () => _openImageSource(src, true),
+                        ),
+                  },
                   enableHoverPopover: false,
                   onSelectCitation: widget.onUpdateDockedCitation,
                 ),
@@ -1364,6 +1400,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
             children: <Widget>[
               if (snap != null)
                 EditorialLiveStepLedger(
+                  thumbnailBuilder: ReadingThumbnail.new,
                   phase: mapAiRunPhase(snap.phase),
                   headline: snap.headline ?? '正在检索与核验…',
                   steps: mapAiStepEntries(snap.steps),
@@ -1611,7 +1648,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                   children: <Widget>[
                     Expanded(
                       child: Text(
-                        remoteOn ? '✦ 本地知识库 + 4D4Y 全站' : '✦ 仅本地缓存与笔记 · 零远端请求',
+                        remoteOn ? '✦ 本地知识库 + 4D4Y 全站' : '✦ 本地缓存与笔记 · 按需取图',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: type.metaMono.copyWith(

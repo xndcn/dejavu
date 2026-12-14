@@ -80,6 +80,7 @@ final class AiStudioLaunchIntent {
     this.summaryMode,
     this.focusedPostId,
     this.focusedFloor,
+    this.focusedImage,
     this.prefilledQuestion,
   });
 
@@ -89,6 +90,16 @@ final class AiStudioLaunchIntent {
   final String? focusedPostId;
   final int? focusedFloor;
   final String? prefilledQuestion;
+  final AiImageTarget? focusedImage;
+
+  factory AiStudioLaunchIntent.forImage(AiImageTarget target) =>
+      AiStudioLaunchIntent(
+        threadId: target.threadId,
+        startInQa: true,
+        focusedFloor: target.floor,
+        focusedPostId: target.postId,
+        focusedImage: target,
+      );
 }
 
 /// Active section inside the "我的" Editorial Dossier & Secondary Settings hub.
@@ -339,6 +350,7 @@ final class AppDependencies {
     AiWebSearchConfig? webSearchConfigOverride,
     void Function(String baseUrl, String model, LlmResolvedProtocol protocol)?
     onProtocolNegotiated,
+    void Function(String, String, bool)? onVisionNegotiated,
   }) {
     if (!settings.aiEnabled || !settings.isLlmConfigured) return null;
     return OpenAiCompatibleProvider(
@@ -350,6 +362,11 @@ final class AppDependencies {
       id: settings.llmPresetId,
       apiMode: settings.llmApiMode,
       reasoningEffort: reasoningEffortOverride ?? settings.llmReasoningEffort,
+      onVisionNegotiated: onVisionNegotiated,
+      visionUnsupportedUntil: settings.textOnlyUntil(
+        settings.llmBaseUrl,
+        settings.llmModel,
+      ),
       initialResolvedProtocol: settings.negotiatedProtocolFor(
         settings.llmBaseUrl,
         settings.llmModel,
@@ -454,6 +471,14 @@ final prefetcherProvider = Provider<Prefetcher>(
   (ref) => ref.watch(appDependenciesProvider).prefetcher,
 );
 
+final imageReadingStoreProvider = Provider<AiImageReadingStore>(
+  (ref) => DriftImageReadingStore(ref.watch(appDependenciesProvider).database),
+);
+final imageReadingProvider = StreamProvider.autoDispose
+    .family<StoredImageReading?, String>((ref, key) {
+      final site = ref.watch(forumRepositoryProvider).siteId;
+      return ref.watch(imageReadingStoreProvider).watchByKey(site, key);
+    });
 final summaryStoreProvider = Provider<SummaryStore>(
   (ref) => ref.watch(appDependenciesProvider).summaryStore,
 );

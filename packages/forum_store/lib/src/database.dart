@@ -36,13 +36,14 @@ part 'database.g.dart';
     MyPostMirrorTable,
     AuthoredPostSourceTable,
     BoardListPageTable,
+    AiImageReadingTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 22;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -337,8 +338,13 @@ class DejavuDatabase extends _$DejavuDatabase {
         );
         await _backfillBoardListPageCache();
       }
+      if (from < 22) {
+        await _createTableIfMissing(m, 'ai_image_reading', aiImageReadingTable);
+      }
     },
     beforeOpen: (details) async {
+      await _ensureImageSearch();
+
       // Defensive repair: ensure v12/v13 protected tables exist even if an
       // earlier dev branch wrote user_version=12 with different table names.
       if (!details.wasCreated) {
@@ -720,6 +726,56 @@ class DejavuDatabase extends _$DejavuDatabase {
       ''');
     } catch (_) {
       // Graceful fallback when running against an embedded SQLite without trigram.
+    }
+  }
+
+  Future<void> _ensureImageSearch() async {
+    final existing = (await customSelect(
+      "SELECT name FROM sqlite_master WHERE name LIKE 'ai_image_reading%'",
+    ).get()).map((row) => row.read<String>('name')).toSet();
+    final m = createMigrator();
+    if (!existing.contains('ai_image_reading')) {
+      await m.createTable(aiImageReadingTable);
+    }
+    for (final index in [
+      aiImageReadingThreadIdx,
+      aiImageReadingPostIdx,
+      aiImageReadingUpdatedIdx,
+    ]) {
+      if (!existing.contains(index.entityName)) await m.createIndex(index);
+    }
+    const fts = 'ai_image_reading_fts';
+    try {
+      await customStatement(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS $fts USING fts5(short_label,summary_text,ocr_text,content='ai_image_reading',content_rowid='rowid',tokenize='trigram')",
+      );
+    } catch (e) {
+      if (e.toString().contains('no such module') ||
+          e.toString().contains('no such tokenizer')) {
+        return;
+      }
+      rethrow;
+    }
+    const insert =
+        'INSERT INTO $fts(rowid,short_label,summary_text,ocr_text) VALUES(new.rowid,new.short_label,new.summary_text,new.ocr_text);';
+    const remove =
+        "INSERT INTO $fts($fts,rowid,short_label,summary_text,ocr_text) VALUES('delete',old.rowid,old.short_label,old.summary_text,old.ocr_text);";
+    var rebuild = !existing.contains(fts);
+    for (final (suffix, event, body) in const [
+      ('ai', 'INSERT', insert),
+      ('ad', 'DELETE', remove),
+      ('au', 'UPDATE OF short_label,summary_text,ocr_text', '$remove $insert'),
+    ]) {
+      final name = '${fts}_$suffix';
+      if (!existing.contains(name)) {
+        await customStatement(
+          'CREATE TRIGGER IF NOT EXISTS $name AFTER $event ON ai_image_reading BEGIN $body END',
+        );
+        rebuild = true;
+      }
+    }
+    if (rebuild) {
+      await customStatement("INSERT INTO $fts($fts) VALUES('rebuild')");
     }
   }
 }

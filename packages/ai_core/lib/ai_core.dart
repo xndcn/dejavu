@@ -2,6 +2,7 @@
 library;
 
 export 'src/agent_tools.dart';
+export 'src/image_reading_service.dart';
 export 'src/board_intelligence.dart';
 export 'src/citations.dart';
 export 'src/genkit_agent.dart';

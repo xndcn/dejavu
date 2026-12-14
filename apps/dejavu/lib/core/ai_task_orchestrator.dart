@@ -14,6 +14,7 @@ import '../features/ai_studio/reader_memory_sheet.dart';
 import '../features/ai_studio/streaming_markdown.dart';
 import '../features/reader/thread_reader_pane.dart';
 import 'ai_background_service.dart';
+import 'ai_image_loader_bridge.dart';
 import 'providers.dart';
 import 'settings_state.dart';
 
@@ -27,6 +28,7 @@ enum AiTaskKind {
   threadQa,
   threadFollowups,
   memberProfile,
+  imageReading,
   memberProfileQa;
 
   bool get isIntelligenceHubTask => switch (this) {
@@ -306,6 +308,7 @@ final class AiManagedTask {
       return p.title.trim();
     }
     return switch (kind) {
+      AiTaskKind.imageReading => '正在读图…',
       AiTaskKind.dailyDelta => '正在追平社区新讨论…',
       AiTaskKind.dailyHistorical => '正在生成日终回顾…',
       AiTaskKind.artifactQa || AiTaskKind.globalQa => '正在检索核验回答…',
@@ -930,6 +933,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       return _openMemberDossierUserId != null &&
           _openMemberDossierUserId == task.targetRoute.userId;
     }
+    if (task.kind == AiTaskKind.imageReading) {
+      return !task.isRunning && v.activeThreadId == task.targetRoute.threadId;
+    }
     if (task.kind.isThreadTask) {
       return v.activeThreadId == task.targetRoute.threadId &&
           v.threadStudioOpen;
@@ -1058,6 +1064,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final task = state.tasks[taskId];
     if (runtime == null || task == null || !task.isRunning) return;
     runtime.skippedTools.add(toolName);
+    if (toolName == 'view_image') runtime.cancelToken.skipImages();
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = task.copyWith(
       skippedTools: Set<String>.unmodifiable(runtime.skippedTools),
@@ -1313,6 +1320,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           settings,
           featureTag: featureTag,
           reasoningEffortOverride: effort,
+          onVisionNegotiated: (url, model, supported) => unawaited(
+            ref
+                .read(appSettingsProvider.notifier)
+                .recordVision(url, model, supported),
+          ),
           onProtocolNegotiated: (baseUrl, model, protocol) {
             unawaited(
               ref
@@ -1349,6 +1361,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       visibleBoardIds: effectiveVisible,
     );
     return ForumResearchAgent(
+      imageService: _images(settings, provider),
       request: EditorialRequest(
         provider: provider,
         usageLedger: ref.read(usageLedgerProvider),
@@ -2059,6 +2072,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           currentPostIdsBySequence: seqMap,
         );
         final service = ThreadSummaryService(
+          imageService: _images(settings, provider),
           provider: provider,
           prompts: _buildPrompts(settings),
           summaryStore: ref.read(summaryStoreProvider),
@@ -2109,7 +2123,113 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     return slot;
   }
 
+  ImageReadingService _images(AppSettings settings, LlmProvider provider) =>
+      ImageReadingService(
+        request: EditorialRequest(
+          provider: provider,
+          usageLedger: ref.read(usageLedgerProvider),
+          model: settings.llmModel,
+          budget: settings.toBudgetConfig(),
+          prompts: _buildPrompts(settings),
+        ),
+        store: ref.read(imageReadingStoreProvider),
+        loader: AiImageLoaderBridge(
+          ref.read(appDependenciesProvider).imageStore,
+          (tid) => ref.read(forumAdapterProvider).threadWebUri(tid),
+        ),
+      );
+  static String imageId(String key) => 'image:$key';
+  AiTaskStartResult startImageReading(
+    AiImageTarget image, {
+    bool forceReread = false,
+    LlmProviderBuilder? providerBuilder,
+  }) {
+    final id = imageId(image.key);
+    final slot = _checkSlotAndDedup(id);
+    if (!slot.accepted || slot.status == AiTaskStartStatus.deduplicated) {
+      return slot;
+    }
+    final settings = ref.read(appSettingsProvider);
+    const effort = LlmReasoningEffort.none;
+    final provider = _createProvider(
+      settings,
+      featureTag: 'imageReading',
+      effort: effort,
+      providerBuilder: providerBuilder,
+    );
+    if (provider == null) {
+      return const AiTaskStartResult(
+        status: AiTaskStartStatus.unconfigured,
+        message: '请在设置中启用 AI 并配置主模型。',
+      );
+    }
+    if (provider is LlmVisionProvider &&
+        !(provider as LlmVisionProvider).visionSupported) {
+      provider.close();
+      return const AiTaskStartResult(
+        status: AiTaskStartStatus.unconfigured,
+        message: '当前主模型仅支持文本，请更换主模型或测试连接后重试。',
+      );
+    }
+    final task = _createInitialTask(
+      id: id,
+      kind: AiTaskKind.imageReading,
+      title: 'AI 读图 · ${image.label}',
+      shortTitle: 'AI 读图',
+      targetRoute: AiTaskTargetRoute(
+        threadId: image.threadId,
+        focusedPostId: image.postId,
+        focusedFloor: image.floor,
+      ),
+      effort: effort,
+      initialHeadline: '准备图片',
+    );
+    _launchTask(
+      task: task,
+      provider: provider,
+      runner: (runtime) async {
+        final trace = AiRunTraceController(
+          observer: provider is GenkitCapableProvider
+              ? provider.traceObserver
+              : null,
+          runId: generateAiRunId(prefix: 'imageReading'),
+          feature: AiFeature.imageReading.name,
+          title: task.title,
+          model: settings.llmModel,
+        );
+        try {
+          await _images(settings, provider).readImage(
+            trace: trace,
+            siteId: ref.read(forumRepositoryProvider).siteId,
+            threadId: image.threadId,
+            postId: image.postId,
+            floor: image.floor,
+            imageIndex: image.imageIndex,
+            imageUrl: image.image.url,
+            attachmentId: image.image.attachmentId,
+            thumbUrl: image.image.thumbUrl,
+            forceReread: forceReread,
+            cancelToken: runtime.cancelToken,
+            onProgress: (progress) => _onStageProgress(id, progress),
+          );
+          runtime.cancelToken.check();
+          trace.finish(status: 'completed');
+          _completeTask(id);
+        } catch (error) {
+          trace.finish(
+            status: runtime.cancelToken.isCancelled ? 'cancelled' : 'error',
+            error: error,
+          );
+          rethrow;
+        }
+      },
+    );
+    return slot;
+  }
+
   AiTaskStartResult startThreadQa({
+    String? focusedImageKey,
+    String? focusedImageRef,
     required String threadId,
     required String question,
     String? threadTitle,
@@ -2223,6 +2343,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           currentPostIdsBySequence: seqMap,
         );
         final qaService = ThreadQaService(
+          imageService: _images(settings, provider),
           provider: provider,
           store: ref.read(threadQaStoreProvider),
           memoryStore: ref.read(livingArtifactStoreProvider),
@@ -2246,6 +2367,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           ),
         );
         final result = await qaService.ask(
+          focusedImageKey: focusedImageKey,
+          focusedImageRef: focusedImageRef,
           boardName: boardName,
           threadId: threadId,
           turnIndex: turnIndex,
@@ -2343,6 +2466,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final repo = ref.read(forumRepositoryProvider);
         final boardName = ref.read(boardCatalogProvider).label(boardId);
         final qaService = ThreadQaService(
+          imageService: _images(settings, provider),
           provider: provider,
           store: ref.read(threadQaStoreProvider),
           memoryStore: ref.read(livingArtifactStoreProvider),
@@ -2528,6 +2652,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final siteId = ref.read(forumRepositoryProvider).siteId;
     final artifactStore = ref.read(livingArtifactStoreProvider);
     switch (task.kind) {
+      case AiTaskKind.imageReading:
+        return const AiTaskStartResult(status: AiTaskStartStatus.unconfigured);
       case AiTaskKind.dailyDelta:
         return startDailyRun(
           dateKey: payload.dateKey ?? localDateKey(DateTime.now()),

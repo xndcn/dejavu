@@ -307,7 +307,7 @@ void main() {
         await old.customStatement('PRAGMA user_version = $version');
         await old.close();
         final upgraded = DejavuDatabase(NativeDatabase(file));
-        expect(upgraded.schemaVersion, 21);
+        expect(upgraded.schemaVersion, 22);
         expect(
           (await upgraded.select(upgraded.dailyReadLogTable).get()).length,
           8,
@@ -725,7 +725,9 @@ void main() {
       expect(forced.last.postCount, 36534);
       expect(adapter.fetchCount, 2);
     });
+  });
 
+  group('ProfileStatsStore independent migration and member fixtures', () {
     test(
       'v14->v15 migration creates post_cache_author_idx idempotently',
       () async {

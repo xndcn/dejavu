@@ -78,20 +78,7 @@ class EditorialRequest {
     );
   }
 
-  Future<({String text, LlmUsage usage})> stream(
-    String siteId,
-    AiFeature feature,
-    List<LlmMessage> messages, {
-    LlmCancelToken? cancelToken,
-    void Function(String)? onDelta,
-    int? outputLimit,
-    bool streaming = true,
-    double? temperature,
-    AiRunTraceController? runTraceController,
-    String? stageLabel,
-  }) async {
-    cancelToken?.check();
-    final now = clock().toUtc();
+  Future<void> checkBudget(DateTime now) async {
     for (final window in [
       (
         DateTime.utc(now.year, now.month, now.day),
@@ -112,13 +99,39 @@ class EditorialRequest {
         throw LlmBudgetExceededException('${window.$4} Token 用量已达上限');
       }
     }
+  }
+
+  Future<({String text, LlmUsage usage})> stream(
+    String siteId,
+    AiFeature feature,
+    List<LlmMessage> messages, {
+    LlmCancelToken? cancelToken,
+    void Function(String)? onDelta,
+    int? outputLimit,
+    bool streaming = true,
+    List<LlmImageAttachment> images = const [],
+    double? temperature,
+    AiRunTraceController? runTraceController,
+    String? stageLabel,
+  }) async {
+    cancelToken?.check();
+    final now = clock().toUtc();
+    await checkBudget(now);
     final estimator = TokenEstimator(
       calibrationFactor: await usageLedger.calibrationFactor(
         provider.id,
         model,
       ),
     );
-    final estimate = estimator.estimateMessages(messages);
+    final estimate =
+        estimator.estimateMessages(messages) +
+        images.fold<int>(
+          0,
+          (n, i) =>
+              n +
+              85 +
+              170 * ((i.width + 511) ~/ 512) * ((i.height + 511) ~/ 512),
+        );
     final maxOut = (outputLimit ?? budget.maxOutputTokens).clamp(
       1,
       budget.maxOutputTokens,
@@ -147,7 +160,25 @@ class EditorialRequest {
                 if (ev is LlmTraceEvent) runTraceController.recordLlmTurn(ev);
               },
       );
-      final chunks = streaming
+      final chunks = images.isNotEmpty
+          ? Stream.fromFuture(
+              (provider as LlmVisionProvider)
+                  .inspectImages(
+                    system: messages.first.content,
+                    question: messages.last.content,
+                    images: images,
+                    opts: opts,
+                    cancelToken: cancelToken,
+                  )
+                  .then(
+                    (r) => LlmChunk(
+                      text: r.text,
+                      usage: r.usage,
+                      finishReason: r.finishReason,
+                    ),
+                  ),
+            )
+          : streaming
           ? provider.stream(messages, opts: opts, cancelToken: cancelToken)
           : Stream.fromFuture(
               provider

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/forum_image_store.dart';
 import '../gallery/image_actions.dart';
+import 'image_reading_widgets.dart';
 import '../gallery/image_progress.dart';
 
 typedef ImageFloorActions = ({
@@ -33,6 +34,8 @@ typedef ReaderMediaMenuAction = ({
 Future<void> showPostImageMenu(
   BuildContext context, {
   required ImageFloorActions floor,
+  ImageActions? ai,
+  VoidCallback? showArchive,
   required ForumImageSource image,
   required ImageTransfer? transfer,
   required ForumImageInfo? info,
@@ -101,6 +104,36 @@ Future<void> showPostImageMenu(
   }) => (label: label, hint: hint, icon: icon, run: run, color: color);
 
   final images = [
+    if (ai != null) ...[
+      if (ai.reading != null && showArchive != null)
+        action(
+          '✦ 查看 AI 读图档案',
+          FLucideIcons.eye,
+          showArchive,
+          hint: '已入库',
+          color: tokens.accentAi,
+        ),
+      if (ai.running)
+        action('取消读图', FLucideIcons.x, ai.cancel, color: tokens.accentAi)
+      else
+        action(
+          ai.reading == null ? '✦ AI 读图' : '↻ 重新 AI 读图',
+          FLucideIcons.eye,
+          ai.read,
+          hint: ai.textOnly
+              ? '仅文本 · 请更换主模型或测试连接'
+              : ai.reading == null
+              ? '标注并反哺本地检索'
+              : '高清覆写',
+          color: tokens.accentAi,
+        ),
+      action(
+        '✦ 带此图追问 AI',
+        FLucideIcons.sparkles,
+        ai.ask,
+        color: tokens.accentAi,
+      ),
+    ],
     action(
       '下载原图',
       FLucideIcons.download,

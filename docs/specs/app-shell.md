@@ -1,7 +1,7 @@
 # 应用外壳、窗口管理与自适应布局（`app-shell`）
 
 > 状态：M3.2–M3.5、M4.3、v4.0 双端走查精修 & B1·L1 收藏入口已实现  
-> 核对日期：2026-12-08  \
+> 核对日期：2026-12-14  \
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §4–6、[`docs/interaction-spec.md`](../interaction-spec.md) §2–3
 
 ## 实现锚点
@@ -109,3 +109,7 @@
 - **一键全幅专注态**：手机横屏双栏左列占 `(availW * 0.37).clamp(256, 320)` + `1px` 发丝线分隔，阅读器顶栏左侧提供 `全幅 ⇄ 分栏` 切换（`readerFocusExpandedProvider`），通过 `ClipRect` + `OverflowBox` 平滑折叠左列并保持 `_workspaceFeedNav` 状态与零溢出，全幅居中呈现 `680px` 黄金测度。
 - **竖↔横双向旋转同步**：非桌面端跨 `usesMasterDetail` 边沿时通过 `addPostFrameCallback` + 防重入守卫执行单次同步：竖→横通过 `ActiveReadFlusher.snapshotActiveSelection()` 捕获实时可见楼层写入 `selectedThreadProvider` 并回退至工作台；横→竖自动复位 `readerFocusExpandedProvider` / `aiSidePaneOpenProvider` 并携带实时楼层推入 `/thread/:id`（桌面缩放保持原有零自动推栈行为）。
 - **横屏对称双栏登录页**：`LoginPage` 在 `isShortViewport && maxWidth >= 640` 时自动切为 `680px` 居中左右对称双栏（左 44% 品牌与安全摘要 / 右 56% 紧凑登录卡），`393dp` 高屏内一屏完整显示用户名、密码与登录按钮且兼容软键盘滚动。
+
+## 主模型读图
+
+[组合根](../../apps/dejavu/lib/core/providers.dart) 装配图键订阅，[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以标准端点和模型键保存仅文本到期时间。[任务路由](../../apps/dejavu/lib/core/app.dart) 返回图所在楼层。图片追问使用一次性的 AiStudioLaunchIntent.forImage 传递图键和图号，工作室消费后仅保留面板内焦点，退出后普通楼层解读不会继承图片焦点。AI 搜索带图进入桌面追问时保留原启动意图。本地图证点击后关闭搜索并定位原楼，其他移动搜索结果沿用返回搜索页的导航策略。见 [搜索与聚焦回归](../../apps/dejavu/test/unified_search_test.dart)。[加载桥](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 复用 ForumImageStore，高清要求原图，缺图沿用站点凭据规则并检查重定向。取消时只中止无人共享的下载。后台解码首帧、矫正方向，low、auto、high 的长边和像素上限依次为 768/589824、1024/1048576、1568/2097152。重建纯 RGB 像素并按质量 84 编码 JPEG，原始元数据不出端。见 [缩放、EXIF、AVIF 回归](../../apps/dejavu/test/forum_image_store_test.dart)。

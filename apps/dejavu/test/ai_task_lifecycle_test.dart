@@ -10,6 +10,7 @@ import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
+import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/ai_task_companion_widgets.dart';
@@ -29,6 +30,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/image_fixtures.dart';
 
 class _RecordingAiBackgroundBridge implements AiBackgroundBridge {
   @override
@@ -275,6 +278,7 @@ class _ControlledLlmProvider implements LlmProvider {
 
 Future<({AppDependencies deps, SharedPreferences prefs, Directory tmp})>
 _createDeps({
+  ForumImageStore? images,
   ForumAdapter? adapter,
   Map<String, Object> initialPrefs = const <String, Object>{},
 }) async {
@@ -302,6 +306,7 @@ _createDeps({
   await secrets.writeApiKey('sk-test-key');
   final deps = AppDependencies(
     adapter: effectiveAdapter,
+    imageStore: images,
     database: db,
     scheduler: scheduler,
     repository: repo,
@@ -348,7 +353,102 @@ Future<ProviderContainer> _createContainer(
   return container;
 }
 
+class _GatedVision extends _ControlledLlmProvider implements LlmVisionProvider {
+  _GatedVision() : super(gate: Completer<void>(), chunks: const ['型号 X28']);
+  final called = Completer<void>();
+  @override
+  bool get visionSupported => true;
+  @override
+  Future<LlmResponse> inspectImages({
+    required String system,
+    required String question,
+    required List<LlmImageAttachment> images,
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) {
+    expect(opts?.runId, isNotEmpty);
+    expect(images.single.detail, LlmImageDetail.high);
+    expect(images.single.width, 32);
+    called.complete();
+    return chat([], opts: opts, cancelToken: cancelToken);
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test(
+    'manual image task owns downloads and vision cancellation independently of reader',
+    () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final env = await _createDeps(images: fixture.store);
+      final container = await _createContainer(env.deps, env.prefs);
+      addTearDown(() async {
+        container.dispose();
+        await env.deps.database.close();
+        env.deps.scheduler.close();
+        await env.tmp.delete(recursive: true);
+      });
+      const url = 'https://8.8.8.8/photo.jpg';
+      fixture.http.reply(url, await photoBytes(32, 16));
+      const target = AiImageTarget(
+        threadId: '101',
+        postId: 'p1',
+        floor: 1,
+        imageIndex: 1,
+        image: ImageBlock(url: url),
+        ref: '#1·1',
+      );
+      final orch = container.read(aiTaskOrchestratorProvider.notifier);
+      final db = DriftImageReadingStore(env.deps.database);
+      final id = AiTaskOrchestrator.imageId(target.key);
+      for (final cancel in [true, false]) {
+        final provider = _GatedVision();
+        final done = Completer<AiTaskStatus>();
+        final sub = container.listen(aiTaskOrchestratorProvider, (old, s) {
+          final t = s.tasks[id];
+          if (t != null && t.status.isTerminal && !done.isCompleted) {
+            done.complete(t.status);
+          }
+        });
+        final result = orch.startImageReading(
+          target,
+          providerBuilder: (_) => provider,
+        );
+        expect(result.accepted, isTrue);
+        expect(
+          orch.startImageReading(target).status,
+          AiTaskStartStatus.deduplicated,
+        );
+        await provider.called.future.timeout(const Duration(seconds: 10));
+        expect(
+          container
+              .read(aiTaskOrchestratorProvider)
+              .tasks[id]!
+              .stageProgress
+              ?.stepIndex,
+          2,
+        );
+        if (cancel) {
+          orch.cancel(id);
+        } else {
+          provider.gate!.complete();
+        }
+        expect(
+          await done.future,
+          cancel ? AiTaskStatus.cancelled : AiTaskStatus.completed,
+        );
+        sub.close();
+        if (cancel) expect(await db.loadByKey('4d4y', target.key), isNull);
+      }
+      expect(fixture.http.requests, hasLength(1));
+      expect(
+        (await db.loadByKey(env.deps.adapter.siteId, target.key))?.summaryText,
+        '型号 X28',
+      );
+    },
+  );
+
   group('AiTaskOrchestrator unit tests', () {
     test(
       'enforces 3-slot concurrency cap, deduplicates by target key, cancels cleanly, and supports all 9 task kinds',
