@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:ai_core/ai_core.dart';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -36,6 +37,7 @@ Future<void> showThreadPeekSheet(
   BuildContext context, {
   required ThreadLinkTarget target,
   required ValueChanged<ThreadSelection> onEnterFullThread,
+  int? targetFloor,
   String? sourceLabel,
   CachedThreadLinkMeta? cachedMeta,
   ContentImageWidgetBuilder? imageWidgetBuilder,
@@ -109,6 +111,7 @@ Future<void> showThreadPeekSheet(
                       child: _ThreadPeekBody(
                         sessionId: sessionId,
                         target: target,
+                        targetFloor: targetFloor,
                         sourceLabel: sourceLabel,
                         cachedMeta: cachedMeta,
                         scrollController: scrollController,
@@ -143,6 +146,7 @@ Future<void> showThreadPeekSheet(
         _DesktopThreadPeekDrawer(
           sessionId: sessionId,
           target: target,
+          targetFloor: targetFloor,
           sourceLabel: sourceLabel,
           cachedMeta: cachedMeta,
           imageWidgetBuilder: imageWidgetBuilder,
@@ -176,6 +180,7 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
     required this.target,
     required this.onEnterFullThread,
     required this.onClose,
+    this.targetFloor,
     this.sourceLabel,
     this.cachedMeta,
     this.imageWidgetBuilder,
@@ -185,6 +190,7 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
 
   final int sessionId;
   final ThreadLinkTarget target;
+  final int? targetFloor;
   final String? sourceLabel;
   final CachedThreadLinkMeta? cachedMeta;
   final ValueChanged<ThreadSelection> onEnterFullThread;
@@ -192,7 +198,6 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
   final ThreadPeekNestedUrlCallback? onOpenNestedUrl;
-
   @override
   State<_DesktopThreadPeekDrawer> createState() =>
       _DesktopThreadPeekDrawerState();
@@ -252,6 +257,7 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
                   child: _ThreadPeekBody(
                     sessionId: widget.sessionId,
                     target: widget.target,
+                    targetFloor: widget.targetFloor,
                     sourceLabel: widget.sourceLabel,
                     cachedMeta: widget.cachedMeta,
                     isWide: true,
@@ -281,6 +287,7 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
     required this.isWide,
     required this.onEnterFullThread,
     required this.onClose,
+    this.targetFloor,
     this.sourceLabel,
     this.cachedMeta,
     this.scrollController,
@@ -293,6 +300,7 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
 
   final int sessionId;
   final ThreadLinkTarget target;
+  final int? targetFloor;
   final String? sourceLabel;
   final CachedThreadLinkMeta? cachedMeta;
   final bool isWide;
@@ -304,7 +312,6 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
   final ContentImageWidgetBuilder? imageWidgetBuilder;
   final GalleryImageWidgetBuilder? galleryImageBuilder;
   final ThreadPeekNestedUrlCallback? onOpenNestedUrl;
-
   @override
   ConsumerState<_ThreadPeekBody> createState() => _ThreadPeekBodyState();
 }
@@ -313,11 +320,13 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   static const int _maxPreviewFloors = 5;
 
   late ThreadLinkTarget _activeTarget;
+  int? _activeTargetFloor;
   String? _activeSourceLabel;
   CachedThreadLinkMeta? _activeCachedMeta;
   final List<
     ({
       ThreadLinkTarget target,
+      int? targetFloor,
       String? sourceLabel,
       CachedThreadLinkMeta? cachedMeta,
     })
@@ -326,11 +335,11 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
       <
         ({
           ThreadLinkTarget target,
+          int? targetFloor,
           String? sourceLabel,
           CachedThreadLinkMeta? cachedMeta,
         })
       >[];
-
   ThreadPage? _page;
   ReadProgress? _readProgress;
   int? _lastReadFloor;
@@ -342,7 +351,12 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   int _loadGen = 0;
   Future<Map<String, CachedThreadLinkMeta>>? _previewLinkMetasFuture;
   int? _previewLinkMetasIdentity;
+  final ScrollController _internalScrollController = ScrollController();
+  final GlobalKey _focusPostKey = GlobalKey();
+  String? _scrolledFocusKey;
 
+  ScrollController get _effectiveScrollController =>
+      widget.scrollController ?? _internalScrollController;
   String get _heroSessionPrefix =>
       'peek_${widget.sessionId}_${_activeTarget.threadId}_';
 
@@ -350,6 +364,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   void initState() {
     super.initState();
     _activeTarget = widget.target;
+    _activeTargetFloor = widget.targetFloor;
     _activeSourceLabel = widget.sourceLabel;
     _activeCachedMeta = widget.cachedMeta;
     _load();
@@ -359,6 +374,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   void dispose() {
     _cancel?.cancel();
     unawaited(_sub?.cancel());
+    _internalScrollController.dispose();
     super.dispose();
   }
 
@@ -377,6 +393,10 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
   PageLocator _fullThreadLocator() {
     final resumeEnabled = ref.read(appSettingsProvider).resumeReadingPosition;
+    final resolvedExplicit = _resolveExplicitFocusPostId(_page);
+    if (resolvedExplicit != null && resolvedExplicit.isNotEmpty) {
+      return ContainingPost(resolvedExplicit);
+    }
     return _initialPeekLocator(_readProgress, resumeEnabled);
   }
 
@@ -386,6 +406,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   }) async {
     _peekBackStack.add((
       target: _activeTarget,
+      targetFloor: _activeTargetFloor,
       sourceLabel: _activeSourceLabel,
       cachedMeta: _activeCachedMeta,
     ));
@@ -399,11 +420,13 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     if (!mounted) return;
     setState(() {
       _activeTarget = nextTarget;
+      _activeTargetFloor = null;
       _activeSourceLabel = sourceLabel ?? '速览内链接';
       _activeCachedMeta = nextMeta;
       _page = null;
       _readProgress = null;
       _lastReadFloor = nextMeta?.lastReadFloor;
+      _scrolledFocusKey = null;
     });
     unawaited(_load());
   }
@@ -413,11 +436,13 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     final prev = _peekBackStack.removeLast();
     setState(() {
       _activeTarget = prev.target;
+      _activeTargetFloor = prev.targetFloor;
       _activeSourceLabel = prev.sourceLabel;
       _activeCachedMeta = prev.cachedMeta;
       _page = null;
       _readProgress = null;
       _lastReadFloor = prev.cachedMeta?.lastReadFloor;
+      _scrolledFocusKey = null;
     });
     unawaited(_load());
   }
@@ -508,6 +533,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
               _error = null;
               _fromCache = emissionCount == 1 && hasLocalPage;
             });
+            _scheduleScrollToFocusedPost(gen);
           },
           onError: (Object err) {
             if (!mounted || cancel.isCancelled || gen != _loadGen) return;
@@ -526,6 +552,80 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
         );
   }
 
+  String? _resolveExplicitFocusPostId(ThreadPage? page) {
+    final explicitPid = _activeTarget.postId;
+    if (explicitPid != null && explicitPid.isNotEmpty) return explicitPid;
+    final targetFloor = _activeTargetFloor;
+    if (targetFloor != null && targetFloor > 0 && page != null) {
+      final alive = page.posts.where((p) => !p.isDeleted).toList();
+      for (final p in alive) {
+        if (p.floor == targetFloor) return p.id;
+      }
+      if (alive.isNotEmpty) {
+        for (final resolved in resolvePostFloors(alive)) {
+          if (resolved.floor == targetFloor) return resolved.post.id;
+        }
+      }
+    }
+    return null;
+  }
+
+  String? _resolveFocusPostId(ThreadPage? page, bool resumeEnabled) {
+    final explicit = _resolveExplicitFocusPostId(page);
+    if (explicit != null) return explicit;
+    return resumeEnabled ? _readProgress?.lastReadPostId : null;
+  }
+
+  void _scheduleScrollToFocusedPost(int gen) {
+    final page = _page;
+    if (page == null) return;
+    final settings = ref.read(appSettingsProvider);
+    final focusPid = _resolveFocusPostId(page, settings.resumeReadingPosition);
+    if (focusPid == null || focusPid.isEmpty) return;
+    final preview = _selectPreviewPosts(page);
+    final focusIdx = preview.indexWhere((p) => p.id == focusPid);
+    if (focusIdx <= 0) return;
+    final scrollKey = '$gen:$focusPid';
+    if (_scrolledFocusKey == scrollKey) return;
+    _scrolledFocusKey = scrollKey;
+    void tryScroll(int attemptsLeft) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || gen != _loadGen) return;
+        final focusCtx = _focusPostKey.currentContext;
+        final scrollCtrl = _effectiveScrollController;
+        if (focusCtx != null && scrollCtrl.hasClients) {
+          final renderObj = focusCtx.findRenderObject();
+          if (renderObj != null) {
+            final viewport = RenderAbstractViewport.of(renderObj);
+            final reveal = viewport.getOffsetToReveal(renderObj, 0.04);
+            final pos = scrollCtrl.position;
+            final targetOffset = reveal.offset.clamp(
+              pos.minScrollExtent,
+              pos.maxScrollExtent,
+            );
+            if ((pos.pixels - targetOffset).abs() > 0.5) {
+              scrollCtrl.jumpTo(targetOffset);
+            }
+            return;
+          }
+          unawaited(
+            Scrollable.ensureVisible(
+              focusCtx,
+              alignment: 0.04,
+              duration: Duration.zero,
+            ),
+          );
+          return;
+        }
+        if (attemptsLeft > 0) {
+          tryScroll(attemptsLeft - 1);
+        }
+      });
+    }
+
+    tryScroll(6);
+  }
+
   List<Post> _selectPreviewPosts(ThreadPage page) {
     final all = page.posts.where((p) => !p.isDeleted).toList(growable: false);
     if (all.isEmpty) return const <Post>[];
@@ -536,12 +636,11 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
         : all;
     final source = filtered.isNotEmpty ? filtered : all;
 
-    // Anchor around target postId or resume postId if present on this page.
-    final focusPid =
-        _activeTarget.postId ??
-        (ref.read(appSettingsProvider).resumeReadingPosition
-            ? _readProgress?.lastReadPostId
-            : null);
+    // Anchor around target postId, targetFloor, or resume postId if present on this page.
+    final focusPid = _resolveFocusPostId(
+      page,
+      ref.read(appSettingsProvider).resumeReadingPosition,
+    );
     if (focusPid != null) {
       final idx = source.indexWhere((p) => p.id == focusPid);
       if (idx != -1) {
@@ -564,11 +663,13 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
   String _landingSummary(bool resumeEnabled) {
     final t = _activeTarget;
-    if (t.postId != null && t.postId!.isNotEmpty) {
-      final matched = _page?.posts.where((p) => p.id == t.postId).firstOrNull;
-      return matched?.floor != null
-          ? '链接定位至 #${matched!.floor} 楼'
-          : '链接定位至指定楼层';
+    final explicitPid = _resolveExplicitFocusPostId(_page);
+    if (explicitPid != null || _activeTargetFloor != null) {
+      final matched = explicitPid != null
+          ? _page?.posts.where((p) => p.id == explicitPid).firstOrNull
+          : null;
+      final floorNum = matched?.floor ?? _activeTargetFloor;
+      return floorNum != null ? '链接定位至 #$floorNum 楼' : '链接定位至指定楼层';
     }
     if (t.authorId != null && t.authorId!.isNotEmpty) {
       return '打开后仅看作者 UID ${t.authorId}';
@@ -585,14 +686,16 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
   String _primaryCtaLabel(bool resumeEnabled, {bool compact = false}) {
     final t = _activeTarget;
-    if (t.postId != null && t.postId!.isNotEmpty) {
-      final matched = _page?.posts.where((p) => p.id == t.postId).firstOrNull;
+    final explicitPid = _resolveExplicitFocusPostId(_page);
+    if (explicitPid != null || _activeTargetFloor != null) {
+      final matched = explicitPid != null
+          ? _page?.posts.where((p) => p.id == explicitPid).firstOrNull
+          : null;
+      final floorNum = matched?.floor ?? _activeTargetFloor;
       if (compact) {
-        return matched?.floor != null ? '定位 #${matched!.floor} →' : '定位楼层 →';
+        return floorNum != null ? '定位 #$floorNum →' : '定位楼层 →';
       }
-      return matched?.floor != null
-          ? '定位 #${matched!.floor} 完整阅读 →'
-          : '定位楼层完整阅读 →';
+      return floorNum != null ? '定位 #$floorNum 完整阅读 →' : '定位楼层完整阅读 →';
     }
     if (t.lastPage) return compact ? '去末页 →' : '前往末页完整阅读 →';
     if (t.page != null && t.page! > 1) {
@@ -611,6 +714,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     unawaited(HapticFeedback.selectionClick());
     final locator = _fullThreadLocator();
     final t = _activeTarget;
+    final explicitPid = _resolveExplicitFocusPostId(_page);
     widget.onEnterFullThread(
       ThreadSelection(
         threadId: t.threadId,
@@ -619,7 +723,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
         boardId: _page?.boardId ?? _activeCachedMeta?.boardId,
         replyCount: _activeCachedMeta?.replyCount,
         filterAuthorId: t.authorId,
-        spotlightOnEnter: t.postId != null && t.postId!.isNotEmpty,
+        spotlightOnEnter: explicitPid != null && explicitPid.isNotEmpty,
       ),
     );
   }
@@ -698,9 +802,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
         : (_activeCachedMeta?.title.isNotEmpty == true
               ? _activeCachedMeta!.title
               : '站内主题 #${_activeTarget.threadId}');
-    final focusPid =
-        _activeTarget.postId ??
-        (settings.resumeReadingPosition ? _readProgress?.lastReadPostId : null);
+    final focusPid = _resolveFocusPostId(_page, settings.resumeReadingPosition);
     final media = MediaQuery.of(context);
     final compactFooter =
         !widget.isWide &&
@@ -1155,7 +1257,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   }) {
     if (_loading && _page == null) {
       return ListView(
-        controller: widget.scrollController,
+        controller: _effectiveScrollController,
         padding: const EdgeInsets.all(16),
         children: const <Widget>[
           EditorialPulseSkeleton(height: 18, width: 180),
@@ -1284,166 +1386,180 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
       },
     );
 
-    return SelectionArea(
-      child: ListView.separated(
-        controller: widget.scrollController,
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        itemCount: previewPosts.length,
-        separatorBuilder: (_, _) =>
-            Divider(height: 24, thickness: 1, color: tokens.borderSubtle),
-        itemBuilder: (ctx, index) {
-          final post = previewPosts[index];
-          final isFocus = focusPid != null && post.id == focusPid;
-          final isOp =
-              post.floor == 1 ||
-              (opAuthorId != null && post.authorId == opAuthorId);
-          final avatarUri = adapter.avatarUri(post.authorId);
-          final avatarProvider = avatarUri == null
-              ? null
-              : AvatarImageProvider(
-                  cache: avatarCache,
-                  userId: post.authorId,
-                  uri: avatarUri,
-                );
-          return Container(
-            padding: isFocus
-                ? const EdgeInsets.symmetric(horizontal: 10, vertical: 10)
-                : EdgeInsets.zero,
-            decoration: isFocus
-                ? BoxDecoration(
-                    color: tokens.accentPrimarySoft,
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    border: Border.all(color: tokens.accentPrimaryBorder),
-                  )
-                : null,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+    Widget buildPreviewPost(Post post) {
+      final isFocus = focusPid != null && post.id == focusPid;
+      final isOp =
+          post.floor == 1 ||
+          (opAuthorId != null && post.authorId == opAuthorId);
+      final avatarUri = adapter.avatarUri(post.authorId);
+      final avatarProvider = avatarUri == null
+          ? null
+          : AvatarImageProvider(
+              cache: avatarCache,
+              userId: post.authorId,
+              uri: avatarUri,
+            );
+      return Container(
+        key: isFocus ? _focusPostKey : null,
+        padding: isFocus
+            ? const EdgeInsets.symmetric(horizontal: 10, vertical: 10)
+            : EdgeInsets.zero,
+        decoration: isFocus
+            ? BoxDecoration(
+                color: tokens.accentPrimarySoft,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                border: Border.all(color: tokens.accentPrimaryBorder),
+              )
+            : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
               children: <Widget>[
-                Row(
-                  children: <Widget>[
-                    MonogramAvatar(
-                      name: post.authorName,
-                      seed: post.authorId,
-                      size: 24,
-                      imageProvider: avatarProvider,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Row(
-                        children: <Widget>[
-                          Flexible(
-                            child: Text(
-                              post.authorName,
-                              style: type.uiLabel.copyWith(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w600,
-                              ),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                MonogramAvatar(
+                  name: post.authorName,
+                  seed: post.authorId,
+                  size: 24,
+                  imageProvider: avatarProvider,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Row(
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          post.authorName,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (isOp) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.accentPrimarySoft,
+                            border: Border.all(
+                              color: tokens.accentPrimaryBorder,
+                            ),
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
                             ),
                           ),
-                          if (isOp) ...<Widget>[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.accentPrimarySoft,
-                                border: Border.all(
-                                  color: tokens.accentPrimaryBorder,
-                                ),
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rXs,
-                                ),
-                              ),
-                              child: Text(
-                                '楼主',
-                                style: type.metaMono.copyWith(
-                                  fontSize: 9.5,
-                                  color: tokens.accentPrimary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                          child: Text(
+                            '楼主',
+                            style: type.metaMono.copyWith(
+                              fontSize: 9.5,
+                              color: tokens.accentPrimary,
+                              fontWeight: FontWeight.w600,
                             ),
-                          ],
-                          if (isFocus) ...<Widget>[
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: tokens.accentPrimary,
-                                borderRadius: BorderRadius.circular(
-                                  DejavuThemeTokens.rXs,
-                                ),
-                              ),
-                              child: Text(
-                                _activeTarget.postId != null
-                                    ? '定位楼层'
-                                    : '上次读到这里',
-                                style: type.metaMono.copyWith(
-                                  color: tokens.inkOnAccent,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
+                          ),
+                        ),
+                      ],
+                      if (isFocus) ...<Widget>[
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.accentPrimary,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
                             ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      post.floor != null ? '#${post.floor}' : '',
-                      style: type.metaMono.copyWith(
-                        fontSize: 11,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
+                          ),
+                          child: Text(
+                            (_activeTarget.postId != null ||
+                                    _activeTargetFloor != null)
+                                ? '定位楼层'
+                                : '上次读到这里',
+                            style: type.metaMono.copyWith(
+                              color: tokens.inkOnAccent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-                PostContentView(
-                  content: post.content,
-                  postId: post.id,
-                  threadId: _activeTarget.threadId,
-                  imageTagPrefix: '$_heroSessionPrefix${post.id}_',
-                  dimImagesInDarkMode: settings.dimImagesInDarkMode,
-                  mergeConsecutiveImages: settings.mergeConsecutiveImages,
-                  imageEnvironment: imageEnv,
-                  attachmentEnvironment: attachEnv,
-                  imageWidgetBuilder: widget.imageWidgetBuilder,
-                  onLocatePost: (pid) {
-                    widget.onEnterFullThread(
-                      ThreadSelection(
-                        threadId: _activeTarget.threadId,
-                        locator: ContainingPost(pid),
-                        initialTitle: page.title,
-                        boardId: page.boardId,
-                        spotlightOnEnter: true,
-                      ),
-                    );
-                  },
-                  onOpenThreadPost: (tid, pid) {
-                    widget.onEnterFullThread(
-                      ThreadSelection(
-                        threadId: tid,
-                        locator: ContainingPost(pid),
-                        spotlightOnEnter: true,
-                      ),
-                    );
-                  },
-                  onOpenImage: (tag, _) => _openGallery(tag, previewPosts),
-                  onOpenUrl: (url) => unawaited(_handleNestedUrl(url)),
-                  forumLinkEnvironment: peekLinkEnv,
+                const SizedBox(width: 6),
+                Text(
+                  post.floor != null ? '#${post.floor}' : '',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.inkMuted,
+                  ),
                 ),
               ],
             ),
-          );
-        },
+            const SizedBox(height: 8),
+            PostContentView(
+              content: post.content,
+              postId: post.id,
+              threadId: _activeTarget.threadId,
+              imageTagPrefix: '$_heroSessionPrefix${post.id}_',
+              dimImagesInDarkMode: settings.dimImagesInDarkMode,
+              mergeConsecutiveImages: settings.mergeConsecutiveImages,
+              imageEnvironment: imageEnv,
+              attachmentEnvironment: attachEnv,
+              imageWidgetBuilder: widget.imageWidgetBuilder,
+              onLocatePost: (pid) {
+                widget.onEnterFullThread(
+                  ThreadSelection(
+                    threadId: _activeTarget.threadId,
+                    locator: ContainingPost(pid),
+                    initialTitle: page.title,
+                    boardId: page.boardId,
+                    spotlightOnEnter: true,
+                  ),
+                );
+              },
+              onOpenThreadPost: (tid, pid) {
+                widget.onEnterFullThread(
+                  ThreadSelection(
+                    threadId: tid,
+                    locator: ContainingPost(pid),
+                    spotlightOnEnter: true,
+                  ),
+                );
+              },
+              onOpenImage: (tag, _) => _openGallery(tag, previewPosts),
+              onOpenUrl: (url) => unawaited(_handleNestedUrl(url)),
+              forumLinkEnvironment: peekLinkEnv,
+            ),
+          ],
+        ),
+      );
+    }
+
+    return SelectionArea(
+      child: SingleChildScrollView(
+        key: const Key('thread_peek_scroll_view'),
+        controller: _effectiveScrollController,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (
+              var index = 0;
+              index < previewPosts.length;
+              index++
+            ) ...<Widget>[
+              if (index > 0)
+                Divider(height: 24, thickness: 1, color: tokens.borderSubtle),
+              buildPreviewPost(previewPosts[index]),
+            ],
+          ],
+        ),
       ),
     );
   }

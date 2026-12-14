@@ -869,9 +869,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     String? postId,
     String sourceLabel = 'AI 日报',
   }) async {
-    final cleanPostId = postId?.trim().isNotEmpty == true
+    String? cleanPostId = postId?.trim().isNotEmpty == true
         ? postId!.trim()
         : null;
+    if (cleanPostId == null && floor != null && floor > 0) {
+      try {
+        final cached = await ref
+            .read(forumRepositoryProvider)
+            .loadCachedThreadPosts(threadId);
+        if (cached.isNotEmpty) {
+          for (final resolved in resolvePostFloors(cached)) {
+            if (resolved.floor == floor) {
+              cleanPostId = resolved.post.id;
+              break;
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final uri = ref
         .read(forumAdapterProvider)
         .threadWebUri(threadId, postId: cleanPostId);
@@ -892,6 +908,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     await showThreadPeekSheet(
       context,
       target: target,
+      targetFloor: floor,
       sourceLabel: floor != null ? '$sourceLabel · #$floor' : sourceLabel,
       cachedMeta: realMeta,
       onOpenNestedUrl: (sheetCtx, url, dismissPeek) async {
@@ -1527,6 +1544,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               status: EditorialStepStatus.running,
             ),
           ];
+    final compactMaxTimelineH = math
+        .min(220.0, MediaQuery.sizeOf(context).height * 0.32)
+        .clamp(120.0, 220.0);
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
@@ -1546,6 +1566,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               steps: liveSteps,
               elapsedMs: dailyTask?.liveElapsedMs(nowMs) ?? 0,
               effortLabel: snap?.effortLabel,
+              maxTimelineHeight: compactMaxTimelineH,
               onSkipTool: (tool) => ref
                   .read(aiTaskOrchestratorProvider.notifier)
                   .requestSkipTool(dailyTaskId, tool),
@@ -2485,6 +2506,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         steps: steps,
         elapsedMs: yesterdayTask?.liveElapsedMs(nowMs) ?? 0,
         effortLabel: snap?.effortLabel,
+        maxTimelineHeight: 260,
         onSkipTool: (tool) => ref
             .read(aiTaskOrchestratorProvider.notifier)
             .requestSkipTool(yesterdayTaskId, tool),

@@ -151,6 +151,7 @@ class DailyRecapView extends StatelessWidget {
       steps: steps,
       elapsedMs: elapsedMs > 0 ? elapsedMs : (snap?.elapsedMs ?? 0),
       effortLabel: snap?.effortLabel,
+      maxTimelineHeight: 280,
       onSkipTool: onSkipTool,
       onStop: onStopRecap,
     );
@@ -286,8 +287,23 @@ class DailyRecapView extends StatelessWidget {
         if (running) ...<Widget>[
           _buildRunningLedger('正在重新生成回顾'),
           const SizedBox(height: 16),
+        ] else if (recap.steps.isNotEmpty) ...<Widget>[
+          EditorialLiveStepLedger(
+            key: Key('daily_recap_ledger_$dateKey'),
+            phase: EditorialAiProgressPhase.completed,
+            headline: recap.auditSummary.isNotEmpty
+                ? recap.auditSummary
+                : '本期回顾执行轨迹',
+            receiptSummary: recap.auditSummary.isNotEmpty
+                ? recap.auditSummary
+                : '已完成日终回顾',
+            steps: mapAiStepEntries(recap.steps),
+            elapsedMs: recap.elapsedMs,
+            initiallyExpanded: false,
+            maxTimelineHeight: 280,
+          ),
+          const SizedBox(height: 12),
         ],
-
         // 1. Journal essay (Plan 2) or legacy day_line + 24h rhythm histogram
         Container(
           padding: const EdgeInsets.all(14),

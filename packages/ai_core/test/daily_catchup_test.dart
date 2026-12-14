@@ -807,5 +807,63 @@ void main() {
         expect(decoded.brief!.serendipity.single.whyOutside, contains('法律边界'));
       },
     );
+
+    test(
+      'CatchupEdition and DayRecap round-trip persisted execution trajectory steps/elapsedMs/auditSummary',
+      () {
+        const steps = <AiStepEntry>[
+          AiStepEntry(
+            id: 'step_1',
+            phase: AiRunPhase.tooling,
+            title: '同步版块最新帖子',
+            status: AiStepStatus.done,
+            toolName: 'forum_sync',
+            detail: '候选 12 帖',
+            durationMs: 650,
+            artifacts: <String>['12帖活跃'],
+          ),
+          AiStepEntry(
+            id: 'step_2',
+            phase: AiRunPhase.streaming,
+            title: '总编通览编排简报',
+            status: AiStepStatus.done,
+            durationMs: 2400,
+          ),
+        ];
+        const ed = CatchupEdition(
+          id: 'ed_traj_1',
+          fromMs: 1000,
+          toMs: 2000,
+          createdAtMs: 2000,
+          kind: 'brief',
+          steps: steps,
+          elapsedMs: 3050,
+          auditSummary: '2 条头条 · 3 条速览',
+        );
+        final edDecoded = CatchupEdition.fromJson(
+          jsonDecode(jsonEncode(ed.toJson())) as Map<String, dynamic>,
+        );
+        expect(edDecoded.steps, hasLength(2));
+        expect(edDecoded.steps.first.toolName, 'forum_sync');
+        expect(edDecoded.steps.first.artifacts, <String>['12帖活跃']);
+        expect(edDecoded.elapsedMs, 3050);
+        expect(edDecoded.auditSummary, '2 条头条 · 3 条速览');
+
+        const recap = DayRecap(
+          dayLine: '昨日回顾',
+          generatedAtMs: 5000,
+          steps: steps,
+          elapsedMs: 4100,
+          auditSummary: '真结局 1 · 补看 2',
+        );
+        final recapDecoded = DayRecap.fromJson(
+          jsonDecode(jsonEncode(recap.toJson())) as Map<String, dynamic>,
+        );
+        expect(recapDecoded.steps, hasLength(2));
+        expect(recapDecoded.steps.last.title, '总编通览编排简报');
+        expect(recapDecoded.elapsedMs, 4100);
+        expect(recapDecoded.auditSummary, '真结局 1 · 补看 2');
+      },
+    );
   });
 }

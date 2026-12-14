@@ -237,6 +237,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             ? widget.elapsedMs
             : (snap?.elapsedMs ?? 0),
         effortLabel: snap?.effortLabel,
+        maxTimelineHeight: 280,
         onSkipTool: widget.onSkipTool,
         onStop: widget.onStopCatchup,
       );
@@ -443,10 +444,35 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
           border: Border.all(color: tokens.borderSubtle),
         ),
-        child: Text(
-          edition.statusLine ??
-              '${_hm(edition.fromMs)}–${_hm(edition.toMs)} · 情报版块无新回复',
-          style: type.metaMono.copyWith(fontSize: 12, color: tokens.inkMuted),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(
+              edition.statusLine ??
+                  '${_hm(edition.fromMs)}–${_hm(edition.toMs)} · 情报版块无新回复',
+              style: type.metaMono.copyWith(
+                fontSize: 12,
+                color: tokens.inkMuted,
+              ),
+            ),
+            if (edition.steps.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 8),
+              EditorialLiveStepLedger(
+                key: Key('catchup_edition_ledger_${edition.id}'),
+                phase: EditorialAiProgressPhase.completed,
+                headline: edition.auditSummary.isNotEmpty
+                    ? edition.auditSummary
+                    : '本期执行轨迹',
+                receiptSummary: edition.auditSummary.isNotEmpty
+                    ? edition.auditSummary
+                    : '已完成同步核验',
+                steps: mapAiStepEntries(edition.steps),
+                elapsedMs: edition.elapsedMs,
+                initiallyExpanded: false,
+                maxTimelineHeight: 280,
+              ),
+            ],
+          ],
         ),
       );
     }
@@ -571,6 +597,23 @@ class _DailyTodayViewState extends State<DailyTodayView> {
               ),
           ],
         ),
+        if (!isLiveStreaming && edition.steps.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          EditorialLiveStepLedger(
+            key: Key('catchup_edition_ledger_${edition.id}'),
+            phase: EditorialAiProgressPhase.completed,
+            headline: edition.auditSummary.isNotEmpty
+                ? edition.auditSummary
+                : '本期执行轨迹',
+            receiptSummary: edition.auditSummary.isNotEmpty
+                ? edition.auditSummary
+                : '已完成本期编排',
+            steps: mapAiStepEntries(edition.steps),
+            elapsedMs: edition.elapsedMs,
+            initiallyExpanded: false,
+            maxTimelineHeight: 280,
+          ),
+        ],
         if (edition.partial && !isLiveStreaming) ...<Widget>[
           const SizedBox(height: 8),
           Container(

@@ -6,6 +6,7 @@ import 'package:forum_core/forum_core.dart';
 
 import 'intelligence_source.dart' show localDateKey;
 import 'reader_memory.dart';
+import 'step_ledger.dart';
 
 const int kFollowLookbackDays = 7;
 const int kCardMaxFloors = 40;
@@ -708,6 +709,9 @@ final class CatchupEdition {
     this.cacheHits = 0,
     this.promptTokens = 0,
     this.completionTokens = 0,
+    this.steps = const <AiStepEntry>[],
+    this.elapsedMs = 0,
+    this.auditSummary = '',
   });
 
   final String id;
@@ -731,7 +735,9 @@ final class CatchupEdition {
   final int cacheHits;
   final int promptTokens;
   final int completionTokens;
-
+  final List<AiStepEntry> steps;
+  final int elapsedMs;
+  final String auditSummary;
   bool get isQuiet => kind == 'quiet';
   bool get isBrief => brief != null;
 
@@ -757,6 +763,9 @@ final class CatchupEdition {
     int? cacheHits,
     int? promptTokens,
     int? completionTokens,
+    List<AiStepEntry>? steps,
+    int? elapsedMs,
+    String? auditSummary,
   }) => CatchupEdition(
     id: id ?? this.id,
     fromMs: fromMs ?? this.fromMs,
@@ -777,6 +786,9 @@ final class CatchupEdition {
     cacheHits: cacheHits ?? this.cacheHits,
     promptTokens: promptTokens ?? this.promptTokens,
     completionTokens: completionTokens ?? this.completionTokens,
+    steps: steps ?? this.steps,
+    elapsedMs: elapsedMs ?? this.elapsedMs,
+    auditSummary: auditSummary ?? this.auditSummary,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -799,6 +811,9 @@ final class CatchupEdition {
     if (cacheHits > 0) 'cacheHits': cacheHits,
     if (promptTokens > 0) 'promptTokens': promptTokens,
     if (completionTokens > 0) 'completionTokens': completionTokens,
+    if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
+    if (elapsedMs > 0) 'elapsedMs': elapsedMs,
+    if (auditSummary.isNotEmpty) 'auditSummary': auditSummary,
   };
 
   factory CatchupEdition.fromJson(Map<String, dynamic> json) => CatchupEdition(
@@ -845,6 +860,9 @@ final class CatchupEdition {
     cacheHits: (json['cacheHits'] as num?)?.toInt() ?? 0,
     promptTokens: (json['promptTokens'] as num?)?.toInt() ?? 0,
     completionTokens: (json['completionTokens'] as num?)?.toInt() ?? 0,
+    steps: _decodeStepEntries(json['steps']),
+    elapsedMs: (json['elapsedMs'] as num?)?.toInt() ?? 0,
+    auditSummary: json['auditSummary']?.toString() ?? '',
   );
 }
 
@@ -2002,6 +2020,9 @@ final class DayRecap {
     this.footprintBoardIds = const <String>[],
     this.droppedClaims = 0,
     this.droppedReasons = const <String>[],
+    this.steps = const <AiStepEntry>[],
+    this.elapsedMs = 0,
+    this.auditSummary = '',
   });
 
   final String dayLine;
@@ -2023,6 +2044,9 @@ final class DayRecap {
   final List<String> footprintBoardIds;
   final int droppedClaims;
   final List<String> droppedReasons;
+  final List<AiStepEntry> steps;
+  final int elapsedMs;
+  final String auditSummary;
 
   bool get hasJournal => journalProse.trim().isNotEmpty;
 
@@ -2046,6 +2070,9 @@ final class DayRecap {
     List<String>? footprintBoardIds,
     int? droppedClaims,
     List<String>? droppedReasons,
+    List<AiStepEntry>? steps,
+    int? elapsedMs,
+    String? auditSummary,
   }) => DayRecap(
     dayLine: dayLine ?? this.dayLine,
     journalTitle: journalTitle ?? this.journalTitle,
@@ -2066,6 +2093,9 @@ final class DayRecap {
     footprintBoardIds: footprintBoardIds ?? this.footprintBoardIds,
     droppedClaims: droppedClaims ?? this.droppedClaims,
     droppedReasons: droppedReasons ?? this.droppedReasons,
+    steps: steps ?? this.steps,
+    elapsedMs: elapsedMs ?? this.elapsedMs,
+    auditSummary: auditSummary ?? this.auditSummary,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -2092,6 +2122,9 @@ final class DayRecap {
     if (footprintBoardIds.isNotEmpty) 'footprintBoardIds': footprintBoardIds,
     if (droppedClaims > 0) 'droppedClaims': droppedClaims,
     if (droppedReasons.isNotEmpty) 'droppedReasons': droppedReasons,
+    if (steps.isNotEmpty) 'steps': steps.map((s) => s.toJson()).toList(),
+    if (elapsedMs > 0) 'elapsedMs': elapsedMs,
+    if (auditSummary.isNotEmpty) 'auditSummary': auditSummary,
   };
 
   factory DayRecap.fromJson(Map<String, dynamic> json) => DayRecap(
@@ -2154,6 +2187,9 @@ final class DayRecap {
             .where((s) => s.isNotEmpty)
             .toList() ??
         const <String>[],
+    steps: _decodeStepEntries(json['steps']),
+    elapsedMs: (json['elapsedMs'] as num?)?.toInt() ?? 0,
+    auditSummary: json['auditSummary']?.toString() ?? '',
   );
 }
 
@@ -2164,6 +2200,17 @@ Map<int, String> _decodeIntStringMap(Object? raw) {
     final k = int.tryParse(e.key.toString());
     if (k != null && e.value != null) {
       out[k] = e.value.toString();
+    }
+  }
+  return out;
+}
+
+List<AiStepEntry> _decodeStepEntries(Object? raw) {
+  if (raw is! List) return const <AiStepEntry>[];
+  final out = <AiStepEntry>[];
+  for (final item in raw) {
+    if (item is Map) {
+      out.add(AiStepEntry.fromJson(item.cast<String, dynamic>()));
     }
   }
   return out;

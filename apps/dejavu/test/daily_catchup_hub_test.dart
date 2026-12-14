@@ -2231,6 +2231,605 @@ void main() {
       await tester.pump();
     },
   );
+
+  testWidgets(
+    'Persisted trajectory ledgers expand/collapse for every Daily edition and Recap, compact running trajectory scrolls, and floor chip opens ThreadPeekSheet scrolled to focused floor',
+    (tester) async {
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      final now = DateTime(2026, 12, 14, 15, 30);
+      final todayKey = localDateKey(now);
+      final yesterdayKey = localDateKey(DateTime(2026, 12, 13));
+      final fromMs = DateTime(
+        2026,
+        12,
+        14,
+        9,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+      final toMs = DateTime(2026, 12, 14, 14, 0).toUtc().millisecondsSinceEpoch;
+      final yestMs = DateTime(
+        2026,
+        12,
+        13,
+        21,
+        0,
+      ).toUtc().millisecondsSinceEpoch;
+
+      // Seed a multi-floor thread whose #1 OP is tall so #3 is initially below fold.
+      final longOpBody = List<String>.filled(
+        18,
+        '主楼长文段落，用来把后续楼层推到站内速览视口下方以验证点击楼层链接自动滚动定位。',
+      ).join('\n\n');
+      final posts = <Post>[
+        Post(
+          id: 'pid_scroll_1',
+          authorId: 'u1',
+          authorName: 'op_alice',
+          rawHtml: longOpBody,
+          postedAt: DateTime.fromMillisecondsSinceEpoch(fromMs, isUtc: true),
+          sortKey: 1,
+          floor: 1,
+          content: Content(<Block>[
+            TextBlock(<Inline>[TextRun(longOpBody)]),
+          ]),
+          contentHash: 'h_s1',
+        ),
+        Post(
+          id: 'pid_scroll_2',
+          authorId: 'u2',
+          authorName: 'bob',
+          rawHtml: '二楼过渡回复内容' * 30,
+          postedAt: DateTime.fromMillisecondsSinceEpoch(
+            fromMs + 60000,
+            isUtc: true,
+          ),
+          sortKey: 2,
+          floor: 2,
+          content: Content(<Block>[
+            TextBlock(<Inline>[TextRun('二楼过渡回复内容' * 30)]),
+          ]),
+          contentHash: 'h_s2',
+        ),
+        Post(
+          id: 'pid_scroll_3',
+          authorId: 'u3',
+          authorName: 'target_carol',
+          rawHtml: '三楼关键结论：定位楼层必须滚动到视口顶部可见。',
+          postedAt: DateTime.fromMillisecondsSinceEpoch(
+            fromMs + 120000,
+            isUtc: true,
+          ),
+          sortKey: 3,
+          floor: 3,
+          content: Content(<Block>[
+            TextBlock(<Inline>[const TextRun('三楼关键结论：定位楼层必须滚动到视口顶部可见。')]),
+          ]),
+          contentHash: 'h_s3',
+        ),
+      ];
+      env.adapter.threadPages['t_scroll_floor'] = ThreadPage(
+        threadId: 't_scroll_floor',
+        title: '验证点击楼层滚动定位帖',
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        posts: posts,
+      );
+      await env.db
+          .into(env.db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_scroll_floor',
+              boardId: '2',
+              title: '验证点击楼层滚动定位帖',
+              authorName: 'op_alice',
+              authorId: 'u1',
+              createdDateMs: fromMs,
+              replyCount: const Value<int>(3),
+              viewCount: const Value<int>(100),
+              lastPostAtMs: toMs,
+              lastPosterName: 'target_carol',
+              fetchedAtMs: toMs,
+            ),
+          );
+      await env.db
+          .into(env.db.dailyReadLogTable)
+          .insert(
+            DailyReadLogTableCompanion.insert(
+              siteId: '4d4y',
+              dateKey: yesterdayKey,
+              threadId: 't_scroll_floor',
+              firstOpenedAtMs: yestMs,
+              lastOpenedAtMs: yestMs,
+            ),
+          );
+
+      final editionSteps = <AiStepEntry>[
+        const AiStepEntry(
+          id: 'ed_s1',
+          phase: AiRunPhase.tooling,
+          title: '同步 Discovery 最新帖子',
+          detail: '候选 8 帖（追更 1）',
+          status: AiStepStatus.done,
+          toolName: 'forum_sync',
+          durationMs: 420,
+        ),
+        const AiStepEntry(
+          id: 'ed_s2',
+          phase: AiRunPhase.tooling,
+          title: 'VFS 查阅核心楼层',
+          detail: '核验 t_scroll_floor #3',
+          status: AiStepStatus.done,
+          toolName: 'sh',
+          durationMs: 780,
+        ),
+      ];
+      final recapSteps = <AiStepEntry>[
+        const AiStepEntry(
+          id: 'rc_s1',
+          phase: AiRunPhase.tooling,
+          title: '收集昨日足迹与同版讨论',
+          detail: '深读 1 帖',
+          status: AiStepStatus.done,
+          durationMs: 310,
+        ),
+        const AiStepEntry(
+          id: 'rc_s2',
+          phase: AiRunPhase.streaming,
+          title: '撰写昨日手账与结局',
+          status: AiStepStatus.done,
+          durationMs: 1290,
+        ),
+      ];
+
+      final todayArtifact = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId(todayKey, boardId: '2'),
+        kind: LivingArtifactKind.daily,
+        dateKey: todayKey,
+        title: '$todayKey · Discovery 日报',
+        createdAtMs: fromMs,
+        updatedAtMs: toMs,
+        payload: LivingArtifactPayload(
+          catchup: DailyCatchupPayload(
+            editions: <CatchupEdition>[
+              CatchupEdition(
+                id: 'ed_1',
+                fromMs: fromMs,
+                toMs: toMs,
+                createdAtMs: toMs,
+                kind: 'brief',
+                steps: editionSteps,
+                elapsedMs: 1200,
+                auditSummary: '1 条头条 · 1.2s',
+                brief: const CatchupBriefEdition(
+                  pulse: '测试楼层定位 [T1#3]',
+                  threadRefs: <String, BriefThreadRef>{
+                    'T1': BriefThreadRef(
+                      ref: 'T1',
+                      threadId: 't_scroll_floor',
+                      boardId: '2',
+                      title: '验证点击楼层滚动定位帖',
+                      postIdByFloor: <int, String>{
+                        1: 'pid_scroll_1',
+                        2: 'pid_scroll_2',
+                        3: 'pid_scroll_3',
+                      },
+                    ),
+                  },
+                  leadStories: <BriefLeadStory>[
+                    BriefLeadStory(
+                      headline: '三楼定位验证',
+                      kicker: '社区焦点',
+                      tag: '实测',
+                      threadRefs: <String>['T1'],
+                      threadIds: <String>['t_scroll_floor'],
+                      prose: '三楼提出了核心结论 [T1#3]。',
+                      picks: <BriefLeadPick>[
+                        BriefLeadPick(
+                          ref: 'T1',
+                          threadId: 't_scroll_floor',
+                          boardId: '2',
+                          title: '验证点击楼层滚动定位帖',
+                          label: '三楼关键结论',
+                          jumpFloor: 3,
+                          jumpPostId: 'pid_scroll_3',
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final store = container.read(livingArtifactStoreProvider);
+      await store.save(todayArtifact);
+
+      final yesterdayArtifact = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId(yesterdayKey, boardId: '2'),
+        kind: LivingArtifactKind.daily,
+        dateKey: yesterdayKey,
+        title: '$yesterdayKey · Discovery 日报',
+        createdAtMs: yestMs,
+        updatedAtMs: yestMs,
+        payload: LivingArtifactPayload(
+          catchup: DailyCatchupPayload(
+            recap: DayRecap(
+              dayLine: '昨日手账一句话',
+              journalTitle: '昨日复盘手账',
+              journalProse: '昨天读了定位验证帖。',
+              generatedAtMs: yestMs,
+              steps: recapSteps,
+              elapsedMs: 1600,
+              auditSummary: '真结局 1 · 1.6s',
+            ),
+          ),
+        ),
+      );
+      await store.save(yesterdayArtifact);
+      container.read(selectedHubDateProvider.notifier).set(todayKey);
+      container.read(selectedHubBoardIdProvider.notifier).set('2');
+
+      await tester.binding.setSurfaceSize(const Size(900, 620));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: IntelligenceHubPage(
+                clock: () => now,
+                onOpenThread: (_) {},
+                onOpenSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+
+      // 1. Today's persisted edition trajectory is collapsed initially and expandable.
+      final edLedger = find.byKey(const Key('catchup_edition_ledger_ed_1'));
+      expect(edLedger, findsOneWidget);
+      expect(find.text('VFS 查阅核心楼层'), findsNothing);
+      await tester.tap(
+        find.descendant(
+          of: edLedger,
+          matching: find.byKey(const Key('editorial_step_ledger_header')),
+        ),
+      );
+      await _settle(tester);
+      expect(find.text('VFS 查阅核心楼层'), findsOneWidget);
+
+      // 2. Clicking floor link opens ThreadPeekSheet and scrolls to focused #3 floor.
+      await tester.tap(
+        find.byKey(const Key('brief_lead_pick_t_scroll_floor_3')),
+      );
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.byKey(const Key('thread_peek_desktop_drawer')),
+        findsOneWidget,
+      );
+      final peekScrollFinder = find.byKey(const Key('thread_peek_scroll_view'));
+      expect(peekScrollFinder, findsOneWidget);
+      final peekScroll = tester.widget<SingleChildScrollView>(peekScrollFinder);
+      expect(peekScroll.controller!.position.pixels, greaterThan(0));
+      final focusRect = tester.getRect(find.text('定位楼层'));
+      final scrollRect = tester.getRect(peekScrollFinder);
+      expect(focusRect.top, greaterThanOrEqualTo(scrollRect.top - 2));
+      expect(focusRect.bottom, lessThanOrEqualTo(scrollRect.bottom + 2));
+      await tester.tap(find.byKey(const Key('thread_peek_close_btn')));
+      await _settle(tester);
+
+      // 3. Yesterday's frozen Recap persisted trajectory is collapsed initially and expandable.
+      await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
+      await _settle(tester);
+      final recapLedger = find.byKey(Key('daily_recap_ledger_$yesterdayKey'));
+      expect(recapLedger, findsOneWidget);
+      expect(find.text('撰写昨日手账与结局'), findsNothing);
+      await tester.tap(
+        find.descendant(
+          of: recapLedger,
+          matching: find.byKey(const Key('editorial_step_ledger_header')),
+        ),
+      );
+      await _settle(tester);
+      expect(find.text('撰写昨日手账与结局'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 4. Mobile compact (360×640, 1.5x text scale) walkthrough:
+      //    - Running compact sticky trajectory with 10 steps scrolls without overflow.
+      //    - Clicking floor link with null jumpPostId resolves targetFloor (#3) in mobile
+      //      DraggableScrollableSheet and scrolls to the focused floor.
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+
+      // Seed an edition with a missing jumpPostId to verify targetFloor fallback + mobile scroll.
+      final mobileTodayArtifact = LivingArtifact(
+        siteId: '4d4y',
+        id: LivingArtifact.dailyId(todayKey, boardId: '2'),
+        kind: LivingArtifactKind.daily,
+        dateKey: todayKey,
+        title: '$todayKey · Discovery 日报',
+        createdAtMs: fromMs,
+        updatedAtMs: toMs,
+        payload: LivingArtifactPayload(
+          catchup: DailyCatchupPayload(
+            editions: <CatchupEdition>[
+              CatchupEdition(
+                id: 'ed_older',
+                fromMs: fromMs - 3600000,
+                toMs: fromMs,
+                createdAtMs: fromMs,
+                kind: 'brief',
+                steps: editionSteps,
+                elapsedMs: 950,
+                auditSummary: '早期期 · 0.9s',
+                brief: const CatchupBriefEdition(pulse: '早盘简报气象'),
+              ),
+              CatchupEdition(
+                id: 'ed_1',
+                fromMs: fromMs,
+                toMs: toMs,
+                createdAtMs: toMs,
+                kind: 'brief',
+                steps: editionSteps,
+                elapsedMs: 1200,
+                auditSummary: '1 条头条 · 1.2s',
+                brief: const CatchupBriefEdition(
+                  pulse: '移动速览定位验证',
+                  threadRefs: <String, BriefThreadRef>{
+                    'T1': BriefThreadRef(
+                      ref: 'T1',
+                      threadId: 't_scroll_floor',
+                      boardId: '2',
+                      title: '验证点击楼层滚动定位帖',
+                    ),
+                  },
+                  leadStories: <BriefLeadStory>[
+                    BriefLeadStory(
+                      headline: '无 postId 楼层定位验证',
+                      kicker: '社区焦点',
+                      tag: '实测',
+                      threadRefs: <String>['T1'],
+                      threadIds: <String>['t_scroll_floor'],
+                      prose: '三楼提出了核心结论 [T1#3]。',
+                      picks: <BriefLeadPick>[
+                        BriefLeadPick(
+                          ref: 'T1',
+                          threadId: 't_scroll_floor',
+                          boardId: '2',
+                          title: '验证点击楼层滚动定位帖',
+                          label: '三楼关键结论',
+                          jumpFloor: 3,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await store.save(mobileTodayArtifact);
+
+      // Inject a live 10-step running task into the orchestrator to verify
+      // compact sticky catchup bar scrolling at 320×568 @ 1.5x across themes.
+      final liveTaskId = AiTaskOrchestrator.dailyKey(todayKey, boardId: '2');
+      final longLiveSteps = <AiStepEntry>[
+        for (var i = 1; i <= 10; i++)
+          AiStepEntry(
+            id: 'live_s_$i',
+            phase: AiRunPhase.tooling,
+            title: '实时步骤 $i · VFS 检索与交叉核验',
+            detail: 'sh cat /threads/t_$i/posts.md',
+            status: i == 10 ? AiStepStatus.running : AiStepStatus.done,
+            toolName: i.isEven ? 'sh' : 'sql',
+            durationMs: i == 10 ? null : 240 + i * 30,
+          ),
+      ];
+      container.read(selectedHubDateProvider.notifier).set(todayKey);
+      container.read(selectedHubBoardIdProvider.notifier).set('2');
+
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        await tester.binding.setSurfaceSize(const Size(320, 568));
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 568),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(theme),
+                home: Scaffold(
+                  body: SingleChildScrollView(
+                    child: DailyTodayView(
+                      editions: mobileTodayArtifact.payload.catchup!.editions,
+                      dismissedCardIds: const <String>{},
+                      preOpenSeenUpToMs: 0,
+                      localActiveCount: 0,
+                      lastEditionToMs: toMs,
+                      showCatchupBar: true,
+                      running: true,
+                      stageProgress: null,
+                      stepLedger: AiStepLedgerSnapshot(
+                        phase: AiRunPhase.tooling,
+                        headline: '实时步骤 10 · VFS 检索与交叉核验',
+                        steps: longLiveSteps,
+                        elapsedMs: 4200,
+                      ),
+                      elapsedMs: 4200,
+                      streamingEdition: null,
+                      legacyEntries: const <TimelineDeltaEntry>[],
+                      focusedCardId: null,
+                      developerMode: false,
+                      currentMaxFloorByTid: const <String, int>{},
+                      invalidatedCardIds: const <String>{},
+                      regeneratingCardIds: const <String>{},
+                      boardLabel: (id) => id == '2' ? 'Discovery' : id,
+                      onTriggerCatchup: () {},
+                      onStopCatchup: () {},
+                      onDiscardPartialEdition: (_) {},
+                      onJumpFloor: (_, _, _) {},
+                      onOpenThread: (_, _, _) {},
+                      onToggleDismiss: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+        final liveScrollFinder = find.byKey(
+          const Key('editorial_step_ledger_scroll'),
+        );
+        expect(liveScrollFinder, findsOneWidget);
+        final liveScroll = tester.widget<SingleChildScrollView>(
+          liveScrollFinder,
+        );
+        expect(liveScroll.controller!.position.maxScrollExtent, greaterThan(0));
+        if (theme == DejavuThemeTokens.builtInThemes.first) {
+          // Auto-scrolled to bottom on first mount when running with multi-steps.
+          expect(
+            liveScroll.controller!.position.pixels,
+            closeTo(liveScroll.controller!.position.maxScrollExtent, 2.0),
+          );
+        }
+        // User can scroll back up to inspect earlier steps (and theme rebuild
+        // respects their manual scroll position without snatching back).
+        final beforeDrag = liveScroll.controller!.position.pixels;
+        await tester.drag(liveScrollFinder, const Offset(0, 140));
+        await tester.pump();
+        expect(liveScroll.controller!.position.pixels, lessThan(beforeDrag));
+        expect(tester.takeException(), isNull);
+      }
+
+      // Mobile IntelligenceHubPage walkthrough (390×700):
+      // 1) Older collapsed edition expands and exposes its own persisted trajectory ledger.
+      // 2) Floor pick WITHOUT jumpPostId opens mobile DraggableScrollableSheet and scrolls to #3.
+      // 3) Entering full thread promotes resolved ContainingPost('pid_scroll_3').
+      ThreadSelection? promotedFromMobile;
+      await tester.binding.setSurfaceSize(const Size(390, 700));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MediaQuery(
+            data: const MediaQueryData(
+              size: Size(390, 700),
+              disableAnimations: true,
+            ),
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.songYan,
+              ),
+              home: Scaffold(
+                body: IntelligenceHubPage(
+                  clock: () => now,
+                  onOpenThread: (sel) => promotedFromMobile = sel,
+                  onOpenSettings: () {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      // Verify liveTaskId unused warning avoided.
+      expect(liveTaskId, isNotEmpty);
+
+      // Expand collapsed older edition and expand its persisted trajectory ledger.
+      final expandOlder = find.byKey(
+        const Key('catchup_edition_expand_ed_older'),
+      );
+      await tester.ensureVisible(expandOlder);
+      await tester.tap(expandOlder);
+      await _settle(tester);
+      final olderLedger = find.byKey(
+        const Key('catchup_edition_ledger_ed_older'),
+      );
+      expect(olderLedger, findsOneWidget);
+      await tester.ensureVisible(olderLedger);
+      await tester.tap(
+        find.descendant(
+          of: olderLedger,
+          matching: find.byKey(const Key('editorial_step_ledger_header')),
+        ),
+      );
+      await _settle(tester);
+      expect(find.text('VFS 查阅核心楼层'), findsOneWidget);
+
+      // Tap floor link (no jumpPostId, only jumpFloor=3) -> opens mobile peek sheet & scrolls to #3.
+      final pickFinder = find.byKey(
+        const Key('brief_lead_pick_t_scroll_floor_3'),
+      );
+      await tester.ensureVisible(pickFinder);
+      await tester.tap(pickFinder);
+      await _settle(tester);
+      expect(tester.takeException(), isNull);
+      final mobilePeekScroll = find.byKey(const Key('thread_peek_scroll_view'));
+      expect(mobilePeekScroll, findsOneWidget);
+      final mobileScrollWidget = tester.widget<SingleChildScrollView>(
+        mobilePeekScroll,
+      );
+      expect(mobileScrollWidget.controller!.position.pixels, greaterThan(0));
+      final mobileFocusRect = tester.getRect(find.text('定位楼层'));
+      final mobileViewportRect = tester.getRect(mobilePeekScroll);
+      expect(
+        mobileFocusRect.top,
+        greaterThanOrEqualTo(mobileViewportRect.top - 2),
+      );
+      expect(
+        mobileFocusRect.bottom,
+        lessThanOrEqualTo(mobileViewportRect.bottom + 2),
+      );
+      expect(find.text('定位 #3 →'), findsOneWidget);
+
+      // Promote to full thread -> passes resolved ContainingPost('pid_scroll_3').
+      await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
+      await _settle(tester);
+      expect(promotedFromMobile?.threadId, 't_scroll_floor');
+      expect(promotedFromMobile?.locator, const ContainingPost('pid_scroll_3'));
+      expect(promotedFromMobile?.spotlightOnEnter, isTrue);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
 }
 
 class _ControllableRecapLlm implements LlmProvider {

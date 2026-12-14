@@ -1859,5 +1859,65 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'EditorialLiveStepLedger with maxTimelineHeight scrolls long running trajectories cleanly without overflow',
+      (tester) async {
+        final steps = <EditorialLiveStep>[
+          for (var i = 1; i <= 14; i++)
+            EditorialLiveStep(
+              id: 's_$i',
+              title: '步骤 $i · 检索论坛与验证引用',
+              detail: '执行命令 $i 查验楼层详情',
+              status: i == 14
+                  ? EditorialStepStatus.running
+                  : EditorialStepStatus.done,
+              durationMs: i == 14 ? null : 300 + i * 20,
+            ),
+        ];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 340,
+                child: EditorialLiveStepLedger(
+                  phase: EditorialAiProgressPhase.tooling,
+                  headline: '正在检索与成稿',
+                  steps: steps,
+                  elapsedMs: 4200,
+                  maxTimelineHeight: 160,
+                  onStop: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        final scrollFinder = find.byKey(
+          const Key('editorial_step_ledger_scroll'),
+        );
+        expect(scrollFinder, findsOneWidget);
+        final scrollView = tester.widget<SingleChildScrollView>(scrollFinder);
+        final controller = scrollView.controller!;
+        expect(controller.position.maxScrollExtent, greaterThan(0));
+        // Running multi-step ledger auto-scrolls to the newest bottom step on mount.
+        expect(
+          controller.position.pixels,
+          closeTo(controller.position.maxScrollExtent, 1.0),
+        );
+        // User can drag down (scroll up) to inspect earlier steps.
+        await tester.drag(scrollFinder, const Offset(0, 120));
+        await tester.pump();
+        expect(
+          controller.position.pixels,
+          lessThan(controller.position.maxScrollExtent),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

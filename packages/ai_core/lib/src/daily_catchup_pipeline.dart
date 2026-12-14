@@ -338,6 +338,8 @@ final class DailyCatchupPipeline {
         final statusLine = candidates.isEmpty
             ? '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel无新回复'
             : '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
+        ledger.complete(receiptSummary: statusLine);
+        final quietSnap = ledger.snapshot;
         final quietEdition = CatchupEdition(
           id: editionId,
           fromMs: finalWindow.fromMs,
@@ -350,6 +352,9 @@ final class DailyCatchupPipeline {
           model: request.model,
           syncedBoardIds: syncedBoards.isEmpty ? boards : syncedBoards,
           candidateCount: candidates.length,
+          steps: quietSnap.steps,
+          elapsedMs: quietSnap.elapsedMs,
+          auditSummary: quietSnap.buildReceiptSummary(),
         );
         final saved = await _saveEdition(
           existing: existing,
@@ -367,7 +372,6 @@ final class DailyCatchupPipeline {
             detail: statusLine,
           ),
         );
-        ledger.complete(receiptSummary: statusLine);
         runTrace.finish(status: 'completed', finalOutputPreview: statusLine);
         return saved;
       }
@@ -923,6 +927,16 @@ final class DailyCatchupPipeline {
           if (!featuredTids.contains(c.thread.id)) c.toRestRow(),
       ];
 
+      final briefReceipt =
+          '${brief.leadStories.length} 条头条 · ${brief.quickScan.length} 条速览';
+      if (ledger.snapshot.phase != AiRunPhase.completed) {
+        ledger.complete(receiptSummary: briefReceipt);
+      }
+      final finalSnap = ledger.snapshot;
+      final rawBriefAudit = finalSnap.buildReceiptSummary();
+      final briefAudit = rawBriefAudit.endsWith('s')
+          ? rawBriefAudit
+          : '$rawBriefAudit · ${(finalSnap.elapsedMs / 1000).toStringAsFixed(1)}s';
       final finalEdition = CatchupEdition(
         id: editionId,
         fromMs: finalWindow.fromMs,
@@ -940,6 +954,9 @@ final class DailyCatchupPipeline {
         cacheHits: cacheHits,
         promptTokens: totalPromptTokens,
         completionTokens: totalCompletionTokens,
+        steps: finalSnap.steps,
+        elapsedMs: finalSnap.elapsedMs,
+        auditSummary: briefAudit,
       );
 
       stage2Watch.stop();
@@ -970,12 +987,6 @@ final class DailyCatchupPipeline {
         scopedBoardId: scopedBoardId,
         edition: finalEdition,
       );
-      if (!useVfsAgent) {
-        ledger.complete(
-          receiptSummary:
-              '${brief.leadStories.length} 条头条 · ${brief.quickScan.length} 条速览',
-        );
-      }
       onProgress?.call(
         AiStageProgress(
           stepIndex: 3,
@@ -1895,6 +1906,16 @@ final class DailyCatchupPipeline {
         },
       );
 
+      final recapReceipt =
+          '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length}';
+      if (ledger.snapshot.phase != AiRunPhase.completed) {
+        ledger.complete(receiptSummary: recapReceipt);
+      }
+      final recapSnap = ledger.snapshot;
+      final rawRecapAudit = recapSnap.buildReceiptSummary();
+      final recapAudit = rawRecapAudit.endsWith('s')
+          ? rawRecapAudit
+          : '$rawRecapAudit · ${(recapSnap.elapsedMs / 1000).toStringAsFixed(1)}s';
       final nowMs = clock().toUtc().millisecondsSinceEpoch;
       final recap = DayRecap(
         dayLine: validated.dayLine,
@@ -1918,6 +1939,9 @@ final class DailyCatchupPipeline {
         footprintBoardIds: footprintBoardIds,
         droppedClaims: validated.droppedClaims,
         droppedReasons: validated.droppedReasons,
+        steps: recapSnap.steps,
+        elapsedMs: recapSnap.elapsedMs,
+        auditSummary: recapAudit,
       );
       final updatedCatchup = prevCatchup.copyWith(recap: recap);
       final updatedArtifact = LivingArtifact(
@@ -1944,13 +1968,6 @@ final class DailyCatchupPipeline {
         updatedAtMs: nowMs,
       );
       await store.save(updatedArtifact);
-      if (!useVfsAgent) {
-        ledger.complete(
-          receiptSummary:
-              '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length}',
-        );
-      }
-
       onProgress?.call(
         const AiStageProgress(
           stepIndex: 2,

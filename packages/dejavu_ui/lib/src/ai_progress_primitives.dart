@@ -350,6 +350,7 @@ class EditorialLiveStepLedger extends StatefulWidget {
     this.onStop,
     this.onSkipTool,
     this.initiallyExpanded,
+    this.maxTimelineHeight,
     super.key,
   });
 
@@ -367,6 +368,12 @@ class EditorialLiveStepLedger extends StatefulWidget {
   final void Function(String toolName)? onSkipTool;
   final bool? initiallyExpanded;
 
+  /// Optional maximum height for the expanded step timeline. When set, the
+  /// timeline wraps itself in a bounded vertical `SingleChildScrollView` so
+  /// long multi-turn runs stay scrollable without overflowing sticky headers
+  /// or pushing content off-screen.
+  final double? maxTimelineHeight;
+
   @override
   State<EditorialLiveStepLedger> createState() =>
       _EditorialLiveStepLedgerState();
@@ -378,7 +385,8 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
   Timer? _stopwatchTimer;
   DateTime? _runOrigin;
   int _liveElapsedMs = 0;
-
+  final ScrollController _timelineScrollCtrl = ScrollController();
+  bool _timelinePinnedToBottom = true;
   bool get _isRunning =>
       widget.phase == EditorialAiProgressPhase.tooling ||
       widget.phase == EditorialAiProgressPhase.streaming;
@@ -396,6 +404,9 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
       _runOrigin = DateTime.now().subtract(
         Duration(milliseconds: widget.elapsedMs.clamp(0, 3600000)),
       );
+      if (widget.maxTimelineHeight != null && _expanded && _hasMultiSteps) {
+        _scheduleTimelineScrollToBottom();
+      }
     }
   }
 
@@ -444,6 +455,31 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
         Duration(milliseconds: widget.elapsedMs.clamp(0, 3600000)),
       );
     }
+    final oldTail = oldWidget.steps.lastOrNull;
+    final newTail = widget.steps.lastOrNull;
+    final tailChanged =
+        widget.steps.length != oldWidget.steps.length ||
+        oldTail?.id != newTail?.id ||
+        oldTail?.title != newTail?.title ||
+        oldTail?.detail != newTail?.detail ||
+        oldTail?.status != newTail?.status;
+    if (_isRunning &&
+        widget.maxTimelineHeight != null &&
+        _expanded &&
+        _timelinePinnedToBottom &&
+        tailChanged) {
+      _scheduleTimelineScrollToBottom();
+    }
+  }
+
+  void _scheduleTimelineScrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_timelineScrollCtrl.hasClients) return;
+      final maxExtent = _timelineScrollCtrl.position.maxScrollExtent;
+      if (maxExtent > 0) {
+        _timelineScrollCtrl.jumpTo(maxExtent);
+      }
+    });
   }
 
   void _syncStopwatch() {
@@ -482,6 +518,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
   @override
   void dispose() {
     _stopwatchTimer?.cancel();
+    _timelineScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -814,20 +851,46 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                 ],
               ),
             ),
-          if (reduce)
-            if (timelineRows.isNotEmpty)
-              Padding(
+          () {
+            Widget timelineBody = const SizedBox.shrink();
+            if (timelineRows.isNotEmpty) {
+              Widget listWidget = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: timelineRows,
+              );
+              final cap = widget.maxTimelineHeight;
+              if (cap != null && cap > 0) {
+                listWidget = ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: cap),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (n) {
+                      if (n.metrics.axis == Axis.vertical) {
+                        _timelinePinnedToBottom =
+                            (n.metrics.maxScrollExtent - n.metrics.pixels) <=
+                            24.0;
+                      }
+                      return true;
+                    },
+                    child: SingleChildScrollView(
+                      key: const Key('editorial_step_ledger_scroll'),
+                      controller: _timelineScrollCtrl,
+                      primary: false,
+                      child: listWidget,
+                    ),
+                  ),
+                );
+              }
+              timelineBody = Padding(
                 key: const Key('editorial_step_ledger_timeline'),
                 padding: const EdgeInsets.only(top: 6, bottom: 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: timelineRows,
-                ),
-              )
-            else
-              const SizedBox.shrink()
-          else
-            AnimatedSize(
+                child: listWidget,
+              );
+            }
+            if (reduce) {
+              return timelineBody;
+            }
+            return AnimatedSize(
               duration: const Duration(milliseconds: 240),
               curve: DejavuMotion.standardCurve,
               alignment: Alignment.topCenter,
@@ -835,18 +898,10 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                 opacity: timelineRows.isNotEmpty ? 1.0 : 0.0,
                 duration: const Duration(milliseconds: 200),
                 curve: DejavuMotion.standardCurve,
-                child: timelineRows.isNotEmpty
-                    ? Padding(
-                        key: const Key('editorial_step_ledger_timeline'),
-                        padding: const EdgeInsets.only(top: 6, bottom: 2),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: timelineRows,
-                        ),
-                      )
-                    : const SizedBox.shrink(),
+                child: timelineBody,
               ),
-            ),
+            );
+          }(),
         ],
       ),
     );
