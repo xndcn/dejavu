@@ -110,7 +110,10 @@ void main() {
             provider: provider,
             model: 'stub-model',
             forum: forum,
+            clock: () => DateTime.utc(2026, 12, 10, 12),
           );
+          expect(provider.system, contains('2026-12-10T12:00:00.000Z'));
+          expect(provider.maxTokens, 3200);
           expect(res.arm, arm);
           expect(res.totalTokens, greaterThan(0));
           expect(res.toJson()['taskId'], task.id);
@@ -123,6 +126,8 @@ void main() {
 final class _StubBenchProvider implements LlmProvider {
   _StubBenchProvider({required this.reply});
   final String reply;
+  String? system;
+  int? maxTokens;
 
   @override
   String get id => 'stub';
@@ -144,6 +149,8 @@ final class _StubBenchProvider implements LlmProvider {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
   }) async* {
+    system = messages.first.content;
+    maxTokens = opts?.maxTokens;
     yield LlmChunk(text: reply);
     yield const LlmChunk(
       text: '',

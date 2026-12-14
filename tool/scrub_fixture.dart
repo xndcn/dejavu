@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:enough_convert/enough_convert.dart';
 import 'package:html/parser.dart' as html_parser;
 
+import 'forum_fixture.dart';
+
 const _expectedFixtures = <String>[
   'd-fid2.html',
   'd-fid2-digest.html',
@@ -78,6 +80,15 @@ Future<void> main(List<String> args) async {
   }
 
   var failed = false;
+  try {
+    await readForumFixture(root.uri.resolve('tool/'));
+  } on FileSystemException {
+    stderr.writeln('Missing reviewed forum fixture');
+    failed = true;
+  } on FormatException catch (error) {
+    stderr.writeln(error.message);
+    failed = true;
+  }
 
   // Verify no forbidden third-party or header files were committed.
   for (final entity in root.listSync(recursive: true, followLinks: false)) {
@@ -89,7 +100,11 @@ Future<void> main(List<String> args) async {
       continue;
     }
     final name = path.split('/').last;
-    if (_forbiddenBasenames.contains(name) || name.endsWith('.headers')) {
+    if (_forbiddenBasenames.contains(name) ||
+        name.endsWith('.headers') ||
+        (path.startsWith('${root.path}/tool/fixtures/') &&
+            name.endsWith('.gz') &&
+            path != '${root.path}/tool/$forumFixture')) {
       stderr.writeln('Forbidden file detected: $path');
       failed = true;
     }
@@ -139,7 +154,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   stdout.writeln(
-    'fixtures: verified (${_expectedFixtures.length} scrubbed GBK files)',
+    'fixtures: verified (${_expectedFixtures.length} scrubbed GBK files and 1 reviewed forum snapshot)',
   );
 }
 

@@ -35,6 +35,7 @@ class ForumIntelligenceSource implements IntelligenceSource {
       final id = row.threadId,
           meta = await metadata(id),
           summary = await summaries.load(siteId, id);
+      final seen = row.lastReplyCountSeen;
       final excerpt = summary == null
           ? PostExcerptBuilder.build(await firstPage(id))
           : ThreadSummaryService.extractLeadBrief(
@@ -48,8 +49,12 @@ class ForumIntelligenceSource implements IntelligenceSource {
           meta?.title ?? '帖子 #$id',
           excerpt: excerpt,
           lastReadPostId: row.lastReadPostId,
+          // Match v_reading_log.reply_delta, including absent and shrinking totals.
+          deltaReplies: seen != null && meta != null && meta.replyCount > seen
+              ? meta.replyCount - seen
+              : 0,
         ),
-        repliesSeen: row.lastReplyCountSeen,
+        repliesSeen: seen,
       ));
     }
     return result;

@@ -1,0 +1,7 @@
+{
+  "seed": "baseline",
+  "steps": [
+    {"sql": {"query": "SELECT board_id, board_name, count(*) AS threads, sum(cached_posts) AS floors FROM v_threads GROUP BY board_id, board_name ORDER BY board_id"}},
+    {"sql": {"query": "SELECT date(posted_ms/1000,'unixepoch','+8 hours') AS day, count(*) AS floors, count(DISTINCT tid) AS active_threads, count(DISTINCT author_id) AS authors FROM v_posts GROUP BY day ORDER BY day"}}
+  ]
+}

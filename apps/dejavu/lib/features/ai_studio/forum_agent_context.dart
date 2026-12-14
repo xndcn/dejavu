@@ -690,6 +690,7 @@ class ForumAgentContext extends AgentForumContext {
     repository.db,
     siteId: siteId,
     catalog: catalog,
+    clock: () => repository.now,
   );
 
   @override

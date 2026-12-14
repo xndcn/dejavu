@@ -123,6 +123,8 @@
 
 - [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 在会话级 `TEMP VIEW`（零 Schema 迁移、零落盘变更）暴露 10 个按当前 `site_id` 隔离的只读语义视图（`v_threads`、`v_posts`、`v_thread_snapshots`、`v_favorites`、`v_notes`、`v_highlights`、`v_reading_log`、`v_summaries`、`v_artifacts` 与 `post_cache_fts`），通过静态只读白名单校验 + `PRAGMA query_only = ON` + `500` 行/`600` 字单格裁剪上限，物理隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 与底层物理表。[回归测试](../../packages/forum_store/test/agent_sql_executor_test.dart) · [详细规格](agent-vfs.md)
 
+[AgentSqlExecutor.loadLivingArtifacts](../../packages/forum_store/lib/src/agent_sql_executor.dart) 渲染阅读记忆时使用可注入的 clock，默认读取当前时间。App 层由 [ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 传入仓库时钟，使 VFS 近期课题的剩余天数与模拟时间同步。仅影响投影，不改写记忆或迁移数据库。[离线时钟](agent-vfs.md#6-真实论坛快照与离线回放)
+
 ## Schema v18 与我的发言镜像 / 发帖源码索引（`MyActivityStore`）
 
 - Schema v18 为 `post_cache` 无损新增 `can_edit` 列（默认 `false`），并新增 3 张受保护表：`my_thread_mirror`（主键 `(site_id, thread_id)`）、`my_post_mirror`（主键 `(site_id, post_id)`）与 `authored_post_source`（主键 `(site_id, post_id)`）；均列入 `kProtectedTables` 免疫容量淘汰，并在登出时经 `clearRemoteActivityMirror(siteId)` 清理用户远端发言镜像防串号；`ComposeDraftKind` 扩展 `editPost` 支持编辑中草稿持久化。[tables.dart](../../packages/forum_store/lib/src/tables.dart) · [database.dart](../../packages/forum_store/lib/src/database.dart) · [my_activity_store.dart](../../packages/forum_store/lib/src/my_activity_store.dart) · [回归测试](../../packages/forum_store/test/compose_draft_store_test.dart)

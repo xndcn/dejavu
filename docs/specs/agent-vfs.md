@@ -1,7 +1,7 @@
 # Agent VFS、只读 SQL 语义层与虚拟 Shell（`agent-vfs`）
 
 > 状态：Phase 2 已全面切流至全站生产路径（移除旧 17 工具 `DejavuAgentToolset` 与 15 项遗留工具 Schema，全站 AI 工作流统一运行在 5 工具正交架构 `sql` + `sh` + `forum_sync` + 可选 `web_search`/`fetch_url` 上）
-> 核对日期：2026-12-10
+> 核对日期：2026-12-14
 > 上游设计：[`docs/specs/ai.md`](ai.md)、[`docs/specs/storage.md`](storage.md)、[`docs/specs/ai-studio.md`](ai-studio.md)
 
 ## 实现锚点
@@ -17,13 +17,16 @@
 | 全站 AI 服务切流（`ForumResearchAgent`、`ThreadQaService`、`ThreadSummaryService`、`DailyRecapService`、`TopicBroadsheetService`、`WatchlistRadarService`） | [`packages/ai_core/lib/src/forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`packages/ai_core/lib/src/thread_qa_service.dart`](../../packages/ai_core/lib/src/thread_qa_service.dart)、[`packages/ai_core/lib/src/thread_summary_service.dart`](../../packages/ai_core/lib/src/thread_summary_service.dart) | `packages/ai_core/test/forum_research_agent_test.dart`、`packages/ai_core/test/thread_qa_service_test.dart` |
 | 提示词工坊统一 5 工具 Schema / VFS 协作规范与全量系统提示词拼装预览 | [`packages/ai_core/lib/src/prompt_registry.dart`](../../packages/ai_core/lib/src/prompt_registry.dart)、[`packages/ai_core/lib/src/web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart)、[`apps/dejavu/lib/features/settings/prompt_workshop.dart`](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`apps/dejavu/test/settings_test.dart` |
 | 开发者调试工作台「VFS / SQL / Shell 交互沙盒」与 `AiRunTrace`（SQL 行数 / sh exitCode+溢写 / forum_sync 同步数徽标） | [`apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart`](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)、[`apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart`](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) | `apps/dejavu/test/debug_workbench_test.dart` |
-| 离线与真实 LLM 回归评测框架（脱敏合成 4D4Y 语料库、16 题 4 类难度集、VFS+SQL+sh 准确率/引用率/Token/轮次回归） | [`packages/ai_core/lib/src/vfs/vfs_benchmark.dart`](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart)、[`tool/bench_vfs_agent.dart`](../../tool/bench_vfs_agent.dart) | `packages/ai_core/test/vfs_benchmark_test.dart` |
+| VFS Benchmark CLI 与 16 道回归题 | [独立基准入口](../../tool/bench_vfs_agent.dart)、[题库与运行器](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) | [题库、引用和运行器测试](../../packages/ai_core/test/vfs_benchmark_test.dart) |
+| 真实论坛快照采集与导入 | [采集](../../apps/dejavu/tool/capture_forum.dart)、[编码](../../apps/dejavu/tool/simulated_forum/capture.dart)、[解码](../../apps/dejavu/tool/simulated_forum/snapshot.dart) | [原页回归](../../apps/dejavu/test/simulated_forum_test.dart) |
+| 脱敏导出与随仓库数据 | [导出](../../tool/scrub_forum.py)、[数据契约](../../tool/fixtures/README.md)、[已审核摘要](../../tool/forum_fixture.dart) | [Fixture 校验](../../tool/scrub_fixture.dart) |
+| 隔离回放、快照远端与时钟 | [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart)、[回放 CLI](../../tool/replay_forum.dart) | [统计示例](../../tool/forum_replay.json) |
 
 ---
 
 ## 1. 设计原则与五工具正交边界
 
-基于业界 2025–2026 实证（Vercel × Braintrust `bash-agent-evals`、Arize `PostgresFS vs SQL Skill`、AgentVFS `VFS-Bench 1.0`、Knock `just-bash`、Cursor Dynamic Context Discovery）与 Dejavu 自身 16 题真实 LLM 对照评测（`gpt-6.1-terra`：VFS+SQL+sh `16/16 = 100%` 全通 vs 旧 17 工具 `13/16 = 81.3%`，工具调用 `-48.8%`，Token `-14.9%`），Dejavu 全站生产 AI 工作流采用 **Hybrid SQL + 纯 Dart VFS/Shell + 显式远端工具** 五工具正交架构（不再保留旧 `DejavuAgentToolset`）：
+基于业界 2025–2026 实证（Vercel × Braintrust `bash-agent-evals`、Arize `PostgresFS vs SQL Skill`、AgentVFS `VFS-Bench 1.0`、Knock `just-bash`、Cursor Dynamic Context Discovery），Dejavu 全站生产 AI 工作流采用 **Hybrid SQL + 纯 Dart VFS/Shell + 显式远端工具** 五工具正交架构（不再保留旧 `DejavuAgentToolset`）：
 
 | 工具 | 领域与网络边界 | 核心职责 |
 |---|---|---|
@@ -144,12 +147,51 @@
 
 ---
 
-## 6. 离线与真实 LLM 回归评测框架
+## 6. 真实论坛快照与离线回放
 
-- [`packages/ai_core/lib/src/vfs/vfs_benchmark.dart`](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) 内置脱敏合成 4D4Y 评测语料与 **16 道分 4 类难度回归题**（单帖复杂追问 4 题、跨帖行情/专题对比 5 题、成员跨帖画像与溯源 4 题、多跳开放调研与个人知识库 3 题）。
-- [`tool/bench_vfs_agent.dart`](../../tool/bench_vfs_agent.dart) 支持：
-  - `--dry-run`：零网络离线校验语料库、16 题基准探针与 5 工具 Schema + `/VFS.md` 固定开销；
-  - `--base-url` / `--model` / `--api-key`（或环境变量 `DEJAVU_BENCH_*`）：连接任意 OpenAI 兼容模型跑真实 LLM 回归评测，输出 Markdown 与 JSON 详细报告。
+### 6.1 采集范围与数据边界
+
+[采集入口](../../apps/dejavu/tool/capture_forum.dart)仅在显式运行时使用 Linux 客户端当前登录态。读取现有会话到独立内存 CookieJar，通过 Discuz7Adapter 和 PageGuard 确认登录。只请求已登记版块的列表和主题页，单并发限速，限流、验证或登录失效时停止。无发帖、收藏、私信、成员资料、图片下载或 LLM 请求。日期按北京时间自然日，两个参数都包含当日。
+
+```sh
+dart run apps/dejavu/tool/capture_forum.dart 2026-12-11 2026-12-13
+```
+
+- 以 12 月 11 日至 13 日为例，按实际楼层时间筛选区间 `[2026-12-10T16:00Z, 2026-12-13T16:00Z)`。列表页按最新回复倒序，扫描到连续两页普通帖均早于开始时间或该版末页。日期精度的创建日按站点日期比较，保留结束后仍被顶起的候选。从尾页向前读取，直到首个含窗口前发言的页面或第一页。
+- [快照编码](../../apps/dejavu/tool/simulated_forum/capture.dart)保留窗口内新帖与老帖的新回复，记录真实 tid、pid、uid、昵称、原始页码、楼层、发布时间、已解析的编辑时间、客户端标记和 Content IR。未解析时间和窗口结束后编辑的楼层不入包。仅有最新版时无法找回历史正文。对已删除、被移走、不可访问和翻页期间变动的主题没有完整性保证。
+- 标题、分类、置顶、图片标记及浏览量采用实际采集时的列表元数据。回复数取最后可见楼层号减一，包含窗口前的楼层。统计窗口内实际发言请按 `v_posts` 计数。没有历史版本的标题和列表属性不适合用来判定历史状态。
+- 输出为版本 `4d4y-snapshot-v1` 的 gzip JSON，默认写入 `~/.local/share/dejavu-labs/` 下的新私有目录，文件权限 0600。不写 rawHtml、会话、附件下载授权或个人阅读数据。**正文和昵称仍属登录可见数据**，快照、内容查询结果及日志仅限本机使用，不进入仓库、模型或 CI。只有经单独脱敏、核对并登记的派生快照可进入版本库。
+
+### 6.2 从相同的快照重复回放
+
+默认使用[随仓库脱敏数据](../../tool/fixtures/README.md)。复现时固定文件、时区和输入顺序。重新采集可能得到变化后的内容。
+
+[脱敏程序](../../tool/scrub_forum.py)仅在制作新数据时使用。保留三天内真实主题、楼层、分页、作者与引用关系。标题和正文为筛选后的有序词语片段，用户、主题、帖子及引用标识在包内一致替换。发言与编辑时间取整到半小时，老帖开帖日期精确到月，浏览量取整到百次。媒体与模拟站点 URL 使用 offline.invalid。该版本适合检索与结构回归，不能用来验证原文忠实度或精确时点。门禁与默认回放共用[文件摘要校验](../../tool/forum_fixture.dart)，不会读取本机原始快照。
+
+```sh
+TZ=Asia/Shanghai dart run tool/replay_forum.dart < tool/forum_replay.json
+# 需要原文时，显式传入仓库外的私有数据文件
+TZ=Asia/Shanghai dart run tool/replay_forum.dart "$PRIVATE_SNAPSHOT" < tool/forum_replay.json
+```
+
+[离线 CLI](../../tool/replay_forum.dart)接受可选本地[快照文件](../../apps/dejavu/tool/simulated_forum/snapshot.dart)和 stdin JSON。缺失指定文件、未通过默认包摘要校验、未知格式、重复 ID、越界正文或旧的 fixture 参数均报错。[随附脚本](../../tool/forum_replay.json)只统计各版块、各自然日的实际楼层，无评测题、参考答案、判分或模型调用。
+
+- `seed` 默认 `baseline`，装载当时可见的主题和楼层摘录。`titles` 只装主题元数据，`empty` 保持空库。均无阅读进度、收藏、笔记、成员档案或 AI 归档。每次 [SimulatedForum.run](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 独立创建 Drift 内存库、请求调度器和 SQLite 时钟，结束后销毁。
+- `atUtc` 可指定带时区的起始时点，默认截止前一毫秒。按发布时间与可解析的最后编辑时间控制楼层可见性。时钟同时驱动仓库、VFS 和 SQLite 的 `unixepoch()`、`CURRENT_TIMESTAMP`。本地日期投影使用进程时区。
+- `steps` 是非空数组，每步只包含一个操作。`sql`、`sh`、`forum_sync` 使用生产工具参数，`advanceMinutes` 前进非负整数分钟，仅改变模拟远端与时间，已有缓存需另行同步。`offline` 布尔值控制模拟断网。[快照适配器](../../apps/dejavu/tool/simulated_forum/remote.dart)只在当前可见记录中做标题搜索、版块列表、作者主题、分页及帖子定位。没有采集到的页或用户资料明确不可用。无真实网络回退。
+- [跨层测试](../../apps/dejavu/test/simulated_forum_test.dart)读取现有脱敏 Discuz 列表、真实分页样本和随仓库快照，验证原始定位、时间边界、损坏快照拒绝、时钟、独立缓存及 VFS 读回。测试无需本机数据。
+
+### 6.3 独立的 VFS Benchmark
+
+[Benchmark CLI](../../tool/bench_vfs_agent.dart) 在内存 Drift 库中加载原有基准专用合成数据，与 [buildVfsBenchmarkTasks](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) 的固定主题、楼层、用户、收藏及笔记对应。16 道题分为单帖深挖 4 题、跨帖行情与专题 5 题、成员画像与溯源 4 题、个人收藏划线与多跳 3 题。该命令独立运行，不读取私有快照或随仓库脱敏数据。第 6.2 节的回放入口仍默认使用脱敏快照。
+
+```sh
+dart run tool/bench_vfs_agent.dart --dry-run
+dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
+```
+
+- `--dry-run` 校验参考 SQL、虚拟 Shell 和预期证据，统计离线工具 Schema 和 `/VFS.md` 的固定开销。离线通过只表示参考路径能取得预期证据。
+- 模型模式读取 `DEJAVU_BENCH_BASE_URL`、`DEJAVU_BENCH_MODEL`、`DEJAVU_BENCH_API_KEY`，也接受 `--base-url`、`--model`、`--api-key`。默认输出上限 3200。`--filter` 按题目 ID 子串筛选，`--out` 写入 Markdown 报告，`--json-out` 保存模型名称和固定开销。详见[运行器测试](../../packages/ai_core/test/vfs_benchmark_test.dart)。
 
 ## 7. 版块可见性与范围感知投影（方案 C）
 

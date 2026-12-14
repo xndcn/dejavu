@@ -254,7 +254,7 @@ VfsSchemaTaxSummary measureSchemaTax({
 }
 
 /// The canonical 16-task Phase 1 benchmark suite aligned with the synthetic
-/// 4D4Y corpus in [buildSyntheticBenchmarkTasks].
+/// 4D4Y corpus in `tool/bench_vfs_agent.dart`.
 List<VfsBenchmarkTask> buildVfsBenchmarkTasks() => const <VfsBenchmarkTask>[
   // ---- 1. Single-thread deep Q&A (4 tasks) ----
   VfsBenchmarkTask(
@@ -421,7 +421,6 @@ List<VfsBenchmarkTask> buildVfsBenchmarkTasks() => const <VfsBenchmarkTask>[
   ),
 ];
 
-/// Runs one [VfsBenchmarkTask] against an actual [LlmProvider] on either
 /// Runs a single [VfsBenchmarkTask] against the unified 5-tool VFS stack.
 Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   required VfsBenchmarkTask task,
@@ -431,6 +430,7 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   required AgentForumContext forum,
   PromptRegistry prompts = const PromptRegistry(),
   int maxTurns = 8,
+  DateTime Function() clock = DateTime.now,
 }) async {
   final citations = AiCitationCollector();
   final cancelToken = LlmCancelToken();
@@ -439,7 +439,8 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
     provider: provider,
     usageLedger: usageLedger,
     modelName: model,
-    budget: const AiBudgetConfig(maxOutputTokens: 2048),
+    budget: const AiBudgetConfig(),
+    clock: clock,
     webSearchConfig: const AiWebSearchConfig(mode: AiWebSearchMode.off),
   );
 
@@ -447,6 +448,7 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
     forum: forum,
     citations: citations,
     cancelToken: cancelToken,
+    clock: clock,
     focus: ForumVfsFocus(
       taskTitle: task.title,
       currentThreadId: task.focusThreadId,
@@ -454,14 +456,18 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
     ),
     prompts: prompts,
   );
+  final now = clock();
   final preview = composeFullSystemPromptPreview(
     registry: prompts,
     scenarioKey: AiPromptKey.forumGlobalQa,
     webMode: FullPromptPreviewWebMode.offline,
     vfsGuideManifest: vfsToolset.vfs.renderVfsGuide(),
+    variables: {'date': now.toLocal().toIso8601String().substring(0, 10)},
+    nowMs: now.millisecondsSinceEpoch,
   );
   final tools = vfsToolset.buildTools(webEnabled: false);
-  final systemPrompt = preview.systemPrompt;
+  final systemPrompt =
+      '${preview.systemPrompt}\n评测时间基准 ${now.toUtc().toIso8601String()}';
   final watch = Stopwatch()..start();
   try {
     final res = await runner.run(

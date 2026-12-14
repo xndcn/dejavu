@@ -53,6 +53,7 @@ class AgentSqlExecutor {
     required this.catalog,
     this.maxCellChars = 600,
     this.hardRowLimit = 500,
+    this.clock = DateTime.now,
   });
 
   final DejavuDatabase db;
@@ -60,6 +61,7 @@ class AgentSqlExecutor {
   final BoardCatalog catalog;
   final int maxCellChars;
   final int hardRowLimit;
+  final DateTime Function() clock;
 
   static final Expando<Future<void>> _dbLocks = Expando<Future<void>>();
 
@@ -713,7 +715,7 @@ class AgentSqlExecutor {
     ];
   }
 
-  static String _extractArtifactMarkdown(
+  String _extractArtifactMarkdown(
     String payloadJson,
     String title,
     String brief,
@@ -834,7 +836,7 @@ class AgentSqlExecutor {
             readerMemory.cast<String, dynamic>(),
           );
           return profile.toMarkdownDocument(
-            nowMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+            nowMs: clock().millisecondsSinceEpoch,
           );
         }
       }

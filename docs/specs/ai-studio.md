@@ -88,6 +88,10 @@
 - **AI 画像与停靠证据坞**：`概览` 展示零 Token 活跃版块、三分类计数、24h 微型节律柱状图及左侧 `2.5px accentAi` 导语卡（带 M1 裂变钮与 `+N 新发言` 提示）；`AI 画像` 展示元信息/持久化 `轨迹 ▾`、开发者模式 `AiRunTrace` 入口、`EditorialLiveStepLedger`、`StreamingAiMarkdown`（40ms 合批）、独立 `bgSubtle` 样本边界说明、3 条专属追问及底部自增长追问输入坞；[markdown_editorial_view.dart](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) 支持 `[(P\d+)]`（`accentAi` 声道）与 `> ` 导语引文块，点击任意 `[P#]`/`[T#]` 在输入坞上方展开 `MemberDockedEvidenceBar`（展示原帖、引文上下文、摘录与 `前往原楼 →` 经 `ContainingPost(postId)` 跳楼）。
 - **后台续跑与用量账本**：[ai_task_orchestrator.dart](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 新增 `AiTaskKind.memberProfile` / `memberProfileQa` 与 `AiTaskTargetRoute(userId, username)`，关闭抽屉绝不取消运行中的画像/追问任务，点击印记底囊或标题栏胶囊可重开对应成员档案并直达 `AI 画像` Tab；[usage_ledger_page.dart](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 补齐 `AiFeature.memberProfile`（「人物画像」）中文标签。
 
+[ForumIntelligenceSource.reads](../../apps/dejavu/lib/features/ai_studio/forum_intelligence_source.dart) 将当日足迹的已见回复数与当前缓存元数据比较，向 `EditionSource.deltaReplies` 传递非负差值，缺任一端或回复数下降时为 0。VFS 的足迹 Markdown 与 recent.tsv 使用该增量，与 `v_reading_log.reply_delta` 对齐。
+
+[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 将当前仓库时钟传给阅读记忆投影。[真实数据回放](agent-vfs.md#6-真实论坛快照与离线回放)只载入论坛内容，不创建任何个人阅读资产。
+
 ## Agent VFS 提示词工坊与开发者沙盒集成（Phase 2 全面切流）
 
 - [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与退役旧日报/专题/关注雷达模板，统一纳管三项新日报提示词（`dailyCatchupTriage` / `dailyCatchupCard` / `dailyDayRecap`）、`agentVfsToolGuide` 与 5 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl`，开启交易扩展总计 `27` 项，关闭 `26` 项），「全量系统提示词总览」弹层直接按生产态架构实时拼装与对比。

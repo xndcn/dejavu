@@ -14,6 +14,7 @@ workspace:
   - apps/dejavu
 
 dev_dependencies:
+  crypto: ^3.0.6
   enough_convert: ^1.7.0
   html: ^0.15.6
   ai_core:
