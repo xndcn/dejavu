@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/ai_task_orchestrator.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
@@ -701,11 +702,12 @@ void main() {
           updatedAtMs: ed1ToMs,
         ),
       );
-      // Switch away to empty past day (verifies empty state) then back to yesterday
+      // Switch away to empty past day via Archive picker (verifies empty state) then back to yesterday
+      await tester.tap(find.byKey(const Key('daily_archive_picker_btn')));
+      await _settle(tester);
       await tester.tap(find.byKey(Key('date_ruler_$twoDaysAgoKey')));
       await _settle(tester);
       expect(find.byKey(const Key('past_day_empty_state')), findsOneWidget);
-
       await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
       await _settle(tester);
       expect(
@@ -1964,4 +1966,309 @@ void main() {
       await tester.binding.setSurfaceSize(null);
     },
   );
+
+  testWidgets(
+    'Plan A + B: Today Yesterday-Recap slip (inline trigger -> live ledger -> sealed bookmark -> open), per-day dismiss persistence, and Archive picker (desktop popover & compact sheet)',
+    (tester) async {
+      final env = await _setupEnv();
+      addTearDown(() async {
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        await tester.binding.setSurfaceSize(null);
+      });
+
+      final now = DateTime(2026, 12, 14, 9, 30);
+      final todayKey = localDateKey(now);
+      final yesterday = DateTime(now.year, now.month, now.day - 1, 20, 0);
+      final yesterdayKey = localDateKey(yesterday);
+      final twoDaysAgoKey = localDateKey(
+        DateTime(now.year, now.month, now.day - 2, 12, 0),
+      );
+      final yestMs = yesterday.toUtc().millisecondsSinceEpoch;
+
+      await env.db
+          .into(env.db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_yest_slip',
+              boardId: '2',
+              title: '松下 S9 实拍两周体验',
+              authorName: 'photo_fan',
+              authorId: 'u_photo',
+              createdDateMs: yestMs,
+              replyCount: const Value<int>(38),
+              viewCount: const Value<int>(210),
+              lastPostAtMs: yestMs + 3600000,
+              lastPosterName: 'replier',
+              fetchedAtMs: yestMs,
+            ),
+          );
+      await env.db
+          .into(env.db.dailyReadLogTable)
+          .insert(
+            DailyReadLogTableCompanion.insert(
+              siteId: '4d4y',
+              dateKey: yesterdayKey,
+              threadId: 't_yest_slip',
+              firstOpenedAtMs: yestMs,
+              lastOpenedAtMs: yestMs,
+              lastReplyCountSeen: const Value<int>(19),
+            ),
+          );
+
+      final llmCompleter = Completer<LlmResponse>();
+      final controlledLlm = _ControllableRecapLlm(llmCompleter);
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      Future<void> pumpHub(
+        Size size, {
+        double textScale = 1.0,
+        DejavuThemeTokens theme = DejavuThemeTokens.xuanPaper,
+        DateTime? clockNow,
+      }) async {
+        await tester.binding.setSurfaceSize(size);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MediaQuery(
+              data: MediaQueryData(
+                size: size,
+                textScaler: TextScaler.linear(textScale),
+                disableAnimations: true,
+              ),
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(theme),
+                home: DejavuKeyboardShortcutsLayer(
+                  onOpenCommandPalette: () {},
+                  child: Scaffold(
+                    body: IntelligenceHubPage(
+                      onOpenThread: (_) {},
+                      onOpenSettings: () {},
+                      providerBuilder: (_) => controlledLlm,
+                      clock: () => clockNow ?? now,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await _settle(tester);
+      }
+
+      // 1. Desktop (1280px): Today view shows Plan B dual tabs + Archive picker
+      // and Plan A Yesterday ungenerated slip with zero-network stats.
+      await pumpHub(const Size(1280, 820));
+      expect(find.byKey(const Key('daily_date_nav_strip')), findsOneWidget);
+      expect(find.text('今日追平'), findsOneWidget);
+      expect(find.text('昨日回顾'), findsOneWidget);
+      expect(find.byKey(const Key('daily_archive_picker_btn')), findsOneWidget);
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
+      expect(find.textContaining('昨天读了 1 帖，其中 1 帖在你走后有新回复'), findsOneWidget);
+      expect(env.adapter.networkCalls, 0);
+
+      // 2. Desktop Archive popover traps single-key shortcuts, closes on Esc,
+      // and selects 2 days ago cleanly without nested-scroll clipping.
+      container.read(activeNavTabProvider.notifier).set(1);
+      await tester.tap(find.byKey(const Key('daily_archive_picker_btn')));
+      await _settle(tester);
+      expect(find.byKey(const Key('daily_archive_popover')), findsOneWidget);
+      expect(IntelligenceHubPage.hasActiveArchivePopover, isTrue);
+      // Single-key R must NOT fire while archive popover is open.
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(env.adapter.networkCalls, 0);
+      // Esc peels back the archive popover cleanly.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await _settle(tester);
+      expect(find.byKey(const Key('daily_archive_popover')), findsNothing);
+      expect(IntelligenceHubPage.hasActiveArchivePopover, isFalse);
+
+      await tester.tap(find.byKey(const Key('daily_archive_picker_btn')));
+      await _settle(tester);
+      await tester.tap(find.byKey(Key('date_ruler_$twoDaysAgoKey')));
+      await _settle(tester);
+      expect(find.byKey(const Key('past_day_empty_state')), findsOneWidget);
+      expect(find.text('12/12'), findsOneWidget);
+
+      await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
+      await _settle(tester);
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
+      // 3. Inline trigger from Today slip -> live ledger appears while staying on Today.
+      await tester.tap(
+        find.byKey(const Key('daily_yesterday_slip_generate_btn')),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(
+        find.byKey(const Key('daily_yesterday_slip_progress')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('yesterday_tab_running_dot')),
+        findsOneWidget,
+      );
+
+      // Complete the LLM call -> sealed bookmark appears on Today slip and opens Yesterday tab.
+      llmCompleter.complete(
+        const LlmResponse(
+          text:
+              '{"journal_title":"相机与质感的晚间漫游","journal_prose":"你昨晚深入读了松下 S9 体验贴。","day_line":"昨晚浏览了相机实拍讨论","read_updates":[],"missed":[],"tomorrow":[],"dream_proposals":[]}',
+          usage: LlmUsage(promptTokens: 40, completionTokens: 30),
+          finishReason: 'stop',
+        ),
+      );
+      await _settle(tester);
+      expect(
+        find.byKey(const Key('daily_yesterday_slip_sealed')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('相机与质感的晚间漫游'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('daily_yesterday_slip_open_btn')));
+      await _settle(tester);
+      expect(
+        find.byKey(Key('daily_recap_frozen_$yesterdayKey')),
+        findsOneWidget,
+      );
+
+      // Returning to Today after reading sealed recap hides the one-shot bookmark.
+      await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
+      await _settle(tester);
+      expect(
+        find.byKey(const Key('daily_yesterday_slip_sealed')),
+        findsNothing,
+      );
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
+
+      // 4. Verify "dismiss for today" persists across page rebuilds (remount).
+      // Clear yesterday's recap so the ungenerated slip appears again.
+      final store = container.read(livingArtifactStoreProvider);
+      await store.delete(
+        '4d4y',
+        LivingArtifact.dailyId(yesterdayKey, boardId: '2'),
+      );
+      await store.delete('4d4y', LivingArtifact.dailyId(yesterdayKey));
+      // Dual-platform × 3-theme walkthrough (素宣 / 松烟 / 玄漆) on Mobile 320px×1.5x & Desktop 900px/1280px.
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        await pumpHub(const Size(320, 700), textScale: 1.5, theme: theme);
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
+        // Verify dismiss touch target >= 36dp and generate button does not clip.
+        final dismissRect = tester.getRect(
+          find.byKey(const Key('daily_yesterday_slip_dismiss_btn')),
+        );
+        expect(dismissRect.width, greaterThanOrEqualTo(36));
+        expect(dismissRect.height, greaterThanOrEqualTo(36));
+
+        // Compact Archive picker opens bottom sheet cleanly at 320px x 1.5x.
+        await tester.tap(find.byKey(const Key('daily_archive_picker_btn')));
+        await _settle(tester);
+        expect(tester.takeException(), isNull);
+        expect(find.text('往期日报与足迹'), findsOneWidget);
+        Navigator.of(tester.element(find.text('往期日报与足迹'))).pop();
+        await _settle(tester);
+      }
+
+      // Tap dismiss button -> hidden immediately and stays hidden after remount on both mobile & desktop.
+      await tester.tap(
+        find.byKey(const Key('daily_yesterday_slip_dismiss_btn')),
+      );
+      await _settle(tester);
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      await pumpHub(const Size(1280, 820), theme: DejavuThemeTokens.songYan);
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
+      // Yesterday tab remains reachable in Plan B eyebrow strip even after dismissing slip.
+      expect(find.byKey(Key('date_ruler_$yesterdayKey')), findsOneWidget);
+
+      // Next calendar day: yesterday's dismissal expires automatically and stale pref keys are pruned.
+      final nextDay = DateTime(2026, 12, 15, 9, 30);
+      final nextDayYesterdayKey = localDateKey(now); // 2026-12-14
+      await env.db
+          .into(env.db.dailyReadLogTable)
+          .insert(
+            DailyReadLogTableCompanion.insert(
+              siteId: '4d4y',
+              dateKey: nextDayYesterdayKey,
+              threadId: 't_yest_slip',
+              firstOpenedAtMs: now.toUtc().millisecondsSinceEpoch,
+              lastOpenedAtMs: now.toUtc().millisecondsSinceEpoch,
+              lastReplyCountSeen: const Value<int>(38),
+            ),
+          );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      container
+          .read(selectedHubDateProvider.notifier)
+          .set(localDateKey(nextDay));
+      await pumpHub(
+        const Size(900, 760),
+        theme: DejavuThemeTokens.xuanQi,
+        clockNow: nextDay,
+      );
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
+  );
+}
+
+class _ControllableRecapLlm implements LlmProvider {
+  _ControllableRecapLlm(this.completer);
+  final Completer<LlmResponse> completer;
+
+  @override
+  String get id => 'controllable-recap';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) => completer.future;
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    final res = await chat(messages, opts: opts, cancelToken: cancelToken);
+    yield LlmChunk(
+      text: res.text,
+      usage: res.usage,
+      finishReason: res.finishReason,
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['gpt-test'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+
+  @override
+  void close() {}
 }

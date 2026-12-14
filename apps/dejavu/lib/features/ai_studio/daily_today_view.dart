@@ -41,6 +41,7 @@ class DailyTodayView extends StatefulWidget {
     this.onPreviewFloor,
     this.onInspectRunId,
     this.stickyCatchupBarExternallyRendered = false,
+    this.topInsertBanner,
     this.onOpenThreadFloor,
     super.key,
   });
@@ -88,6 +89,10 @@ class DailyTodayView extends StatefulWidget {
   onOpenThreadFloor;
   final bool stickyCatchupBarExternallyRendered;
 
+  /// Optional contextual editorial slip rendered directly beneath the catchup
+  /// bar (e.g., yesterday's unsealed journal slip in Plan A).
+  final Widget? topInsertBanner;
+
   @override
   State<DailyTodayView> createState() => _DailyTodayViewState();
 }
@@ -128,6 +133,10 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             !widget.stickyCatchupBarExternallyRendered) ...<Widget>[
           _buildCatchupBarOrProgress(tokens, type),
           const SizedBox(height: 16),
+        ],
+        if (widget.topInsertBanner != null) ...<Widget>[
+          widget.topInsertBanner!,
+          const SizedBox(height: 14),
         ],
         if (widget.running && widget.streamingEdition != null) ...<Widget>[
           _buildEditionBlock(

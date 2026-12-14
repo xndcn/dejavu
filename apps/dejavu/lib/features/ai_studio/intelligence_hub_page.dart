@@ -35,6 +35,19 @@ class IntelligenceHubPage extends ConsumerStatefulWidget {
     super.key,
   });
 
+  static VoidCallback? _activeArchivePopoverDismiss;
+
+  static bool get hasActiveArchivePopover =>
+      _activeArchivePopoverDismiss != null;
+
+  static bool dismissActiveArchivePopover() {
+    final dismiss = _activeArchivePopoverDismiss;
+    if (dismiss == null) return false;
+    _activeArchivePopoverDismiss = null;
+    dismiss();
+    return true;
+  }
+
   final ValueChanged<ThreadSelection> onOpenThread;
   final VoidCallback onOpenSettings;
   final LlmProviderBuilder? providerBuilder;
@@ -54,6 +67,16 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   _PastDayTab _pastDayTab = _PastDayTab.recap;
   final Set<String> _datesWithFootprint = <String>{};
+  final Map<String, int> _footprintCountByDate = <String, int>{};
+  final Set<String> _datesWithRecap = <String>{};
+  final Set<String> _datesWithEditions = <String>{};
+  DayRecap? _yesterdayRecap;
+  int _yesterdayFootprintCount = 0;
+  int _yesterdayAfterActivityCount = 0;
+  bool _yesterdaySlipDismissedToday = false;
+  final Set<String> _justGeneratedYesterdayBoards = <String>{};
+  int _footprintLoadEpoch = 0;
+  final GlobalKey _archivePickerAnchorKey = GlobalKey();
   LivingArtifact? _dailyArtifact;
   bool _todayHasUnseen = false;
   final Map<String, bool> _boardHasUnseenToday = <String, bool>{};
@@ -100,6 +123,46 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   bool get _isToday => _selectedDate == _dates.first;
+  String get _todayDateKey => _dates.first;
+  String get _yesterdayDateKey => _dates[1];
+
+  static const String _kDismissedYesterdaySlipPrefPrefix =
+      'daily_yesterday_slip_dismissed_';
+
+  String _yesterdaySlipPrefKey(String boardId) =>
+      '$_kDismissedYesterdaySlipPrefPrefix${_siteId}_$_todayDateKey'
+      '${boardId.isEmpty ? '' : '_$boardId'}';
+
+  bool _readYesterdaySlipDismissed(String boardId) {
+    final prefs = ref.read(appDependenciesProvider).prefs;
+    return prefs.getBool(_yesterdaySlipPrefKey(boardId)) ?? false;
+  }
+
+  Future<void> _dismissYesterdaySlipForToday({bool markSilent = true}) async {
+    final boardId = _selectedBoardId;
+    final prefs = ref.read(appDependenciesProvider).prefs;
+    final key = _yesterdaySlipPrefKey(boardId);
+    if (markSilent) {
+      unawaited(HapticFeedback.selectionClick());
+    }
+    if (mounted) {
+      setState(() {
+        _yesterdaySlipDismissedToday = true;
+        _justGeneratedYesterdayBoards.remove(boardId);
+      });
+    }
+    await prefs.setBool(key, true);
+    // Prune stale dismissed keys from earlier days so SharedPreferences stays lean.
+    final todayPrefix =
+        '$_kDismissedYesterdaySlipPrefPrefix${_siteId}_$_todayDateKey';
+    for (final existing in prefs.getKeys().toList(growable: false)) {
+      if (existing.startsWith(_kDismissedYesterdaySlipPrefPrefix) &&
+          !existing.startsWith(todayPrefix)) {
+        unawaited(prefs.remove(existing));
+      }
+    }
+  }
+
   String get _siteId => ref.read(forumRepositoryProvider).siteId;
   @override
   void initState() {
@@ -237,31 +300,78 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   Future<void> _reloadFootprintDatesForBoard(String boardId) async {
+    final epoch = ++_footprintLoadEpoch;
     final repo = ref.read(forumRepositoryProvider);
+    final store = ref.read(livingArtifactStoreProvider);
     final catalog = ref.read(boardCatalogProvider);
     final targetRoot = boardId.isEmpty ? '' : catalog.rootOf(boardId);
     final footprintDates = <String>{};
+    final footprintCountByDate = <String, int>{};
+    final datesWithRecap = <String>{};
+    final datesWithEditions = <String>{};
+    DayRecap? yesterdayRecap;
+    var yesterdayAfterActive = 0;
+
     for (final d in _dates.skip(1)) {
+      final isYesterday = d == _yesterdayDateKey;
       final reads = await repo.loadDailyReads(d);
-      if (reads.isEmpty) continue;
-      if (targetRoot.isEmpty) {
-        footprintDates.add(d);
-        continue;
-      }
+      var count = 0;
       for (final r in reads) {
         final meta = await repo.cachedThread(r.threadId);
         final bid = meta?.boardId ?? '';
-        if (bid.isNotEmpty && catalog.rootOf(bid) == targetRoot) {
-          footprintDates.add(d);
-          break;
+        if (targetRoot.isNotEmpty &&
+            (bid.isEmpty || catalog.rootOf(bid) != targetRoot)) {
+          continue;
+        }
+        count++;
+        if (isYesterday &&
+            meta != null &&
+            r.lastReplyCountSeen != null &&
+            meta.replyCount > r.lastReplyCountSeen!) {
+          yesterdayAfterActive++;
         }
       }
+      if (count > 0) {
+        footprintDates.add(d);
+        footprintCountByDate[d] = count;
+      }
+      final loaded = await _loadDailyWithLegacyCompat(
+        store,
+        d,
+        boardId,
+        catalog,
+      );
+      final c = loaded.artifact?.payload.catchup;
+      if (c?.recap != null) {
+        datesWithRecap.add(d);
+        if (isYesterday) {
+          yesterdayRecap = c!.recap;
+        }
+      }
+      if ((c?.editions.isNotEmpty ?? false) ||
+          (loaded.artifact?.payload.timelineEntries.isNotEmpty ?? false)) {
+        datesWithEditions.add(d);
+      }
     }
-    if (!mounted) return;
+    final dismissed = _readYesterdaySlipDismissed(boardId);
+    if (!mounted || epoch != _footprintLoadEpoch) return;
     setState(() {
       _datesWithFootprint
         ..clear()
         ..addAll(footprintDates);
+      _footprintCountByDate
+        ..clear()
+        ..addAll(footprintCountByDate);
+      _datesWithRecap
+        ..clear()
+        ..addAll(datesWithRecap);
+      _datesWithEditions
+        ..clear()
+        ..addAll(datesWithEditions);
+      _yesterdayRecap = yesterdayRecap;
+      _yesterdayFootprintCount = footprintCountByDate[_yesterdayDateKey] ?? 0;
+      _yesterdayAfterActivityCount = yesterdayAfterActive;
+      _yesterdaySlipDismissedToday = dismissed;
     });
   }
 
@@ -412,6 +522,19 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       );
     }
 
+    DayRecap? loadedYesterdayRecap = _yesterdayRecap;
+    if (isToday) {
+      final yLoaded = await _loadDailyWithLegacyCompat(
+        store,
+        _yesterdayDateKey,
+        activeBoardId,
+        catalog,
+      );
+      loadedYesterdayRecap = yLoaded.artifact?.payload.catchup?.recap;
+    } else if (dateKey == _yesterdayDateKey) {
+      loadedYesterdayRecap = catchup?.recap;
+    }
+    final yDismissed = _readYesterdaySlipDismissed(activeBoardId);
     // Zero-network staleness (+N floors) & invalidation checks for displayed cards.
     final maxFloorByTid = <String, int>{};
     final invalidated = <String>{};
@@ -472,6 +595,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       _invalidatedCardIds
         ..clear()
         ..addAll(invalidated);
+      _yesterdayRecap = loadedYesterdayRecap;
+      _yesterdaySlipDismissedToday = yDismissed;
+      if (loadedYesterdayRecap != null) {
+        _datesWithRecap.add(_yesterdayDateKey);
+      } else {
+        _datesWithRecap.remove(_yesterdayDateKey);
+      }
+      if (dateKey != _todayDateKey) {
+        if (catchup?.recap != null) {
+          _datesWithRecap.add(dateKey);
+        }
+        if (hasEditions ||
+            (daily?.payload.timelineEntries.isNotEmpty ?? false)) {
+          _datesWithEditions.add(dateKey);
+        }
+      }
       if (!isToday) {
         _pastDayTab = hasFootprint
             ? _PastDayTab.recap
@@ -540,6 +679,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     ref.read(selectedHubDateProvider.notifier).set(dateKey);
     _focusedCardId = null;
     _localNotice = null;
+    if (dateKey == _yesterdayDateKey) {
+      _justGeneratedYesterdayBoards.remove(_selectedBoardId);
+    }
     if (_compactChromeCollapsed) {
       setState(() => _compactChromeCollapsed = false);
     }
@@ -580,10 +722,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
-  Future<void> _triggerDailyRun() async {
-    final targetDate = _selectedDate;
+  Future<void> _triggerDailyRun() =>
+      _triggerDailyRunForDate(targetDate: _selectedDate, isToday: _isToday);
+
+  Future<void> _triggerYesterdayRecapFromToday() async {
+    unawaited(HapticFeedback.selectionClick());
+    await _triggerDailyRunForDate(
+      targetDate: _yesterdayDateKey,
+      isToday: false,
+    );
+  }
+
+  Future<void> _triggerDailyRunForDate({
+    required String targetDate,
+    required bool isToday,
+  }) async {
     final targetBoardId = _selectedBoardId;
-    final isToday = _isToday;
     final res = ref
         .read(aiTaskOrchestratorProvider.notifier)
         .startDailyRun(
@@ -1009,6 +1163,22 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final dailyTask = orchestratorState.tasks[dailyTaskId];
     final running = dailyTask?.isRunning ?? false;
 
+    final scopedYesterdayTaskId = AiTaskOrchestrator.dailyKey(
+      _yesterdayDateKey,
+      boardId: selectedBoardId.isEmpty ? null : selectedBoardId,
+    );
+    final legacyYesterdayTaskId = AiTaskOrchestrator.dailyKey(
+      _yesterdayDateKey,
+    );
+    final scopedYesterdayTask = orchestratorState.tasks[scopedYesterdayTaskId];
+    final yesterdayTaskId = scopedYesterdayTask != null
+        ? scopedYesterdayTaskId
+        : (orchestratorState.tasks[legacyYesterdayTaskId] != null
+              ? legacyYesterdayTaskId
+              : scopedYesterdayTaskId);
+    final yesterdayTask = orchestratorState.tasks[yesterdayTaskId];
+    final yesterdayRunning = yesterdayTask?.isRunning ?? false;
+
     // Reload from store whenever this date+board task finishes OR updates its saved
     // resultArtifact (including Stage 2 cancel -> partial edition saved).
     ref.listen<AiManagedTask?>(
@@ -1023,6 +1193,35 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             next.resultArtifact != null &&
             !identical(prev?.resultArtifact, next.resultArtifact);
         if (finishedNormally || artifactUpdated) {
+          unawaited(
+            _loadDateState(
+              selectedDate,
+              boardId: selectedBoardId,
+              resetPreOpenSeen: false,
+            ),
+          );
+        }
+      },
+    );
+    // When staying on Today and triggering Yesterday's recap inline via Plan A slip,
+    // refresh yesterday's recap summary automatically upon completion.
+    ref.listen<AiManagedTask?>(
+      aiTaskOrchestratorProvider.select(
+        (s) => s.tasks[scopedYesterdayTaskId] ?? s.tasks[legacyYesterdayTaskId],
+      ),
+      (prev, next) {
+        if (!mounted || next == null || selectedDate == _yesterdayDateKey) {
+          return;
+        }
+        final finishedNormally =
+            prev?.isRunning == true && !next.isRunning && !next.isCancelled;
+        final artifactUpdated =
+            next.resultArtifact != null &&
+            !identical(prev?.resultArtifact, next.resultArtifact);
+        if (finishedNormally || artifactUpdated) {
+          if (finishedNormally && !next.isFailed) {
+            _justGeneratedYesterdayBoards.add(selectedBoardId);
+          }
           unawaited(
             _loadDateState(
               selectedDate,
@@ -1061,6 +1260,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     ? mapAiRunPhase(
                         dailyTask?.ledger?.phase ?? AiRunPhase.tooling,
                       )
+                    : (isToday && yesterdayRunning)
+                    ? mapAiRunPhase(
+                        yesterdayTask?.ledger?.phase ?? AiRunPhase.tooling,
+                      )
                     : switch (dailyTask?.status) {
                         AiTaskStatus.completed =>
                           EditorialAiProgressPhase.completed,
@@ -1084,13 +1287,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   selectedDate: selectedDate,
                 ),
               if (isCompact)
-                AnimatedSize(
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : const Duration(milliseconds: 180),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: (_compactChromeCollapsed && !running)
+                () {
+                  final compactChrome =
+                      (_compactChromeCollapsed &&
+                          !running &&
+                          !(isToday && yesterdayRunning))
                       ? const SizedBox.shrink()
                       : Column(
                           mainAxisSize: MainAxisSize.min,
@@ -1100,6 +1301,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                               tokens,
                               type,
                               selectedDate: selectedDate,
+                              yesterdayRunning: yesterdayRunning,
+                              isCompact: isCompact,
                             ),
                             if (isToday)
                               _buildStickyCompactCatchupBar(
@@ -1111,10 +1314,25 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                 dailyTaskId: dailyTaskId,
                               ),
                           ],
-                        ),
-                )
+                        );
+                  if (MediaQuery.disableAnimationsOf(context)) {
+                    return compactChrome;
+                  }
+                  return AnimatedSize(
+                    duration: const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    alignment: Alignment.topCenter,
+                    child: compactChrome,
+                  );
+                }()
               else
-                _buildDateRuler(tokens, type, selectedDate: selectedDate),
+                _buildDateRuler(
+                  tokens,
+                  type,
+                  selectedDate: selectedDate,
+                  yesterdayRunning: yesterdayRunning,
+                  isCompact: isCompact,
+                ),
               Expanded(
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1140,7 +1358,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: <Widget>[
-                                  _buildErrorBanners(tokens, type, dailyTask),
+                                  _buildErrorBanners(
+                                    tokens,
+                                    type,
+                                    dailyTask,
+                                    yesterdayTask: isToday
+                                        ? yesterdayTask
+                                        : null,
+                                  ),
                                   if (isToday)
                                     DailyTodayView(
                                       key: ValueKey<String>(
@@ -1156,6 +1381,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                       showCatchupBar: true,
                                       stickyCatchupBarExternallyRendered:
                                           isCompact,
+                                      topInsertBanner: _buildYesterdaySlip(
+                                        tokens,
+                                        type,
+                                        yesterdayRunning: yesterdayRunning,
+                                        yesterdayTask: yesterdayTask,
+                                        yesterdayTaskId: yesterdayTaskId,
+                                      ),
                                       running: running,
                                       stageProgress: dailyTask?.stageProgress,
                                       stepLedger: dailyTask?.ledger,
@@ -1777,83 +2009,714 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
+  static String _shortDateLabel(String dateKey) => dateKey.length >= 10
+      ? dateKey.substring(5).replaceFirst('-', '/')
+      : dateKey;
+
+  static String _weekdayCn(String dateKey) {
+    final dt = DateTime.tryParse(dateKey);
+    if (dt == null) return '';
+    const names = <String>['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+    return names[dt.weekday - 1];
+  }
+
   Widget _buildDateRuler(
     DejavuThemeTokens tokens,
     DejavuTypography type, {
     required String selectedDate,
+    required bool yesterdayRunning,
+    required bool isCompact,
   }) {
+    final todayKey = _todayDateKey;
+    final yesterdayKey = _yesterdayDateKey;
+    final todayActive = selectedDate == todayKey;
+    final yesterdayActive = selectedDate == yesterdayKey;
+    final archiveSelected = !todayActive && !yesterdayActive;
+    final yesterdayHasFp = _datesWithFootprint.contains(yesterdayKey);
+    final yesterdaySealed = _datesWithRecap.contains(yesterdayKey);
+    final archiveCountWithData = _dates
+        .skip(2)
+        .where(
+          (d) =>
+              _datesWithFootprint.contains(d) ||
+              _datesWithRecap.contains(d) ||
+              _datesWithEditions.contains(d),
+        )
+        .length;
+
+    Widget navTab({
+      required Key key,
+      required String label,
+      required bool active,
+      required Color activeColor,
+      required VoidCallback onTap,
+      Widget? leadingDot,
+      String? trailingCount,
+    }) {
+      return Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          key: key,
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.only(top: 9, bottom: 7),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: active ? activeColor : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (leadingDot != null) ...<Widget>[
+                  leadingDot,
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  label,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: active ? tokens.inkPrimary : tokens.inkMuted,
+                  ),
+                ),
+                if (trailingCount != null) ...<Widget>[
+                  const SizedBox(width: 4),
+                  Text(
+                    trailingCount,
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: active ? tokens.inkSecondary : tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget? yesterdayDot;
+    if (yesterdayRunning) {
+      yesterdayDot = const AiStatusBreathingDot(
+        key: Key('yesterday_tab_running_dot'),
+        running: true,
+        size: 5.5,
+      );
+    } else if (yesterdaySealed) {
+      yesterdayDot = Container(
+        key: Key('recap_sealed_dot_$yesterdayKey'),
+        width: 5.5,
+        height: 5.5,
+        decoration: BoxDecoration(
+          color: tokens.accentAi,
+          shape: BoxShape.circle,
+        ),
+      );
+    } else if (yesterdayHasFp) {
+      yesterdayDot = Container(
+        key: Key('footprint_dot_$yesterdayKey'),
+        width: 5.5,
+        height: 5.5,
+        decoration: BoxDecoration(
+          color: tokens.accentPrimary,
+          shape: BoxShape.circle,
+        ),
+      );
+    }
+
+    final String? yesterdayMeta;
+    if (yesterdayRunning) {
+      yesterdayMeta = '生成中';
+    } else if (!yesterdaySealed && _yesterdayFootprintCount > 0) {
+      yesterdayMeta = '· $_yesterdayFootprintCount帖';
+    } else {
+      yesterdayMeta = null;
+    }
+
     return Container(
-      height: 40,
+      key: const Key('daily_date_nav_strip'),
       decoration: BoxDecoration(
         color: tokens.bgSurface,
         border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        itemCount: _dates.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 6),
-        itemBuilder: (context, index) {
-          final dateKey = _dates[index];
-          final isToday = index == 0;
-          final active = dateKey == selectedDate;
-          final hasFp = !isToday && _datesWithFootprint.contains(dateKey);
-          final label = isToday
-              ? '今天'
-              : dateKey.substring(5).replaceFirst('-', '/');
-          return InkWell(
-            key: Key('date_ruler_$dateKey'),
-            onTap: () => unawaited(_selectDate(dateKey)),
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: active ? tokens.accentAiSoft : Colors.transparent,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-                border: Border.all(
-                  color: active ? tokens.accentAiBorder : tokens.borderSubtle,
+      padding: EdgeInsets.symmetric(horizontal: isCompact ? 12 : 16),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: <Widget>[
+                  navTab(
+                    key: Key('date_ruler_$todayKey'),
+                    label: '今日追平',
+                    active: todayActive,
+                    activeColor: tokens.accentAi,
+                    onTap: () => unawaited(_selectDate(todayKey)),
+                    leadingDot: _todayHasUnseen
+                        ? Container(
+                            key: const Key('today_unseen_dot'),
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: tokens.semanticPositive,
+                              shape: BoxShape.circle,
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 18),
+                  navTab(
+                    key: Key('date_ruler_$yesterdayKey'),
+                    label: '昨日回顾',
+                    active: yesterdayActive,
+                    activeColor: tokens.accentPrimary,
+                    onTap: () => unawaited(_selectDate(yesterdayKey)),
+                    leadingDot: yesterdayDot,
+                    trailingCount: yesterdayMeta,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: const Key('daily_archive_picker_btn'),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              onTap: () => unawaited(
+                _openArchiveDatePicker(
+                  selectedDate: selectedDate,
+                  isCompact: isCompact,
                 ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  // §8.1: Today's green dot signals "has unseen catchup editions"
-                  if (isToday && _todayHasUnseen) ...<Widget>[
-                    Container(
-                      key: const Key('today_unseen_dot'),
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: tokens.semanticPositive,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ] else if (hasFp) ...<Widget>[
-                    Container(
-                      key: Key('footprint_dot_$dateKey'),
-                      width: 5,
-                      height: 5,
-                      decoration: BoxDecoration(
-                        color: tokens.accentPrimary,
-                        shape: BoxShape.circle,
-                      ),
+              child: Container(
+                key: _archivePickerAnchorKey,
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: archiveSelected
+                      ? tokens.accentAiSoft
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(
+                    color: archiveSelected
+                        ? tokens.accentAiBorder
+                        : tokens.borderSubtle,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Icon(
+                      FLucideIcons.calendar,
+                      size: 12.5,
+                      color: archiveSelected
+                          ? tokens.accentAi
+                          : tokens.inkMuted,
                     ),
                     const SizedBox(width: 5),
+                    Text(
+                      archiveSelected ? _shortDateLabel(selectedDate) : '往期',
+                      style: type.metaMono.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: archiveSelected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: archiveSelected
+                            ? tokens.accentAi
+                            : tokens.inkSecondary,
+                      ),
+                    ),
+                    if (!archiveSelected &&
+                        archiveCountWithData > 0) ...<Widget>[
+                      const SizedBox(width: 4),
+                      Container(
+                        width: 4.5,
+                        height: 4.5,
+                        decoration: BoxDecoration(
+                          color: tokens.accentPrimary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 3),
+                    Icon(
+                      FLucideIcons.chevronDown,
+                      size: 12,
+                      color: archiveSelected
+                          ? tokens.accentAi
+                          : tokens.inkMuted,
+                    ),
                   ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openArchiveDatePicker({
+    required String selectedDate,
+    required bool isCompact,
+  }) async {
+    unawaited(HapticFeedback.selectionClick());
+    final archiveDates = _dates.skip(2).toList(growable: false);
+    final anchorRect = editorialAnchorRectFromContext(
+      _archivePickerAnchorKey.currentContext,
+    );
+    if (!isCompact && anchorRect != null) {
+      IntelligenceHubPage.dismissActiveArchivePopover();
+      await showEditorialAnchoredPopover<void>(
+        context: context,
+        anchorRect: anchorRect,
+        width: 268,
+        margin: 12,
+        gap: 6,
+        align: EditorialPopoverHorizontalAlign.right,
+        barrierLabel: '关闭往期档案选择',
+        surfaceKey: const Key('daily_archive_popover'),
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+        builder: (popCtx, close) {
+          IntelligenceHubPage._activeArchivePopoverDismiss = close;
+          return _buildArchiveDateListBody(
+            popCtx,
+            archiveDates: archiveDates,
+            selectedDate: selectedDate,
+            onPick: (dateKey) {
+              close();
+              unawaited(_selectDate(dateKey));
+            },
+            showHeader: true,
+          );
+        },
+      ).whenComplete(() {
+        IntelligenceHubPage._activeArchivePopoverDismiss = null;
+      });
+      return;
+    }
+    await showEditorialAdaptiveSheet<void>(
+      context: context,
+      builder: (sheetCtx, isDialog) {
+        final maxH = math.min(440.0, MediaQuery.sizeOf(sheetCtx).height * 0.65);
+        return EditorialSheetContainer(
+          isDialog: isDialog,
+          title: '往期日报与足迹',
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxH),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+              child: _buildArchiveDateListBody(
+                sheetCtx,
+                archiveDates: archiveDates,
+                selectedDate: selectedDate,
+                onPick: (dateKey) {
+                  Navigator.of(sheetCtx).pop();
+                  unawaited(_selectDate(dateKey));
+                },
+                showHeader: false,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildArchiveDateListBody(
+    BuildContext context, {
+    required List<String> archiveDates,
+    required String selectedDate,
+    required ValueChanged<String> onPick,
+    required bool showHeader,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (showHeader) ...<Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+            child: Text(
+              '近 14 日往期档案',
+              style: type.metaMono.copyWith(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ),
+          Divider(height: 1, color: tokens.borderSubtle),
+          const SizedBox(height: 4),
+        ],
+        ListView.separated(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: archiveDates.length,
+          separatorBuilder: (_, _) => const SizedBox(height: 2),
+          itemBuilder: (ctx, index) {
+            final d = archiveDates[index];
+            final active = d == selectedDate;
+            final fpCount = _footprintCountByDate[d] ?? 0;
+            final hasRecap = _datesWithRecap.contains(d);
+            final hasEditions = _datesWithEditions.contains(d);
+            final String statusText;
+            final Color statusColor;
+            if (hasRecap) {
+              statusText = fpCount > 0 ? '已封卷 · $fpCount帖' : '已封卷';
+              statusColor = tokens.accentAi;
+            } else if (fpCount > 0) {
+              statusText = '$fpCount 帖足迹';
+              statusColor = tokens.accentPrimary;
+            } else if (hasEditions) {
+              statusText = '有追平';
+              statusColor = tokens.inkSecondary;
+            } else {
+              statusText = '无记录';
+              statusColor = tokens.inkMuted;
+            }
+            return Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                key: Key('date_ruler_$d'),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                onTap: () => onPick(d),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: active ? tokens.accentAiSoft : Colors.transparent,
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  ),
+                  child: Row(
+                    children: <Widget>[
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: hasRecap
+                              ? tokens.accentAi
+                              : (fpCount > 0
+                                    ? tokens.accentPrimary
+                                    : (hasEditions
+                                          ? tokens.borderStrong
+                                          : Colors.transparent)),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_shortDateLabel(d)} · ${_weekdayCn(d)}',
+                          style: type.metaMono.copyWith(
+                            fontSize: 12,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: active ? tokens.accentAi : tokens.inkPrimary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        statusText,
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          color: statusColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget? _buildYesterdaySlip(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool yesterdayRunning,
+    required AiManagedTask? yesterdayTask,
+    required String yesterdayTaskId,
+  }) {
+    if (_yesterdayFootprintCount <= 0 && !yesterdayRunning) {
+      return null;
+    }
+
+    if (yesterdayRunning) {
+      final p = yesterdayTask?.stageProgress;
+      final snap = yesterdayTask?.ledger;
+      final steps = snap != null && snap.steps.isNotEmpty
+          ? mapAiStepEntries(snap.steps)
+          : <EditorialLiveStep>[
+              EditorialLiveStep(
+                id: 'stage_${p?.stepIndex ?? 1}',
+                title: p?.title ?? '整理昨日足迹',
+                detail:
+                    p?.detail ??
+                    '正在封卷 ${_shortDateLabel(_yesterdayDateKey)} 昨日手账…',
+                status: EditorialStepStatus.running,
+              ),
+            ];
+      final headline = snap?.headline?.trim().isNotEmpty == true
+          ? snap!.headline!
+          : (p?.title ?? '正在封卷昨日手账');
+      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+      return EditorialLiveStepLedger(
+        key: const Key('daily_yesterday_slip_progress'),
+        phase: snap != null
+            ? mapAiRunPhase(snap.phase)
+            : EditorialAiProgressPhase.tooling,
+        headline: '昨日手账 · $headline',
+        steps: steps,
+        elapsedMs: yesterdayTask?.liveElapsedMs(nowMs) ?? 0,
+        effortLabel: snap?.effortLabel,
+        onSkipTool: (tool) => ref
+            .read(aiTaskOrchestratorProvider.notifier)
+            .requestSkipTool(yesterdayTaskId, tool),
+        onStop: () => ref
+            .read(aiTaskOrchestratorProvider.notifier)
+            .cancel(yesterdayTaskId),
+      );
+    }
+
+    if (_yesterdaySlipDismissedToday) {
+      return null;
+    }
+
+    final sealed = _yesterdayRecap;
+    if (sealed != null) {
+      // Only show the sealed preview bookmark when the recap was generated
+      // for this board during this session (so users who already read
+      // yesterday's recap don't see a sticky banner all day).
+      if (!_justGeneratedYesterdayBoards.contains(_selectedBoardId)) {
+        return null;
+      }
+      final previewTitle = sealed.hasJournal && sealed.journalTitle.isNotEmpty
+          ? '《${sealed.journalTitle}》'
+          : (sealed.dayLine.isNotEmpty ? sealed.dayLine : '昨日手账已就绪');
+      final closureSuffix = sealed.readUpdates.isNotEmpty
+          ? ' · ${sealed.readUpdates.length} 帖有新结局'
+          : '';
+      return Container(
+        key: const Key('daily_yesterday_slip_sealed'),
+        padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          border: Border.all(color: tokens.borderSubtle),
+        ),
+        child: Container(
+          padding: const EdgeInsets.only(left: 11),
+          decoration: BoxDecoration(
+            border: Border(
+              left: BorderSide(color: tokens.accentAi, width: 2.5),
+            ),
+          ),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: <Widget>[
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 440),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(
+                      '✦ 昨日手账已封卷 · ${_shortDateLabel(_yesterdayDateKey)}',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.accentAi,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$previewTitle$closureSuffix',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.uiLabel.copyWith(
+                        fontSize: 13,
+                        height: 1.4,
+                        color: tokens.inkPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  EditorialButton(
+                    key: const Key('daily_yesterday_slip_open_btn'),
+                    label: '展读',
+                    icon: FLucideIcons.arrowRight,
+                    variant: EditorialButtonVariant.ai,
+                    compact: true,
+                    onPressed: () {
+                      _justGeneratedYesterdayBoards.remove(_selectedBoardId);
+                      unawaited(_selectDate(_yesterdayDateKey));
+                    },
+                  ),
+                  const SizedBox(width: 2),
+                  Tooltip(
+                    message: '今日不再提示',
+                    child: IconButton(
+                      key: const Key('daily_yesterday_slip_dismiss_btn'),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
+                      ),
+                      padding: EdgeInsets.zero,
+                      icon: Icon(
+                        FLucideIcons.x,
+                        size: 14,
+                        color: tokens.inkMuted,
+                      ),
+                      onPressed: () =>
+                          unawaited(_dismissYesterdaySlipForToday()),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // Ungenerated state: yesterday has footprints in this board and no frozen recap yet.
+    final summary = _yesterdayAfterActivityCount > 0
+        ? '昨天读了 $_yesterdayFootprintCount 帖，其中 $_yesterdayAfterActivityCount 帖在你走后有新回复'
+        : '昨天读了 $_yesterdayFootprintCount 帖，尚未整理昨日手账';
+    return Container(
+      key: const Key('daily_yesterday_slip'),
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        border: Border.all(color: tokens.borderSubtle),
+      ),
+      child: Container(
+        padding: const EdgeInsets.only(left: 11),
+        decoration: BoxDecoration(
+          border: Border(
+            left: BorderSide(color: tokens.accentPrimary, width: 2.5),
+          ),
+        ),
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: <Widget>[
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
                   Text(
-                    label,
+                    '昨日手账待封卷 · ${_shortDateLabel(_yesterdayDateKey)}',
                     style: type.metaMono.copyWith(
-                      fontSize: 11.5,
-                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                      color: active ? tokens.accentAi : tokens.inkSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    summary,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 13,
+                      height: 1.4,
+                      color: tokens.inkPrimary,
                     ),
                   ),
                 ],
               ),
             ),
-          );
-        },
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Material(
+                  color: tokens.accentAiSoft,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    side: BorderSide(color: tokens.accentAiBorder),
+                  ),
+                  child: InkWell(
+                    key: const Key('daily_yesterday_slip_generate_btn'),
+                    onTap: () => unawaited(_triggerYesterdayRecapFromToday()),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Icon(
+                            FLucideIcons.sparkles,
+                            size: 13,
+                            color: tokens.accentAi,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '生成回顾',
+                            style: type.uiLabel.copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.accentAi,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Tooltip(
+                  message: '今日不再提示',
+                  child: IconButton(
+                    key: const Key('daily_yesterday_slip_dismiss_btn'),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    padding: EdgeInsets.zero,
+                    icon: Icon(
+                      FLucideIcons.x,
+                      size: 14,
+                      color: tokens.inkMuted,
+                    ),
+                    onPressed: () => unawaited(_dismissYesterdaySlipForToday()),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1861,8 +2724,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   Widget _buildErrorBanners(
     DejavuThemeTokens tokens,
     DejavuTypography type,
-    AiManagedTask? task,
-  ) {
+    AiManagedTask? task, {
+    AiManagedTask? yesterdayTask,
+  }) {
     final banners = <Widget>[];
     if (_localNotice != null && _localNotice!.isNotEmpty) {
       banners.add(
@@ -1874,36 +2738,52 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         ),
       );
     }
-    if (task != null && task.isFailed) {
-      if (task.outputLimitError != null) {
+    void appendTaskFailure(
+      AiManagedTask? failedTask, {
+      required VoidCallback onRetry,
+      String prefix = '',
+    }) {
+      if (failedTask == null || !failedTask.isFailed) return;
+      if (failedTask.outputLimitError != null) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.warn,
             message:
-                '模型输出达到单次上限（${task.outputLimitError!.limit} Token），已保留原有内容。',
+                '$prefix模型输出达到单次上限（${failedTask.outputLimitError!.limit} Token），已保留原有内容。',
             actionLabel: '调整输出上限',
             onAction: _openOutputLimitSettings,
           ),
         );
-      } else if (task.budgetExceeded) {
+      } else if (failedTask.budgetExceeded) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.warn,
-            message: '已达到配置的 AI Token 预算上限，原有内容已保留。',
+            message: '$prefix已达到配置的 AI Token 预算上限，原有内容已保留。',
             actionLabel: '预算设置',
             onAction: widget.onOpenSettings,
           ),
         );
-      } else if (task.errorText.isNotEmpty) {
+      } else if (failedTask.errorText.isNotEmpty) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.danger,
-            message: DiagnosticText.redact(task.errorText),
+            message: '$prefix${DiagnosticText.redact(failedTask.errorText)}',
             actionLabel: '重试',
-            onAction: _triggerDailyRun,
+            onAction: onRetry,
           ),
         );
       }
+    }
+
+    appendTaskFailure(task, onRetry: _triggerDailyRun);
+    if (yesterdayTask != null &&
+        yesterdayTask.id != task?.id &&
+        !_yesterdaySlipDismissedToday) {
+      appendTaskFailure(
+        yesterdayTask,
+        onRetry: _triggerYesterdayRecapFromToday,
+        prefix: '昨日回顾：',
+      );
     }
     if (banners.isEmpty) return const SizedBox.shrink();
     return Padding(
