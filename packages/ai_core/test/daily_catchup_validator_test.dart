@@ -4,6 +4,156 @@ import 'package:ai_core/ai_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'final publication rejects object-valued copy and trailing text after a fence',
+    () {
+      expect(
+        validateDayRecapOutput(
+          rawText: '{"day_line":{"error":"upstream"}}',
+          readRefs: const {},
+          missedRefs: const {},
+        ).ok,
+        isFalse,
+      );
+      expect(
+        validateDailyBriefOutput(
+          rawText: '{"pulse":["error"]}',
+          threadsByRef: const {},
+          isDelta: true,
+        ).ok,
+        isFalse,
+      );
+      expect(
+        parseStrictJsonObject('```json\n{"x":true}\n``` extra').map,
+        isNull,
+      );
+    },
+  );
+  test(
+    'preview crops unfinished citations and never substitutes for strict parsing',
+    () {
+      for (final fragment in ['[', '[T', '[T1#', '[R2#7', '[M2#17楼']) {
+        expect(stripTrailingIncompleteCitation('正文[T1]$fragment'), '正文[T1]');
+      }
+      expect(stripTrailingIncompleteCitation('正文[T1#2]'), '正文[T1#2]');
+      expect(stripTrailingIncompleteCitation('正文[其他'), '正文[其他');
+      expect(parseStrictJsonObject('{"k":"a\nb"}').map?['k'], 'a\nb');
+      const refs = {
+        'T1': BriefThreadInputMeta(
+          ref: 'T1',
+          threadId: 'a',
+          boardId: '2',
+          title: '标题',
+          following: true,
+          validFloors: {1},
+        ),
+      };
+      CatchupBriefEdition? preview(String raw) => previewDailyBriefPartial(
+        partial: parsePartialJsonObject(raw),
+        threadsByRef: refs,
+      );
+      expect(preview('{"pulse":"[T'), isNull);
+      expect(preview('{"pulse":"今[T1#')?.pulse, '今');
+      expect(preview('{"quiet_follows":["T1'), isNull);
+      expect(preview('{"quick_scan":[{"one_liner":"尚未确认帖子","ref":"T1'), isNull);
+      expect(preview('{"lead_stories":[{"headline":"只有标题"}]}'), isNull);
+      expect(
+        preview('{"quiet_follows":["T1"')?.quietFollowRefs.single.threadId,
+        'a',
+      );
+      expect(
+        preview(
+          '{"follow_updates":[{"ref":"T9","update":"假"}],"lead_stories":[{"headline":""',
+        ),
+        isNull,
+      );
+      const head = '{"lead_stories":[{"headline":"新进展"';
+      expect(preview(head)?.leadStories.single.headline, '新进展');
+      expect(
+        preview('$head,"threads":["T1')?.leadStories.single.threadIds,
+        isEmpty,
+      );
+      expect(preview('$head,"threads":["T1"')?.leadStories.single.threadIds, [
+        'a',
+      ]);
+      const draft = '$head,"threads":["T1"],"prose":"上文[T1#';
+      expect(preview(draft)?.leadStories.single.prose, '上文');
+      expect(preview(draft)?.leadStories.single.picks, isEmpty);
+      expect(
+        validateDailyBriefOutput(rawText: draft, threadsByRef: refs).ok,
+        isFalse,
+      );
+      expect(
+        validateDailyBriefOutput(rawText: '$head}]}', threadsByRef: refs).ok,
+        isFalse,
+      );
+      final brief = preview(
+        '${draft}1]","takeaway":"论点[T9]","sides":[{"label":"甲","view":"观点[T1#9]"}],"picks":[{"ref":"T1","label":"看点","jump_floor":1}]}],'
+        '"quick_scan":[{"ref":"T1","one_liner":"一句"}],"serendipity":[{"ref":"T1","angle":"意外"}]}',
+      )!;
+      expect(brief.leadStories.single.takeaway, isEmpty);
+      expect(brief.leadStories.single.sides, isEmpty);
+      expect(brief.leadStories.single.picks.single.label, '看点');
+      expect(brief.quickScan.single.oneLiner, '一句');
+      expect(brief.serendipity.single.angle, '意外');
+    },
+  );
+
+  test('recap preview contains grounded rows and never actionable memory', () {
+    const reads = {
+      'R1': RecapReadRefInput(
+        ref: 'R1',
+        threadId: 'a',
+        boardId: '2',
+        title: '已读',
+        afterReplies: 4,
+        validFloors: {1},
+      ),
+    };
+    const missed = {
+      'M1': RecapMissedRefInput(
+        ref: 'M1',
+        threadId: 'b',
+        boardId: '2',
+        title: '补看',
+        replyCount: 2,
+        hasExcerpts: false,
+      ),
+    };
+    DayRecap? preview(String raw) => previewDayRecapPartial(
+      partial: parsePartialJsonObject(raw),
+      readRefs: reads,
+      missedRefs: missed,
+    );
+    expect(preview('{"dream_proposals":[{"label":"提议"}]}'), isNull);
+    expect(
+      validateDayRecapOutput(
+        rawText: '{}',
+        readRefs: reads,
+        missedRefs: missed,
+      ).ok,
+      isFalse,
+    );
+    expect(preview('{"diary_title":"昨","diary":"正文[R1#')?.journalProse, '正文');
+    const raw =
+        '{"day_line":"昨天","journal_title":"回忆","journal_prose":"内容[R1#1]",'
+        '"closures":[{"ref":"R1","conclusion":"结果[R1#"},{"ref":"R9","conclusion":"错"}],'
+        '"worth_picking_up":[{"ref":"M1","hook":"据标题[M1#7]"}],'
+        '"memory_proposals":[{"label":"提议","because":"说明"}]}';
+    final partial = preview(raw)!;
+    expect(partial.readUpdates.single.after, '结果');
+    expect(partial.missed.single.angle, isNot(contains('#7')));
+    expect(partial.dreamProposals, isEmpty);
+    expect(
+      validateDayRecapOutput(
+        rawText: raw,
+        readRefs: reads,
+        missedRefs: missed,
+      ).dreamProposals.single.label,
+      '提议',
+    );
+  });
+
   group('parseStrictJsonObject (§7.1)', () {
     test('accepts plain JSON and fenced ```json blocks with whitespace', () {
       final a = parseStrictJsonObject('  {"verdict":"minor"} \n');

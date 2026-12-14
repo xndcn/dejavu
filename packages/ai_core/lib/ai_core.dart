@@ -37,6 +37,8 @@ export 'src/forum_research_agent.dart';
 export 'src/hot_radar_service.dart';
 export 'src/living_artifact.dart';
 export 'src/llm_provider.dart';
+export 'src/structured_schemas.dart';
+export 'src/partial_json_parser.dart';
 export 'src/openai_compatible_provider.dart';
 export 'src/post_compressor.dart';
 export 'src/progress.dart';

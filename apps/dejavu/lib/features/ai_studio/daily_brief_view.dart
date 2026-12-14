@@ -3,6 +3,8 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'daily_streaming.dart';
+
 final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
 
 /// Renders a v6.0 hybrid front-page [CatchupBriefEdition]:
@@ -14,12 +16,17 @@ final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
 class DailyBriefEditionView extends StatelessWidget {
   const DailyBriefEditionView({
     required this.brief,
+    this.isStreaming = false,
+    this.activeStreamingSection,
     required this.boardLabel,
     required this.onOpenThreadFloor,
     super.key,
   });
 
   final CatchupBriefEdition brief;
+  final bool isStreaming;
+  final String? activeStreamingSection;
+  bool _writing(String key) => isStreaming && activeStreamingSection == key;
   final String Function(String boardId) boardLabel;
   final void Function(
     String threadId,
@@ -48,38 +55,42 @@ class DailyBriefEditionView extends StatelessWidget {
       children: <Widget>[
         // 1. Pulse ("今日气象" for first edition of day, "本窗变化" for same-day delta editions)
         if (brief.pulse.trim().isNotEmpty) ...<Widget>[
-          Container(
-            key: const Key('daily_brief_pulse'),
-            padding: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(color: tokens.accentAi, width: 2.5),
+          DailyInk(
+            active: _writing('pulse'),
+            child: Container(
+              key: const Key('daily_brief_pulse'),
+              padding: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
+              decoration: BoxDecoration(
+                border: Border(
+                  left: BorderSide(color: tokens.accentAi, width: 2.5),
+                ),
               ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  brief.isDelta ? '✦ 本窗变化' : '✦ 今日气象',
-                  style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.accentAi,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    brief.isDelta ? '✦ 本窗变化' : '✦ 今日气象',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentAi,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                _BriefCitedText(
-                  text: brief.pulse,
-                  baseStyle: type.readingBody.copyWith(
-                    fontSize: 15,
-                    height: 1.55,
-                    color: tokens.inkPrimary,
+                  const SizedBox(height: 3),
+                  _BriefCitedText(
+                    text: brief.pulse,
+                    caret: _writing('pulse'),
+                    baseStyle: type.readingBody.copyWith(
+                      fontSize: 15,
+                      height: 1.55,
+                      color: tokens.inkPrimary,
+                    ),
+                    threadRefs: brief.threadRefs,
+                    showThreadContext: brief.threadRefs.length > 1,
+                    onOpenThreadFloor: onOpenThreadFloor,
                   ),
-                  threadRefs: brief.threadRefs,
-                  showThreadContext: brief.threadRefs.length > 1,
-                  onOpenThreadFloor: onOpenThreadFloor,
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 14),
@@ -88,128 +99,131 @@ class DailyBriefEditionView extends StatelessWidget {
         // 2. Follow strip (Plan B concise updates + quiet follows)
         if (brief.followUpdates.isNotEmpty ||
             brief.quietFollowRefs.isNotEmpty) ...<Widget>[
-          _BriefSectionRule(
+          DailySectionRule(
             label:
                 '你在追的 (${brief.followUpdates.length}${brief.quietFollowRefs.isNotEmpty ? ' · ${brief.quietFollowRefs.length}帖静默' : ''})',
           ),
           const SizedBox(height: 8),
-          Material(
-            key: const Key('daily_brief_follows'),
-            color: tokens.bgSurface,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-              side: BorderSide(color: tokens.borderSubtle),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (
-                  var i = 0;
-                  i < brief.followUpdates.length;
-                  i++
-                ) ...<Widget>[
-                  if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
-                  _buildFollowRow(tokens, type, brief.followUpdates[i]),
-                ],
-                if (brief.quietFollowRefs.isNotEmpty) ...<Widget>[
-                  if (brief.followUpdates.isNotEmpty)
-                    Divider(height: 1, color: tokens.borderSubtle),
-                  Material(
-                    key: const Key('daily_brief_quiet_follows'),
-                    color: tokens.bgSubtle.withValues(alpha: 0.65),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          Text(
-                            '暂无实质更新 (${brief.quietFollowRefs.length})',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.inkMuted,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          for (
-                            var qi = 0;
-                            qi < brief.quietFollowRefs.length;
-                            qi++
-                          ) ...<Widget>[
-                            if (qi > 0)
-                              Divider(
-                                height: 1,
-                                color: tokens.borderSubtle.withValues(
-                                  alpha: 0.7,
-                                ),
-                              ),
-                            InkWell(
-                              key: Key(
-                                'brief_quiet_follow_${brief.quietFollowRefs[qi].threadId}',
-                              ),
-                              onTap: () => onOpenThreadFloor(
-                                brief.quietFollowRefs[qi].threadId,
-                                brief.quietFollowRefs[qi].title,
-                                brief.quietFollowRefs[qi].boardId,
-                                null,
-                                null,
-                              ),
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rXs,
-                              ),
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minHeight: 40,
-                                ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 2,
-                                    vertical: 10,
-                                  ),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Container(
-                                        width: 4,
-                                        height: 4,
-                                        decoration: BoxDecoration(
-                                          color: tokens.inkMuted.withValues(
-                                            alpha: 0.65,
-                                          ),
-                                          shape: BoxShape.circle,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text(
-                                          brief.quietFollowRefs[qi].title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: type.uiLabel.copyWith(
-                                            fontSize: 12.5,
-                                            height: 1.35,
-                                            color: tokens.inkSecondary,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Icon(
-                                        FLucideIcons.chevronRight,
-                                        size: 13,
-                                        color: tokens.inkMuted,
-                                      ),
-                                    ],
-                                  ),
-                                ),
+          DailyInk(
+            active: _writing('follow_updates') || _writing('quiet_follows'),
+            child: Material(
+              key: const Key('daily_brief_follows'),
+              color: tokens.bgSurface,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                side: BorderSide(color: tokens.borderSubtle),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (
+                    var i = 0;
+                    i < brief.followUpdates.length;
+                    i++
+                  ) ...<Widget>[
+                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                    _buildFollowRow(tokens, type, brief.followUpdates[i]),
+                  ],
+                  if (brief.quietFollowRefs.isNotEmpty) ...<Widget>[
+                    if (brief.followUpdates.isNotEmpty)
+                      Divider(height: 1, color: tokens.borderSubtle),
+                    Material(
+                      key: const Key('daily_brief_quiet_follows'),
+                      color: tokens.bgSubtle.withValues(alpha: 0.65),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            Text(
+                              '暂无实质更新 (${brief.quietFollowRefs.length})',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.inkMuted,
                               ),
                             ),
+                            const SizedBox(height: 6),
+                            for (
+                              var qi = 0;
+                              qi < brief.quietFollowRefs.length;
+                              qi++
+                            ) ...<Widget>[
+                              if (qi > 0)
+                                Divider(
+                                  height: 1,
+                                  color: tokens.borderSubtle.withValues(
+                                    alpha: 0.7,
+                                  ),
+                                ),
+                              InkWell(
+                                key: Key(
+                                  'brief_quiet_follow_${brief.quietFollowRefs[qi].threadId}',
+                                ),
+                                onTap: () => onOpenThreadFloor(
+                                  brief.quietFollowRefs[qi].threadId,
+                                  brief.quietFollowRefs[qi].title,
+                                  brief.quietFollowRefs[qi].boardId,
+                                  null,
+                                  null,
+                                ),
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minHeight: 40,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 2,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: <Widget>[
+                                        Container(
+                                          width: 4,
+                                          height: 4,
+                                          decoration: BoxDecoration(
+                                            color: tokens.inkMuted.withValues(
+                                              alpha: 0.65,
+                                            ),
+                                            shape: BoxShape.circle,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            brief.quietFollowRefs[qi].title,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: type.uiLabel.copyWith(
+                                              fontSize: 12.5,
+                                              height: 1.35,
+                                              color: tokens.inkSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Icon(
+                                          FLucideIcons.chevronRight,
+                                          size: 13,
+                                          color: tokens.inkMuted,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -217,35 +231,42 @@ class DailyBriefEditionView extends StatelessWidget {
 
         // 3. Lead Stories (Plan A + C hybrid: cross-thread narrative + takeaway + sides + picks)
         if (brief.leadStories.isNotEmpty) ...<Widget>[
-          _BriefSectionRule(label: '头条深读 · 跨帖聚合 (${brief.leadStories.length})'),
+          DailySectionRule(label: '头条深读 · 跨帖聚合 (${brief.leadStories.length})'),
           const SizedBox(height: 8),
           for (var i = 0; i < brief.leadStories.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 10),
-            _buildLeadStoryCard(tokens, type, brief.leadStories[i], i),
+            DailyInk(
+              active:
+                  _writing('lead_stories') && i == brief.leadStories.length - 1,
+              child: _buildLeadStoryCard(tokens, type, brief.leadStories[i], i),
+            ),
           ],
           const SizedBox(height: 16),
         ],
 
         // 4. Quick Scan (Plan A single-line telegraph)
         if (brief.quickScan.isNotEmpty) ...<Widget>[
-          _BriefSectionRule(label: '速览电报 · 一行省流 (${brief.quickScan.length})'),
+          DailySectionRule(label: '速览电报 · 一行省流 (${brief.quickScan.length})'),
           const SizedBox(height: 8),
-          Material(
-            key: const Key('daily_brief_quick_scan'),
-            color: tokens.bgSurface,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-              side: BorderSide(color: tokens.borderSubtle),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (var i = 0; i < brief.quickScan.length; i++) ...<Widget>[
-                  if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
-                  _buildQuickScanRow(tokens, type, brief.quickScan[i]),
+          DailyInk(
+            active: _writing('quick_scan'),
+            child: Material(
+              key: const Key('daily_brief_quick_scan'),
+              color: tokens.bgSurface,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                side: BorderSide(color: tokens.borderSubtle),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (var i = 0; i < brief.quickScan.length; i++) ...<Widget>[
+                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
+                    _buildQuickScanRow(tokens, type, brief.quickScan[i]),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
           const SizedBox(height: 16),
@@ -253,17 +274,23 @@ class DailyBriefEditionView extends StatelessWidget {
 
         // 5. Serendipity ("破茧一隅", Plan A)
         if (brief.serendipity.isNotEmpty) ...<Widget>[
-          _BriefSectionRule(
+          DailySectionRule(
             label: '破茧一隅 · 跳出惯性视野 (${brief.serendipity.length})',
           ),
           const SizedBox(height: 8),
           for (var i = 0; i < brief.serendipity.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 9),
-            _buildSerendipityCard(tokens, type, brief.serendipity[i]),
+            DailyInk(
+              active:
+                  _writing('serendipity') && i == brief.serendipity.length - 1,
+              child: _buildSerendipityCard(tokens, type, brief.serendipity[i]),
+            ),
           ],
           const SizedBox(height: 12),
         ],
-        if (brief.isDelta &&
+        if (isStreaming) const DailyContinuation(),
+        if (!isStreaming &&
+            brief.isDelta &&
             brief.followUpdates.isEmpty &&
             brief.quietFollowRefs.isEmpty &&
             brief.leadStories.isEmpty &&
@@ -537,6 +564,13 @@ class DailyBriefEditionView extends StatelessWidget {
           const SizedBox(height: 8),
           _BriefCitedText(
             text: story.prose,
+            caret:
+                _writing('lead_stories') &&
+                index == brief.leadStories.length - 1 &&
+                story.prose.isNotEmpty &&
+                story.takeaway.isEmpty &&
+                story.sides.isEmpty &&
+                story.picks.isEmpty,
             baseStyle: type.readingBody.copyWith(
               fontSize: 14.2,
               height: 1.65,
@@ -868,36 +902,6 @@ class DailyBriefEditionView extends StatelessWidget {
   }
 }
 
-class _BriefSectionRule extends StatelessWidget {
-  const _BriefSectionRule({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return Row(
-      children: <Widget>[
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.metaMono.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: tokens.inkSecondary,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(child: Divider(height: 1, color: tokens.borderSubtle)),
-      ],
-    );
-  }
-}
-
 /// Renders brief prose replacing `[T3#12]` / `[T3]` tokens with compact
 /// clickable community-voice floor chips.
 class _BriefCitedText extends StatelessWidget {
@@ -907,12 +911,14 @@ class _BriefCitedText extends StatelessWidget {
     required this.threadRefs,
     required this.onOpenThreadFloor,
     this.showThreadContext = false,
+    this.caret = false,
   });
 
   final String text;
   final TextStyle baseStyle;
   final Map<String, BriefThreadRef> threadRefs;
   final bool showThreadContext;
+  final bool caret;
   final void Function(
     String threadId,
     String title,
@@ -924,8 +930,9 @@ class _BriefCitedText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = stripTrailingIncompleteCitation(this.text);
     final matches = _briefInlineTokenRegex.allMatches(text).toList();
-    if (matches.isEmpty) {
+    if (matches.isEmpty && !caret) {
       return Text(text, style: baseStyle);
     }
 
@@ -938,9 +945,7 @@ class _BriefCitedText extends StatelessWidget {
       final ref = m[1]!.toUpperCase();
       final floor = m[2] != null ? int.tryParse(m[2]!) : null;
       final meta = threadRefs[ref];
-      if (meta == null) {
-        spans.add(TextSpan(text: m[0]!));
-      } else {
+      if (meta != null) {
         final pid = floor != null ? meta.postIdByFloor[floor] : null;
         final code = floor != null ? '$ref#$floor' : '¶ $ref';
         final shortCtx = showThreadContext
@@ -978,6 +983,7 @@ class _BriefCitedText extends StatelessWidget {
     if (cursor < text.length) {
       spans.add(TextSpan(text: text.substring(cursor)));
     }
+    if (caret) spans.add(dailyCaret);
     return Text.rich(TextSpan(style: baseStyle, children: spans));
   }
 }

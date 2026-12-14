@@ -219,6 +219,8 @@ final class AiManagedTask {
     this.ledger,
     this.stageProgress,
     this.streamingCatchupEdition,
+    this.streamingRecap,
+    this.streamingActiveSection,
     this.streamedText = '',
     this.skippedTools = const <String>{},
     this.unreadCompleted = false,
@@ -251,6 +253,8 @@ final class AiManagedTask {
   final AiStepLedgerSnapshot? ledger;
   final AiStageProgress? stageProgress;
   final CatchupEdition? streamingCatchupEdition;
+  final DayRecap? streamingRecap;
+  final String? streamingActiveSection;
   final String streamedText;
   final Set<String> skippedTools;
   final bool unreadCompleted;
@@ -361,6 +365,8 @@ final class AiManagedTask {
     AiStageProgress? stageProgress,
     bool clearStageProgress = false,
     CatchupEdition? streamingCatchupEdition,
+    DayRecap? streamingRecap,
+    String? streamingActiveSection,
     bool clearStreamingCatchupEdition = false,
     String? streamedText,
     Set<String>? skippedTools,
@@ -396,6 +402,14 @@ final class AiManagedTask {
     stageProgress: clearStageProgress
         ? null
         : (stageProgress ?? this.stageProgress),
+    streamingRecap: clearStreamingCatchupEdition
+        ? null
+        : streamingRecap ?? this.streamingRecap,
+    streamingActiveSection: clearStreamingCatchupEdition
+        ? null
+        : streamingRecap != null || streamingCatchupEdition != null
+        ? streamingActiveSection
+        : this.streamingActiveSection,
     streamingCatchupEdition: clearStreamingCatchupEdition
         ? null
         : (streamingCatchupEdition ?? this.streamingCatchupEdition),
@@ -1083,6 +1097,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       final next = Map<String, AiManagedTask>.of(state.tasks);
       next[taskId] = existing.copyWith(
         status: AiTaskStatus.cancelled,
+        clearStreamingCatchupEdition: true,
         updatedAtMs: now,
         elapsedMs: existing.liveElapsedMs(now),
       );
@@ -1644,24 +1659,44 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       task: task,
       provider: provider,
       runner: (runtime) async {
+        // A stopped run can still finish unwinding after the user has
+        // already started its replacement under the same date/board key.
+        bool current() =>
+            !runtime.cancelToken.isCancelled &&
+            identical(_runtimes[taskId], runtime);
+        void progress(AiStageProgress p) {
+          if (current()) _onStageProgress(taskId, p, hasLiveLedger: true);
+        }
+
+        void ledger(AiStepLedgerSnapshot snap) {
+          if (current()) _onLedger(taskId, snap, effectiveEffort);
+        }
+
         final agent = _buildResearchAgent(settings, provider: provider);
         final result = isToday
             ? await agent.runDailyCatchup(
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onLedger: (snap) => _onLedger(taskId, snap, effectiveEffort),
+                onProgress: progress,
+                onLedger: ledger,
                 onToolSkipRequested: runtime.skippedTools.contains,
-                onEditionUpdate: (ed) => _onCatchupEditionUpdate(taskId, ed),
+                onEditionUpdate: (ed) {
+                  if (current()) _onCatchupEditionUpdate(taskId, ed);
+                },
               )
             : await agent.runDayRecap(
+                onRecapUpdate: (recap, section) {
+                  if (current()) _onRecapUpdate(taskId, recap, section);
+                },
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onLedger: (snap) => _onLedger(taskId, snap, effectiveEffort),
+                onProgress: progress,
+                onLedger: ledger,
                 onToolSkipRequested: runtime.skippedTools.contains,
               );
-        _completeTask(taskId, resultArtifact: result);
+        if (current()) _completeTask(taskId, resultArtifact: result);
       },
     );
     return slot;
@@ -2837,8 +2872,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       }
       await runner(runtime);
     } on LlmCancelledException {
+      if (!identical(_runtimes[taskId], runtime)) return;
       _markTerminal(taskId, AiTaskStatus.cancelled);
     } on LlmOutputLimitException catch (error) {
+      if (!identical(_runtimes[taskId], runtime)) return;
       _markTerminal(
         taskId,
         AiTaskStatus.failed,
@@ -2846,6 +2883,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         error: error,
       );
     } on LlmBudgetExceededException catch (error) {
+      if (!identical(_runtimes[taskId], runtime)) return;
       _markTerminal(
         taskId,
         AiTaskStatus.failed,
@@ -2853,6 +2891,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         error: error.message,
       );
     } catch (error) {
+      if (!identical(_runtimes[taskId], runtime)) return;
       if (runtime.cancelToken.isCancelled) {
         _markTerminal(taskId, AiTaskStatus.cancelled);
       } else {
@@ -2905,13 +2944,30 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     _pushBackgroundProgressIfNeeded();
   }
 
-  void _onStageProgress(String taskId, AiStageProgress progress) {
+  void _onStageProgress(
+    String taskId,
+    AiStageProgress progress, {
+    bool hasLiveLedger = false,
+  }) {
     if (_disposed || !ref.mounted) return;
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
     final now = _nowMs;
     final elapsedMs = existing.liveElapsedMs(now);
     final runtime = _runtimes[taskId];
+    if (hasLiveLedger) {
+      state = state.copyWith(
+        tasks: {
+          ...state.tasks,
+          taskId: existing.copyWith(
+            stageProgress: progress,
+            updatedAtMs: now,
+            elapsedMs: elapsedMs,
+          ),
+        },
+      );
+      return;
+    }
     final prevSteps = existing.ledger?.steps ?? const <AiStepEntry>[];
     final stepId = 'stage_${progress.stepIndex}';
     final isFinalizing = progress.fraction >= 1.0;
@@ -3020,14 +3076,31 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     runtime.streamBuffer.append(delta);
   }
 
-  void _onCatchupEditionUpdate(String taskId, CatchupEdition partialEdition) {
+  void _onRecapUpdate(String taskId, DayRecap recap, String? section) =>
+      _onDailyPreview(taskId, section, recap: recap);
+
+  void _onCatchupEditionUpdate(String taskId, CatchupEdition partialEdition) =>
+      _onDailyPreview(
+        taskId,
+        partialEdition.streamingActiveSection,
+        edition: partialEdition,
+      );
+
+  void _onDailyPreview(
+    String taskId,
+    String? section, {
+    DayRecap? recap,
+    CatchupEdition? edition,
+  }) {
     if (_disposed || !ref.mounted) return;
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
     final now = _nowMs;
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = existing.copyWith(
-      streamingCatchupEdition: partialEdition,
+      streamingCatchupEdition: edition,
+      streamingRecap: recap,
+      streamingActiveSection: section,
       updatedAtMs: now,
       elapsedMs: existing.liveElapsedMs(now),
     );
@@ -3165,6 +3238,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = existing.copyWith(
       status: status,
+      clearStreamingCatchupEdition: true,
       ledger: finalizedLedger,
       updatedAtMs: now,
       elapsedMs: elapsedMs,

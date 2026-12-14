@@ -12,6 +12,7 @@ import 'citations.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
 import 'step_ledger.dart';
+import 'structured_schemas.dart';
 import 'web_search_policy.dart';
 
 /// HTTP client wrapper that can decorate outgoing Chat Completions JSON bodies
@@ -288,6 +289,115 @@ final class OpenAiCompatibleProvider
   static final Map<String, LlmResolvedProtocol> _negotiatedProtocols =
       <String, LlmResolvedProtocol>{};
 
+  static final _formats = <(String, bool), LlmStructuredOutputSupport>{};
+
+  LlmResponseFormat _resolveFormat(
+    String model,
+    bool tools,
+    LlmResponseFormat? requested,
+  ) {
+    if (requested == null ||
+        requested.support == LlmStructuredOutputSupport.promptOnly) {
+      return const LlmResponseFormat.text();
+    }
+    return switch (_formats[(negotiationKey(_baseUrl, model), tools)]) {
+      LlmStructuredOutputSupport.promptOnly => const LlmResponseFormat.text(),
+      LlmStructuredOutputSupport.jsonObject =>
+        const LlmResponseFormat.jsonObject(),
+      _ => requested,
+    };
+  }
+
+  bool _rejectsFormat(
+    Object error,
+    String model,
+    bool tools,
+    LlmResponseFormat format,
+  ) {
+    if (format.support == LlmStructuredOutputSupport.promptOnly ||
+        error is! oai.ApiException ||
+        (error.statusCode != 400 && error.statusCode != 422) ||
+        _blockedRetry(error)) {
+      return false;
+    }
+    // A 422 can echo the *entire* request. Match the actual diagnostic,
+    // never the input schema or the strict flag on a function definition.
+    final field = RegExp(
+      r'\b(response_format|json_schema|json_object|strict|grammar|text[., ]+format)\b',
+    );
+    final rejected = RegExp(
+      r'unsupported|not support|doesn.t support|unknown|unrecognized|unrecognised|not (allowed|permitted|available|implemented)|extra_forbidden|only supports|不支持|不允许',
+    );
+    bool rejects(Object? param, Object? detail) {
+      final path = param?.toString().toLowerCase() ?? '';
+      if (path.isNotEmpty &&
+          (!field.hasMatch(path) || RegExp(r'\btools\b').hasMatch(path))) {
+        return false;
+      }
+      final diagnostic = '$path $detail'.toLowerCase();
+      return field.hasMatch(diagnostic) && rejected.hasMatch(diagnostic);
+    }
+
+    final details = error.body?['detail'];
+    final refused = details is List
+        ? details.whereType<Map<String, dynamic>>().any(
+            (d) => rejects(d['loc'], '${d['type']} ${d['msg']}'),
+          )
+        : rejects(
+            error.param,
+            '${error.code} ${error.message} ${details is String ? details : ''}',
+          );
+    if (!refused) return false;
+    if (_formats.length >= 128) _formats.clear();
+    _formats[(
+      negotiationKey(_baseUrl, model),
+      tools,
+    )] = format.support == LlmStructuredOutputSupport.jsonSchema
+        ? LlmStructuredOutputSupport.jsonObject
+        : LlmStructuredOutputSupport.promptOnly;
+    return true;
+  }
+
+  bool _blockedRetry(oai.ApiException error) {
+    final message = '${error.code} ${error.message} ${error.body}'
+        .toLowerCase();
+    return _hasOverflowKeyword(message) ||
+        RegExp(
+          r'insufficient|balance|quota|billing|payment|credit|rate.limit|timeout|timed out|余额|额度|超时|限流',
+        ).hasMatch(message);
+  }
+
+  static Map<String, Object?> _schema(LlmResponseFormat format) => format.strict
+      ? normalizeStrictJsonSchema(format.schema!)
+      : format.schema!;
+
+  static oai.ResponseFormat? _chatFormat(LlmResponseFormat format) =>
+      switch (format.support) {
+        LlmStructuredOutputSupport.jsonSchema => oai.ResponseFormat.jsonSchema(
+          name: format.name!,
+          schema: _schema(format),
+          strict: format.strict,
+        ),
+        LlmStructuredOutputSupport.jsonObject =>
+          oai.ResponseFormat.jsonObject(),
+        LlmStructuredOutputSupport.promptOnly => null,
+      };
+
+  static oai.TextConfig? _responseText(LlmResponseFormat format) =>
+      switch (format.support) {
+        LlmStructuredOutputSupport.jsonSchema => oai.TextConfig(
+          format: oai.JsonSchemaFormat(
+            name: format.name!,
+            schema: _schema(format),
+            strict: format.strict,
+          ),
+        ),
+        LlmStructuredOutputSupport.jsonObject => const oai.TextConfig(
+          format: oai.JsonObjectFormat(),
+        ),
+        LlmStructuredOutputSupport.promptOnly => null,
+      };
+
   /// Normalized cache key for `(baseUrl, model)` protocol negotiation.
   static String negotiationKey(String baseUrl, String model) {
     final normalizedUrl = baseUrl.trim().toLowerCase().replaceAll(
@@ -300,6 +410,7 @@ final class OpenAiCompatibleProvider
   /// Clears cached endpoint wire-protocol negotiations (primarily for tests).
   static void clearNegotiatedCapabilities() {
     _negotiatedProtocols.clear();
+    _formats.clear();
     _unsupportedUntil.clear();
   }
 
@@ -462,6 +573,7 @@ final class OpenAiCompatibleProvider
       return false;
     }
     if (error is oai.ApiException) {
+      if (_blockedRetry(error)) return false;
       final code = error.statusCode;
       return code == 400 ||
           code == 404 ||
@@ -627,6 +739,16 @@ final class OpenAiCompatibleProvider
 
     final config = request.config ?? const <String, dynamic>{};
     final modelName = (config['model'] as String?) ?? defaultModelName;
+    final output = request.output;
+    final requested = output?.format != 'json'
+        ? null
+        : output!.schema == null
+        ? const LlmResponseFormat.jsonObject()
+        : LlmResponseFormat.jsonSchema(
+            name: config['schemaName'] as String? ?? 'output',
+            schema: output.schema!,
+            strict: output.constrained ?? true,
+          );
     final maxTokens = (config['maxOutputTokens'] as num?)?.toInt();
     final temperature = (config['temperature'] as num?)?.toDouble();
     final turnIndex = (config['turnIndex'] as num?)?.toInt();
@@ -696,6 +818,10 @@ final class OpenAiCompatibleProvider
       var attemptedOmitTemperatureFallback = false;
       var effectiveTemperature = temperature;
       while (true) {
+        final hasTools =
+            oaiTools?.isNotEmpty == true ||
+            activeNativeVendor != NativeWebSearchVendor.none;
+        final format = _resolveFormat(modelName, hasTools, requested);
         trace?.resetAttempt();
         final activeClients = <http.Client>[];
 
@@ -757,6 +883,7 @@ final class OpenAiCompatibleProvider
             final res = await _executeResponsesGenkitCall(
               client: client,
               request: request,
+              format: format,
               modelName: modelName,
               maxTokens: maxTokens,
               temperature: effectiveTemperature,
@@ -784,6 +911,7 @@ final class OpenAiCompatibleProvider
           final chatReq = oai.ChatCompletionCreateRequest(
             model: modelName,
             messages: oaiMessages,
+            responseFormat: _chatFormat(format),
             maxTokens: useCompletionTokens ? null : maxTokens,
             maxCompletionTokens: useCompletionTokens ? maxTokens : null,
             temperature: effectiveTemperature,
@@ -1019,6 +1147,11 @@ final class OpenAiCompatibleProvider
             throw const LlmCancelledException();
           }
           if (!receivedAnyOutput &&
+              _rejectsFormat(error, modelName, hasTools, format)) {
+            trace?.negotiation = 'fallback: unsupported ${format.support.name}';
+            continue;
+          }
+          if (!receivedAnyOutput &&
               !attemptedOmitReasoningFallback &&
               effectiveReasoning != null &&
               _isReasoningEffortUnsupported(error) &&
@@ -1131,6 +1264,7 @@ final class OpenAiCompatibleProvider
   Future<gk.ModelResponse> _executeResponsesGenkitCall({
     required oai.OpenAIClient client,
     required gk.ModelRequest request,
+    required LlmResponseFormat format,
     required String modelName,
     required int? maxTokens,
     required double? temperature,
@@ -1167,6 +1301,7 @@ final class OpenAiCompatibleProvider
     final req = oai.CreateResponseRequest(
       model: modelName,
       instructions: instructions,
+      text: _responseText(format),
       input: oai.ResponseInput.fromOutputItems(inputItems),
       maxOutputTokens: clampedMaxOut,
       temperature: effectiveTemp,
@@ -2067,6 +2202,7 @@ final class OpenAiCompatibleProvider
     var attemptedOmitTemperature = false;
     var effectiveTemperature = opts?.temperature;
     while (true) {
+      final format = _resolveFormat(modelName, false, opts?.responseFormat);
       trace?.resetAttempt();
       final reqHttp = cancelToken == null ? null : _clientFactory();
       final client = reqHttp == null
@@ -2084,6 +2220,7 @@ final class OpenAiCompatibleProvider
             _simpleResponseRequest(
               messages,
               opts,
+              format: format,
               reasoningEffort: effectiveReasoning,
               temperatureOverride: effectiveTemperature,
               omitTemperature: attemptedOmitTemperature,
@@ -2124,6 +2261,7 @@ final class OpenAiCompatibleProvider
           _request(
             messages,
             opts,
+            format: format,
             useCompletionTokens: useCompletionTokens,
             reasoningEffort: effectiveReasoning,
             temperatureOverride: effectiveTemperature,
@@ -2154,6 +2292,10 @@ final class OpenAiCompatibleProvider
       } catch (error) {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
+        }
+        if (_rejectsFormat(error, modelName, false, format)) {
+          trace?.negotiation = 'fallback: unsupported ${format.support.name}';
+          continue;
         }
         if (images.isNotEmpty &&
             error is oai.ApiException &&
@@ -2243,6 +2385,17 @@ final class OpenAiCompatibleProvider
           ..usage = chunk.usage ?? trace.usage
           ..reason = chunk.finishReason ?? trace.reason;
         yield chunk;
+        // Deliver the final usage chunk first. Plain-text consumers have
+        // their own partial-summary recovery and must keep that behavior.
+        if (chunk.finishReason == 'length' &&
+            opts?.responseFormat != null &&
+            opts!.responseFormat!.support !=
+                LlmStructuredOutputSupport.promptOnly) {
+          final limit = opts.maxTokens;
+          throw limit == null
+              ? LlmOutputLimitException.unspecified()
+              : LlmOutputLimitException(limit);
+        }
       }
       ended = true;
     } catch (e) {
@@ -2275,6 +2428,7 @@ final class OpenAiCompatibleProvider
     var effectiveTemperature = opts?.temperature;
     var receivedText = false;
     while (true) {
+      final format = _resolveFormat(modelName, false, opts?.responseFormat);
       trace?.resetAttempt();
       final activeStreamClients = <http.Client>[];
       final reqHttp = _clientFactory();
@@ -2303,6 +2457,7 @@ final class OpenAiCompatibleProvider
             _simpleResponseRequest(
               messages,
               opts,
+              format: format,
               reasoningEffort: effectiveReasoning,
               temperatureOverride: effectiveTemperature,
               omitTemperature: attemptedOmitTemperature,
@@ -2370,6 +2525,7 @@ final class OpenAiCompatibleProvider
           _request(
             messages,
             opts,
+            format: format,
             stream: true,
             useCompletionTokens: useCompletionTokens,
             reasoningEffort: effectiveReasoning,
@@ -2414,6 +2570,10 @@ final class OpenAiCompatibleProvider
       } catch (error) {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
+        }
+        if (!receivedText && _rejectsFormat(error, modelName, false, format)) {
+          trace?.negotiation = 'fallback: unsupported ${format.support.name}';
+          continue;
         }
         if (!receivedText &&
             opts?.reasoningEffort != LlmReasoningEffort.none &&
@@ -2541,6 +2701,7 @@ final class OpenAiCompatibleProvider
   oai.ChatCompletionCreateRequest _request(
     List<LlmMessage> messages,
     LlmOptions? opts, {
+    required LlmResponseFormat format,
     bool stream = false,
     required bool useCompletionTokens,
     oai.ReasoningEffort? reasoningEffort,
@@ -2549,6 +2710,7 @@ final class OpenAiCompatibleProvider
     List<LlmImageAttachment> images = const [],
   }) => oai.ChatCompletionCreateRequest(
     model: opts?.model ?? _model,
+    responseFormat: _chatFormat(format),
     messages: messages
         .map(
           (m) => m.role == LlmRole.user && images.isNotEmpty
@@ -2581,6 +2743,7 @@ final class OpenAiCompatibleProvider
   oai.CreateResponseRequest _simpleResponseRequest(
     List<LlmMessage> messages,
     LlmOptions? opts, {
+    required LlmResponseFormat format,
     oai.ReasoningEffort? reasoningEffort,
     double? temperatureOverride,
     bool omitTemperature = false,
@@ -2627,6 +2790,7 @@ final class OpenAiCompatibleProvider
         : requestedTemp;
     return oai.CreateResponseRequest(
       model: opts?.model ?? _model,
+      text: _responseText(format),
       instructions: sysParts.isEmpty ? null : sysParts.join('\n\n'),
       input: oai.ResponseInput.items(items),
       maxOutputTokens: maxOut,

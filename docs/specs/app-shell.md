@@ -123,3 +123,7 @@
 ## 原位解读与追问衔接
 
 [依赖注入](../../apps/dejavu/lib/core/providers.dart) 以功能区分速览和划词的模型客户端，二者共用预算和配置逻辑。[路由](../../apps/dejavu/lib/core/app.dart) 打开桌面追问时保留已有选区问题，移动侧由 AI 底抽屉消费相同意图。[Esc](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先取消正在聚焦的批注编辑。[回归](../../apps/dejavu/test/highlights_and_export_test.dart)
+
+[全局 AI 任务编排](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在日报任务运行期持有简报或回顾的结构化快照及活跃板块。切换页面继续运行，终止时统一清空，不将预览写入中断恢复草稿。交互见 [日报渐进排版](ai-studio.md#日报渐进排版与停止恢复) 和 [工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)。
+
+[日报任务](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 停止后可用同一日期及版块立即重试。只有当前运行实例可更新日报阶段、步骤、内存快照与完成结果。旧实例晚到的异常或取消信号不能结束替代任务。[快速重试回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 在第一稿出字时立即停止并启动第二稿，核对预览和最终保存的内容。

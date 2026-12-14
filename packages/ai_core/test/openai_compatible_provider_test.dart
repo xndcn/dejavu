@@ -4,11 +4,33 @@ import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:test/test.dart';
+import 'package:genkit/lite.dart' as gk;
+import 'package:http/testing.dart';
 
 class _Observer implements LlmTraceObserver {
   final events = <LlmTraceEvent>[];
   @override
   void onTrace(LlmTraceEvent event) => events.add(event);
+}
+
+class _Ledger implements UsageLedger {
+  @override
+  Future<void> record(UsageRecord entry) async {}
+  @override
+  Future<UsageTotals> sumRange(DateTime start, DateTime end) async =>
+      UsageTotals.zero;
+  @override
+  Future<double> calibrationFactor(String provider, String model) async => 1;
+  @override
+  Future<Map<AiFeature, UsageTotals>> sumByFeature(
+    DateTime start,
+    DateTime end,
+  ) async => {};
+  @override
+  Future<List<UsageRecord>> exportRecords({
+    DateTime? fromInclusive,
+    DateTime? toExclusive,
+  }) async => [];
 }
 
 void main() {
@@ -31,6 +53,353 @@ void main() {
   tearDown(() async {
     await server.close(force: true);
   });
+
+  const format = LlmResponseFormat.jsonSchema(
+    name: 'probe',
+    schema: {
+      'type': 'object',
+      'properties': {
+        'rows': {
+          'type': 'array',
+          'items': {
+            'type': 'object',
+            'properties': {
+              'text': {'type': 'string'},
+            },
+          },
+        },
+        'items': {'type': 'array'},
+      },
+    },
+  );
+  const opts = LlmOptions(responseFormat: format, maxTokens: 64);
+  const messages = [LlmMessage.user('JSON')];
+  test('strict schema normalization is recursive, pure and idempotent', () {
+    final result = normalizeStrictJsonSchema(format.schema!);
+    expect(result['required'], ['rows', 'items']);
+    expect(result['additionalProperties'], false);
+    final props = result['properties']! as Map<String, Object?>;
+    expect(props['items'], containsPair('items', isEmpty));
+    final rows = props['rows']! as Map<String, Object?>;
+    expect(rows['items'], containsPair('required', ['text']));
+    expect(rows['items'], containsPair('additionalProperties', false));
+    expect(format.schema, isNot(contains('required')));
+    final union = normalizeStrictJsonSchema({
+      'anyOf': [
+        format.schema,
+        {'type': 'null'},
+      ],
+    });
+    expect(union['anyOf'], [
+      result,
+      {'type': 'null'},
+    ]);
+    for (final schema in [
+      result,
+      kDailyBriefJsonSchema,
+      kDayRecapJsonSchema,
+      kDailyTriageJsonSchema,
+      kDailyCardJsonSchema,
+      kReaderMemoryDreamJsonSchema,
+    ]) {
+      expect(normalizeStrictJsonSchema(schema), schema);
+    }
+  });
+
+  test(
+    'a rejected sampling option must not downgrade an echoed schema',
+    () async {
+      var attempts = 0;
+      handler = (req) async {
+        attempts++;
+        final body = jsonDecode(await utf8.decodeStream(req));
+        req.response.statusCode = 422;
+        req.response.headers.contentType = ContentType.json;
+        req.response.write(
+          jsonEncode({
+            'error': {
+              'param': 'top_p',
+              'message': 'Unsupported parameter top_p',
+            },
+            'input': body,
+          }),
+        );
+        await req.response.close();
+      };
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'fake',
+        baseUrl: baseUrl,
+        model: 'm',
+        apiMode: LlmApiMode.chatCompletions,
+      );
+      addTearDown(provider.close);
+      await expectLater(
+        provider.chat(messages, opts: opts),
+        throwsA(isA<LlmException>()),
+      );
+      expect(attempts, 1);
+    },
+  );
+
+  test('transport timeout does not retry or poison the next request', () async {
+    final formats = <Object?>[];
+    final provider = OpenAiCompatibleProvider(
+      apiKey: 'fake',
+      baseUrl: baseUrl,
+      model: 'timeout',
+      clientFactory: () => MockClient((request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        formats.add(body['text']);
+        throw TimeoutException('response_format unsupported');
+      }),
+    );
+    addTearDown(provider.close);
+    for (var i = 0; i < 2; i++) {
+      await expectLater(
+        provider.chat(messages, opts: opts),
+        throwsA(isA<LlmException>()),
+      );
+    }
+    expect(formats, hasLength(2));
+    expect(
+      formats,
+      everyElement(containsPair('format', containsPair('type', 'json_schema'))),
+    );
+  });
+
+  for (final mode in [LlmApiMode.chatCompletions, LlmApiMode.responses]) {
+    test(
+      'wire schema, cached three tiers and isolated tools ${mode.name}',
+      () async {
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'fake',
+          baseUrl: baseUrl,
+          model: 'm',
+          apiMode: mode,
+        );
+        addTearDown(provider.close);
+        final types = <String?>[];
+        var rejectObject = false;
+        final responses = mode == LlmApiMode.responses;
+        handler = (req) async {
+          final body =
+              jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+          final wire =
+              (responses
+                      ? ((body['text'] as Map<String, dynamic>?)?['format'])
+                      : body['response_format'])
+                  as Map<String, dynamic>?;
+          final type = wire?['type'] as String?;
+          types.add(type);
+          if (type == 'json_schema') {
+            final inner = responses
+                ? wire!
+                : wire!['json_schema'] as Map<String, dynamic>;
+            expect(inner['name'], 'probe');
+            expect(inner['strict'], true);
+            expect(inner['schema'], normalizeStrictJsonSchema(format.schema!));
+          }
+          req.response.headers.contentType = ContentType.json;
+          if (type == 'json_schema' || rejectObject && type == 'json_object') {
+            req.response.statusCode = type == 'json_schema' ? 400 : 422;
+            req.response.write(
+              jsonEncode({
+                'error': {
+                  'param': responses ? 'text.format' : 'response_format',
+                  'message': 'unsupported parameter $type',
+                },
+              }),
+            );
+          } else {
+            req.response.write(
+              jsonEncode(
+                responses
+                    ? {
+                        'id': 'r',
+                        'object': 'response',
+                        'created_at': 1,
+                        'status': 'completed',
+                        'output': [
+                          {
+                            'type': 'message',
+                            'id': 'msg',
+                            'role': 'assistant',
+                            'content': [
+                              {'type': 'output_text', 'text': '{}'},
+                            ],
+                          },
+                        ],
+                      }
+                    : {
+                        'id': 'c',
+                        'object': 'chat.completion',
+                        'model': 'm',
+                        'created': 1,
+                        'choices': [
+                          {
+                            'index': 0,
+                            'message': {'role': 'assistant', 'content': '{}'},
+                            'finish_reason': 'stop',
+                          },
+                        ],
+                      },
+              ),
+            );
+          }
+          await req.response.close();
+        };
+        await provider.chat(messages, opts: opts);
+        await provider.chat(messages, opts: opts);
+        expect(types, ['json_schema', 'json_object', 'json_object']);
+        rejectObject = true;
+        await provider.chat(messages, opts: opts);
+        await provider.chat(messages, opts: opts);
+        expect(types.skip(3), ['json_object', null, null]);
+        final agent = GenkitAgentRunner(
+          provider: provider,
+          usageLedger: _Ledger(),
+          modelName: 'm',
+        );
+        Future<void> run() async {
+          await agent.run(
+            siteId: 's',
+            feature: AiFeature.dailyChronicle,
+            systemPrompt: 'JSON',
+            messages: messages,
+            responseFormat: format,
+            tools: [
+              gk.Tool<String, String>(
+                name: 'probe',
+                description: 'probe',
+                fn: (input, ctx) async => gk.ToolResult.response(input),
+              ),
+            ],
+          );
+        }
+
+        await run();
+        await run();
+        expect(types.skip(6), ['json_schema', 'json_object', null, null]);
+        await provider.chat(
+          messages,
+          opts: const LlmOptions(model: 'other', responseFormat: format),
+        );
+        expect(types.skip(10), ['json_schema', 'json_object', null]);
+        await provider.chat(
+          messages,
+          opts: const LlmOptions(responseFormat: LlmResponseFormat.text()),
+        );
+        expect(types.last, isNull);
+      },
+    );
+  }
+
+  test(
+    'SSE negotiates before first byte, preserves usage and surfaces length',
+    () async {
+      final types = <String?>[];
+      handler = (req) async {
+        final body =
+            jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+        types.add(
+          (body['response_format'] as Map<String, dynamic>?)?['type']
+              as String?,
+        );
+        if (types.length == 1) {
+          req.response.statusCode = 422;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'error': {'message': 'grammar not supported'},
+            }),
+          );
+        } else {
+          req.response.headers.contentType = ContentType(
+            'text',
+            'event-stream',
+          );
+          req.response.write(
+            'data: ${jsonEncode({
+              'id': 'c',
+              'model': 'm',
+              'created': 1,
+              'object': 'chat.completion.chunk',
+              'choices': [
+                {
+                  'index': 0,
+                  'delta': {'content': '{"x":'},
+                  'finish_reason': 'length',
+                },
+              ],
+              'usage': {'prompt_tokens': 3, 'completion_tokens': 64, 'total_tokens': 67},
+            })}\n\ndata: [DONE]\n\n',
+          );
+        }
+        await req.response.close();
+      };
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'fake',
+        baseUrl: baseUrl,
+        model: 'm',
+        apiMode: LlmApiMode.chatCompletions,
+      );
+      addTearDown(provider.close);
+      final chunks = <LlmChunk>[];
+      await expectLater(
+        provider.stream(messages, opts: opts).forEach(chunks.add),
+        throwsA(isA<LlmOutputLimitException>()),
+      );
+      expect(types, ['json_schema', 'json_object']);
+      expect(chunks.last.finishReason, 'length');
+      expect(chunks.last.usage?.totalTokens, 67);
+    },
+  );
+
+  test(
+    'no schema fallback on auth, quota, timeout, overflow or malformed schema',
+    () async {
+      for (final (status, detail) in [
+        (401, ''),
+        (403, ''),
+        (429, ''),
+        (400, 'insufficient balance'),
+        (422, 'context_length_exceeded'),
+        (400, 'timeout'),
+        (400, 'invalid schema'),
+      ]) {
+        var calls = 0;
+        handler = (req) async {
+          calls++;
+          final body =
+              jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>;
+          expect(body['response_format'], containsPair('type', 'json_schema'));
+          req.response.statusCode = status;
+          req.response.headers.contentType = ContentType.json;
+          req.response.write(
+            jsonEncode({
+              'error': {
+                'message':
+                    '$detail json_schema ${detail == 'invalid schema' ? '' : 'unsupported'}',
+              },
+            }),
+          );
+          await req.response.close();
+        };
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'fake',
+          baseUrl: baseUrl,
+          model: 'm',
+          apiMode: LlmApiMode.chatCompletions,
+        );
+        addTearDown(provider.close);
+        await expectLater(
+          provider.chat(messages, opts: opts),
+          throwsA(isA<LlmException>()),
+        );
+        expect(calls, 1, reason: '$status $detail');
+      }
+    },
+  );
 
   for (final mode in [LlmApiMode.chatCompletions, LlmApiMode.responses]) {
     test(

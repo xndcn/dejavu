@@ -620,18 +620,31 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       }
     });
 
+    if (isToday) _scheduleSeenAfterPaint(dateKey, activeBoardId);
+  }
+
+  void _scheduleSeenAfterPaint(String dateKey, String activeBoardId) {
+    final catchup = _dailyArtifact?.payload.catchup;
+    final isLegacyCompat = _showingLegacyCompat;
     // Decision D2: advance `seenUpToMs` ONLY after this page actually displays
     // an unseen edition (`toMs > seenUpToMs`) of a native per-board artifact.
     final latestToMs = catchup?.lastEditionToMs;
-    if (isToday &&
-        latestToMs != null &&
-        latestToMs > (catchup?.seenUpToMs ?? 0)) {
+    if (latestToMs != null && latestToMs > (catchup?.seenUpToMs ?? 0)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted ||
             _selectedDate != dateKey ||
             _selectedBoardId != activeBoardId) {
           return;
         }
+        // The live page intentionally hides stored editions until it exits.
+        final tasks = ref.read(aiTaskOrchestratorProvider).tasks;
+        final current =
+            tasks[AiTaskOrchestrator.dailyKey(
+              dateKey,
+              boardId: activeBoardId,
+            )] ??
+            tasks[AiTaskOrchestrator.dailyKey(dateKey)];
+        if (current?.isRunning == true) return;
         unawaited(
           _advanceSeenCursor(
             dateKey,
@@ -1198,20 +1211,31 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final yesterdayTask = orchestratorState.tasks[yesterdayTaskId];
     final yesterdayRunning = yesterdayTask?.isRunning ?? false;
 
-    // Reload from store whenever this date+board task finishes OR updates its saved
-    // resultArtifact (including Stage 2 cancel -> partial edition saved).
+    // Use the just-saved snapshot while refreshing local stats and cursors.
     ref.listen<AiManagedTask?>(
       aiTaskOrchestratorProvider.select(
         (s) => s.tasks[scopedDailyTaskId] ?? s.tasks[legacyDailyTaskId],
       ),
       (prev, next) {
         if (!mounted || next == null) return;
-        final finishedNormally =
-            prev?.isRunning == true && !next.isRunning && !next.isCancelled;
+        final finished = prev?.isRunning == true && !next.isRunning;
+        if (finished && next.isCancelled) {
+          // A cancelled draft has no storage changes to reload. Let the
+          // restored issue paint before advancing any outstanding cursor.
+          if (isToday &&
+              _loadedDateKey == selectedDate &&
+              _loadedBoardId == selectedBoardId) {
+            _scheduleSeenAfterPaint(selectedDate, selectedBoardId);
+          }
+          return;
+        }
         final artifactUpdated =
             next.resultArtifact != null &&
             !identical(prev?.resultArtifact, next.resultArtifact);
-        if (finishedNormally || artifactUpdated) {
+        if (artifactUpdated && next.id == scopedDailyTaskId) {
+          setState(() => _dailyArtifact = next.resultArtifact);
+        }
+        if (finished || artifactUpdated) {
           unawaited(
             _loadDateState(
               selectedDate,
@@ -1257,6 +1281,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final editions = catchup?.editions ?? const <CatchupEdition>[];
     final latestEdition = editions.isNotEmpty ? editions.last : null;
     final dayRecap = catchup?.recap;
+    final livePage =
+        running &&
+        (isToday || _pastDayTab == _PastDayTab.recap || editions.isEmpty);
     final showBoardTabs = visibleRoots.length >= 2;
     final effectiveLastEditionToMs = catchup?.lastEditionToMs;
     return LayoutBuilder(
@@ -1306,8 +1333,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   hairlinePhase: hairlinePhase,
                   aiSearchRunning: aiSearchTask?.isRunning ?? false,
                   aiSearchUnread: aiSearchTask?.unreadCompleted ?? false,
-                  latestEdition: latestEdition,
-                  recap: dayRecap,
+                  latestEdition: livePage ? null : latestEdition,
+                  recap: livePage ? null : dayRecap,
                 ),
                 if (showBoardTabs)
                   _buildBoardEyebrowStrip(
@@ -1418,8 +1445,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                             ),
                             child: Center(
                               child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  maxWidth: isCompact ? double.infinity : 680.0,
+                                constraints: const BoxConstraints(
+                                  maxWidth: 680,
                                 ),
                                 child: Column(
                                   crossAxisAlignment:
@@ -1560,8 +1587,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         right: !profile.isDesktopPlatform,
                         bottom: !profile.isDesktopPlatform,
                         child: DailyRailPanel(
-                          latestEdition: latestEdition,
-                          recap: dayRecap,
+                          streaming: livePage,
+                          latestEdition: livePage
+                              ? dailyTask?.streamingCatchupEdition
+                              : latestEdition,
+                          recap: livePage
+                              ? dailyTask?.streamingRecap
+                              : dayRecap,
                           preferRecap:
                               !isToday && _pastDayTab == _PastDayTab.recap,
                           boardLabel: catalog.label,
@@ -2525,6 +2557,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       );
     }
 
+    // Keep both tab names and their state dots fully visible before
+    // adding secondary counts or a duplicate running label.
+    final tight =
+        isCompact &&
+        MediaQuery.sizeOf(context).width <
+            MediaQuery.textScalerOf(context).scale(13) * 21;
     final String? yesterdayMeta;
     if (yesterdayRunning) {
       yesterdayMeta = '生成中';
@@ -2581,7 +2619,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         activeColor: tokens.accentPrimary,
                         onTap: () => unawaited(_selectDate(yesterdayKey)),
                         leadingDot: yesterdayDot,
-                        trailingCount: yesterdayMeta,
+                        trailingCount: tight ? null : yesterdayMeta,
                       ),
                     ],
                   ),
@@ -3303,6 +3341,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           DailyRecapView(
             dateKey: dateKey,
             recap: recap,
+            streamingRecap: dailyTask?.streamingRecap,
+            streamingActiveSection: dailyTask?.streamingActiveSection,
             localStats: _pastDayLocalStats,
             running: running,
             stageProgress: dailyTask?.stageProgress,

@@ -3,7 +3,182 @@ import 'dart:convert';
 import 'package:forum_core/forum_core.dart';
 
 import 'daily_catchup.dart';
+import 'partial_json_parser.dart';
 import 'reader_memory.dart';
+
+/// Hide even the opening bracket when a delta ends immediately before T/R/M.
+String stripTrailingIncompleteCitation(String text) {
+  final start = text.lastIndexOf('[');
+  if (start < 0 || text.indexOf(']', start) >= 0) return text;
+  if (start == text.length - 1 || 'TRM'.contains(text[start + 1])) {
+    return text.substring(0, start);
+  }
+  return text;
+}
+
+// A prompt-only gateway can still return containers in place of copy.
+// Never let Map/List.toString() turn a malformed draft into a saved article.
+bool _invalidDailyCopy(Map<String, dynamic> input) {
+  for (final MapEntry(:key, :value) in input.entries) {
+    if (value is List) {
+      if (const {'threads', 'quiet_follows'}.contains(key)) {
+        if (value.any((item) => item is! String)) return true;
+      } else if (_dailyRows.contains(key) ||
+          const {
+            'dream_proposals',
+            'memory_proposals',
+            'memory_nudge',
+          }.contains(key)) {
+        if (value.whereType<Map<String, dynamic>>().any(_invalidDailyCopy)) {
+          return true;
+        }
+      } else {
+        return true;
+      }
+    } else if (value is Map) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const _dailyRows = {
+  'follow_updates',
+  'lead_stories',
+  'quick_scan',
+  'serendipity',
+  'sides',
+  'picks',
+  'closures',
+  'read_updates',
+  'missed',
+  'worth_picking_up',
+  'tomorrow',
+};
+
+// Only schema-shaped data reaches the shared evidence mappers. In particular,
+// never stringify an object in a text field or a partially written ref ID.
+Map<String, dynamic> _previewFields(Map<String, dynamic> input) {
+  final out = <String, dynamic>{};
+  for (final MapEntry(:key, :value) in input.entries) {
+    if (value is String) {
+      out[key] = stripTrailingIncompleteCitation(value);
+    } else if (value is List && _dailyRows.contains(key)) {
+      out[key] = value
+          .whereType<Map<String, dynamic>>()
+          .map(_previewFields)
+          .toList();
+    } else if (value is List && (key == 'threads' || key == 'quiet_follows')) {
+      out[key] = value.whereType<String>().toList();
+    } else if (key == 'is_update' && value is bool ||
+        (key == 'jump_floor' || key == 'jump_to') && value is int) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+Map<String, dynamic> _projectPartial(PartialJsonParseResult partial) {
+  final map = _previewFields(partial.value!);
+  // T1 is a prefix of T10. With reordered fields the sentence may already
+  // exist when the first digit arrives. Wait for the actual closing quote.
+  if (partial.openStringField == 'ref') {
+    final rows = map[partial.activeTopLevelKey];
+    if (rows is List && rows.lastOrNull is Map) {
+      final row = rows.last as Map;
+      if (partial.activeTopLevelKey == 'lead_stories') {
+        final picks = row['picks'];
+        if (picks is List && picks.lastOrNull is Map) {
+          (picks.last as Map).remove('ref');
+        }
+      } else {
+        row.remove('ref');
+      }
+    }
+  }
+  return map;
+}
+
+CatchupBriefEdition? previewDailyBriefPartial({
+  required PartialJsonParseResult partial,
+  required Map<String, BriefThreadInputMeta> threadsByRef,
+  bool isDelta = false,
+}) {
+  final input = partial.value;
+  if (input == null) return null;
+  final map = _projectPartial(partial);
+  if (partial.openStringField == 'threads' && map['lead_stories'] is List) {
+    final last = (map['lead_stories'] as List).lastOrNull;
+    if (last is Map) {
+      final refs = last['threads'];
+      if (refs is List<String> && refs.isNotEmpty) refs.removeLast();
+    }
+  }
+  if (map['quiet_follows'] case final List<String> refs) {
+    map['quiet_follows'] = refs
+        .take(partial.closedArrayCounts['quiet_follows'] ?? refs.length)
+        .toList();
+  }
+  return _mapBrief(
+    map,
+    {
+      for (final e in threadsByRef.entries)
+        if (e.value.threadId.isNotEmpty) e.key: e.value,
+    },
+    isDelta,
+    preview: true,
+    openLeadIndex: partial.activeTopLevelKey == 'lead_stories'
+        ? partial.closedArrayCounts['lead_stories']
+        : null,
+  ).brief;
+}
+
+DayRecap? previewDayRecapPartial({
+  required PartialJsonParseResult partial,
+  required Map<String, RecapReadRefInput> readRefs,
+  required Map<String, RecapMissedRefInput> missedRefs,
+  int generatedAtMs = 0,
+  int deepReadCount = 0,
+  int bouncedReadCount = 0,
+  int totalReadCount = 0,
+  List<int> hourlyReadCounts = const [],
+  List<RecapQuietRead> quietReads = const [],
+}) {
+  final input = partial.value;
+  if (input == null) return null;
+  final map = _projectPartial(partial);
+  map.putIfAbsent('day_line', () => '');
+  final result = _mapRecap(map, readRefs, missedRefs);
+  final missed = result.missed
+      .where((m) => m.angle.isNotEmpty && m.threadId.isNotEmpty)
+      .toList();
+  final updates = result.readUpdates
+      .where((u) => u.threadId.isNotEmpty)
+      .toList();
+  if (result.dayLine.isEmpty &&
+      result.journalProse.isEmpty &&
+      result.journalTitle.isEmpty &&
+      updates.isEmpty &&
+      missed.isEmpty &&
+      result.tomorrow.isEmpty) {
+    return null;
+  }
+  return DayRecap(
+    dayLine: result.dayLine,
+    journalTitle: result.journalTitle,
+    journalProse: result.journalProse,
+    readUpdates: updates,
+    missed: missed,
+    tomorrow: result.tomorrow,
+    generatedAtMs: generatedAtMs,
+    deepReadCount: deepReadCount,
+    bouncedReadCount: bouncedReadCount,
+    totalReadCount: totalReadCount,
+    hourlyReadCounts: hourlyReadCounts,
+    quietReads: quietReads,
+    dreamProposals: const [],
+  );
+}
 
 /// Strict JSON object extractor (§7.1):
 /// Tolerates leading/trailing whitespace and accidental ```json ... ``` fences;
@@ -16,7 +191,9 @@ import 'reader_memory.dart';
   if (trimmed.startsWith('```')) {
     final firstNl = trimmed.indexOf('\n');
     final lastFence = trimmed.lastIndexOf('```');
-    if (firstNl < 0 || lastFence <= firstNl) {
+    if (firstNl < 0 ||
+        lastFence <= firstNl ||
+        lastFence != trimmed.length - 3) {
       return (map: null, error: '代码块围栏未闭合，无法解析 JSON');
     }
     final fenceLang = trimmed.substring(3, firstNl).trim().toLowerCase();
@@ -26,7 +203,7 @@ import 'reader_memory.dart';
     trimmed = trimmed.substring(firstNl + 1, lastFence).trim();
   }
   try {
-    final decoded = jsonDecode(trimmed);
+    final decoded = jsonDecode(escapeJsonStringControls(trimmed));
     if (decoded is! Map) {
       return (map: null, error: '根节点不是 JSON 对象');
     }
@@ -531,7 +708,25 @@ ValidatedRecapResult validateDayRecapOutput({
       error: DiagnosticText.redact(parsed.error ?? 'JSON 解析失败'),
     );
   }
-  final map = parsed.map!;
+  if (_invalidDailyCopy(parsed.map!)) {
+    return const ValidatedRecapResult(ok: false, error: '日终回顾字段格式错误');
+  }
+  final result = _mapRecap(parsed.map!, readRefs, missedRefs);
+  if (result.dayLine.isEmpty &&
+      result.journalProse.isEmpty &&
+      result.readUpdates.isEmpty &&
+      result.missed.isEmpty &&
+      result.tomorrow.isEmpty) {
+    return const ValidatedRecapResult(ok: false, error: '日终回顾未产出任何有效内容');
+  }
+  return result;
+}
+
+ValidatedRecapResult _mapRecap(
+  Map<String, dynamic> map,
+  Map<String, RecapReadRefInput> readRefs,
+  Map<String, RecapMissedRefInput> missedRefs,
+) {
   var dropped = 0;
   final reasons = <String>[];
   final warnings = <String>[];
@@ -545,9 +740,15 @@ ValidatedRecapResult validateDayRecapOutput({
 
   // 1. journal_title / journal_prose / day_line
   final rawJournalTitle =
-      (map['journal_title'] ?? map['title'])?.toString().trim() ?? '';
+      (map['journal_title'] ?? map['diary_title'] ?? map['title'])
+          ?.toString()
+          .trim() ??
+      '';
   final rawJournalProse =
-      (map['journal_prose'] ?? map['journal'])?.toString().trim() ?? '';
+      (map['journal_prose'] ?? map['diary'] ?? map['journal'])
+          ?.toString()
+          .trim() ??
+      '';
   final journalTitle = _stripIllegalRecapRefs(
     rawJournalTitle,
     validRefs: allValidRefs,
@@ -735,6 +936,11 @@ ValidatedRecapResult validateDayRecapOutput({
           reasons.add('missed[$ref].angle $r');
         },
       );
+      if (why.isEmpty && angle.isEmpty) {
+        dropped++;
+        reasons.add('missed[$ref] 缺少补看文案');
+        continue;
+      }
       if (why.runes.length > 40) {
         warnings.add('missed[$ref].why 超长(${why.runes.length}字)');
       }
@@ -841,6 +1047,8 @@ ValidatedRecapResult validateDayRecapOutput({
   final dreamProposals = <MemoryDreamProposal>[];
   final rawNudges = map['dream_proposals'] is List
       ? map['dream_proposals'] as List
+      : map['memory_proposals'] is List
+      ? map['memory_proposals'] as List
       : (map['memory_nudge'] is List ? map['memory_nudge'] as List : null);
   if (rawNudges != null) {
     var idx = 1;
@@ -961,7 +1169,19 @@ ValidatedBriefResult validateDailyBriefOutput({
       error: DiagnosticText.redact(parsed.error ?? 'JSON 解析失败'),
     );
   }
-  final map = parsed.map!;
+  if (_invalidDailyCopy(parsed.map!)) {
+    return const ValidatedBriefResult(ok: false, error: '追平简报字段格式错误');
+  }
+  return _mapBrief(parsed.map!, threadsByRef, isDelta, preview: false);
+}
+
+ValidatedBriefResult _mapBrief(
+  Map<String, dynamic> map,
+  Map<String, BriefThreadInputMeta> threadsByRef,
+  bool isDelta, {
+  required bool preview,
+  int? openLeadIndex,
+}) {
   var dropped = 0;
   final reasons = <String>[];
   final warnings = <String>[];
@@ -973,6 +1193,7 @@ ValidatedBriefResult validateDailyBriefOutput({
 
   String cleanRefs(String raw, String field) {
     if (raw.isEmpty) return '';
+    final before = dropped;
     final out = raw.replaceAllMapped(_briefRefRegex, (m) {
       final ref = m[1]!.toUpperCase();
       final floorStr = m[2];
@@ -993,6 +1214,11 @@ ValidatedBriefResult validateDailyBriefOutput({
       }
       return '[$ref]';
     });
+    if (preview &&
+        (field == 'lead.side' || field == 'lead.takeaway') &&
+        dropped != before) {
+      return '';
+    }
     return out.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   }
 
@@ -1089,7 +1315,8 @@ ValidatedBriefResult validateDailyBriefOutput({
   final leadStories = <BriefLeadStory>[];
   final rawLeads = map['lead_stories'];
   if (rawLeads is List) {
-    for (final item in rawLeads) {
+    for (final (index, item) in rawLeads.indexed) {
+      final drafting = preview && index == openLeadIndex;
       if (item is! Map) continue;
       final headline = cleanRefs(
         item['headline']?.toString().trim() ?? '',
@@ -1099,7 +1326,7 @@ ValidatedBriefResult validateDailyBriefOutput({
         (item['prose'] ?? item['summary'])?.toString().trim() ?? '',
         'lead.prose',
       );
-      if (headline.isEmpty || prose.isEmpty) {
+      if (headline.isEmpty || (!drafting && prose.isEmpty)) {
         dropped++;
         reasons.add('lead_story 缺少 headline 或 prose');
         continue;
@@ -1137,7 +1364,10 @@ ValidatedBriefResult validateDailyBriefOutput({
           tIds.add(meta.threadId);
         }
       }
-      if (tRefs.isEmpty) {
+      if (tRefs.isEmpty &&
+          (!drafting ||
+              (item['threads'] is List &&
+                  (item['threads'] as List).isNotEmpty))) {
         dropped++;
         reasons.add('lead_story「$headline」未关联有效帖子');
         continue;
@@ -1168,6 +1398,10 @@ ValidatedBriefResult validateDailyBriefOutput({
           final meta = threadsByRef[ref];
           if (meta == null || !seenPickRefs.add(ref)) continue;
           final label = p['label']?.toString().trim() ?? '';
+          if (preview &&
+              (label.isEmpty || !meta.validFloors.contains(p['jump_floor']))) {
+            continue;
+          }
           final jf = resolveJumpFloor(meta, p['jump_floor'], prose);
           picks.add(
             BriefLeadPick(
@@ -1182,7 +1416,7 @@ ValidatedBriefResult validateDailyBriefOutput({
           );
         }
       }
-      if (picks.isEmpty) {
+      if (!preview && picks.isEmpty) {
         final firstMeta = threadsByRef[tRefs.first]!;
         final jf = resolveJumpFloor(firstMeta, null, prose);
         picks.add(
@@ -1299,7 +1533,8 @@ ValidatedBriefResult validateDailyBriefOutput({
     }
   }
 
-  if (!isDelta &&
+  if (!preview &&
+      !isDelta &&
       followUpdates.isEmpty &&
       quietFollowRefs.isEmpty &&
       leadStories.isEmpty &&
@@ -1312,7 +1547,7 @@ ValidatedBriefResult validateDailyBriefOutput({
       droppedReasons: reasons,
     );
   }
-  if (isDelta &&
+  if ((preview || isDelta) &&
       pulse.isEmpty &&
       followUpdates.isEmpty &&
       quietFollowRefs.isEmpty &&
@@ -1343,7 +1578,7 @@ ValidatedBriefResult validateDailyBriefOutput({
   return ValidatedBriefResult(
     ok: true,
     brief: CatchupBriefEdition(
-      pulse: pulse.isNotEmpty
+      pulse: preview || pulse.isNotEmpty
           ? pulse
           : (isDelta ? '本时段以旧帖续聊为主，暂无新的实质反转。' : '本时段社区更新已整理完毕。'),
       isDelta: isDelta,

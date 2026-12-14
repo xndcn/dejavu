@@ -41,6 +41,8 @@ class EditorialRequest {
     LlmCancelToken? cancelToken,
     bool Function(String toolName)? onToolSkipRequested,
     void Function(String)? onDelta,
+    LlmResponseFormat? responseFormat,
+    void Function()? onToolRound,
     String? maxTurnsSynthesisPrompt,
     int? outputLimit,
     double? temperature,
@@ -71,6 +73,8 @@ class EditorialRequest {
       cancelToken: cancelToken,
       onToolSkipRequested: onToolSkipRequested,
       onTextDelta: onDelta,
+      responseFormat: responseFormat,
+      onToolRound: onToolRound,
       maxTurnsSynthesisPrompt: maxTurnsSynthesisPrompt,
       runTraceController: runTraceController,
       runTitle: runTitle,
@@ -107,6 +111,7 @@ class EditorialRequest {
     List<LlmMessage> messages, {
     LlmCancelToken? cancelToken,
     void Function(String)? onDelta,
+    LlmResponseFormat? responseFormat,
     int? outputLimit,
     bool streaming = true,
     LlmReasoningEffort? reasoningEffort,
@@ -152,6 +157,7 @@ class EditorialRequest {
       final opts = LlmOptions(
         model: model,
         maxTokens: maxOut,
+        responseFormat: responseFormat,
         reasoningEffort: reasoningEffort,
         temperature: temperature,
         runId: runTraceController?.runId,

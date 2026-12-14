@@ -60,10 +60,36 @@ final class LlmMessage {
   final String content;
 }
 
+enum LlmStructuredOutputSupport { jsonSchema, jsonObject, promptOnly }
+
+final class LlmResponseFormat {
+  const LlmResponseFormat.text()
+    : support = LlmStructuredOutputSupport.promptOnly,
+      name = null,
+      schema = null,
+      strict = false;
+  const LlmResponseFormat.jsonObject()
+    : support = LlmStructuredOutputSupport.jsonObject,
+      name = null,
+      schema = null,
+      strict = false;
+  const LlmResponseFormat.jsonSchema({
+    required String this.name,
+    required Map<String, Object?> this.schema,
+    this.strict = true,
+  }) : support = LlmStructuredOutputSupport.jsonSchema;
+
+  final LlmStructuredOutputSupport support;
+  final String? name;
+  final Map<String, Object?>? schema;
+  final bool strict;
+}
+
 final class LlmOptions {
   const LlmOptions({
     this.model,
     this.maxTokens,
+    this.responseFormat,
     this.reasoningEffort,
     this.temperature,
     this.runId,
@@ -73,6 +99,7 @@ final class LlmOptions {
 
   final String? model;
   final int? maxTokens;
+  final LlmResponseFormat? responseFormat;
   final LlmReasoningEffort? reasoningEffort;
   final double? temperature;
   final String? runId;
@@ -199,6 +226,11 @@ final class LlmBudgetExceededException extends LlmException {
 final class LlmOutputLimitException extends LlmException {
   LlmOutputLimitException(this.limit, {this.partialSummary = ''})
     : super('本次输出达到 $limit Token 上限，结果未保存。');
+
+  LlmOutputLimitException.unspecified()
+    : limit = 0,
+      partialSummary = '',
+      super('模型返回的内容已达到输出上限，结果未保存。');
 
   LlmOutputLimitException.followups(this.limit)
     : partialSummary = '',

@@ -31,6 +31,8 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     required this.siteId,
     required this.clock,
     this.calibrationFactor = 1.0,
+    this.responseFormat,
+    this.onToolRound,
   });
 
   final UsageLedger usageLedger;
@@ -41,6 +43,8 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
   final String siteId;
   final DateTime Function() clock;
   final double calibrationFactor;
+  final LlmResponseFormat? responseFormat;
+  final void Function()? onToolRound;
 
   LlmUsage _accumulated = const LlmUsage(promptTokens: 0, completionTokens: 0);
   int _estimatedPromptTotal = 0;
@@ -116,17 +120,29 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     final taggedConfig = <String, dynamic>{
       ...?request.config,
       'turnIndex': _turns,
+      'schemaName': ?responseFormat?.name,
     };
     final nextReq = gk.ModelRequest(
       messages: request.messages,
       config: taggedConfig,
       tools: request.tools,
       toolChoice: request.toolChoice,
-      output: request.output,
+      // Set the model contract here so Genkit does not repair or parse the
+      // final response before the application validates the original text.
+      output:
+          responseFormat == null ||
+              responseFormat!.support == LlmStructuredOutputSupport.promptOnly
+          ? request.output
+          : gk.OutputConfig(
+              format: 'json',
+              schema: responseFormat!.schema,
+              constrained: responseFormat!.strict,
+            ),
       docs: request.docs,
     );
 
     final response = await next(nextReq, ctx);
+    if (response.toolRequests.isNotEmpty) onToolRound?.call();
     final u = response.usage;
     final turnUsage =
         u != null && ((u.inputTokens ?? 0) > 0 || (u.outputTokens ?? 0) > 0)
@@ -239,6 +255,16 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
       },
     );
     final resp = await next(request, wrappedCtx);
+    if (_streamingStepId != null && resp.toolRequests.isNotEmpty) {
+      ledger.updateStep(
+        _streamingStepId!,
+        status: AiStepStatus.done,
+        title: '准备查证',
+        detail: '转入工具查阅',
+      );
+      _streamingStepId = null;
+      _announcedStreaming = false;
+    }
     if (_streamingStepId != null && resp.toolRequests.isEmpty) {
       ledger.updateStep(
         _streamingStepId!,
@@ -524,6 +550,8 @@ class GenkitAgentRunner {
     LlmCancelToken? cancelToken,
     bool Function(String toolName)? onToolSkipRequested,
     void Function(String delta)? onTextDelta,
+    LlmResponseFormat? responseFormat,
+    void Function()? onToolRound,
     String? maxTurnsSynthesisPrompt,
     AiRunTraceController? runTraceController,
     String? runTitle,
@@ -572,6 +600,8 @@ class GenkitAgentRunner {
       siteId: siteId,
       clock: clock,
       calibrationFactor: calibration,
+      responseFormat: responseFormat,
+      onToolRound: onToolRound,
     );
     try {
       await budgetMw.checkBudgets();
@@ -591,6 +621,7 @@ class GenkitAgentRunner {
           maxOut: maxOut,
           temperature: temperature,
           calibration: calibration,
+          responseFormat: responseFormat,
           collector: collector,
           ledger: ledger,
           cancelToken: cancelToken,
@@ -813,7 +844,7 @@ class GenkitAgentRunner {
       ledger.setPhase(AiRunPhase.failed, headline: '输出达到上限');
       final err = LlmOutputLimitException(
         maxOut,
-        partialSummary: result.text.trim(),
+        partialSummary: responseFormat == null ? result.text.trim() : '',
       );
       if (ownsRunTrace) {
         runTrace.finish(
@@ -855,6 +886,7 @@ class GenkitAgentRunner {
     required int maxOut,
     required double? temperature,
     required double calibration,
+    LlmResponseFormat? responseFormat,
     required AiCitationCollector collector,
     required AiStepLedgerController ledger,
     required LlmCancelToken? cancelToken,
@@ -880,6 +912,7 @@ class GenkitAgentRunner {
         opts: LlmOptions(
           model: modelName,
           maxTokens: maxOut,
+          responseFormat: responseFormat,
           temperature: temperature,
         ),
         cancelToken: cancelToken,
@@ -922,7 +955,7 @@ class GenkitAgentRunner {
       ledger.setPhase(AiRunPhase.failed, headline: '输出达到上限');
       throw LlmOutputLimitException(
         maxOut,
-        partialSummary: buffer.toString().trim(),
+        partialSummary: responseFormat == null ? buffer.toString().trim() : '',
       );
     }
     final text = buffer.toString().trim();

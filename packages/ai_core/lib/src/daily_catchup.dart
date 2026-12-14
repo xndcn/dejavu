@@ -690,6 +690,7 @@ final class DailyCatchupPayload {
 
 final class CatchupEdition {
   const CatchupEdition({
+    this.streamingActiveSection,
     required this.id,
     required this.fromMs,
     required this.toMs,
@@ -722,6 +723,9 @@ final class CatchupEdition {
   /// `'brief'` | `'cards'` | `'quiet'`
   final String kind;
   final bool partial;
+
+  /// Only populated in transient previews. Never serialized.
+  final String? streamingActiveSection;
   final String? statusLine;
   final List<CatchupTopic> topics;
   final List<CatchupCard> cards;

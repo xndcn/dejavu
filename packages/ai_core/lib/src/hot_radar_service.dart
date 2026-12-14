@@ -173,8 +173,8 @@ class HotRadarService {
       const LlmMessage.system(
         '你是社区编辑部主编。请从候选热帖中精选最值得阅读的 10–15 条，'
         '按话题归类（如：数码硬件、生活消费、职场理财、时事热点），为每条写一句精炼有判断力的中文推荐语（15–32字）。\n'
-        '严格返回 JSON 数组，不要包裹额外解释：\n'
-        '[{"id":"T1","cluster":"数码硬件","pitch":"一句话推荐语"}]',
+        '严格返回 JSON 对象，不要包裹额外解释：\n'
+        '{"items":[{"id":"T1","cluster":"数码硬件","pitch":"一句话推荐语"}]}',
       ),
       LlmMessage.user(promptBody.toString()),
     ];
@@ -182,7 +182,11 @@ class HotRadarService {
     final estimatedPrompt = const TokenEstimator().estimateMessages(messages);
     final response = await provider!.chat(
       messages,
-      opts: LlmOptions(model: model, maxTokens: budget.maxOutputTokens),
+      opts: LlmOptions(
+        responseFormat: const LlmResponseFormat.jsonObject(),
+        model: model,
+        maxTokens: budget.maxOutputTokens,
+      ),
       cancelToken: cancelToken,
     );
 
@@ -207,6 +211,9 @@ class HotRadarService {
       ),
     );
 
+    if (response.finishReason == 'length') {
+      throw LlmOutputLimitException(budget.maxOutputTokens);
+    }
     final enriched = _mergeLlmEnrichment(localTop, response.text);
     final radar = StoredHotRadar(
       siteId: siteId,

@@ -31,6 +31,62 @@ double _apcaLc(Color foreground, Color background) {
 }
 
 void main() {
+  testWidgets(
+    'compact streaming ledger keeps stop beside elapsed across digit boundaries',
+    (tester) async {
+      final stop = find.byKey(const Key('editorial_step_ledger_stop'));
+      final clock = find.byKey(const Key('editorial_step_ledger_elapsed'));
+      Offset? anchor;
+      for (final ms in [9600, 10700, 100100]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 700),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SizedBox(
+                  width: 296,
+                  child: EditorialLiveStepLedger(
+                    phase: EditorialAiProgressPhase.streaming,
+                    headline: '正在编排头条深读',
+                    elapsedMs: ms,
+                    effortLabel: '深度',
+                    onStop: () {},
+                    steps: const [
+                      EditorialLiveStep(
+                        id: '1',
+                        title: '查证',
+                        status: EditorialStepStatus.done,
+                      ),
+                      EditorialLiveStep(
+                        id: '2',
+                        title: '成稿',
+                        status: EditorialStepStatus.running,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(
+          tester.getCenter(stop).dy,
+          closeTo(tester.getCenter(clock).dy, .5),
+        );
+        anchor ??= tester.getCenter(stop);
+        expect(tester.getCenter(stop), anchor);
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
   testWidgets('image film strip supports skip and reduced motion', (
     tester,
   ) async {

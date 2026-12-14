@@ -119,6 +119,7 @@ class ForumResearchAgent {
 
   /// Runs the frozen past-day "日终回顾" pipeline (§4.2, D4, D6).
   Future<LivingArtifact> runDayRecap({
+    void Function(DayRecap partialRecap, String? activeSection)? onRecapUpdate,
     required String dateKey,
     List<String>? boardIds,
     LlmCancelToken? cancelToken,
@@ -126,6 +127,7 @@ class ForumResearchAgent {
     StepLedgerCallback? onLedger,
     bool Function(String toolName)? onToolSkipRequested,
   }) => _catchupPipeline.runDayRecap(
+    onRecapUpdate: onRecapUpdate,
     dateKey: dateKey,
     boardIds: boardIds,
     cancelToken: cancelToken,

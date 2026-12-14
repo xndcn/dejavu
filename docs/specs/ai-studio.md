@@ -137,3 +137,16 @@
 ## 划词批注转单帖追问
 
 [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 在单帖工作室分类提供「划词原位解读」，[用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 单列同名项。原位单轮任务由[阅读面板](../../apps/dejavu/lib/features/reader/selection_explanation.dart)持有，随面板关闭取消。点击「深挖 → AI 工作室」通过 `AiStudioLaunchIntent` 携带原句、解读、楼层与 postId 进入[单帖追问](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)。问题可改，用户发送后进入现有持久会话。[交互测试](../../apps/dejavu/test/highlights_and_export_test.dart)
+
+## 日报渐进排版与停止恢复
+
+- [AiManagedTask](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 以日期和版块为单位保留 `streamingCatchupEdition`、`streamingRecap`、`streamingActiveSection`。切 Tab 或折叠后，[情报中心](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 从当前任务恢复最近一次快照。阶段进度与工具台账分别更新。预览不写入数据库、草稿、已看游标或记忆档案。成功时先接入已保存的 resultArtifact 再刷新本地统计。停止、取消与失败清空内存预览，恢复旧刊、冻结回顾或未生成状态。
+- [今日追平](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 与 [混排简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 在查证期保留可停止的 EditorialLiveStepLedger。首个有效板块到达后，按气象或本窗变化、追更、头条深读、速览、破茧顺序排版。增量期静默结论待终稿才显示。流式期沿用原有 680px 阅读画布和滚动容器，不主动滚动。
+- [日终回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 优先显示当前手账标题和正文。与标题、正文不同的当日一句话紧随其后，未能定位到来源行的引用暂不绘制。随后按证据加入真正结局、安静足迹、值得补看与未完待续。流式期隐藏冻结时间、重生成菜单与做梦记忆提议，终态校验通过并保存后开放记忆操作。
+- [流式排印组件](../../apps/dejavu/lib/features/ai_studio/daily_streaming.dart) 用 2×13px 的 EditorialStreamingCaret 和底边零占位 2px EditorialAiHairline 标注正在成稿的内容。复用 accentAi 与 inkMuted，尾部仅显示等宽「✦ 正在续编后续版面…」。减少动效时使用静态光标与发丝线，跳过首版淡入。[日报 Widget 回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) 检查三主题、320px、1.5 倍字号、关闭动效、分段挂载、滚动位置及停止恢复。
+
+[双端日报集成走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart) 在 Linux 和 Android 上启动 DejavuApp，以内存 Drift、论坛夹具和本机 SSE 端点驱动真实的 VFS 工具轮及成稿轮。覆盖气象、头条、切页恢复、手账、封卷后记忆提议、重新生成时停止断连与截断保旧。可在 apps/dejavu 下执行 `flutter test -d <设备> integration_test/daily_streaming_walkthrough_test.dart --dart-define=DAILY_CAPTURE=true`。Linux 支持通过 `--dart-define=DAILY_OUT=<目录>` 指定截图目录，Android 在日志中报告本次采集目录。
+
+[回顾的重新生成菜单](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 先让菜单路由返回选择结果，再从仍挂载的触发器打开确认层，避免透明遮罩遗留并拦截停止操作。运行中的[本期依据](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 显示尚未定稿标识和当前预览已知的候选、头条或足迹统计。核对结果、用量和追踪入口等到保存后显示。窄屏在成稿期间隐藏历史依据入口。
+
+[DailySectionRule](../../apps/dejavu/lib/features/ai_studio/daily_streaming.dart) 供今日简报和回顾共用，优先保证栏目名的阅读宽度，分隔线使用余下空间，大字号允许自然换行。日期眉带在窄屏大字时保留两个完整页签名和状态点，省略附加的生成状态文字与帖数。

@@ -15,6 +15,7 @@ class DailyRailPanel extends StatelessWidget {
     required this.boardLabel,
     required this.developerMode,
     this.preferRecap = false,
+    this.streaming = false,
     this.inSheet = false,
     this.onInspectRunId,
     super.key,
@@ -25,6 +26,7 @@ class DailyRailPanel extends StatelessWidget {
   final String Function(String boardId) boardLabel;
   final bool developerMode;
   final bool preferRecap;
+  final bool streaming;
   final bool inSheet;
   final ValueChanged<String>? onInspectRunId;
   static String _hm(int ms) {
@@ -71,7 +73,45 @@ class DailyRailPanel extends StatelessWidget {
             Divider(height: 1, color: tokens.borderSubtle),
             const SizedBox(height: 12),
           ],
-          if (preferRecap && recap != null) ...<Widget>[
+          if (streaming) ...[
+            Text(
+              '正在编排 · 尚未定稿',
+              key: const Key('daily_live_provenance'),
+              style: type.metaMono.copyWith(color: tokens.accentAi),
+            ),
+            const SizedBox(height: 12),
+            if (latestEdition case final edition?) ...[
+              _MetricRow(
+                label: '覆盖窗口',
+                value: '${_hm(edition.fromMs)}–${_hm(edition.toMs)}',
+              ),
+              _MetricRow(label: '窗口候选', value: '${edition.candidateCount} 帖'),
+              if (edition.brief case final brief?) ...[
+                if (brief.followUpdates.isNotEmpty)
+                  _MetricRow(
+                    label: '追更',
+                    value: '${brief.followUpdates.length} 帖',
+                  ),
+                if (brief.leadStories.isNotEmpty)
+                  _MetricRow(
+                    label: '头条深读',
+                    value: '${brief.leadStories.length} 条',
+                  ),
+                if (brief.quickScan.isNotEmpty)
+                  _MetricRow(label: '速览', value: '${brief.quickScan.length} 条'),
+              ],
+            ] else if (recap case final draft?) ...[
+              _MetricRow(label: '阅读足迹', value: '${draft.totalReadCount} 帖'),
+              _MetricRow(label: '深读', value: '${draft.deepReadCount} 帖'),
+              if (draft.readUpdates.isNotEmpty)
+                _MetricRow(
+                  label: '读后续报',
+                  value: '${draft.readUpdates.length} 帖',
+                ),
+              if (draft.missed.isNotEmpty)
+                _MetricRow(label: '值得补看', value: '${draft.missed.length} 帖'),
+            ],
+          ] else if (preferRecap && recap != null) ...<Widget>[
             _MetricRow(label: '阅读足迹', value: '${recap!.totalReadCount} 帖'),
             _MetricRow(
               label: '足迹版块',

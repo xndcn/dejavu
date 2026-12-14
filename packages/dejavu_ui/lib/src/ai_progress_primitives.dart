@@ -795,15 +795,18 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                     children: <Widget>[
                       leadingRow,
                       const SizedBox(height: 5),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      // Reserve the stop action independently of the clock.
+                      // A new digit must not push the article down a line.
+                      Row(
                         children: <Widget>[
-                          if (metaText.isNotEmpty)
-                            Text(
-                              metaText,
+                          Expanded(
+                            child: Text(
+                              widget.onStop == null
+                                  ? metaText
+                                  : metaParts.join('·'),
+                              semanticsLabel: metaText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               key: const Key('editorial_step_ledger_elapsed'),
                               style: type.metaMono.copyWith(
                                 fontSize: 11,
@@ -811,8 +814,11 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
-                          if (running && widget.onStop != null)
+                          ),
+                          if (running && widget.onStop != null) ...[
+                            const SizedBox(width: 8),
                             _StopPillButton(onStop: widget.onStop!),
+                          ],
                         ],
                       ),
                     ],

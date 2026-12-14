@@ -204,6 +204,221 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('structured daily pages grow below the ledger and restore on stop', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 640));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    const old = CatchupEdition(
+      id: 'old',
+      fromMs: 1,
+      toMs: 2,
+      createdAtMs: 2,
+      kind: 'brief',
+      brief: CatchupBriefEdition(pulse: '先前刊期'),
+    );
+    const saved = DayRecap(
+      dayLine: '先前手账',
+      generatedAtMs: 1,
+      dreamProposals: [
+        MemoryDreamProposal(
+          id: '1',
+          action: 'add_quest',
+          label: '已核对的提议',
+          because: '说明',
+        ),
+      ],
+    );
+    const refs = {
+      'T1': BriefThreadInputMeta(
+        ref: 'T1',
+        threadId: 'a',
+        boardId: '2',
+        title: '原帖',
+        following: true,
+        validFloors: {2},
+      ),
+    };
+    const reads = {
+      'R1': RecapReadRefInput(
+        ref: 'R1',
+        threadId: 'a',
+        boardId: '2',
+        title: '原帖',
+        afterReplies: 3,
+        validFloors: {2},
+      ),
+    };
+    const missed = {
+      'M1': RecapMissedRefInput(
+        ref: 'M1',
+        threadId: 'b',
+        boardId: '2',
+        title: '补看',
+        replyCount: 3,
+        hasExcerpts: false,
+      ),
+    };
+    for (final theme in DejavuThemeTokens.builtInThemes) {
+      var running = true;
+      var yesterday = false;
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      Future<void> render(String raw) async {
+        final partial = parsePartialJsonObject(raw);
+        final brief = previewDailyBriefPartial(
+          partial: partial,
+          threadsByRef: refs,
+        );
+        final recap = previewDayRecapPartial(
+          partial: partial,
+          readRefs: reads,
+          missedRefs: missed,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 640),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  controller: controller,
+                  child: yesterday
+                      ? DailyRecapView(
+                          dateKey: '2026-12-10',
+                          recap: saved,
+                          streamingRecap: recap,
+                          streamingActiveSection: partial.activeTopLevelKey,
+                          localStats: const PastDayLocalStats(
+                            footprints: [],
+                            afterActivityCount: 1,
+                            sameBoardActiveCount: 1,
+                          ),
+                          running: running,
+                          stageProgress: null,
+                          boardLabel: (id) => id,
+                          onGenerateRecap: () {},
+                          onStopRecap: () => running = false,
+                          onJumpThread: (_, _, _, _, _) {},
+                        )
+                      : DailyTodayView(
+                          editions: const [old],
+                          dismissedCardIds: const {},
+                          preOpenSeenUpToMs: 0,
+                          localActiveCount: 2,
+                          lastEditionToMs: 2,
+                          showCatchupBar: true,
+                          running: running,
+                          stageProgress: null,
+                          streamingEdition: brief == null
+                              ? null
+                              : CatchupEdition(
+                                  id: 'new',
+                                  fromMs: 2,
+                                  toMs: 3,
+                                  createdAtMs: 3,
+                                  kind: 'brief',
+                                  partial: true,
+                                  brief: brief,
+                                  streamingActiveSection:
+                                      partial.activeTopLevelKey,
+                                ),
+                          legacyEntries: const [],
+                          focusedCardId: null,
+                          developerMode: false,
+                          currentMaxFloorByTid: const {},
+                          invalidatedCardIds: const {},
+                          regeneratingCardIds: const {},
+                          boardLabel: (id) => id,
+                          onTriggerCatchup: () {},
+                          onStopCatchup: () => running = false,
+                          onDiscardPartialEdition: (_) {},
+                          onJumpFloor: (_, _, _) {},
+                          onOpenThread: (_, _, _) {},
+                          onToggleDismiss: (_) {},
+                        ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        for (final text in tester.widgetList<RichText>(find.byType(RichText))) {
+          expect(
+            text.text.toPlainText(),
+            isNot(matches(RegExp(r'\[([TRM]\d*#?)|\{|\x22|```json'))),
+          );
+        }
+      }
+
+      await render('查证中');
+      expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
+      expect(find.byKey(const Key('daily_brief_edition_view')), findsNothing);
+      await render('```json\n{"pulse":"首行[T1#');
+      expect(find.textContaining('首行', findRichText: true), findsOneWidget);
+      expect(find.byType(EditorialStreamingCaret), findsOneWidget);
+      expect(find.text('✦ 正在续编后续版面…'), findsOneWidget);
+      final top = tester.getTopLeft(find.byKey(const Key('daily_brief_pulse')));
+      const lead =
+          '{"pulse":"首行","follow_updates":[{"ref":"T1","update":"追更"}],"lead_stories":[{"headline":"头条","threads":["T1"],"prose":"';
+      await render(lead);
+      expect(find.text('头条'), findsOneWidget);
+      expect(find.byKey(const Key('daily_brief_quick_scan')), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('daily_brief_pulse'))),
+        top,
+      );
+      final body = '长段落' * 100;
+      await render('$lead$body[T1#');
+      expect(find.byType(EditorialStreamingCaret), findsOneWidget);
+      controller.jumpTo(80);
+      await tester.pump();
+      await render(
+        '$lead$body"}],"quick_scan":[{"ref":"T1","one_liner":"速览"}],"serendipity":[{"ref":"T1","angle":"跨界收获"}]}',
+      );
+      expect(controller.offset, 80);
+      expect(find.text('速览'), findsOneWidget);
+      expect(find.text('跨界收获'), findsOneWidget);
+      controller.jumpTo(0);
+      await tester.pump();
+      await tester.tap(find.text('停止'));
+      await render('');
+      expect(find.text('先前刊期'), findsOneWidget);
+      yesterday = true;
+      running = true;
+      await render('{"journal_title":"新手账","journal_prose":"昨日阅读[R1#');
+      expect(find.text('新手账'), findsOneWidget);
+      expect(find.text('先前手账'), findsNothing);
+      expect(find.byType(EditorialStreamingCaret), findsOneWidget);
+      await render(
+        '{"journal_title":"新手账","journal_prose":"昨日阅读[R1#2]","day_line":"一句回望[M1#',
+      );
+      expect(find.textContaining('一句回望', findRichText: true), findsOneWidget);
+      expect(find.byType(EditorialStreamingCaret), findsOneWidget);
+      await render(
+        '{"journal_title":"新手账","journal_prose":"昨日阅读[R1#2]","day_line":"一句回望","closures":[{"ref":"R1","conclusion":"后续"}],"worth_picking_up":[{"ref":"M1","hook":"惊喜[M1#',
+      );
+      expect(find.text('后续'), findsOneWidget);
+      expect(find.text('惊喜'), findsOneWidget);
+      expect(
+        find.byKey(const Key('daily_recap_dream_proposals')),
+        findsNothing,
+      );
+      await tester.tap(find.text('停止'));
+      await render('');
+      expect(find.text('先前手账'), findsOneWidget);
+      expect(
+        find.byKey(const Key('daily_recap_dream_proposals')),
+        findsOneWidget,
+      );
+    }
+  });
+
   testWidgets(
     'Daily Catchup Hub: zero-network open, last-visit divider & seenUpToMs advance, topic folding, dismiss/undo without touching read_state (D5), 4 card states, floor chip jump, recap ungenerated/frozen, shortcuts, 3 breakpoints & 3 themes at 320px 1.5x',
     (tester) async {

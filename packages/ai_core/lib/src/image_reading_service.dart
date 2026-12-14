@@ -164,6 +164,7 @@ final class ImageReadingService {
         ),
       ],
       images: attachments,
+      responseFormat: const LlmResponseFormat.jsonObject(),
       streaming: false,
       cancelToken: cancelToken,
       stageLabel: 'AI 读图',

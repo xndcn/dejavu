@@ -94,6 +94,7 @@ class _FakeProvider implements LlmProvider {
   _handler;
 
   int callCount = 0;
+  final streamedFormats = <String?>[];
   int activeCalls = 0;
   int maxConcurrentCalls = 0;
   final List<List<LlmMessage>> recordedCalls = <List<LlmMessage>>[];
@@ -132,8 +133,11 @@ class _FakeProvider implements LlmProvider {
     LlmCancelToken? cancelToken,
   }) async* {
     final res = await chat(messages, opts: opts, cancelToken: cancelToken);
+    streamedFormats.add(opts?.responseFormat?.name);
+    final split = res.text.indexOf('","');
+    if (split > 0) yield LlmChunk(text: res.text.substring(0, split));
     yield LlmChunk(
-      text: res.text,
+      text: split > 0 ? res.text.substring(split) : res.text,
       usage: res.usage,
       finishReason: res.finishReason,
     );
@@ -228,7 +232,23 @@ class _ScriptedGenkitProvider
               .toList(growable: false),
         );
         final idx = turns++;
-        return _turnFn(idx, req);
+        final response = _turnFn(idx, req);
+        if (ctx.streamingRequested && req.output?.format == 'json') {
+          void send(String text) => ctx.sendChunk(
+            gk.ModelResponseChunk(
+              role: gk.Role.model,
+              content: [gk.TextPart(text: text)],
+            ),
+          );
+          if (response.toolRequests.isNotEmpty) {
+            send('正在查证 {"command":"sh"}');
+          } else {
+            final split = response.text.indexOf('","');
+            if (split > 0) send(response.text.substring(0, split));
+            send(split > 0 ? response.text.substring(split) : response.text);
+          }
+        }
+        return response;
       },
     );
   }
@@ -960,7 +980,19 @@ void main() {
           clock: () => now,
         );
 
-        final art = await agent.runDailyCatchup();
+        final previews = <CatchupEdition>[];
+        final progress = <AiStageProgress>[];
+        final art = await agent.runDailyCatchup(
+          onEditionUpdate: previews.add,
+          onProgress: progress.add,
+        );
+        expect(provider.streamedFormats, ['daily_brief']);
+        expect(previews.length, greaterThanOrEqualTo(2));
+        expect(previews.first.streamingActiveSection, 'pulse');
+        expect(previews.first.brief!.leadStories, isEmpty);
+        expect(previews.last.brief!.leadStories, isNotEmpty);
+        expect(previews.every((e) => e.partial), isTrue);
+        expect(progress.any((p) => p.title.contains('今日气象')), isTrue);
         expect(provider.callCount, 1);
         expect(capturedSystem, contains('Dejavu 追平报'));
         // T1 is following (150s), T2 bounced (<15s) so only 1 following thread!
@@ -1513,6 +1545,36 @@ void main() {
         );
         expect(await store.loadDaily('4d4y', '2026-12-11'), isNull);
 
+        final token = LlmCancelToken();
+        final invalidAgent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: _FakeProvider(
+              (_, _) async =>
+                  const LlmChunk(text: '{"pulse":"正在成稿","lead_stories":['),
+            ),
+            usageLedger: _MemLedger(),
+            model: 'm',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+        final drafts = <CatchupEdition>[];
+        await expectLater(
+          invalidAgent.runDailyCatchup(onEditionUpdate: drafts.add),
+          throwsA(isA<StateError>()),
+        );
+        expect(drafts.first.brief!.pulse, '正在成稿');
+        expect(await store.loadDaily('4d4y', '2026-12-11'), isNull);
+        await expectLater(
+          invalidAgent.runDailyCatchup(
+            cancelToken: token,
+            onEditionUpdate: (_) => token.cancel(),
+          ),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(await store.loadDaily('4d4y', '2026-12-11'), isNull);
         final truncAgent = ForumResearchAgent(
           request: EditorialRequest(
             provider: _FakeProvider(
@@ -1704,7 +1766,24 @@ void main() {
           clock: () => now,
         );
 
-        final art = await agent.runDayRecap(dateKey: pastDate);
+        final previews = <DayRecap>[];
+        final art = await agent.runDayRecap(
+          dateKey: pastDate,
+          onRecapUpdate: (r, k) => previews.add(r),
+        );
+        expect(provider.streamedFormats, ['day_recap']);
+        expect(previews.first.readUpdates, isEmpty);
+        expect(previews.last.readUpdates, isNotEmpty);
+        final token = LlmCancelToken();
+        await expectLater(
+          agent.runDayRecap(
+            dateKey: pastDate,
+            cancelToken: token,
+            onRecapUpdate: (r, k) => token.cancel(),
+          ),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(await store.loadDaily('4d4y', pastDate), same(art));
         // > 7 days ago -> zero network calls!
         expect(forum.networkSyncCalls, 0);
         expect(forum.networkPostFetchCalls, 0);
@@ -2235,7 +2314,25 @@ void main() {
           clock: () => now,
         );
 
-        final art = await agent.runDailyCatchup(onLedger: ledgerSnapshots.add);
+        final previews = <CatchupEdition>[];
+        final art = await agent.runDailyCatchup(
+          onLedger: ledgerSnapshots.add,
+          onEditionUpdate: previews.add,
+        );
+        expect(
+          genkitProvider.requests.every(
+            (r) =>
+                r.output?.constrained == true &&
+                r.config?['schemaName'] == 'daily_brief',
+          ),
+          isTrue,
+        );
+        expect(previews.first.streamingActiveSection, 'pulse');
+        expect(previews.last.brief!.leadStories, isNotEmpty);
+        expect(
+          previews.every((p) => !p.brief!.pulse.contains('command')),
+          isTrue,
+        );
         expect(genkitProvider.turns, 2);
         // Bounded VFS toolset: sql + sh + forum_sync, NO web_search.
         expect(
@@ -2393,10 +2490,20 @@ void main() {
           clock: () => now,
         );
 
+        final previews = <DayRecap>[];
         final art = await agent.runDayRecap(
           dateKey: pastDate,
+          onRecapUpdate: (r, k) => previews.add(r),
           onLedger: ledgerSnapshots.add,
         );
+        expect(
+          genkitProvider.requests.last.output?.schema,
+          kDayRecapJsonSchema,
+        );
+        expect(previews.first.journalTitle, isNotEmpty);
+        expect(previews.first.readUpdates, isEmpty);
+        expect(previews.last.missed, isNotEmpty);
+        expect(previews.every((p) => p.dreamProposals.isEmpty), isTrue);
         expect(genkitProvider.turns, 2);
         final recap = art.payload.catchup!.recap!;
         expect(recap.missed, hasLength(1));

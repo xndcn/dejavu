@@ -377,6 +377,113 @@ class _GatedVision extends _ControlledLlmProvider implements LlmVisionProvider {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
+    'cancel followed immediately by a new daily run keeps its own preview and result',
+    () async {
+      final env = await _createDeps();
+      final container = await _createContainer(env.deps, env.prefs);
+      final db = env.deps.database;
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+        env.deps.scheduler.close();
+        await env.tmp.delete(recursive: true);
+      });
+      final yesterday = DateTime.now().subtract(const Duration(days: 1));
+      final ms = yesterday.millisecondsSinceEpoch;
+      final day = localDateKey(yesterday);
+      await db
+          .into(db.threadMetaTable)
+          .insert(
+            ThreadMetaTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: '90',
+              boardId: '2',
+              title: '测试',
+              authorName: '甲',
+              authorId: '4',
+              createdDateMs: ms,
+              replyCount: const Value(6),
+              lastPostAtMs: ms,
+              lastPosterName: '乙',
+              fetchedAtMs: ms,
+            ),
+          );
+      await db
+          .into(db.dailyReadLogTable)
+          .insert(
+            DailyReadLogTableCompanion.insert(
+              siteId: '4d4y',
+              dateKey: day,
+              threadId: '90',
+              firstOpenedAtMs: ms,
+              lastOpenedAtMs: ms,
+              activeSeconds: const Value(120),
+              lastReplyCountSeen: const Value(1),
+            ),
+          );
+      final orch = container.read(aiTaskOrchestratorProvider.notifier);
+      final id = AiTaskOrchestrator.dailyKey(day, boardId: '2');
+      final first = Completer<void>();
+      final second = Completer<void>();
+      final previews = <String>[];
+      final done = Completer<AiTaskStatus>();
+      var restarted = false;
+      container.listen(aiTaskOrchestratorProvider, (_, state) {
+        final task = state.tasks[id];
+        if (task == null) return;
+        if (task.streamingRecap case final r?) {
+          previews.add(r.dayLine);
+          if (r.dayLine == '第一稿' && !first.isCompleted) first.complete();
+          if (r.dayLine == '第二稿' && !second.isCompleted) second.complete();
+        }
+        if (restarted && task.status.isTerminal && !done.isCompleted) {
+          done.complete(task.status);
+        }
+      });
+      final oldGate = Completer<void>(), newGate = Completer<void>();
+      void start(String title, Completer<void> gate) {
+        final res = orch.startDailyRun(
+          dateKey: day,
+          isToday: false,
+          boardId: '2',
+          providerBuilder: (_) => _ControlledLlmProvider(
+            gate: gate,
+            chunks: ['{"day_line":"$title', '"}'],
+          ),
+        );
+        expect(res.status, AiTaskStartStatus.started);
+      }
+
+      start('第一稿', oldGate);
+      await first.future.timeout(const Duration(seconds: 5));
+      orch.cancel(id);
+      restarted = true;
+      start('第二稿', newGate);
+      await Future.any<void>([
+        second.future,
+        done.future.then((_) {}),
+      ]).timeout(const Duration(seconds: 5));
+      newGate.complete();
+      expect(
+        await done.future.timeout(const Duration(seconds: 5)),
+        AiTaskStatus.completed,
+      );
+      expect(previews, containsAllInOrder(['第一稿', '第二稿']));
+      expect(
+        container
+            .read(aiTaskOrchestratorProvider)
+            .tasks[id]!
+            .resultArtifact!
+            .payload
+            .catchup!
+            .recap!
+            .dayLine,
+        '第二稿',
+      );
+    },
+  );
+
+  test(
     'manual image task owns downloads and vision cancellation independently of reader',
     () async {
       final fixture = await ImageStoreFixture.create();

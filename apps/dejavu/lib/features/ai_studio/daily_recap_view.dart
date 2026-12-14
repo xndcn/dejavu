@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ai_studio_ui_bridge.dart';
+import 'daily_streaming.dart';
 
 final class PastDayLocalStats {
   const PastDayLocalStats({
@@ -25,6 +26,8 @@ class DailyRecapView extends StatelessWidget {
     required this.dateKey,
     required this.recap,
     required this.localStats,
+    this.streamingRecap,
+    this.streamingActiveSection,
     required this.running,
     required this.stageProgress,
     this.stepLedger,
@@ -39,6 +42,10 @@ class DailyRecapView extends StatelessWidget {
   });
   final String dateKey;
   final DayRecap? recap;
+  final DayRecap? streamingRecap;
+  final String? streamingActiveSection;
+  bool _writing(Set<String> sections) =>
+      running && sections.contains(streamingActiveSection);
   final PastDayLocalStats localStats;
   final bool running;
   final AiStageProgress? stageProgress;
@@ -110,7 +117,7 @@ class DailyRecapView extends StatelessWidget {
         ),
       ),
     );
-    if (confirmed == true) {
+    if (confirmed == true && context.mounted) {
       onGenerateRecap();
     }
   }
@@ -120,10 +127,14 @@ class DailyRecapView extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    if (recap == null) {
+    if (running && streamingRecap == null) {
+      return _buildRunningLedger('整理当日足迹');
+    }
+    final visible = running ? streamingRecap : recap;
+    if (visible == null) {
       return _buildUngenerated(tokens, type);
     }
-    return _buildFrozenRecap(context, tokens, type, recap!);
+    return _buildRecap(context, tokens, type, visible);
   }
 
   Widget _buildRunningLedger(String fallbackTitle) {
@@ -162,48 +173,43 @@ class DailyRecapView extends StatelessWidget {
       key: Key('daily_recap_ungenerated_$dateKey'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (running) ...<Widget>[
-          _buildRunningLedger('整理当日足迹'),
-          const SizedBox(height: 16),
-        ] else ...<Widget>[
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: tokens.bgSurface,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-              border: Border.all(color: tokens.borderSubtle),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text(
-                  '读了 ${localStats.footprints.length} 帖；'
-                  '${localStats.afterActivityCount} 帖在你走后有新楼；'
-                  '同版块 ${localStats.sameBoardActiveCount} 帖当天有讨论',
-                  style: type.uiLabel.copyWith(
-                    fontSize: 13.5,
-                    height: 1.5,
-                    color: tokens.inkPrimary,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: EditorialButton(
-                    key: const Key('daily_recap_generate_btn'),
-                    label: '生成回顾',
-                    icon: FLucideIcons.sparkles,
-                    variant: EditorialButtonVariant.primary,
-                    compact: true,
-                    onPressed: onGenerateRecap,
-                  ),
-                ),
-              ],
-            ),
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+            border: Border.all(color: tokens.borderSubtle),
           ),
-          const SizedBox(height: 16),
-        ],
-        _RecapSectionTitle(label: '原始足迹 (${localStats.footprints.length})'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '读了 ${localStats.footprints.length} 帖；'
+                '${localStats.afterActivityCount} 帖在你走后有新楼；'
+                '同版块 ${localStats.sameBoardActiveCount} 帖当天有讨论',
+                style: type.uiLabel.copyWith(
+                  fontSize: 13.5,
+                  height: 1.5,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: EditorialButton(
+                  key: const Key('daily_recap_generate_btn'),
+                  label: '生成回顾',
+                  icon: FLucideIcons.sparkles,
+                  variant: EditorialButtonVariant.primary,
+                  compact: true,
+                  onPressed: onGenerateRecap,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        DailySectionRule(label: '原始足迹 (${localStats.footprints.length})'),
         const SizedBox(height: 8),
         Container(
           decoration: BoxDecoration(
@@ -273,7 +279,7 @@ class DailyRecapView extends StatelessWidget {
     );
   }
 
-  Widget _buildFrozenRecap(
+  Widget _buildRecap(
     BuildContext context,
     DejavuThemeTokens tokens,
     DejavuTypography type,
@@ -281,7 +287,7 @@ class DailyRecapView extends StatelessWidget {
   ) {
     final shortDate = dateKey.length >= 10 ? dateKey.substring(5) : dateKey;
     return Column(
-      key: Key('daily_recap_frozen_$dateKey'),
+      key: Key('daily_recap_${running ? 'streaming' : 'frozen'}_$dateKey'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (running) ...<Widget>[
@@ -305,102 +311,146 @@ class DailyRecapView extends StatelessWidget {
           const SizedBox(height: 12),
         ],
         // 1. Journal essay (Plan 2) or legacy day_line + 24h rhythm histogram
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: tokens.bgSurface,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-            border: Border.all(color: tokens.borderSubtle),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Container(
-                padding: const EdgeInsets.only(left: 11),
-                decoration: BoxDecoration(
-                  border: Border(
-                    left: BorderSide(color: tokens.accentAi, width: 2),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+        if (recap.journalTitle.isNotEmpty ||
+            recap.hasJournal ||
+            recap.dayLine.isNotEmpty)
+          DailyInk(
+            active: _writing(const {
+              'diary',
+              'diary_title',
+              'journal_title',
+              'journal_prose',
+              'day_line',
+            }),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.bgSurface,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+                border: Border.all(color: tokens.borderSubtle),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Container(
+                    padding: const EdgeInsets.only(left: 11),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        left: BorderSide(color: tokens.accentAi, width: 2),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: <Widget>[
-                        Text(
-                          recap.hasJournal ? '✦ 昨日手账' : '✦ 当日阅读轨迹',
-                          style: type.metaMono.copyWith(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            color: tokens.accentAi,
-                          ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: <Widget>[
+                            Text(
+                              (running || recap.hasJournal)
+                                  ? '✦ 昨日手账'
+                                  : '✦ 当日阅读轨迹',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.accentAi,
+                              ),
+                            ),
+                            if (recap.deepReadCount > 0 ||
+                                recap.bouncedReadCount > 0)
+                              Text(
+                                '深读 ${recap.deepReadCount} 帖${recap.bouncedReadCount > 0 ? ' · 已滤 ${recap.bouncedReadCount} 条秒关' : ''}',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10.5,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                          ],
                         ),
-                        if (recap.deepReadCount > 0 ||
-                            recap.bouncedReadCount > 0)
+                        if (recap.journalTitle.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 4),
                           Text(
-                            '深读 ${recap.deepReadCount} 帖${recap.bouncedReadCount > 0 ? ' · 已滤 ${recap.bouncedReadCount} 条秒关' : ''}',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10.5,
-                              color: tokens.inkMuted,
+                            recap.journalTitle,
+                            style: type.feedTitle.copyWith(
+                              fontSize: 16.5,
+                              height: 1.35,
+                              color: tokens.inkPrimary,
                             ),
                           ),
+                        ],
+                        const SizedBox(height: 5),
+                        if (recap.hasJournal || recap.dayLine.isNotEmpty)
+                          _RecapInlineCitedText(
+                            caret:
+                                _writing(const {'journal_prose', 'diary'}) ||
+                                (!recap.hasJournal &&
+                                    _writing(const {'day_line'})),
+                            text: recap.hasJournal
+                                ? recap.journalProse
+                                : recap.dayLine,
+                            baseStyle: type.readingBody.copyWith(
+                              fontSize: 14.5,
+                              height: 1.65,
+                              color: tokens.inkPrimary,
+                            ),
+                            recap: recap,
+                            showThreadContext: true,
+                            onJumpThread: onJumpThread,
+                          ),
+                        if (recap.hasJournal &&
+                            recap.dayLine.isNotEmpty &&
+                            recap.dayLine != recap.journalTitle &&
+                            recap.dayLine != recap.journalProse) ...[
+                          const SizedBox(height: 7),
+                          _RecapInlineCitedText(
+                            text: recap.dayLine,
+                            caret: _writing(const {'day_line'}),
+                            baseStyle: type.uiLabel.copyWith(
+                              color: tokens.inkSecondary,
+                              height: 1.5,
+                            ),
+                            recap: recap,
+                            showThreadContext: true,
+                            onJumpThread: onJumpThread,
+                          ),
+                        ],
                       ],
                     ),
-                    if (recap.hasJournal &&
-                        recap.journalTitle.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 4),
-                      Text(
-                        recap.journalTitle,
-                        style: type.feedTitle.copyWith(
-                          fontSize: 16.5,
-                          height: 1.35,
-                          color: tokens.inkPrimary,
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 5),
-                    _RecapInlineCitedText(
-                      text: recap.hasJournal
-                          ? recap.journalProse
-                          : recap.dayLine,
-                      baseStyle: type.readingBody.copyWith(
-                        fontSize: 14.5,
-                        height: 1.65,
-                        color: tokens.inkPrimary,
-                      ),
-                      recap: recap,
-                      showThreadContext: true,
-                      onJumpThread: onJumpThread,
-                    ),
+                  ),
+                  if (recap.hourlyReadCounts.length == 24) ...<Widget>[
+                    const SizedBox(height: 12),
+                    Divider(height: 1, color: tokens.borderSubtle),
+                    const SizedBox(height: 10),
+                    _RecapRhythmHistogram(hourlyCounts: recap.hourlyReadCounts),
                   ],
-                ),
+                ],
               ),
-              if (recap.hourlyReadCounts.length == 24) ...<Widget>[
-                const SizedBox(height: 12),
-                Divider(height: 1, color: tokens.borderSubtle),
-                const SizedBox(height: 10),
-                _RecapRhythmHistogram(hourlyCounts: recap.hourlyReadCounts),
-              ],
-            ],
+            ),
           ),
-        ),
-
         // 2. Real closures ("你走后的真正结局", Plan 1)
         if (recap.readUpdates.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '你走后的真正结局 (${recap.readUpdates.length})'),
+          DailySectionRule(label: '你走后的真正结局 (${recap.readUpdates.length})'),
           const SizedBox(height: 8),
           for (var i = 0; i < recap.readUpdates.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 10),
-            _buildReadUpdateCard(tokens, type, recap.readUpdates[i]),
+            DailyInk(
+              active:
+                  _writing(const {'closures', 'read_updates'}) &&
+                  i == recap.readUpdates.length - 1,
+              child: _buildReadUpdateCard(
+                tokens,
+                type,
+                recap.readUpdates[i],
+                recap,
+              ),
+            ),
           ],
         ],
         if (recap.quietReads.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '安静的足迹 (${recap.quietReads.length})'),
+          DailySectionRule(label: '安静的足迹 (${recap.quietReads.length})'),
           const SizedBox(height: 8),
           Container(
             decoration: BoxDecoration(
@@ -462,16 +512,21 @@ class DailyRecapView extends StatelessWidget {
         // 4. Missed ("值得补看", Plan 1 with serendipity slot)
         if (recap.missed.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '值得补看 (${recap.missed.length})'),
+          DailySectionRule(label: '值得补看 (${recap.missed.length})'),
           const SizedBox(height: 8),
           for (var i = 0; i < recap.missed.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 10),
-            _buildMissedCard(tokens, type, recap.missed[i]),
+            DailyInk(
+              active:
+                  _writing(const {'worth_picking_up', 'missed'}) &&
+                  i == recap.missed.length - 1,
+              child: _buildMissedCard(tokens, type, recap.missed[i], recap),
+            ),
           ],
         ],
         if (recap.tomorrow.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(label: '未完待续 (${recap.tomorrow.length})'),
+          DailySectionRule(label: '未完待续 (${recap.tomorrow.length})'),
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.all(12),
@@ -530,11 +585,9 @@ class DailyRecapView extends StatelessWidget {
         ],
 
         // 5.5 Semi-automatic Dreaming memory proposals (Plan 1)
-        if (recap.dreamProposals.isNotEmpty) ...<Widget>[
+        if (!running && recap.dreamProposals.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          _RecapSectionTitle(
-            label: '✦ 做梦记忆提议 (${recap.dreamProposals.length})',
-          ),
+          DailySectionRule(label: '✦ 做梦记忆提议 (${recap.dreamProposals.length})'),
           const SizedBox(height: 8),
           Container(
             key: const Key('daily_recap_dream_proposals'),
@@ -559,36 +612,40 @@ class DailyRecapView extends StatelessWidget {
           ),
         ],
 
-        // 6. Frozen footer + editorial overflow regenerate
-        const SizedBox(height: 18),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: Text(
-                '$shortDate · 已冻结 · 生成于 ${_hm(recap.generatedAtMs)}',
-                style: type.metaMono.copyWith(
-                  fontSize: 11,
-                  color: tokens.inkMuted,
-                ),
-              ),
-            ),
-            Builder(
-              builder: (btnCtx) => InkWell(
-                key: const Key('daily_recap_overflow_menu'),
-                onTap: () => _openRecapOverflowMenu(btnCtx),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: Icon(
-                    FLucideIcons.ellipsis,
-                    size: 15,
+        if (running)
+          const DailyContinuation()
+        else ...[
+          // 6. Frozen footer + editorial overflow regenerate
+          const SizedBox(height: 18),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '$shortDate · 已冻结 · 生成于 ${_hm(recap.generatedAtMs)}',
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
                     color: tokens.inkMuted,
                   ),
                 ),
               ),
-            ),
-          ],
-        ),
+              Builder(
+                builder: (btnCtx) => InkWell(
+                  key: const Key('daily_recap_overflow_menu'),
+                  onTap: () => _openRecapOverflowMenu(btnCtx),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(
+                      FLucideIcons.ellipsis,
+                      size: 15,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -601,15 +658,10 @@ class DailyRecapView extends StatelessWidget {
     final isCompact =
         !profile.usesMasterDetail || profile.prefersFullscreenCompactModals;
 
-    Widget menuBody(BuildContext ctx, VoidCallback close) {
+    Widget menuBody(BuildContext ctx) {
       return InkWell(
         key: const Key('daily_recap_menu_regen'),
-        onTap: running
-            ? null
-            : () {
-                close();
-                _confirmRegenerate(context);
-              },
+        onTap: running ? null : () => Navigator.of(ctx).pop(true),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
@@ -633,25 +685,31 @@ class DailyRecapView extends StatelessWidget {
       );
     }
 
+    // Finish popping the menu before pushing confirmation. maybePop is
+    // asynchronous and a newly pushed route can leave its barrier behind.
+    final bool? regenerate;
     if (isCompact || anchor == null) {
-      await showEditorialAdaptiveSheet<void>(
+      regenerate = await showEditorialAdaptiveSheet<bool>(
         context: context,
         builder: (ctx, _) => EditorialSheetContainer(
           title: '回顾选项',
           child: Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-            child: menuBody(ctx, () => Navigator.of(ctx).pop()),
+            child: menuBody(ctx),
           ),
         ),
       );
     } else {
-      await showEditorialAnchoredPopover<void>(
+      regenerate = await showEditorialAnchoredPopover<bool>(
         context: context,
         anchorRect: anchor,
         width: 176,
         padding: const EdgeInsets.all(6),
-        builder: menuBody,
+        builder: (ctx, _) => menuBody(ctx),
       );
+    }
+    if (regenerate == true && context.mounted) {
+      await _confirmRegenerate(context);
     }
   }
 
@@ -659,6 +717,7 @@ class DailyRecapView extends StatelessWidget {
     DejavuThemeTokens tokens,
     DejavuTypography type,
     RecapReadUpdate item,
+    DayRecap recap,
   ) {
     final jumpFloor = item.jumpToFloor;
     final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
@@ -733,7 +792,7 @@ class DailyRecapView extends StatelessWidget {
                 height: 1.55,
                 color: tokens.inkPrimary,
               ),
-              recap: recap!,
+              recap: recap,
               onJumpThread: onJumpThread,
             ),
           ),
@@ -763,6 +822,7 @@ class DailyRecapView extends StatelessWidget {
     DejavuThemeTokens tokens,
     DejavuTypography type,
     RecapMissedItem item,
+    DayRecap recap,
   ) {
     final jumpFloor = item.jumpToFloor;
     final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
@@ -842,7 +902,7 @@ class DailyRecapView extends StatelessWidget {
                 color: tokens.accentAi,
                 fontWeight: FontWeight.w500,
               ),
-              recap: recap!,
+              recap: recap,
               onJumpThread: onJumpThread,
             ),
           ],
@@ -855,7 +915,7 @@ class DailyRecapView extends StatelessWidget {
                 height: 1.5,
                 color: tokens.inkSecondary,
               ),
-              recap: recap!,
+              recap: recap,
               onJumpThread: onJumpThread,
             ),
           ],
@@ -1044,36 +1104,6 @@ class _RecapRhythmHistogram extends StatelessWidget {
   }
 }
 
-class _RecapSectionTitle extends StatelessWidget {
-  const _RecapSectionTitle({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return Row(
-      children: <Widget>[
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: type.metaMono.copyWith(
-              fontSize: 11,
-              fontWeight: FontWeight.w700,
-              color: tokens.inkSecondary,
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(child: Divider(height: 1, color: tokens.borderSubtle)),
-      ],
-    );
-  }
-}
-
 class _RecapPill extends StatelessWidget {
   const _RecapPill({
     required this.label,
@@ -1117,12 +1147,14 @@ class _RecapInlineCitedText extends StatelessWidget {
     required this.recap,
     required this.onJumpThread,
     this.showThreadContext = false,
+    this.caret = false,
   });
 
   final String text;
   final TextStyle baseStyle;
   final DayRecap recap;
   final bool showThreadContext;
+  final bool caret;
   final void Function(
     String threadId,
     String title,
@@ -1178,11 +1210,11 @@ class _RecapInlineCitedText extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final text = stripTrailingIncompleteCitation(this.text);
     final matches = _recapInlineTokenRegex.allMatches(text).toList();
-    if (matches.isEmpty) {
+    if (matches.isEmpty && !caret) {
       return Text(text, style: baseStyle);
     }
-    final tokens = DejavuThemeTokens.of(context);
     final spans = <InlineSpan>[];
     var cursor = 0;
     for (final m in matches) {
@@ -1197,14 +1229,8 @@ class _RecapInlineCitedText extends StatelessWidget {
       final code = floor != null
           ? (showThreadContext ? '$ref#$floor' : '#$floor')
           : '¶ $ref';
-      if (target == null) {
-        spans.add(
-          TextSpan(
-            text: m[0]!,
-            style: baseStyle.copyWith(color: tokens.inkMuted),
-          ),
-        );
-      } else {
+      // The journal may arrive before the row that resolves this citation.
+      if (target != null) {
         final cleanTitle = target.title.replaceAll(RegExp(r'\s+'), ' ').trim();
         final runes = cleanTitle.runes.toList();
         final shortCtx = showThreadContext
@@ -1242,6 +1268,7 @@ class _RecapInlineCitedText extends StatelessWidget {
     if (cursor < text.length) {
       spans.add(TextSpan(text: text.substring(cursor), style: baseStyle));
     }
+    if (caret) spans.add(dailyCaret);
     return Text.rich(TextSpan(children: spans));
   }
 }

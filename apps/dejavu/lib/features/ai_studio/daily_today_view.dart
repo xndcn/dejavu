@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../reader/image_reading_widgets.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'daily_brief_view.dart';
+import 'daily_streaming.dart';
 import 'daily_catchup_card.dart';
 import 'daily_topic_group.dart';
 import 'markdown_editorial_view.dart';
@@ -135,17 +136,19 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           _buildCatchupBarOrProgress(tokens, type),
           const SizedBox(height: 16),
         ],
-        if (widget.topInsertBanner != null) ...<Widget>[
+        if (!widget.running && widget.topInsertBanner != null) ...<Widget>[
           widget.topInsertBanner!,
           const SizedBox(height: 14),
         ],
         if (widget.running && widget.streamingEdition != null) ...<Widget>[
-          _buildEditionBlock(
-            context,
-            tokens,
-            type,
-            widget.streamingEdition!,
-            isLiveStreaming: true,
+          DailyLiveCanvas(
+            child: _buildEditionBlock(
+              context,
+              tokens,
+              type,
+              widget.streamingEdition!,
+              isLiveStreaming: true,
+            ),
           ),
           const SizedBox(height: 18),
         ],
@@ -160,46 +163,47 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 : '该日期没有保存追平卡片。',
           ),
         ] else ...<Widget>[
-          for (var i = 0; i < descending.length; i++) ...<Widget>[
-            if (showLastVisitDivider &&
-                !dividerInserted &&
-                descending[i].toMs <= widget.preOpenSeenUpToMs) ...<Widget>[
-              () {
-                dividerInserted = true;
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
-                  child: _buildLastVisitDivider(tokens, type),
-                );
-              }(),
+          if (!widget.running)
+            for (var i = 0; i < descending.length; i++) ...<Widget>[
+              if (showLastVisitDivider &&
+                  !dividerInserted &&
+                  descending[i].toMs <= widget.preOpenSeenUpToMs) ...<Widget>[
+                () {
+                  dividerInserted = true;
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: _buildLastVisitDivider(tokens, type),
+                  );
+                }(),
+              ],
+              if (i > primaryExpandedIndex &&
+                  !descending[i].isQuiet &&
+                  !descending[i].partial &&
+                  !_expandedOlderEditions.contains(descending[i].id))
+                _buildCollapsedEditionRow(
+                  tokens,
+                  type,
+                  descending[i],
+                  isUnseen:
+                      widget.preOpenSeenUpToMs > 0 &&
+                      descending[i].toMs > widget.preOpenSeenUpToMs,
+                )
+              else
+                _buildEditionBlock(
+                  context,
+                  tokens,
+                  type,
+                  descending[i],
+                  isLiveStreaming: false,
+                  canCollapse:
+                      i > primaryExpandedIndex &&
+                      !descending[i].isQuiet &&
+                      !descending[i].partial,
+                ),
+              if (i < descending.length - 1) const SizedBox(height: 14),
             ],
-            if (i > primaryExpandedIndex &&
-                !descending[i].isQuiet &&
-                !descending[i].partial &&
-                !_expandedOlderEditions.contains(descending[i].id))
-              _buildCollapsedEditionRow(
-                tokens,
-                type,
-                descending[i],
-                isUnseen:
-                    widget.preOpenSeenUpToMs > 0 &&
-                    descending[i].toMs > widget.preOpenSeenUpToMs,
-              )
-            else
-              _buildEditionBlock(
-                context,
-                tokens,
-                type,
-                descending[i],
-                isLiveStreaming: false,
-                canCollapse:
-                    i > primaryExpandedIndex &&
-                    !descending[i].isQuiet &&
-                    !descending[i].partial,
-              ),
-            if (i < descending.length - 1) const SizedBox(height: 14),
-          ],
         ],
-        if (widget.legacyEntries.isNotEmpty) ...<Widget>[
+        if (!widget.running && widget.legacyEntries.isNotEmpty) ...<Widget>[
           const SizedBox(height: 22),
           _buildLegacySection(tokens, type),
         ],
@@ -492,7 +496,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         ? '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
               '${edition.brief!.isDelta ? ' · 增量续刊' : ''}'
               ' · $totalActive 帖活跃'
-              '${edition.brief!.leadStories.isNotEmpty ? ' · ${edition.brief!.leadStories.length} 条头条' : ''}'
+              '${!isLiveStreaming && edition.brief!.leadStories.isNotEmpty ? ' · ${edition.brief!.leadStories.length} 条头条' : ''}'
         : '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
               ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖';
     // Partition cards into: following, topics, standalone (for legacy card editions).
@@ -655,6 +659,8 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         if (edition.brief != null)
           DailyBriefEditionView(
             brief: edition.brief!,
+            isStreaming: isLiveStreaming,
+            activeStreamingSection: edition.streamingActiveSection,
             boardLabel: widget.boardLabel,
             onOpenThreadFloor: (tid, title, bid, floor, pid) {
               if (widget.onOpenThreadFloor != null) {

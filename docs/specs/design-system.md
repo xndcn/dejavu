@@ -62,3 +62,5 @@
 ## 划线解读
 
 [EditorialHighlightStyle.underlineMetrics](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) 的 `isAi` 优先于 `hasNote`，流式未出字时也返回 dashed，沿用静息纸染 0.075 / 0.078 与展开 0.16。`expandedAiInk` 从 `inkPrimary` 微调明度，在画布和表面上均保持正文对比度至少 11:1。[EditorialStageProgressCard](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart) 的 inline 形态只显示阶段标题，语义保留进度，底边由抽屉绘制单条 `EditorialAiHairline`。[原语测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
+
+[EditorialLiveStepLedger](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart) 的窄屏大字号布局为停止操作单独留位。带停止操作时收紧分隔符间距，保留完整的思考档位、步骤计数和秒表。秒表跨过 10 秒、100 秒时，按钮和下方阅读内容不因数字增位换行。[组件回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart) 在 320dp、1.5 倍字号下核对坐标。
