@@ -1061,8 +1061,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               updatedAtMs: nowMs,
             ),
           );
+          ref.read(readerMemoryRevisionProvider.notifier).bump();
         }
-
         final updatedRaw = base.copyWith(
           payload: base.payload.copyWith(
             catchup: catchup.copyWith(

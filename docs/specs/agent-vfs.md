@@ -76,6 +76,7 @@
 │       ├── threads.tsv              # 发起的主题索引
 │       └── posts.tsv                # 本地缓存的全部发言索引（自动绑定 [P#]）
 ├── memory/
+│   ├── reader_profile.md            # 读者阅读记忆档案（置顶偏好 + 做梦沉淀完整证据）
 │   ├── dailies/
 │   │   ├── index.tsv
 │   │   └── <YYYY-MM-DD>.md

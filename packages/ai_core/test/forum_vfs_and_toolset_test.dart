@@ -151,6 +151,7 @@ void main() {
           '/members/u1/profile.md',
           '/members/u1/threads.tsv',
           '/members/u1/posts.tsv',
+          '/memory/reader_profile.md',
           '/memory/dailies/index.tsv',
           '/memory/dailies/2026-12-10.md',
           '/memory/summaries.tsv',

@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
+import '../features/ai_studio/reader_memory_sheet.dart';
 import '../features/ai_studio/thread_summary_panel.dart';
 import '../features/auth/login_page.dart';
 import '../features/collections/collections_page.dart';
@@ -628,7 +629,13 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _linkNavHandle.navigateBackInReaderHistory = _navigateBackInReaderHistory;
     // Touch orchestrator early so native Android callbacks & interrupted drafts bind on launch.
     ref.read(aiTaskOrchestratorProvider);
-
+    unawaited(
+      loadReaderMemoryProfileWithMigration(
+        store: ref.read(livingArtifactStoreProvider),
+        siteId: ref.read(forumRepositoryProvider).siteId,
+        settingsController: ref.read(appSettingsProvider.notifier),
+      ),
+    );
     _router = GoRouter(
       navigatorKey: _rootNavKey,
       observers: [_hudRoutes],
@@ -1062,10 +1069,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
   ) async {
     final prompts = ref
         .read(boardIntelligenceProvider)
-        .prompts(
-          store: ref.read(promptOverrideStoreProvider),
-          userInterests: ref.read(appSettingsProvider).aiUserInterests,
-        );
+        .prompts(store: ref.read(promptOverrideStoreProvider));
     final boardName = ref.read(boardCatalogProvider).label(selection.boardId);
     final resolved = await prompts.resolveInstruction(
       AiPromptKey.floorExplainQuestion,

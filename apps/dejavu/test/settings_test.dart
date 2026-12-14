@@ -11,6 +11,7 @@ import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/reader_memory_sheet.dart';
 import 'package:dejavu/features/profile/member_dossier_sheet.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
@@ -267,7 +268,6 @@ void main() {
           .saveLlmConfig(
             aiEnabled: settings.aiEnabled,
             threadSummaryEnabled: settings.threadSummaryEnabled,
-            aiUserInterests: settings.aiUserInterests,
             presetId: settings.llmPresetId,
             baseUrl: settings.llmBaseUrl,
             model: settings.llmModel,
@@ -859,7 +859,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Switch to 联网与提示词 tab for independent user_interests save & PromptWorkshop
+      // Switch to 联网与提示词 tab for unified ReaderMemorySheet & PromptWorkshop
       final webPromptsTab = find.descendant(
         of: find.byKey(const Key('ai_settings_subtab_control')),
         matching: find.text('联网与提示词'),
@@ -868,13 +868,27 @@ void main() {
       await tester.tap(webPromptsTab);
       await tester.pumpAndSettle();
 
-      final interests = find.byKey(const Key('settings_user_interests'));
-      await tester.ensureVisible(interests);
-      await tester.enterText(interests, 'NAS 与摄影');
-      await tester.tap(find.byKey(const Key('settings_save_interests')));
+      expect(find.byKey(const Key('settings_user_interests')), findsNothing);
+      expect(
+        find.byKey(const Key('settings_reader_memory_summary')),
+        findsOneWidget,
+      );
+      final openMemoryBtn = find.byKey(
+        const Key('settings_open_reader_memory'),
+      );
+      await tester.ensureVisible(openMemoryBtn);
+      await tester.tap(openMemoryBtn);
       await tester.pumpAndSettle();
+      final pinInput = find.byKey(const Key('reader_memory_pin_input'));
+      await tester.ensureVisible(pinInput);
+      await tester.enterText(pinInput, 'NAS 与摄影');
+      await tester.tap(find.byKey(const Key('reader_memory_pin_add_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('NAS 与摄影'), findsOneWidget);
+      Navigator.of(tester.element(pinInput)).pop();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('置顶 1 条'), findsOneWidget);
 
-      expect(prefs.getString('aiUserInterests'), 'NAS 与摄影');
       final workshop = find.text('提示词工坊 · 已自定义 0/29 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
@@ -889,11 +903,12 @@ void main() {
       expect(find.text('情报联网策略'), findsOneWidget);
       expect(find.text('AI 搜索与全站问答'), findsOneWidget);
       expect(find.text('工具 · sql（只读语义视图）'), findsOneWidget);
+      expect(find.text('{{user_interests}}'), findsNothing);
       final core = find.widgetWithText(TextField, '核心编辑指令');
       await tester.ensureVisible(core);
       await tester.enterText(core, '优先关注 ');
-      await tester.ensureVisible(find.text('{{user_interests}}'));
-      await tester.tap(find.text('{{user_interests}}'));
+      await tester.ensureVisible(find.text('{{board_name}}'));
+      await tester.tap(find.text('{{board_name}}'));
       await tester.pump();
       for (final scene in ['综合脉络', '争议与正反方', '综合脉络']) {
         final button = find.widgetWithText(EditorialButton, scene);
@@ -904,7 +919,7 @@ void main() {
         if (scene == '综合脉络') {
           expect(
             tester.widget<TextField>(core).controller!.text,
-            '优先关注 {{user_interests}}',
+            '优先关注 {{board_name}}',
           );
         }
       }
@@ -913,7 +928,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('预览最终拼装'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('优先关注 NAS 与摄影'), findsOneWidget);
+      expect(find.textContaining('优先关注 示例版块'), findsOneWidget);
       expect(find.text('对比出厂默认'), findsOneWidget);
       await tester.tap(find.text('对比出厂默认'));
       await tester.pumpAndSettle();
@@ -929,7 +944,7 @@ void main() {
         (await DriftPromptOverrideStore(
           db,
         ).load(AiPromptKey.summaryStandard))!.customInstruction,
-        '优先关注 {{user_interests}}',
+        '优先关注 {{board_name}}',
       );
       await tester.tap(find.text('恢复默认'));
       await tester.pump();
@@ -3997,6 +4012,315 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(db.close);
+    },
+  );
+
+  testWidgets(
+    'dual-platform reader memory acceptance: legacy migration, 320dp 1.5x IME & 3-theme sheet, pinned cap/dedup, desktop live sync & PromptWorkshop preview',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'aiUserInterests': '旧版偏好：数码硬件\n旧版偏好：二手苹果',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_mem_accept_');
+      final adapter = _SettingsStubAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final livingStore = DriftLivingArtifactStore(db);
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: _FailingSecretStore(),
+        supportDirPath: tmp.path,
+      );
+      addTearDown(() {
+        scheduler.close();
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+              supportDirPath: tmp.path,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      // 1) Concurrent single-flight migration absorbs legacy aiUserInterests once
+      final settingsCtrl = container.read(appSettingsProvider.notifier);
+      final migratedPair = await tester.runAsync(
+        () => Future.wait<ReaderMemoryProfile>(<Future<ReaderMemoryProfile>>[
+          loadReaderMemoryProfileWithMigration(
+            store: livingStore,
+            siteId: '4d4y',
+            settingsController: settingsCtrl,
+          ),
+          loadReaderMemoryProfileWithMigration(
+            store: livingStore,
+            siteId: '4d4y',
+            settingsController: settingsCtrl,
+          ),
+        ]),
+      );
+      expect(migratedPair!.first.pinnedInterests, <String>[
+        '旧版偏好：数码硬件',
+        '旧版偏好：二手苹果',
+      ]);
+      expect(prefs.getString('aiUserInterests'), isNull);
+
+      // 2) Android Compact (320x640, 1.5x text scale, 260px IME keyboard) across all 3 themes
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+
+      for (final tokens in const <DejavuThemeTokens>[
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(tokens),
+              home: Builder(
+                builder: (ctx) => MediaQuery(
+                  data: MediaQuery.of(ctx).copyWith(
+                    textScaler: const TextScaler.linear(1.5),
+                    viewInsets: const EdgeInsets.only(bottom: 260),
+                  ),
+                  child: const Scaffold(
+                    body: SingleChildScrollView(
+                      padding: EdgeInsets.all(12),
+                      child: AiEngineSettingsPanel(
+                        initialTab: AiSettingsTab.webAndPrompts,
+                        desktopSplit: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        final expectedPinned = tokens == DejavuThemeTokens.xuanPaper
+            ? 2
+            : kMaxPinnedInterests;
+        expect(find.textContaining('置顶 $expectedPinned 条'), findsOneWidget);
+
+        // Open compact mobile sheet with simulated 260px soft keyboard
+        final openBtn = find.byKey(const Key('settings_open_reader_memory'));
+        await tester.ensureVisible(openBtn);
+        await tester.tap(openBtn);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 60)),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('旧版偏好：数码硬件'), findsOneWidget);
+
+        if (tokens == DejavuThemeTokens.xuanPaper) {
+          // Duplicate feedback
+          final pinInput = find.byKey(const Key('reader_memory_pin_input'));
+          await tester.enterText(pinInput, '旧版偏好：数码硬件');
+          await tester.tap(find.byKey(const Key('reader_memory_pin_add_btn')));
+          await tester.pumpAndSettle();
+          expect(find.text('该偏好已在置顶列表中'), findsOneWidget);
+
+          // Fill up to kMaxPinnedInterests (8) and verify 9th refuses silent eviction
+          for (var i = 3; i <= kMaxPinnedInterests; i++) {
+            await tester.enterText(pinInput, '置顶条目$i');
+            await tester.tap(
+              find.byKey(const Key('reader_memory_pin_add_btn')),
+            );
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 25)),
+            );
+            await tester.pumpAndSettle();
+          }
+          await tester.enterText(pinInput, '第九条超限偏好');
+          await tester.tap(find.byKey(const Key('reader_memory_pin_add_btn')));
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const Key('reader_memory_pin_notice')),
+            findsOneWidget,
+          );
+          final savedAfterCap = await tester.runAsync(
+            () => livingStore.load('4d4y', ReaderMemoryProfile.artifactId),
+          );
+          expect(
+            savedAfterCap!.payload.readerMemory!.pinnedInterests.length,
+            kMaxPinnedInterests,
+          );
+          expect(
+            savedAfterCap.payload.readerMemory!.pinnedInterests,
+            contains('旧版偏好：二手苹果'),
+          );
+        }
+        Navigator.of(
+          tester.element(find.byKey(const Key('reader_memory_pin_input'))),
+        ).pop();
+        await tester.pumpAndSettle();
+      }
+
+      // 3) Linux Desktop Expanded (1440x900, desktopSplit: true):
+      //    live stream sync from external mutation + PromptWorkshop full preview
+      tester.view.physicalSize = const Size(1440, 900);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.songYan),
+            home: const Scaffold(
+              body: SingleChildScrollView(
+                padding: EdgeInsets.all(24),
+                child: AiEngineSettingsPanel(
+                  initialTab: AiSettingsTab.webAndPrompts,
+                  desktopSplit: true,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      // Simulate external mutation (e.g. from Intelligence Hub or Dream Proposal)
+      await tester.runAsync(
+        () => livingStore.save(
+          const LivingArtifact(
+            siteId: '4d4y',
+            id: ReaderMemoryProfile.artifactId,
+            kind: LivingArtifactKind.readerMemory,
+            title: '阅读记忆档案',
+            brief: '聚焦 NAS 与离线工具',
+            payload: LivingArtifactPayload(
+              readerMemory: ReaderMemoryProfile(
+                summaryLine: '聚焦 NAS 与离线工具',
+                pinnedInterests: <String>['静音 NAS'],
+                stableInterests: <MemoryStableInterest>[
+                  MemoryStableInterest(id: 's1', topic: '离线阅读', why: '多次深读'),
+                ],
+                explorationEdges: <MemoryExplorationEdge>[
+                  MemoryExplorationEdge(
+                    id: 'e1',
+                    direction: '工业设计',
+                    bridge: '延伸',
+                  ),
+                ],
+                muteSignals: <MemoryMuteSignal>[
+                  MemoryMuteSignal(id: 'm1', pattern: '纯水帖', reason: '秒关'),
+                ],
+                lastDreamedDateKey: '2026-12-14',
+              ),
+            ),
+            createdAtMs: 1,
+            updatedAtMs: 2,
+          ),
+        ),
+      );
+      container.read(readerMemoryRevisionProvider.notifier).bump();
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 60)),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining(
+          '置顶 1 条 · 稳定关注 1 条 · 破茧 1 条 · 降权 1 条 · 上次整理 2026-12-14',
+        ),
+        findsOneWidget,
+      );
+
+      // Open inline desktop PromptWorkshop and verify full-assembly preview slices
+      await tester.tap(find.text('提示词工坊 · 已自定义 0/29 项'));
+      await tester.pumpAndSettle();
+      final fullBtn = find.text('查看全量拼装');
+      await tester.ensureVisible(fullBtn);
+      await tester.tap(fullBtn);
+      await tester.pumpAndSettle();
+      // Default scenario is 综合脉络 (summaryStandard) -> no <reader_memory>
+      final previewFinder = find.byKey(const Key('full_assembly_preview_text'));
+      expect(
+        tester.widget<SelectableText>(previewFinder).data,
+        isNot(contains('<reader_memory>')),
+      );
+      expect(find.textContaining('不注入记忆'), findsOneWidget);
+
+      // Switch to 追问本帖 (threadQa) -> Core <reader_memory> tail-mounted
+      final qaScene = find.widgetWithText(EditorialButton, '追问本帖').last;
+      await tester.ensureVisible(qaScene);
+      await tester.tap(qaScene);
+      await tester.pumpAndSettle();
+      final qaPrompt = tester.widget<SelectableText>(previewFinder).data!;
+      expect(qaPrompt, endsWith('</reader_memory>'));
+      expect(qaPrompt, contains('静音 NAS'));
+      expect(qaPrompt, isNot(contains('破茧方向')));
+
+      // Switch to 追平总编简报 (dailyCatchupBrief) -> Full <reader_memory> tail-mounted
+      final briefScene = find.widgetWithText(EditorialButton, '追平总编简报').last;
+      await tester.ensureVisible(briefScene);
+      await tester.tap(briefScene);
+      await tester.pumpAndSettle();
+      final briefPrompt = tester.widget<SelectableText>(previewFinder).data!;
+      expect(briefPrompt, endsWith('</reader_memory>'));
+      expect(briefPrompt, contains('静音 NAS'));
+      expect(briefPrompt, contains('破茧方向'));
+      expect(briefPrompt, contains('秒关降权'));
+
+      // Switch to 人物画像 (memberProfile) -> strictly objective, no <reader_memory>
+      final memberScene = find.widgetWithText(EditorialButton, '人物画像').last;
+      await tester.ensureVisible(memberScene);
+      await tester.tap(memberScene);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<SelectableText>(previewFinder).data!,
+        isNot(contains('<reader_memory>')),
+      );
+
+      Navigator.of(tester.element(previewFinder)).pop();
+      await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(db.close);

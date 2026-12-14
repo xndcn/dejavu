@@ -961,7 +961,136 @@ void main() {
         );
       },
     );
+
+    test(
+      'askForumGlobal & askArtifact tail-mount Core <reader_memory> while memberProfile & memberProfileQa stay objective',
+      () async {
+        final store = _InMemoryLivingStore();
+        final ledger = _InMemoryUsageLedger();
+        final seenSystems = <String>[];
+        final provider = _SystemCapturingProvider(seenSystems);
+        final memberForum = _MemberProfileForumContext(
+          stats: const AgentMemberActivityStats(
+            userId: '501',
+            cachedTotalPosts: 6,
+            distinctThreadCount: 3,
+          ),
+          posts: <AgentMemberCachedPost>[
+            AgentMemberCachedPost(
+              postId: 'p1',
+              threadId: 't1',
+              threadTitle: '硬件评测',
+              boardId: '2',
+              boardName: 'Discovery',
+              floor: 1,
+              role: 'starterOp',
+              plainText: '这是一篇详细的参数对比评测正文。',
+              postedAt: DateTime.utc(2026, 12, 10),
+              imageCount: 0,
+              charCount: 16,
+            ),
+          ],
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: ledger,
+            model: 'stub-model',
+          ),
+          store: store,
+          forum: memberForum,
+        );
+        await agent.saveReaderMemoryProfile(
+          const ReaderMemoryProfile(
+            pinnedInterests: <String>['数码硬件与 NAS'],
+            stableInterests: <MemoryStableInterest>[
+              MemoryStableInterest(id: 's1', topic: '离线工具', why: '深读'),
+            ],
+            explorationEdges: <MemoryExplorationEdge>[
+              MemoryExplorationEdge(id: 'e1', direction: '独立出版', bridge: '延伸'),
+            ],
+            muteSignals: <MemoryMuteSignal>[
+              MemoryMuteSignal(id: 'm1', pattern: '纯水帖', reason: '秒关'),
+            ],
+          ),
+        );
+
+        final qaArt = await agent.askForumGlobal(question: '帮我查查 NAS 讨论');
+        expect(seenSystems.last, endsWith('</reader_memory>'));
+        expect(seenSystems.last, contains('数码硬件与 NAS'));
+        expect(seenSystems.last, contains('离线工具'));
+        expect(seenSystems.last, isNot(contains('独立出版')));
+        expect(seenSystems.last, isNot(contains('纯水帖')));
+
+        await agent.askArtifact(artifact: qaArt, question: '有没有静音型号？');
+        expect(seenSystems.last, endsWith('</reader_memory>'));
+        expect(seenSystems.last, contains('数码硬件与 NAS'));
+        expect(seenSystems.last, isNot(contains('独立出版')));
+
+        final memberArt = await agent.runMemberProfile(
+          userId: '501',
+          username: 'alice',
+        );
+        expect(seenSystems.last, isNot(contains('<reader_memory>')));
+        expect(seenSystems.last, isNot(contains('数码硬件与 NAS')));
+
+        await agent.runMemberProfileQa(
+          userId: '501',
+          username: 'alice',
+          question: 'TA 对 NAS 的观点如何？',
+          existingProfile: memberArt,
+        );
+        expect(seenSystems.last, isNot(contains('<reader_memory>')));
+      },
+    );
   });
+}
+
+class _SystemCapturingProvider implements LlmProvider {
+  _SystemCapturingProvider(this.seenSystems);
+
+  final List<String> seenSystems;
+
+  @override
+  String get id => 'system-capturing';
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async {
+    if (messages.isNotEmpty) seenSystems.add(messages.first.content);
+    return const LlmResponse(
+      text: '> **一句话侧写**：客观克制的评测作者。\n\n## 活跃领域与关注焦点\n硬件评测 [P1]',
+      usage: LlmUsage(promptTokens: 20, completionTokens: 20),
+    );
+  }
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    if (messages.isNotEmpty) seenSystems.add(messages.first.content);
+    yield const LlmChunk(
+      text: '> **一句话侧写**：客观克制的评测作者。\n\n## 活跃领域与关注焦点\n硬件评测 [P1]',
+      usage: LlmUsage(promptTokens: 20, completionTokens: 20),
+      finishReason: 'stop',
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['stub-model'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+
+  @override
+  void close() {}
 }
 
 class _CapturingRunObserver implements AiRunTraceObserver {

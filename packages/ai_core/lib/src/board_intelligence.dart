@@ -39,14 +39,8 @@ class BoardIntelligence {
   final List<BoardAiExtension> extensions;
   final List<AiPromptDefinition> definitions;
   Iterable<BoardAiExtension> get _enabled => extensions.where((e) => e.enabled);
-  PromptRegistry prompts({
-    PromptOverrideStore? store,
-    String userInterests = '',
-  }) => PromptRegistry(
-    definitions: definitions,
-    store: store,
-    userInterests: userInterests,
-  );
+  PromptRegistry prompts({PromptOverrideStore? store}) =>
+      PromptRegistry(definitions: definitions, store: store);
 
   List<AiPromptDefinition> get availablePrompts => [
     ...PromptRegistry.generalDefinitions,

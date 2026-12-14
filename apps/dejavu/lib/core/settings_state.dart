@@ -162,7 +162,6 @@ class AppSettings {
     this.debugHudEnabled = false,
     this.aiEnabled = true,
     this.threadSummaryEnabled = true,
-    this.aiUserInterests = '',
     this.llmPresetId = 'openai',
     this.llmBaseUrl = 'https://api.openai.com/v1',
     this.llmModel = '',
@@ -207,7 +206,6 @@ class AppSettings {
   final bool developerDebugEnabled, debugHudEnabled;
   final bool aiEnabled;
   final bool threadSummaryEnabled;
-  final String aiUserInterests;
   final String llmPresetId;
   final String llmBaseUrl;
   final String llmModel;
@@ -310,7 +308,6 @@ class AppSettings {
     bool? debugHudEnabled,
     bool? aiEnabled,
     bool? threadSummaryEnabled,
-    String? aiUserInterests,
     String? llmPresetId,
     String? llmBaseUrl,
     String? llmModel,
@@ -365,7 +362,6 @@ class AppSettings {
       debugHudEnabled: debugHudEnabled ?? this.debugHudEnabled,
       aiEnabled: aiEnabled ?? this.aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled ?? this.threadSummaryEnabled,
-      aiUserInterests: aiUserInterests ?? this.aiUserInterests,
       llmPresetId: llmPresetId ?? this.llmPresetId,
       llmBaseUrl: llmBaseUrl ?? this.llmBaseUrl,
       llmModel: llmModel ?? this.llmModel,
@@ -643,7 +639,6 @@ class AppSettingsController extends Notifier<AppSettings> {
       aiPaneWidth: (prefs.getDouble('aiPaneWidth') ?? 392).clamp(340.0, 460.0),
       aiEnabled: prefs.getBool('aiEnabled') ?? true,
       threadSummaryEnabled: prefs.getBool('threadSummaryEnabled') ?? true,
-      aiUserInterests: prefs.getString('aiUserInterests') ?? '',
       llmPresetId: prefs.getString('llmPresetId') ?? 'openai',
       llmBaseUrl: prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1',
       llmModel: prefs.getString('llmModel') ?? '',
@@ -842,10 +837,12 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setBool('aiEnabled', enabled);
   }
 
-  Future<void> setAiUserInterests(String interests) async {
-    final trimmed = interests.trim();
-    state = state.copyWith(aiUserInterests: trimmed);
-    await prefs.setString('aiUserInterests', trimmed);
+  /// Legacy `aiUserInterests` text retained only for one-time migration into
+  /// `ReaderMemoryProfile.pinnedInterests`.
+  String get legacyAiUserInterests => prefs.getString('aiUserInterests') ?? '';
+
+  Future<void> clearLegacyAiUserInterests() async {
+    await prefs.remove('aiUserInterests');
   }
 
   Future<void> setLastExternalAiTarget({
@@ -997,7 +994,6 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<bool> saveLlmConfig({
     required bool aiEnabled,
     required bool threadSummaryEnabled,
-    required String aiUserInterests,
     required String presetId,
     required String baseUrl,
     required String model,
@@ -1022,7 +1018,6 @@ class AppSettingsController extends Notifier<AppSettings> {
     final next = state.copyWith(
       aiEnabled: aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled,
-      aiUserInterests: aiUserInterests,
       llmPresetId: presetId,
       llmBaseUrl: trimmedUrl,
       llmModel: trimmedModel,
@@ -1049,7 +1044,6 @@ class AppSettingsController extends Notifier<AppSettings> {
     await prefs.setInt('maxOutputTokens', next.maxOutputTokens);
     await prefs.setBool('aiEnabled', next.aiEnabled);
     await prefs.setBool('threadSummaryEnabled', next.threadSummaryEnabled);
-    await prefs.setString('aiUserInterests', next.aiUserInterests);
     await prefs.setString('llmPresetId', next.llmPresetId);
     await prefs.setString('llmBaseUrl', next.llmBaseUrl);
     await prefs.setString('llmModel', next.llmModel);

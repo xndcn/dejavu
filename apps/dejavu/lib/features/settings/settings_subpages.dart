@@ -198,11 +198,9 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   LlmReasoningEffort _reasoningEffort = LlmReasoningEffort.auto;
   AiWebSearchMode _webSearchMode = AiWebSearchMode.auto;
   bool _allowJinaReader = false;
-  late final TextEditingController _interests;
-  final FocusNode _interestsFocus = FocusNode();
   bool _obscureApiKey = true;
   bool _advancedExpanded = false;
-  String? _interestsNotice;
+  ReaderMemoryProfile _memoryProfile = const ReaderMemoryProfile();
 
   bool _showWorkshop = false;
   Set<AiPromptKey> _customKeys = <AiPromptKey>{};
@@ -211,6 +209,18 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final list = await ref.read(promptOverrideStoreProvider).list();
     if (!mounted) return;
     setState(() => _customKeys = list.map((item) => item.key).toSet());
+  }
+
+  Future<void> _refreshMemoryProfile() async {
+    final store = ref.read(livingArtifactStoreProvider);
+    final siteId = ref.read(forumRepositoryProvider).siteId;
+    final profile = await loadReaderMemoryProfileWithMigration(
+      store: store,
+      siteId: siteId,
+      settingsController: ref.read(appSettingsProvider.notifier),
+    );
+    if (!mounted) return;
+    setState(() => _memoryProfile = profile);
   }
 
   bool _testingConnection = false;
@@ -226,6 +236,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     super.initState();
     final s = ref.read(appSettingsProvider);
     unawaited(_refreshCount());
+    unawaited(_refreshMemoryProfile());
     _advancedExpanded = widget.revealOutputLimit;
     if (widget.revealOutputLimit || widget.initialTab != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -253,8 +264,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _reasoningEffort = s.llmReasoningEffort;
     _webSearchMode = s.webSearchMode;
     _allowJinaReader = s.allowJinaReader;
-    _interests = TextEditingController(text: s.aiUserInterests);
-    _interestsFocus.addListener(_onInterestsFocusChange);
     _searxngUrlCtrl = TextEditingController(text: s.searxngUrl);
 
     _baseUrlCtrl = TextEditingController(text: s.llmBaseUrl);
@@ -264,20 +273,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _maxOutCtrl = TextEditingController(text: '${s.maxOutputTokens}');
   }
 
-  void _onInterestsFocusChange() {
-    if (!_interestsFocus.hasFocus && mounted) {
-      final trimmed = _interests.text.trim();
-      if (trimmed != ref.read(appSettingsProvider).aiUserInterests) {
-        unawaited(_saveInterestsOnly(showNotice: false));
-      }
-    }
-  }
-
   @override
   void dispose() {
-    _interestsFocus.removeListener(_onInterestsFocusChange);
-    _interestsFocus.dispose();
-    _interests.dispose();
     _baseUrlCtrl.dispose();
     _modelCtrl.dispose();
     _apiKeyCtrl.dispose();
@@ -290,7 +287,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final current = ref.read(appSettingsProvider);
     return current.copyWith(
       threadSummaryEnabled: _threadSummaryEnabled,
-      aiUserInterests: _interests.text.trim(),
       llmPresetId: _presetId,
       llmBaseUrl: _baseUrlCtrl.text.trim(),
       llmModel: _modelCtrl.text.trim(),
@@ -305,16 +301,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     );
   }
 
-  Future<void> _saveInterestsOnly({bool showNotice = true}) async {
-    final trimmed = _interests.text.trim();
-    await ref.read(appSettingsProvider.notifier).setAiUserInterests(trimmed);
-    if (!mounted) return;
-    if (showNotice) {
-      unawaited(HapticFeedback.lightImpact());
-      setState(() => _interestsNotice = '阅读偏好已保存');
-    }
-  }
-
   Future<void> _saveLlmSettings() async {
     final maxOut = _draftOutputLimit;
     if (maxOut == null) return;
@@ -323,7 +309,6 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final ok = await ctrl.saveLlmConfig(
       aiEnabled: current.aiEnabled,
       threadSummaryEnabled: _threadSummaryEnabled,
-      aiUserInterests: _interests.text.trim(),
       presetId: _presetId,
       baseUrl: _baseUrlCtrl.text,
       model: _modelCtrl.text,
@@ -521,7 +506,10 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
     final activeTab = ref.watch(aiSettingsTabProvider);
-
+    ref.listen<int>(
+      readerMemoryRevisionProvider,
+      (_, _) => unawaited(_refreshMemoryProfile()),
+    );
     final definitions = ref.watch(boardIntelligenceProvider).availablePrompts;
     final customCount = definitions
         .where((def) => _customKeys.contains(def.key))
@@ -529,7 +517,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     Widget workshop() => PromptWorkshop(
       definitions: definitions,
       store: ref.read(promptOverrideStoreProvider),
-      interests: _interests.text.trim(),
+      readerMemory: _memoryProfile,
       onSaved: _refreshCount,
     );
     if (_showWorkshop) {
@@ -1155,7 +1143,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
                   Text(
-                    '个人阅读偏好',
+                    '阅读记忆档案',
                     style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
                   ),
                   Container(
@@ -1170,7 +1158,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                       ),
                     ),
                     child: Text(
-                      '关联 {{user_interests}}',
+                      '尾挂载 <reader_memory>',
                       style: type.metaMono.copyWith(
                         fontSize: 10,
                         color: tokens.accentAi,
@@ -1182,101 +1170,70 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               ),
               const SizedBox(height: 6),
               Text(
-                '用于 AI 日报的重点聚焦、历史回顾未读精选与排序权重。',
+                '统一管理手动置顶偏好（做梦不覆盖）与近 14 天沉淀记忆，自动以结构化 XML 挂载到日报、回顾、AI 搜索与单帖追问末尾；单帖摘要与人物画像保持客观不注入。',
                 style: type.quoteBody.copyWith(
                   fontSize: 12.5,
                   color: tokens.inkMuted,
                 ),
               ),
               const SizedBox(height: 10),
-              Theme(
-                data: DejavuThemeFactory.studioEditorTheme(context),
-                child: TextField(
-                  key: const Key('settings_user_interests'),
-                  controller: _interests,
-                  focusNode: _interestsFocus,
-                  minLines: 2,
-                  maxLines: 4,
-                  onChanged: (_) {
-                    if (_interestsNotice != null) {
-                      setState(() => _interestsNotice = null);
+              Container(
+                key: const Key('settings_reader_memory_summary'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.bgSubtle,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                  border: Border.all(color: tokens.borderSubtle),
+                ),
+                child: Text(
+                  () {
+                    if (_memoryProfile.isEmpty) {
+                      return '尚未添加置顶偏好或执行做梦整理';
                     }
-                  },
-                  style: type.uiLabel.copyWith(fontSize: 13.5, height: 1.5),
-                  decoration: InputDecoration(
-                    labelText: '个人阅读偏好 / 兴趣画像',
-                    labelStyle: type.uiLabel.copyWith(
-                      fontSize: 12,
-                      color: tokens.inkSecondary,
-                    ),
-                    hintText: '关注数码硬件、NAS、高性价比苹果二手',
-                    hintStyle: TextStyle(
-                      color: tokens.inkMuted,
-                      fontSize: 12.5,
-                    ),
-                    filled: true,
-                    fillColor: tokens.bgSubtle,
-                    contentPadding: const EdgeInsets.all(12),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(color: tokens.borderSubtle),
-                    ),
-                    focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rSm,
-                      ),
-                      borderSide: BorderSide(
-                        color: tokens.accentAi,
-                        width: 1.3,
-                      ),
-                    ),
+                    final parts = <String>[
+                      if (_memoryProfile.pinnedInterests.isNotEmpty)
+                        '置顶 ${_memoryProfile.pinnedInterests.length} 条',
+                      if (_memoryProfile.stableInterests.isNotEmpty)
+                        '稳定关注 ${_memoryProfile.stableInterests.length} 条',
+                      if (_memoryProfile.activeQuests.isNotEmpty)
+                        '近期课题 ${_memoryProfile.activeQuests.length} 条',
+                      if (_memoryProfile.explorationEdges.isNotEmpty)
+                        '破茧 ${_memoryProfile.explorationEdges.length} 条',
+                      if (_memoryProfile.muteSignals.isNotEmpty)
+                        '降权 ${_memoryProfile.muteSignals.length} 条',
+                      if (_memoryProfile.lastDreamedDateKey != null)
+                        '上次整理 ${_memoryProfile.lastDreamedDateKey}',
+                    ];
+                    if (parts.isNotEmpty) return parts.join(' · ');
+                    return _memoryProfile.summaryLine.isNotEmpty
+                        ? _memoryProfile.summaryLine
+                        : '尚未添加置顶偏好或执行做梦整理';
+                  }(),
+                  style: type.metaMono.copyWith(
+                    fontSize: 11.5,
+                    color: tokens.inkSecondary,
                   ),
                 ),
               ),
               const SizedBox(height: 10),
-              Wrap(
-                spacing: 10,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: <Widget>[
-                  EditorialButton(
-                    key: const Key('settings_save_interests'),
-                    label: '保存偏好',
-                    icon: FLucideIcons.check,
-                    compact: true,
-                    variant: EditorialButtonVariant.ai,
-                    onPressed: () => unawaited(_saveInterestsOnly()),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: EditorialButton(
+                  key: const Key('settings_open_reader_memory'),
+                  label: '管理阅读记忆与置顶偏好',
+                  icon: FLucideIcons.bookMarked,
+                  compact: true,
+                  variant: EditorialButtonVariant.ai,
+                  onPressed: () => unawaited(
+                    showReaderMemorySheet(
+                      context,
+                      providerBuilder: widget.providerBuilder,
+                    ).whenComplete(_refreshMemoryProfile),
                   ),
-                  EditorialButton(
-                    key: const Key('settings_open_reader_memory'),
-                    label: '阅读记忆档案',
-                    icon: FLucideIcons.bookMarked,
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: () => unawaited(
-                      showReaderMemorySheet(
-                        context,
-                        providerBuilder: widget.providerBuilder,
-                      ),
-                    ),
-                  ),
-                  if (_interestsNotice != null)
-                    Text(
-                      _interestsNotice!,
-                      style: type.metaMono.copyWith(
-                        fontSize: 11,
-                        color: tokens.semanticPositive,
-                      ),
-                    ),
-                ],
+                ),
               ),
               const SizedBox(height: 16),
               Divider(height: 1, color: tokens.borderSubtle),
@@ -1327,7 +1284,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                                       .watch(boardIntelligenceProvider)
                                       .availablePrompts,
                                   store: ref.read(promptOverrideStoreProvider),
-                                  interests: _interests.text.trim(),
+                                  readerMemory: _memoryProfile,
                                   onSaved: _refreshCount,
                                 ),
                               ),

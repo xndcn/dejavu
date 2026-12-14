@@ -703,7 +703,15 @@ class _IntStateNotifier extends Notifier<int> {
   @override
   int build() => _initial;
   void set(int value) => state = value;
+  void bump() => state = state + 1;
 }
+
+/// Bumped whenever [ReaderMemoryProfile] is mutated from any surface
+/// (Settings, Intelligence Hub, Dream consolidation, or semi-auto proposals).
+final readerMemoryRevisionProvider = NotifierProvider<_IntStateNotifier, int>(
+  () => _IntStateNotifier(0),
+  name: 'readerMemoryRevisionProvider',
+);
 
 class _StringStateNotifier extends Notifier<String> {
   @override

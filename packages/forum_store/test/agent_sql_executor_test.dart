@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart' hide isNotNull;
 import 'package:drift/native.dart';
@@ -302,6 +304,38 @@ void main() {
                 updatedAtMs: nowMs,
               ),
             );
+        await db
+            .into(db.aiLivingArtifactTable)
+            .insert(
+              AiLivingArtifactTableCompanion.insert(
+                siteId: '4d4y',
+                id: ReaderMemoryProfile.artifactId,
+                kind: 'readerMemory',
+                title: '阅读记忆档案',
+                brief: const Value<String>('关注本地软件与硬件'),
+                payloadJson: Value<String>(
+                  jsonEncode(
+                    const LivingArtifactPayload(
+                      readerMemory: ReaderMemoryProfile(
+                        summaryLine: '关注本地软件与硬件',
+                        pinnedInterests: <String>['静音 4 盘位 NAS'],
+                        stableInterests: <MemoryStableInterest>[
+                          MemoryStableInterest(
+                            id: 's1',
+                            topic: '离线阅读器',
+                            why: '多次深读并划线',
+                            confidence: 'high',
+                            evidence: <String>['深读 5 分钟'],
+                          ),
+                        ],
+                      ),
+                    ).toJson(),
+                  ),
+                ),
+                createdAtMs: nowMs,
+                updatedAtMs: nowMs,
+              ),
+            );
 
         final otherExec = AgentSqlExecutor(
           db,
@@ -330,6 +364,16 @@ void main() {
         final dailies = await executor.loadLivingArtifacts(kind: 'daily');
         expect(dailies, hasLength(1));
         expect(dailies.single.markdownBody, contains('### [新爆热帖] 测试条目'));
+
+        final memories = await executor.loadLivingArtifacts(
+          id: ReaderMemoryProfile.artifactId,
+          limit: 1,
+        );
+        expect(memories, hasLength(1));
+        expect(memories.single.markdownBody, contains('## 置顶偏好'));
+        expect(memories.single.markdownBody, contains('静音 4 盘位 NAS'));
+        expect(memories.single.markdownBody, contains('## 长期稳定关注'));
+        expect(memories.single.markdownBody, contains('深读 5 分钟'));
       },
     );
   });

@@ -1,5 +1,6 @@
 import 'citations.dart';
 import 'prompt_registry.dart';
+import 'reader_memory.dart';
 
 /// Unified hybrid web-search mode persisted in user preferences.
 enum AiWebSearchMode {
@@ -114,6 +115,28 @@ bool shouldUseNativeWebSearch({
   return detectNativeWebSearchVendor(baseUrl) != NativeWebSearchVendor.none;
 }
 
+/// Maps each [AiPromptKey] to its canonical [ReaderMemorySlice].
+///
+/// - Editorial curation (`dailyCatchupBrief`, `dailyCatchupTriage`,
+///   `dailyDayRecap`) receives [ReaderMemorySlice.full].
+/// - Interactive Q&A & search (`forumGlobalQa`, `threadQa`,
+///   `threadQaFollowups`) receives [ReaderMemorySlice.core].
+/// - Objective / cache-sensitive workflows (thread summaries, member profiles,
+///   policies, tool schemas, dreaming) receive [ReaderMemorySlice.none].
+ReaderMemorySlice readerMemorySliceForPrompt(AiPromptKey key) {
+  if (key == AiPromptKey.dailyCatchupBrief ||
+      key == AiPromptKey.dailyCatchupTriage ||
+      key == AiPromptKey.dailyDayRecap) {
+    return ReaderMemorySlice.full;
+  }
+  if (key == AiPromptKey.forumGlobalQa ||
+      key == AiPromptKey.threadQa ||
+      key == AiPromptKey.threadQaFollowups) {
+    return ReaderMemorySlice.core;
+  }
+  return ReaderMemorySlice.none;
+}
+
 /// Builds a conflict-free system-prompt addendum that aligns the model's
 /// evidence hierarchy with the active web-search and tool-calling mode.
 ///
@@ -135,6 +158,7 @@ String buildAgentToolSystemPrompt({
   String? customWebCitationNative,
   String? customWebCitationClient,
   String? customOfflineCitationHint,
+  String? readerMemoryEnvelope,
 }) {
   final lines = <String>[basePrompt.trimRight(), ''];
   final guide = customVfsToolGuide?.trim() ?? '';
@@ -199,6 +223,12 @@ String buildAgentToolSystemPrompt({
                 : '若你调用工具查阅了关联历史帖请使用 [T#] 标注。'),
     );
   }
+  final memory = readerMemoryEnvelope?.trim() ?? '';
+  if (memory.isNotEmpty) {
+    lines
+      ..add('')
+      ..add(memory);
+  }
   return lines.join(String.fromCharCode(10));
 }
 
@@ -211,6 +241,7 @@ Future<String> resolveAgentToolSystemPrompt({
   required bool useNativeWebSearch,
   bool isThreadScope = true,
   String? vfsGuideManifest,
+  String? readerMemoryEnvelope,
   Map<String, String> variables = const <String, String>{},
 }) async {
   final customWebPolicy = webSearchEnabled
@@ -254,6 +285,7 @@ Future<String> resolveAgentToolSystemPrompt({
     customWebCitationNative: customWebCitationNative,
     customWebCitationClient: customWebCitationClient,
     customOfflineCitationHint: customOfflineCitationHint,
+    readerMemoryEnvelope: readerMemoryEnvelope,
   );
 }
 
@@ -304,6 +336,8 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   Map<String, String> variables = const <String, String>{},
   bool includeTradeExtension = true,
   String? vfsGuideManifest,
+  ReaderMemoryProfile? readerMemory,
+  int? nowMs,
 }) {
   final def = registry.forKey(scenarioKey);
   if (def == null) {
@@ -330,10 +364,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     final template = override?.customInstruction.trim().isNotEmpty == true
         ? override!.customInstruction
         : partDef.defaultInstruction;
-    final values = <String, String>{
-      'user_interests': registry.userInterests,
-      ...variables,
-    };
+    final values = <String, String>{...variables};
     return template
         .split('\n')
         .map((line) {
@@ -357,6 +388,15 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
 
   final effectiveVars = Map<String, String>.of(variables);
 
+  final effectiveNowMs = nowMs ?? DateTime.now().toUtc().millisecondsSinceEpoch;
+  final memorySlice = readerMemorySliceForPrompt(scenarioKey);
+  final memoryEnvelope =
+      readerMemory?.toSystemMemoryEnvelope(
+        slice: memorySlice,
+        nowMs: effectiveNowMs,
+      ) ??
+      '';
+
   final base = registry
       .assemble(scenarioKey, overrides[scenarioKey], variables: effectiveVars)
       .text;
@@ -371,12 +411,16 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     return FullSystemPromptPreview(
       scenarioKey: scenarioKey,
       scenarioTitle: def.title,
-      systemPrompt: base,
+      systemPrompt: appendReaderMemoryEnvelope(
+        base,
+        profile: readerMemory,
+        slice: memorySlice,
+        nowMs: effectiveNowMs,
+      ),
       includedPromptKeys: included,
       tools: const [],
     );
   }
-
   final isDailyHybridAgent =
       scenarioKey == AiPromptKey.dailyCatchupBrief ||
       scenarioKey == AiPromptKey.dailyDayRecap;
@@ -426,8 +470,8 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     customWebCitationNative: customNativeCite,
     customWebCitationClient: customClientCite,
     customOfflineCitationHint: customOfflineHint,
+    readerMemoryEnvelope: memoryEnvelope,
   );
-
   final isThreadSummary =
       scenarioKey == AiPromptKey.summaryStandard ||
       scenarioKey == AiPromptKey.summaryDebate ||

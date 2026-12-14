@@ -1876,7 +1876,6 @@ final app = 'Dejavu';
           .saveLlmConfig(
             aiEnabled: true,
             threadSummaryEnabled: true,
-            aiUserInterests: '',
             presetId: 'openai',
             baseUrl: 'https://api.openai.com/v1',
             model: 'gpt-6.1-terra',
@@ -2178,7 +2177,6 @@ final app = 'Dejavu';
           .saveLlmConfig(
             aiEnabled: true,
             threadSummaryEnabled: true,
-            aiUserInterests: '',
             presetId: 'openai',
             baseUrl: 'https://api.openai.com/v1',
             model: 'gpt-6.1-terra',

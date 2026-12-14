@@ -41,6 +41,7 @@
 /// │       ├── threads.tsv
 /// │       └── posts.tsv
 /// ├── memory/
+/// │   ├── reader_profile.md
 /// │   ├── dailies/
 /// │   │   ├── index.tsv
 /// │   │   └── <YYYY-MM-DD>.md
@@ -57,6 +58,7 @@ import '../agent_tools.dart';
 import '../citations.dart';
 import '../intelligence_source.dart';
 import '../post_compressor.dart';
+import '../reader_memory.dart';
 import 'vfs_backend.dart';
 
 /// Optional session focus metadata mounted under `/current/`.
@@ -218,7 +220,7 @@ name: dejavu-forum-vfs
   - `/threads/<tid>/{meta.md,op.md,posts.md,pages/p01.md,links.tsv,summary.md,notes.md}` (O(1) direct; do not `ls /threads`)
   - `/me/{favorites.tsv,notes/index.tsv,notes/<tid>.md,highlights/index.tsv,highlights/all.md,footprints/recent.tsv,footprints/<YYYY-MM-DD>.md}`
   - `/members/<uid>/{profile.md,threads.tsv,posts.tsv}`
-  - `/memory/{dailies/,profiles/,summaries.tsv}`
+  - `/memory/{reader_profile.md,dailies/,profiles/,summaries.tsv}`
   - `/tmp/` (writable scratchpad for `sql` `save_to` & `sh` redirects)
 - Read-Only SQL Views (`sql` tool; combine queries via JOIN/CTE instead of multiple calls):
   - `v_threads(tid,board_id,board_name,title,type_label,author_id,author_name,created_at,created_ms,reply_count,view_count,last_post_at,is_sticky,is_digest,has_image,cached_posts,is_favorite,is_read,unread_reply_delta)`
@@ -1647,6 +1649,14 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         type: VfsNodeType.directory,
       );
     }
+    if (segs.length == 2 && segs[1] == 'reader_profile.md') {
+      return const VfsEntry(
+        name: 'reader_profile.md',
+        path: '/memory/reader_profile.md',
+        type: VfsNodeType.file,
+        summary: 'Reader memory profile (pinned & dreamed)',
+      );
+    }
     if (segs.length == 2 && segs[1] == 'summaries.tsv') {
       return const VfsEntry(
         name: 'summaries.tsv',
@@ -1673,6 +1683,12 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
   Future<List<VfsEntry>> _listMemory(List<String> segs, String norm) async {
     if (segs.length == 1) {
       return const <VfsEntry>[
+        VfsEntry(
+          name: 'reader_profile.md',
+          path: '/memory/reader_profile.md',
+          type: VfsNodeType.file,
+          summary: 'Reader memory profile (pinned & dreamed)',
+        ),
         VfsEntry(
           name: 'dailies',
           path: '/memory/dailies',
@@ -1720,6 +1736,29 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
   }
 
   Future<String> _readMemory(List<String> segs, String norm) async {
+    if (segs.length == 2 && segs[1] == 'reader_profile.md') {
+      final items = await forum.loadLivingArtifacts(
+        id: ReaderMemoryProfile.artifactId,
+        limit: 1,
+      );
+      if (items.isEmpty) {
+        return '---\n'
+            'id: ${ReaderMemoryProfile.artifactId}\n'
+            'kind: readerMemory\n'
+            'title: 阅读记忆档案\n'
+            '---\n\n'
+            '# 阅读记忆档案\n\n'
+            '（暂无已沉淀或置顶的阅读记忆）\n';
+      }
+      final matched = items.first;
+      return '---\n'
+          'id: ${matched.id}\n'
+          'kind: ${matched.kind}\n'
+          'title: ${_yamlScalar(matched.title)}\n'
+          'updated_at: ${matched.updatedAt.toIso8601String()}\n'
+          '---\n\n'
+          '${matched.markdownBody}\n';
+    }
     if (segs.length == 2 && segs[1] == 'summaries.tsv') {
       final sums = await forum.loadCachedSummaries(limit: 100);
       final buf = StringBuffer()

@@ -10,17 +10,16 @@ import 'package:material_ui/material_ui.dart';
 class PromptWorkshop extends StatefulWidget {
   const PromptWorkshop({
     required this.store,
-    required this.interests,
     required this.definitions,
     required this.onSaved,
+    this.readerMemory,
     super.key,
   });
 
   final PromptOverrideStore store;
-  final String interests;
+  final ReaderMemoryProfile? readerMemory;
   final List<AiPromptDefinition> definitions;
   final VoidCallback onSaved;
-
   @override
   State<PromptWorkshop> createState() => _PromptWorkshopState();
 }
@@ -322,10 +321,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
     final scenarios = _fullPreviewScenarios;
     if (scenarios.isEmpty) return;
 
-    final registry = PromptRegistry(
-      definitions: widget.definitions,
-      userInterests: widget.interests,
-    );
+    final registry = PromptRegistry(definitions: widget.definitions);
     final effectiveOverrides = <AiPromptKey, PromptOverride>{
       ..._custom,
       ..._drafts,
@@ -381,12 +377,14 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
               overrides: effectiveOverrides,
               webMode: webMode,
               variables: sampleVars,
+              readerMemory: widget.readerMemory,
             );
             final baseline = composeFullSystemPromptPreview(
               registry: registry,
               scenarioKey: selectedScenario,
               webMode: webMode,
               variables: sampleVars,
+              readerMemory: widget.readerMemory,
             );
             final currentText = formatCombined(current, showTools);
             final baselineText = formatCombined(baseline, showTools);
@@ -508,7 +506,33 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        '本次拼装模块：${current.includedPromptKeys.map((k) => registry.forKey(k)?.title ?? k.name).join(' + ')}',
+                        () {
+                          final slice = readerMemorySliceForPrompt(
+                            selectedScenario,
+                          );
+                          final hasMem =
+                              widget.readerMemory != null &&
+                              widget.readerMemory!
+                                  .toSystemMemoryEnvelope(
+                                    slice: slice,
+                                    nowMs: DateTime.now()
+                                        .toUtc()
+                                        .millisecondsSinceEpoch,
+                                  )
+                                  .isNotEmpty;
+                          final memTag = switch (slice) {
+                            ReaderMemorySlice.full =>
+                              hasMem
+                                  ? '阅读记忆 (Full · 尾挂载)'
+                                  : '阅读记忆 (Full · 空档案 0 Token 省略)',
+                            ReaderMemorySlice.core =>
+                              hasMem
+                                  ? '阅读记忆 (Core · 尾挂载)'
+                                  : '阅读记忆 (Core · 空档案 0 Token 省略)',
+                            ReaderMemorySlice.none => '不注入记忆（保持客观与缓存稳定）',
+                          };
+                          return '本次拼装模块：${current.includedPromptKeys.map((k) => registry.forKey(k)?.title ?? k.name).join(' + ')} · $memTag';
+                        }(),
                         style: type.metaMono.copyWith(
                           fontSize: 10.5,
                           color: tokens.inkMuted,
@@ -543,10 +567,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
   void _openPreviewSheet(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final registry = PromptRegistry(
-      definitions: widget.definitions,
-      userInterests: widget.interests,
-    );
+    final registry = PromptRegistry(definitions: widget.definitions);
     final sampleVars = <String, String>{
       'board_name': '示例版块',
       'board_list': '2 (Discovery)、6 (Buy & Sell)',

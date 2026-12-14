@@ -229,6 +229,7 @@ class ForumResearchAgent {
       basePrompt: resolvedPrompt.text,
       messages: historyMessages,
       webSearchEnabled: webSearchEnabled,
+      readerMemorySlice: ReaderMemorySlice.core,
       cancelToken: cancelToken,
       onLedger: onLedger,
       onDelta: onDelta,
@@ -445,6 +446,7 @@ class ForumResearchAgent {
       messages: messages,
       webSearchEnabled: webSearchEnabled,
       remoteForumEnabled: includeRemoteForum,
+      readerMemorySlice: ReaderMemorySlice.core,
       cancelToken: cancelToken,
       onLedger: onLedger,
       onDelta: onDelta,
@@ -1129,6 +1131,7 @@ class ForumResearchAgent {
     required List<LlmMessage> messages,
     required bool webSearchEnabled,
     bool remoteForumEnabled = true,
+    ReaderMemorySlice readerMemorySlice = ReaderMemorySlice.none,
     LlmCancelToken? cancelToken,
     StepLedgerCallback? onLedger,
     void Function(String delta)? onDelta,
@@ -1172,6 +1175,15 @@ class ForumResearchAgent {
           webSearchEnabled: webSearchEnabled,
         );
 
+    String memoryEnvelope = '';
+    if (readerMemorySlice != ReaderMemorySlice.none) {
+      final profile = await loadReaderMemoryProfile();
+      memoryEnvelope = profile.toSystemMemoryEnvelope(
+        slice: readerMemorySlice,
+        nowMs: clock().toUtc().millisecondsSinceEpoch,
+      );
+    }
+
     final systemPrompt = await resolveAgentToolSystemPrompt(
       prompts: prompts,
       basePrompt: basePrompt,
@@ -1179,6 +1191,7 @@ class ForumResearchAgent {
       useNativeWebSearch: useNativeWeb,
       isThreadScope: false,
       vfsGuideManifest: toolset.vfs.renderVfsGuide(),
+      readerMemoryEnvelope: memoryEnvelope,
     );
 
     final filter = FollowupStreamFilter();

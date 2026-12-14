@@ -4,11 +4,13 @@ import 'agent_tools.dart';
 import 'citations.dart';
 import 'editorial_request.dart';
 import 'followup_stream_filter.dart';
+import 'living_artifact.dart';
 import 'llm_provider.dart';
 import 'llm_trace.dart';
 import 'openai_compatible_provider.dart';
 import 'post_compressor.dart';
 import 'prompt_registry.dart';
+import 'reader_memory.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
@@ -51,6 +53,7 @@ class ThreadQaService {
     required this.usageLedger,
     required this.model,
     this.store,
+    this.memoryStore,
     this.prompts = const PromptRegistry(),
     this.budget = const AiBudgetConfig(),
     this.webSearchConfig = const AiWebSearchConfig(),
@@ -65,6 +68,7 @@ class ThreadQaService {
   final LlmProvider provider;
   final UsageLedger usageLedger;
   final ThreadQaStore? store;
+  final LivingArtifactStore? memoryStore;
   final PromptRegistry prompts;
   final String model;
   final AiBudgetConfig budget;
@@ -73,6 +77,14 @@ class ThreadQaService {
   final ClientWebSearchEngine? webSearchEngine;
   final ExternalUrlFetcher? urlFetcher;
   final DateTime Function() _clock;
+
+  Future<ReaderMemoryProfile?> _loadReaderMemory(String siteId) async {
+    if (memoryStore == null) return null;
+    final art = await memoryStore!.load(siteId, ReaderMemoryProfile.artifactId);
+    final raw = art?.payload.readerMemory;
+    if (raw == null || raw.isEmpty) return null;
+    return raw.pruneExpired(_clock().toUtc().millisecondsSinceEpoch);
+  }
 
   static List<String> suggestedQuestions({
     List<String> contributed = const [],
@@ -148,10 +160,24 @@ class ThreadQaService {
     final query = LlmMessage.user(
       focusedSeq != null ? '（重点参考 [$focusedSeq] 楼）$trimmedQ' : trimmedQ,
     );
+    final nowMs = _clock().toUtc().millisecondsSinceEpoch;
+    final readerMemory = await _loadReaderMemory(siteId);
+    final memoryEnvelope =
+        readerMemory?.toSystemMemoryEnvelope(
+          slice: ReaderMemorySlice.core,
+          nowMs: nowMs,
+        ) ??
+        '';
+    final directSystemPrompt = appendReaderMemoryEnvelope(
+      prompt.text,
+      profile: readerMemory,
+      slice: ReaderMemorySlice.core,
+      nowMs: nowMs,
+    );
     final header = '帖子标题：$threadTitle';
     const shortened = '（注：原帖较长，已保留首楼及关键近期楼层）';
     final base = estimator.estimateMessages([
-      LlmMessage.system(prompt.text),
+      LlmMessage.system(directSystemPrompt),
       LlmMessage.user('$header\n$shortened\n'),
       query,
     ]);
@@ -175,7 +201,7 @@ class ThreadQaService {
       maxThreadTokens: inputBudget - base - historyCost,
     );
     final messages = [
-      LlmMessage.system(prompt.text),
+      LlmMessage.system(directSystemPrompt),
       LlmMessage.user('$header\n${truncated ? shortened : ""}\n$body'),
       ...historyMessages,
       query,
@@ -245,6 +271,7 @@ class ThreadQaService {
         useNativeWebSearch: useNativeSearch,
         isThreadScope: true,
         vfsGuideManifest: vfsToolset?.vfs.renderVfsGuide(),
+        readerMemoryEnvelope: memoryEnvelope,
       );
       final agentRes = await _request.runAgent(
         siteId,
@@ -426,13 +453,20 @@ class ThreadQaService {
       AiPromptKey.threadQaFollowups,
       variables: {'board_name': boardName},
     );
+    final readerMemory = await _loadReaderMemory(siteId);
+    final followupSystem = appendReaderMemoryEnvelope(
+      followupPrompt.text,
+      profile: readerMemory,
+      slice: ReaderMemorySlice.core,
+      nowMs: _clock().toUtc().millisecondsSinceEpoch,
+    );
     final ({String text, LlmUsage usage}) response;
     try {
       response = await _request.stream(
         siteId,
         AiFeature.threadQa,
         [
-          LlmMessage.system(followupPrompt.text),
+          LlmMessage.system(followupSystem),
           LlmMessage.user(
             [
               title,

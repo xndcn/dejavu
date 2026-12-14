@@ -1382,6 +1382,7 @@ ValidatedDreamMemoryResult validateDreamMemoryOutput({
   required String rawText,
   required int nowMs,
   String? dateKey,
+  List<String> preservedPinnedInterests = const <String>[],
 }) {
   final parsed = parseStrictJsonObject(rawText);
   if (parsed.map == null) {
@@ -1512,6 +1513,7 @@ ValidatedDreamMemoryResult validateDreamMemoryOutput({
     ok: true,
     profile: ReaderMemoryProfile(
       summaryLine: summaryLine,
+      pinnedInterests: List<String>.unmodifiable(preservedPinnedInterests),
       stableInterests: stable,
       activeQuests: quests,
       explorationEdges: edges,

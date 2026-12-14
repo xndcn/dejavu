@@ -10,6 +10,7 @@ import 'package:forum_store/forum_store.dart';
 
 import '../features/ai_studio/forum_agent_context.dart';
 import '../features/ai_studio/forum_intelligence_source.dart';
+import '../features/ai_studio/reader_memory_sheet.dart';
 import '../features/ai_studio/streaming_markdown.dart';
 import '../features/reader/thread_reader_pane.dart';
 import 'ai_background_service.dart';
@@ -1324,10 +1325,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
 
   PromptRegistry _buildPrompts(AppSettings settings) => ref
       .read(boardIntelligenceProvider)
-      .prompts(
-        store: ref.read(promptOverrideStoreProvider),
-        userInterests: settings.aiUserInterests,
-      );
+      .prompts(store: ref.read(promptOverrideStoreProvider));
 
   ForumResearchAgent _buildResearchAgent(
     AppSettings settings, {
@@ -2227,6 +2225,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final qaService = ThreadQaService(
           provider: provider,
           store: ref.read(threadQaStoreProvider),
+          memoryStore: ref.read(livingArtifactStoreProvider),
           prompts: _buildPrompts(settings),
           usageLedger: ref.read(usageLedgerProvider),
           model: settings.llmModel.isEmpty
@@ -2346,6 +2345,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final qaService = ThreadQaService(
           provider: provider,
           store: ref.read(threadQaStoreProvider),
+          memoryStore: ref.read(livingArtifactStoreProvider),
           prompts: _buildPrompts(settings),
           usageLedger: ref.read(usageLedgerProvider),
           model: settings.llmModel.isEmpty
@@ -2701,6 +2701,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     Future<void> Function(_ActiveTaskRuntime runtime) runner,
   ) async {
     try {
+      final settingsCtrl = ref.read(appSettingsProvider.notifier);
+      if (settingsCtrl.legacyAiUserInterests.trim().isNotEmpty) {
+        await loadReaderMemoryProfileWithMigration(
+          store: ref.read(livingArtifactStoreProvider),
+          siteId: ref.read(forumRepositoryProvider).siteId,
+          settingsController: settingsCtrl,
+        );
+      }
       await runner(runtime);
     } on LlmCancelledException {
       _markTerminal(taskId, AiTaskStatus.cancelled);

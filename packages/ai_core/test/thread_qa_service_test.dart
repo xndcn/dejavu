@@ -325,18 +325,65 @@ class _QaStore implements ThreadQaStore {
   }
 }
 
+class _MemArtifactStore implements LivingArtifactStore {
+  final Map<String, LivingArtifact> items = <String, LivingArtifact>{};
+
+  @override
+  Future<LivingArtifact?> load(String siteId, String id) async => items[id];
+
+  @override
+  Future<LivingArtifact?> loadDaily(
+    String siteId,
+    String dateKey, {
+    String? boardId,
+  }) => load(siteId, LivingArtifact.dailyId(dateKey, boardId: boardId));
+
+  @override
+  Future<List<LivingArtifact>> listByKind(
+    String siteId,
+    LivingArtifactKind kind, {
+    int limit = 50,
+  }) async => items.values.where((a) => a.kind == kind).take(limit).toList();
+
+  @override
+  Stream<List<LivingArtifact>> watchByKind(
+    String siteId,
+    LivingArtifactKind kind, {
+    int limit = 50,
+  }) => Stream<List<LivingArtifact>>.value(
+    items.values.where((a) => a.kind == kind).take(limit).toList(),
+  );
+
+  @override
+  Future<void> save(LivingArtifact artifact) async {
+    items[artifact.id] = artifact;
+  }
+
+  @override
+  Future<void> delete(String siteId, String id) async {
+    items.remove(id);
+  }
+
+  @override
+  Future<void> clearUnreadDelta(String siteId, String id) async {}
+}
+
 void _editorialTests() {
   test(
     'all workshop definitions render isolated overrides, variables, unknown-variable checks, and stable hashes',
     () async {
-      const registry = PromptRegistry(userInterests: 'NAS');
+      const registry = PromptRegistry();
       expect(registry.definitions.length, 29);
       for (final definition in registry.definitions) {
         expect(definition.description, isNotEmpty);
         expect(definition.group, isNotEmpty);
         expect(
           definition.supportedVariables.containsKey('user_interests'),
-          isTrue,
+          isFalse,
+        );
+        expect(
+          definition.defaultInstruction.contains('{{user_interests}}'),
+          isFalse,
         );
         final prompt = await registry.resolve(definition.key);
         if (definition.hasProtocolGuard) {
@@ -353,9 +400,6 @@ void _editorialTests() {
             reason: 'invalid defaultSchemaJson for ${definition.key.name}',
           );
           expect(parsed.schema, isNotNull);
-        }
-        if (definition.defaultInstruction.contains('{{user_interests}}')) {
-          expect(prompt.text, contains('NAS'));
         }
         expect(prompt.text, isNot(contains('{{')));
         final custom = PromptOverride(
@@ -376,11 +420,20 @@ void _editorialTests() {
           registry.assemble(definition.key, null).promptHash,
           prompt.promptHash,
         );
+        // Legacy {{user_interests}} inside saved user overrides degrades cleanly
+        // to empty string at runtime without leaking raw braces.
+        final legacyResolved = registry.assemble(
+          definition.key,
+          PromptOverride(definition.key, '常规分析\n偏好：{{user_interests}}'),
+        );
+        expect(legacyResolved.text, isNot(contains('{{user_interests}}')));
+        expect(legacyResolved.text, isNot(contains('偏好：')));
+        final firstAllowedVar = definition.supportedVariables.keys.firstOrNull;
+        final unknownCheckInput = firstAllowedVar != null
+            ? '{{$firstAllowedVar}} {{unknown_var}}'
+            : '{{unknown_var}}';
         expect(
-          PromptRegistry.findUnknownVariables(
-            definition,
-            '{{user_interests}} {{unknown_var}}',
-          ),
+          PromptRegistry.findUnknownVariables(definition, unknownCheckInput),
           ['unknown_var'],
         );
         if (definition.supportsFullOverride) {
@@ -392,23 +445,25 @@ void _editorialTests() {
                     definition.key,
                     'A',
                     fullOverride: true,
-                    fullSystemPrompt: '{{user_interests}}',
+                    fullSystemPrompt: '自定义 {{board_name}}',
                   ),
+                  variables: const {'board_name': '数码'},
                 )
                 .text,
-            'NAS',
+            '自定义 数码',
           );
         } else {
           final assembled = registry.assemble(
             definition.key,
             PromptOverride(
               definition.key,
-              '仅修改指令 {{user_interests}}',
+              '仅修改指令 {{board_name}}',
               fullOverride: true,
               fullSystemPrompt: 'SHOULD_BE_IGNORED',
             ),
+            variables: const {'board_name': '数码'},
           );
-          expect(assembled.text, contains('仅修改指令 NAS'));
+          expect(assembled.text, contains('仅修改指令 数码'));
           expect(assembled.text, isNot(contains('SHOULD_BE_IGNORED')));
         }
       }
@@ -420,7 +475,7 @@ void _editorialTests() {
       final overrides = <AiPromptKey, PromptOverride>{
         AiPromptKey.threadQaFollowups: const PromptOverride(
           AiPromptKey.threadQaFollowups,
-          '只提价格与售后相关问题。{{user_interests}}',
+          '只提价格与售后相关问题（{{board_name}}）。',
         ),
         AiPromptKey.floorExplainQuestion: const PromptOverride(
           AiPromptKey.floorExplainQuestion,
@@ -440,17 +495,13 @@ void _editorialTests() {
       final intelligence = BoardIntelligence(market, [
         TradeIntelligence(TradeExtension(market)),
       ]);
-      final registry = intelligence.prompts(
-        store: store,
-        userInterests: '摄影器材',
-      );
+      final registry = intelligence.prompts(store: store);
 
       final floorQuestion = await registry.resolveInstruction(
         AiPromptKey.floorExplainQuestion,
         variables: {'floor': '#8', 'author_name': '老王', 'board_name': '交易'},
       );
       expect(floorQuestion, '请拆解 #8 老王 的逻辑漏洞');
-
       final seenFollowupSystems = <String>[];
       final qaStore = _QaStore();
       qaStore.value = StoredThreadQaSession(
@@ -472,6 +523,23 @@ void _editorialTests() {
         promptHash: 'h',
         updatedAt: DateTime.utc(2026),
       );
+      final memArtifactStore = _MemArtifactStore()
+        ..items[ReaderMemoryProfile.artifactId] = const LivingArtifact(
+          siteId: 's',
+          id: ReaderMemoryProfile.artifactId,
+          kind: LivingArtifactKind.readerMemory,
+          title: '阅读记忆档案',
+          payload: LivingArtifactPayload(
+            readerMemory: ReaderMemoryProfile(
+              pinnedInterests: <String>['摄影器材'],
+              explorationEdges: <MemoryExplorationEdge>[
+                MemoryExplorationEdge(id: 'ex1', direction: '跨界工业设计'),
+              ],
+            ),
+          ),
+          createdAtMs: 1,
+          updatedAtMs: 1,
+        );
       final qaService = ThreadQaService(
         provider: _FakeQaProvider((messages, _) async* {
           seenFollowupSystems.add(messages.first.content);
@@ -480,6 +548,7 @@ void _editorialTests() {
         usageLedger: _MemUsageLedger(),
         model: 'm',
         store: qaStore,
+        memoryStore: memArtifactStore,
         prompts: registry,
       );
       final refreshed = await qaService.refreshFollowups(
@@ -488,10 +557,12 @@ void _editorialTests() {
         title: '出镜头',
         boardName: 'Buy & Sell',
       );
-      expect(seenFollowupSystems.single, contains('只提价格与售后相关问题。摄影器材'));
+      expect(seenFollowupSystems.single, contains('只提价格与售后相关问题（Buy & Sell）。'));
       expect(seenFollowupSystems.single, contains('每行一问，每问最多16字'));
+      expect(seenFollowupSystems.single, endsWith('</reader_memory>'));
+      expect(seenFollowupSystems.single, contains('置顶偏好（最高优先级）：摄影器材'));
+      expect(seenFollowupSystems.single, isNot(contains('跨界工业设计')));
       expect(refreshed.suggestedFollowups, hasLength(3));
-
       final threadPolicy = await registry.resolveInstruction(
         AiPromptKey.agentWebThreadPolicy,
       );

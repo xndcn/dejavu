@@ -196,10 +196,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
     final deps = d;
     final prompts = ref
         .read(boardIntelligenceProvider)
-        .prompts(
-          store: ref.read(promptOverrideStoreProvider),
-          userInterests: s.aiUserInterests,
-        );
+        .prompts(store: ref.read(promptOverrideStoreProvider));
     try {
       final rows = await deps.storageInspector.threadPosts(
         deps.adapter.siteId,

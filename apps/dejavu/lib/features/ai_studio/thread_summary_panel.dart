@@ -237,10 +237,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   String? _currentHash;
   PromptRegistry get _prompts => ref
       .read(boardIntelligenceProvider)
-      .prompts(
-        store: ref.read(promptOverrideStoreProvider),
-        userInterests: ref.read(appSettingsProvider).aiUserInterests,
-      );
+      .prompts(store: ref.read(promptOverrideStoreProvider));
   String get _boardName => ref.read(boardCatalogProvider).label(_boardId);
 
   void _applySession(StoredThreadQaSession? session) {
@@ -1497,10 +1494,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     }
     _lastKeyboardBottom = keyboardBottom;
 
-    ref.listen(
-      appSettingsProvider.select((s) => s.aiUserInterests),
-      (_, _) => unawaited(_inspectPrompt()),
-    );
     ref.listen(boardIntelligenceProvider, (previous, next) {
       if (!next.lenses(_boardId).contains(_mode)) {
         _cancelGeneration(mode: _mode);

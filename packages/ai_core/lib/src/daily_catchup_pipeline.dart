@@ -496,9 +496,10 @@ final class DailyCatchupPipeline {
 
       token.check();
       final memoryProfile = await loadReaderMemoryProfile();
-      final memoryContext = memoryProfile.toPromptBlock(
-        manualUserInterests: prompts.userInterests,
-        nowMs: clock().toUtc().millisecondsSinceEpoch,
+      final briefMemoryNowMs = clock().toUtc().millisecondsSinceEpoch;
+      final memoryEnvelope = memoryProfile.toSystemMemoryEnvelope(
+        slice: ReaderMemorySlice.full,
+        nowMs: briefMemoryNowMs,
       );
 
       final threadsByRef = <String, BriefThreadInputMeta>{};
@@ -719,10 +720,7 @@ final class DailyCatchupPipeline {
 
       final resolvedBriefPrompt = await prompts.resolve(
         AiPromptKey.dailyCatchupBrief,
-        variables: <String, String>{
-          'date': targetDate,
-          'user_interests': memoryContext,
-        },
+        variables: <String, String>{'date': targetDate},
       );
       final boardHeader = boards
           .map((id) => '${forum.catalog.label(id)}(fid=$id)')
@@ -786,6 +784,7 @@ final class DailyCatchupPipeline {
           useNativeWebSearch: false,
           isThreadScope: false,
           vfsGuideManifest: toolset.vfs.renderVfsGuide(),
+          readerMemoryEnvelope: memoryEnvelope,
         );
         final agentRes = await request.runAgent(
           forum.siteId,
@@ -885,16 +884,21 @@ final class DailyCatchupPipeline {
           phase: AiRunPhase.streaming,
           title: isDeltaEdition ? '对比今日已报台账并编排增量简报' : '总编通览编排简报',
         );
+        final directBriefSystem = appendReaderMemoryEnvelope(
+          resolvedBriefPrompt.text,
+          profile: memoryProfile,
+          slice: ReaderMemorySlice.full,
+          nowMs: briefMemoryNowMs,
+        );
         final res = await request.stream(
           forum.siteId,
           AiFeature.dailyChronicle,
           <LlmMessage>[
-            LlmMessage.system(resolvedBriefPrompt.text),
+            LlmMessage.system(directBriefSystem),
             LlmMessage.user(userMsg),
           ],
           cancelToken: token,
           streaming: false,
-          temperature: 0.2,
           runTraceController: runTrace,
           stageLabel: isDeltaEdition ? 'Stage 2 · 增量简报成稿' : 'Stage 2 · 总编通览简报',
         );
@@ -1697,16 +1701,14 @@ final class DailyCatchupPipeline {
       final stage1Started = DateTime.now().toUtc();
 
       final memoryProfile = await loadReaderMemoryProfile();
-      final memoryContext = memoryProfile.toPromptBlock(
-        manualUserInterests: prompts.userInterests,
-        nowMs: clock().toUtc().millisecondsSinceEpoch,
+      final recapMemoryNowMs = clock().toUtc().millisecondsSinceEpoch;
+      final memoryEnvelope = memoryProfile.toSystemMemoryEnvelope(
+        slice: ReaderMemorySlice.full,
+        nowMs: recapMemoryNowMs,
       );
       final resolvedPrompt = await prompts.resolve(
         AiPromptKey.dailyDayRecap,
-        variables: <String, String>{
-          'date': dateKey,
-          'user_interests': memoryContext,
-        },
+        variables: <String, String>{'date': dateKey},
       );
       final boardDesc = footprintBoardIds
           .map((id) => '${forum.catalog.label(id)}(fid=$id)')
@@ -1772,6 +1774,7 @@ final class DailyCatchupPipeline {
           useNativeWebSearch: false,
           isThreadScope: false,
           vfsGuideManifest: toolset.vfs.renderVfsGuide(),
+          readerMemoryEnvelope: memoryEnvelope,
         );
         final agentRes = await request.runAgent(
           forum.siteId,
@@ -1862,16 +1865,21 @@ final class DailyCatchupPipeline {
           title: '生成日终回顾',
           detail: '整理昨日手账、你走后结局与值得补看',
         );
+        final directRecapSystem = appendReaderMemoryEnvelope(
+          resolvedPrompt.text,
+          profile: memoryProfile,
+          slice: ReaderMemorySlice.full,
+          nowMs: recapMemoryNowMs,
+        );
         final res = await request.stream(
           forum.siteId,
           AiFeature.dailyRecap,
           <LlmMessage>[
-            LlmMessage.system(resolvedPrompt.text),
+            LlmMessage.system(directRecapSystem),
             LlmMessage.user(userMsg),
           ],
           cancelToken: token,
           streaming: false,
-          temperature: 0.2,
           runTraceController: runTrace,
           stageLabel: 'Stage 1 · 日终回顾',
         );
@@ -2472,14 +2480,16 @@ final class DailyCatchupPipeline {
       }
 
       final existing = await loadReaderMemoryProfile();
-      if (!existing.isEmpty) {
-        buf.writeln('\n[既有记忆档案（供去重与渐进更新）]');
-        buf.writeln(
-          existing.toPromptBlock(
-            manualUserInterests: prompts.userInterests,
-            nowMs: nowMs,
-          ),
-        );
+      if (existing.pinnedInterests.isNotEmpty) {
+        buf.writeln('\n[读者手动置顶偏好（最高优先级锚点，由客户端独立保留、严禁覆写）]');
+        for (final p in existing.pinnedInterests) {
+          buf.writeln('- $p');
+        }
+      }
+      final existingDreamed = existing.toDreamContextBlock(nowMs: nowMs);
+      if (existingDreamed.isNotEmpty) {
+        buf.writeln('\n[既有沉淀记忆（供去重与渐进更新）]');
+        buf.writeln(existingDreamed);
       }
 
       token.check();
@@ -2515,6 +2525,7 @@ final class DailyCatchupPipeline {
         rawText: res.text,
         nowMs: nowMs,
         dateKey: todayKey,
+        preservedPinnedInterests: existing.pinnedInterests,
       );
       if (!validated.ok || validated.profile == null) {
         throw StateError('记忆整理输出校验失败：${validated.error}');

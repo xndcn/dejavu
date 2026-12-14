@@ -148,21 +148,11 @@ class AiPromptDefinition {
   bool get hasCaution => caution != null && caution!.trim().isNotEmpty;
   Map<String, String> get supportedVariables =>
       _customVariables ??
-      {
-        if (!isEdition) 'board_name': '所在版块',
-        'user_interests': '个人阅读偏好',
-        if (isEdition) 'date': '刊期',
-      };
+      {if (!isEdition) 'board_name': '所在版块', if (isEdition) 'date': '刊期'};
 }
 
-const _interests = '\n{{user_interests}}';
-
 class PromptRegistry {
-  const PromptRegistry({
-    this.store,
-    this.userInterests = '',
-    this.definitions = standaloneDefinitions,
-  });
+  const PromptRegistry({this.store, this.definitions = standaloneDefinitions});
   final List<AiPromptDefinition> definitions;
   AiPromptDefinition? forKey(AiPromptKey key) =>
       definitions.where((d) => d.key == key).firstOrNull;
@@ -179,7 +169,6 @@ class PromptRegistry {
   }
 
   final PromptOverrideStore? store;
-  final String userInterests;
   static const standaloneDefinitions = [
     ...generalDefinitions,
     TradeIntelligence.estimatePrompt,
@@ -188,7 +177,7 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.summaryStandard,
       '综合脉络',
-      '提炼主题背景、核心结论与主要分歧。$_interests',
+      '提炼主题背景、核心结论与主要分歧。',
       '按 ## 概要、## 要点、## 分歧 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.standard,
       summary: '提炼主题背景、核心结论与主要分歧。',
@@ -196,7 +185,7 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.summaryDebate,
       '争议与正反方',
-      '还原真实争议，保留有价值的少数派反例。$_interests',
+      '还原真实争议，保留有价值的少数派反例。',
       '按 ## 核心争议焦点、## 正方 / 主流观点、## 反方 / 少数派质疑、## 未决问题 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.debate,
       summary: '还原真实争议，保留有价值的少数派反例。',
@@ -204,7 +193,7 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.summaryTakeaways,
       '干货清单',
-      '提取可复用方案、具体型号、参数和实操经验。$_interests',
+      '提取可复用方案、具体型号、参数和实操经验。',
       '按 ## 一句话结论、## 实用推荐与具体方案、## 避坑与注意事项 输出。$_floorGuard\n$followupProtocolSuffix',
       summaryMode: SummaryMode.takeaways,
       summary: '提取可复用方案、具体型号、参数和实操经验。',
@@ -212,17 +201,17 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.threadQa,
       '追问本帖',
-      '用简体中文严格依据本帖回答。$_interests',
+      '用简体中文严格依据本帖回答。',
       '$_floorGuard\n$followupProtocolSuffix',
       summary: '单帖多轮交互式溯源问答的系统核心指令。',
     ),
     AiPromptDefinition(
       AiPromptKey.threadQaFollowups,
       '推荐追问刷新',
-      '根据帖子主题、摘要和近期问答，拟三条不同角度、帖内可查的简短追问，优先覆盖未讨论的细节、反例或后续进展。$_interests',
+      '根据帖子主题、摘要和近期问答，拟三条不同角度、帖内可查的简短追问，优先覆盖未讨论的细节、反例或后续进展。',
       '每行一问，每问最多16字。只给问题，省略答案、编号和引用。',
       summary: '点击「换一批」刷新推荐追问卡片时的生成指令（独立 150 Token 额度）。',
-      variables: {'board_name': '所在版块', 'user_interests': '个人阅读偏好'},
+      variables: {'board_name': '所在版块'},
     ),
     AiPromptDefinition(
       AiPromptKey.floorExplainQuestion,
@@ -234,7 +223,6 @@ class PromptRegistry {
         'board_name': '所在版块',
         'floor': '目标楼层号',
         'author_name': '目标楼层作者',
-        'user_interests': '个人阅读偏好',
       },
       supportsFullOverride: false,
     ),
@@ -253,9 +241,7 @@ class PromptRegistry {
           '2. follow_updates（你在追的 · 仅限真正有实质新进展的追更帖）+ quiet_follows（仅有闲聊水楼或无实质变化的追更帖编号列表）：追更帖一行说透「你走后/上次已报后」的增量结论（≤55字，带 [T#楼] 引用），不要撑大卡片。\n'
           '3. lead_stories（头条深读 · 首期 2–4 条；增量续刊 0–3 条，宁缺毋滥）：将讲同一事件/同一产品/同一话题的多篇帖子合并为一条跨帖短报（每条 80–150 字流畅报刊短文，行内自然穿插 [T#楼] 引用），附凝练标题（≤20字，不照抄原帖标题；若是续报 update 必须标 is_update:true 且标题直写新变化而非复述旧标题）、一句主编提炼 takeaway（≤35字）、如有真实分歧给 2 句精炼正反视角 sides（无分歧留空 []），以及 1–3 个最值得点进去的 picks（含推荐楼层）。\n'
           '4. quick_scan（单行速览电报 · 首期 4–6 条；增量续刊 0–6 条）：值得知道但无需展开的实用帖/讨论，每条严格 1 行（≤38字），标明 tag（干货|避坑|行情|讨论）+ 结论与 [T#楼]。\n'
-          '5. serendipity（破茧一隅 · 首期 1–2 条；增量续刊 0–2 条）：刻意避开读者「稳定关注」的主轴赛道及今日已报过的旧帖，从社区高信息密度跨界好帖（如法理案例、行业观察、生活实测、硬件经验）中挑 1–2 篇，写明 angle（≤42字，带 [T#楼]）和 why_outside（≤25字，说明为何值得出圈看一眼）。\n'
-          '读者偏好与记忆：\n'
-          '{{user_interests}}',
+          '5. serendipity（破茧一隅 · 首期 1–2 条；增量续刊 0–2 条）：刻意避开读者「稳定关注」的主轴赛道及今日已报过的旧帖，从社区高信息密度跨界好帖（如法理案例、行业观察、生活实测、硬件经验）中挑 1–2 篇，写明 angle（≤42字，带 [T#楼]）和 why_outside（≤25字，说明为何值得出圈看一眼）。',
       '只输出一个合法 JSON 对象：\n'
           '{"pulse":"≤40字",\n'
           ' "follow_updates":[{"ref":"T#","update":"≤55字，带[T#楼]","jump_floor":楼层号}],\n'
@@ -268,7 +254,7 @@ class PromptRegistry {
       isEdition: true,
       supportsFullOverride: false,
       summary: '今日追平总编简报：首期气象 / 增量本窗变化导读、追更条、跨帖头条深读（含续报防复述）、单行速览与破茧一隅。',
-      variables: {'date': '刊期', 'user_interests': '个人阅读偏好与沉淀记忆'},
+      variables: {'date': '刊期'},
     ),
     AiPromptDefinition(
       AiPromptKey.dailyCatchupTriage,
@@ -277,9 +263,7 @@ class PromptRegistry {
           '\n'
           '你的两项工作：\n'
           '1. 选稿：从非追更帖中选出最值得生成「追平卡」的帖子，最多 {{max_cards}} 篇。优先：信息密度高的新帖（教程、资源、行情、经验、实测）；出现争议、转折或结论的帖；稀缺或高性价比的交易帖；回复增量大且标题显示有实质话题的帖。不要因为回复少就漏掉标题极有价值的新帖。纯水帖、无信息量的求助、站务公告不选。\n'
-          '2. 议题：把讲「同一件事」的帖子归为一个议题，方便读者一次看完。同一件事包括：同一新闻或事件（例如两帖都在讲同一场发布会，或同一只股票当天的大跌）、同一产品或对象（同一款手机、同一家公司）、同一场争论的延续（例如几帖都在比较同一价位的几款笔记本）。判断方法：把两帖标题放在一起，读者会认为它们在聊同一件事吗？会就归，不会就不归。宽泛大类不算，例如「数码」「家庭」「经济」「生活」。一个议题至少 2 帖，一帖最多属于一个议题，追更帖也可以归入议题。\n'
-          '\n'
-          '读者偏好：{{user_interests}}',
+          '2. 议题：把讲「同一件事」的帖子归为一个议题，方便读者一次看完。同一件事包括：同一新闻或事件（例如两帖都在讲同一场发布会，或同一只股票当天的大跌）、同一产品或对象（同一款手机、同一家公司）、同一场争论的延续（例如几帖都在比较同一价位的几款笔记本）。判断方法：把两帖标题放在一起，读者会认为它们在聊同一件事吗？会就归，不会就不归。宽泛大类不算，例如「数码」「家庭」「经济」「生活」。一个议题至少 2 帖，一帖最多属于一个议题，追更帖也可以归入议题。',
       '只输出 JSON：\n'
           '{"cards":["T#",...],\n'
           ' "topics":[{"headline":"≤18字，中性重写的议题名，不照抄任一帖标题","threads":["T#","T#",...],"reason":"≤24字，为什么它们是同一件事"}]}\n'
@@ -288,11 +272,7 @@ class PromptRegistry {
       isEdition: true,
       supportsFullOverride: false,
       summary: '追平 Stage 1：从窗口内有新回复的帖子中选出值得精读的帖子并聚合同一件事的议题。',
-      variables: {
-        'date': '刊期',
-        'max_cards': '单期 AI 精读卡上限',
-        'user_interests': '个人阅读偏好',
-      },
+      variables: {'date': '刊期', 'max_cards': '单期 AI 精读卡上限'},
     ),
     AiPromptDefinition(
       AiPromptKey.dailyCatchupCard,
@@ -317,7 +297,7 @@ class PromptRegistry {
       isEdition: true,
       supportsFullOverride: false,
       summary: '追平 Stage 2：针对单个帖子的增量楼层生成结构化追平卡（进展评级、要点、逐字原话立场与转折）。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
     ),
     AiPromptDefinition(
       AiPromptKey.dailyDayRecap,
@@ -334,9 +314,7 @@ class PromptRegistry {
           '2. closures（你走后的真正结局 · 仅 0–3 条）：严格只收离开后出现明确结局、楼主更新、实用方案或关键转折的足迹帖；零星碎嘴/附和直接过滤掉，不凑数。每条标 badge（有结论|楼主更新|关键方案）与 conclusion（≤55字，带 [R#楼]）。\n'
           '3. worth_picking_up（值得补看 · 最多 3 条）：彻底避免仅猜标题的空心推荐，优先从有真实楼层摘录（或你通过 VFS/`forum_sync` 查实正文）的 [M#] 中挑选；其中必须包含 1 条 slot="serendipity"（破茧惊喜：刻意避开用户当天主轴，挑同社区高质量跨界讨论），其余为 slot="related"。每条给 reason（≤22字）与 hook（≤48字，抛出干货或核心冲突，带 [M#楼]；仅标题时不得引楼并以「据标题」开头）。\n'
           '4. tomorrow（未完待续 · 0–1 条）：仅当有明确楼层摘录支撑的未完悬念才写，否则 []。\n'
-          '5. dream_proposals（半自动做梦提议 · 0–2 条）：基于当天深读/划线/收藏/回帖证据，向读者轻柔提议 1–2 个值得记入「近期课题（7天TTL）」或「破茧方向」的记忆条目，由读者自主决定「记住」或「忽略」。\n'
-          '读者偏好与记忆：\n'
-          '{{user_interests}}',
+          '5. dream_proposals（半自动做梦提议 · 0–2 条）：基于当天深读/划线/收藏/回帖证据，向读者轻柔提议 1–2 个值得记入「近期课题（7天TTL）」或「破茧方向」的记忆条目，由读者自主决定「记住」或「忽略」。',
       '只输出 JSON：\n'
           '{"journal_title":"≤16字",\n'
           ' "journal_prose":"100-150字昨日手账，行内嵌[R#楼]",\n'
@@ -350,19 +328,17 @@ class PromptRegistry {
       isEdition: true,
       supportsFullOverride: false,
       summary: '过去某天的冻结日终复盘：昨日手账、真正结局、实据补看（含破茧）与半自动做梦提议。',
-      variables: {'date': '回顾日期', 'user_interests': '个人阅读偏好与沉淀记忆'},
+      variables: {'date': '回顾日期'},
     ),
     AiPromptDefinition(
       AiPromptKey.readerMemoryDream,
       '阅读记忆做梦整理',
-      '你是 Dejavu 客户端的「阅读记忆整理器」（Dreaming / Memory Consolidation），日期 {{date}}。请审视读者的近期真实行为证据（手动偏好、收藏、个人回帖、划线笔记、单帖有效阅读时长），沉淀一份极度克制、透明可审阅、防信息茧房的本地阅读档案。\n'
+      '你是 Dejavu 客户端的「阅读记忆整理器」（Dreaming / Memory Consolidation），日期 {{date}}。请审视读者的近期真实行为证据（用户置顶偏好、收藏、个人回帖、划线笔记、单帖有效阅读时长），沉淀一份极度克制、透明可审阅、防信息茧房的本地阅读档案。\n'
           '\n'
           '【整理原则】\n'
-          '1. 信号加权：显式手动偏好 > 划线/笔记/主动回帖 > 收藏/深度精读（≥2分钟） > 普通浏览；停留不足 15 秒的「秒关」视为噪声，写入 mute_signals 或直接丢弃，绝不写入兴趣。\n'
+          '1. 信号加权：用户置顶偏好（由客户端独立保留、永不覆写，仅作为高权重锚点参考） > 划线/笔记/主动回帖 > 收藏/深度精读（≥2分钟） > 普通浏览；停留不足 15 秒的「秒关」视为噪声，写入 mute_signals 或直接丢弃，绝不写入兴趣。\n'
           '2. 区分稳定性：stable_interests（3–5 条长期稳定关注）、active_quests（1–3 条近期具体课题，带 ttl_days=7）、exploration_edges（2–3 条从现有兴趣邻接地带出发的破茧方向，用于在日报中打破信息茧房）、mute_signals（0–3 条明显秒关噪声）。\n'
-          '3. 每条记忆必须附带简短 evidence（指出源于哪类信号/帖子），严禁猜测真实身份、收入、心理或使用 MBTI/星座标签。\n'
-          '\n'
-          '读者手动偏好：{{user_interests}}',
+          '3. 每条记忆必须附带简短 evidence（指出源于哪类信号/帖子），严禁猜测真实身份、收入、心理或使用 MBTI/星座标签。',
       '只输出一个合法 JSON 对象：\n'
           '{"summary_line":"≤40字客观概括阅读重心",\n'
           ' "stable_interests":[{"topic":"≤12字","why":"≤28字","confidence":"high|medium","evidence":["信号简述"]}],\n'
@@ -373,16 +349,16 @@ class PromptRegistry {
       isEdition: true,
       supportsFullOverride: false,
       summary: '审视收藏、回帖、划线笔记与单帖有效阅读时长，沉淀可审阅的长期关注、近期课题与破茧方向。',
-      variables: {'date': '整理日期', 'user_interests': '个人手动偏好'},
+      variables: {'date': '整理日期'},
     ),
     AiPromptDefinition(
       AiPromptKey.forumGlobalQa,
       'AI 搜索与全站问答',
-      '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；仅当本轮开放了 forum_sync 工具且本地缓存不足时调用 forum_sync 远端查证；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。$_interests',
+      '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；仅当本轮开放了 forum_sync 工具且本地缓存不足时调用 forum_sync 远端查证；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。',
       '每个事实或观点须标注 [T#]、[P#]、[#n] 或 [W#] 来源编号；信息不足时如实披露。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '全局统一搜索「AI 搜索」与日报追问：跨缓存帖子、个人笔记/收藏、历史日报及可选远端/联网查证。',
-      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+      variables: {'date': '当前日期'},
     ),
     AiPromptDefinition(
       AiPromptKey.memberProfile,
@@ -394,7 +370,7 @@ class PromptRegistry {
           '- 若本地缓存发言稀少（如仅 1–4 条），主动调用 `forum_sync(action="fetch_author", user_id="...")` 并批量 `forum_sync(action="fetch_thread", thread_ids=[...])` 预窥 2–3 篇历史主题补充依据，并在「## 样本边界说明」明确标注“样本偏少”。\n'
           '伦理与隐私红线：\n'
           '- 仅刻画公开社区角色、关注领域、表达气质、观点偏好与（有交易记录时的）交易习惯。\n'
-          '- 严禁猜测真实姓名、具体住址、职业收入或进行医疗/心理诊断，严禁算命式 MBTI 或星座标签。$_interests',
+          '- 严禁猜测真实姓名、具体住址、职业收入或进行医疗/心理诊断，严禁算命式 MBTI 或星座标签。',
       '严格按以下报刊体 Markdown 结构输出（无充分证据的维度诚实略过或合并，绝不硬凑）：\n'
           '> **一句话侧写**：<15–28字凝练社区角色与气质>\n\n'
           '## 活跃领域与关注焦点\n'
@@ -409,14 +385,14 @@ class PromptRegistry {
           '- <关于TA代表发言背景的追问>',
       isEdition: true,
       summary: '基于本地全量发言库与跨帖抽样生成客观克制的报刊体人物侧写。',
-      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+      variables: {'date': '当前日期'},
     ),
     AiPromptDefinition(
       AiPromptKey.memberProfileQa,
       '人物画像追问',
       '你是 4D4Y 精装报刊《人物档案室》的观察编辑，围绕目标坛友的公开社区发言回答读者追问。'
           '先参考当前人物画像与已有证据，必要时用 sql 查询 v_posts / v_threads 或用 sh 查阅 `/current/member/`（profile.md、posts.tsv、threads.tsv）及 `/threads/<tid>/posts.md` 核实具体发言与上下文，缓存缺失时调用 forum_sync(action="fetch_author"|"fetch_thread")。'
-          '遵守隐私红线：严禁猜测真实身份、住址、收入或做心理诊断；缓存未提及的内容如实说明。$_interests',
+          '遵守隐私红线：严禁猜测真实身份、住址、收入或做心理诊断；缓存未提及的内容如实说明。',
       '每条事实或观点须紧跟工具返回的精确 [P#]、[T#] 或 [W#] 证据编号，严禁编造编号。\n'
           '正文结束后严格按以下格式追加三条锚定「TA / 该作者」发言的专属追问（每条最多20字，省略末尾编号，尖括号内换成具体问题）：\n'
           '$followupMarker\n'
@@ -425,7 +401,7 @@ class PromptRegistry {
           '- <追问三>',
       isEdition: true,
       summary: '在成员档案页内针对目标坛友的公开发言开展多轮溯源追问。',
-      variables: {'user_interests': '个人阅读偏好', 'date': '当前日期'},
+      variables: {'date': '当前日期'},
     ),
     AiPromptDefinition(
       AiPromptKey.agentWebThreadPolicy,
@@ -435,7 +411,7 @@ class PromptRegistry {
       '引用协议由「内部控制语 → 原生/端侧联网引用规则」按当前生效引擎自动附加。',
       category: AiPromptCategory.agentAndWeb,
       summary: '单帖总结与追问开启联网开关时，附加的帖内/联网双轨证据优先级规则。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
     ),
     AiPromptDefinition(
@@ -445,7 +421,7 @@ class PromptRegistry {
       '论坛工具调用规范与联网引用语法由「内部控制语」按当前生效引擎自动附加。',
       category: AiPromptCategory.agentAndWeb,
       summary: 'AI 日报与 AI 搜索开启联网开关时，附加的外部查证策略。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
     ),
 
@@ -463,7 +439,7 @@ class PromptRegistry {
       category: AiPromptCategory.internalControls,
       summary:
           '全局 VFS + 只读 SQL + 虚拟 Shell 工具协作规范、防冗余核验护栏与引用边界（所有 Agent 会话默认注入）。',
-      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      variables: {'board_list': '当前站点可用版块列表'},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -474,7 +450,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.internalControls,
       summary: '启用厂商原生联网（OpenAI / DashScope 等）时，约束链接引用与防编造 [W#]。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -485,7 +461,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.internalControls,
       summary: '使用端侧免 Key 检索（SearXNG/Bing/DDG/Wiki）或直读外链时的 [W#] 标注规则。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -496,7 +472,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.internalControls,
       summary: '未开启联网开关、仅启用论坛本地/站内工具时的关联帖子引用提示。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -507,7 +483,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.internalControls,
       summary: '当 Agent 工具调用达到最大轮次仍未输出正文时，注入此收尾指令强制汇总。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -518,11 +494,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.internalControls,
       summary: '帖子有新回复并执行「+X 新楼增量更新」时，附加在新增楼层末尾的融合要求。',
-      variables: {
-        'title': '帖子标题',
-        'previous_count': '已覆盖楼层数',
-        'user_interests': '个人阅读偏好',
-      },
+      variables: {'title': '帖子标题', 'previous_count': '已覆盖楼层数'},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -534,11 +506,7 @@ class PromptRegistry {
       category: AiPromptCategory.internalControls,
       summary:
           '超长帖触发分层 Map-Reduce 合并阶段时的任务头模板（{{merge_stage}} 为「合并最终总结」或「压缩中间摘要」）。',
-      variables: {
-        'title': '帖子标题',
-        'merge_stage': '合并阶段（合并最终总结 / 压缩中间摘要）',
-        'user_interests': '个人阅读偏好',
-      },
+      variables: {'title': '帖子标题', 'merge_stage': '合并阶段（合并最终总结 / 压缩中间摘要）'},
       supportsFullOverride: false,
       caution: _internalControlCaution,
     ),
@@ -551,7 +519,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.toolSchemas,
       summary: '纯本地只读 SQL 语义视图与 FTS5 检索（query, save_to?, max_rows?）。',
-      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      variables: {'board_list': '当前站点可用版块列表'},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
       isToolSchema: true,
@@ -573,7 +541,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.toolSchemas,
       summary: '纯本地虚拟 Shell 与 VFS 文件浏览/管道检索/笔记暂存（command）。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
       isToolSchema: true,
@@ -594,7 +562,7 @@ class PromptRegistry {
       category: AiPromptCategory.toolSchemas,
       summary:
           '显式 4D4Y 远端 I/O 与物化（action: fetch_thread|search_remote|fetch_author|board_delta）。',
-      variables: {'board_list': '当前站点可用版块列表', 'user_interests': '个人阅读偏好'},
+      variables: {'board_list': '当前站点可用版块列表'},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
       isToolSchema: true,
@@ -622,7 +590,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.toolSchemas,
       summary: '端侧免 Key 联网搜索瀑布流（query, freshness?, max_results?）。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
       isToolSchema: true,
@@ -651,7 +619,7 @@ class PromptRegistry {
       '',
       category: AiPromptCategory.toolSchemas,
       summary: '直读外链或网页正文（url, focus_hint?）。',
-      variables: {'user_interests': '个人阅读偏好'},
+      variables: {},
       supportsFullOverride: false,
       caution: _toolSchemaCaution,
       isToolSchema: true,
@@ -745,18 +713,7 @@ class PromptRegistry {
     AiPromptKey key,
     Map<String, String> variables,
   ) {
-    final values = <String, String>{
-      'user_interests': userInterests,
-      ...variables,
-    };
-    if (key == AiPromptKey.dailyCatchupBrief ||
-        key == AiPromptKey.dailyCatchupTriage ||
-        key == AiPromptKey.dailyDayRecap ||
-        key == AiPromptKey.readerMemoryDream) {
-      if ((values['user_interests'] ?? '').trim().isEmpty) {
-        values['user_interests'] = '（未设置）';
-      }
-    }
+    final values = <String, String>{...variables};
     if (key == AiPromptKey.dailyCatchupTriage &&
         (values['max_cards'] ?? '').trim().isEmpty) {
       values['max_cards'] = '$kMaxModelPickedCards';
@@ -785,7 +742,7 @@ class PromptRegistry {
     PromptOverride? override, {
     Map<String, String> variables = const {},
   }) {
-    final values = {'user_interests': userInterests, ...variables};
+    final values = <String, String>{...variables};
     final descTemplate = override?.customInstruction.trim().isNotEmpty == true
         ? override!.customInstruction
         : def.defaultInstruction;

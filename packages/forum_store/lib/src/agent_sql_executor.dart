@@ -828,6 +828,15 @@ class AgentSqlExecutor {
           final rendered = buf.toString().trim();
           if (rendered.length > title.length + 2) return rendered;
         }
+        final readerMemory = decoded['readerMemory'];
+        if (readerMemory is Map) {
+          final profile = ReaderMemoryProfile.fromJson(
+            readerMemory.cast<String, dynamic>(),
+          );
+          return profile.toMarkdownDocument(
+            nowMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+          );
+        }
       }
     } catch (_) {}
     return brief.isNotEmpty ? '# $title\n\n$brief' : '# $title';

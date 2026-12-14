@@ -1028,8 +1028,12 @@ void main() {
           },
         );
 
+        final seenSystems = <String>[];
+        final seenUsers = <String>[];
         final provider = _FakeProvider((msgs, _) async {
           final sys = msgs.first.content;
+          seenSystems.add(sys);
+          seenUsers.add(msgs.last.content);
           if (sys.contains('阅读记忆整理器')) {
             return LlmChunk(
               text: jsonEncode(<String, Object?>{
@@ -1109,6 +1113,12 @@ void main() {
           forum: forum,
           clock: () => now,
         );
+        // Seed a pinned interest before recap & dreaming to verify:
+        // 1) recap tail-mounts <reader_memory> with pinned preference;
+        // 2) dreaming preserves pinnedInterests without overwriting or double-injecting.
+        await agent.saveReaderMemoryProfile(
+          const ReaderMemoryProfile(pinnedInterests: <String>['NAS 与离线工具']),
+        );
 
         final recapArt = await agent.runDayRecap(dateKey: pastDate);
         final recap = recapArt.payload.catchup!.recap!;
@@ -1119,6 +1129,8 @@ void main() {
         expect(recap.quietReads.map((q) => q.threadId), contains('fp_bounce'));
         expect(recap.missed.single.isSerendipity, isTrue);
         expect(recap.dreamProposals.single.label, 'Rust 桌面阅读器');
+        expect(seenSystems.first, endsWith('</reader_memory>'));
+        expect(seenSystems.first, contains('置顶偏好（最高优先级）：NAS 与离线工具'));
 
         // Accept semi-auto proposal -> mutates ReaderMemoryProfile
         final resolved = await agent.resolveDreamProposal(
@@ -1127,6 +1139,7 @@ void main() {
           accept: true,
         );
         expect(resolved.profile.activeQuests.single.quest, 'Rust 桌面阅读器');
+        expect(resolved.profile.pinnedInterests, const <String>['NAS 与离线工具']);
         expect(
           resolved
               .dailyArtifact!
@@ -1139,11 +1152,14 @@ void main() {
           isTrue,
         );
 
-        // Full Dream consolidation pass
+        // Full Dream consolidation pass preserves pinnedInterests & avoids double injection
         final dreamed = await agent.runMemoryDreamConsolidation();
+        expect(dreamed.pinnedInterests, const <String>['NAS 与离线工具']);
         expect(dreamed.stableInterests.single.topic, '本地软件工具');
         expect(dreamed.explorationEdges.single.direction, '数字隐私与设备边界');
         expect(dreamed.muteSignals.single.pattern, '标题党水帖');
+        expect(seenSystems.last, isNot(contains('NAS 与离线工具')));
+        expect(RegExp(r'NAS 与离线工具').allMatches(seenUsers.last).length, 1);
       },
     );
 

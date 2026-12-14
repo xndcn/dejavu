@@ -13,6 +13,65 @@ import 'ai_studio_ui_bridge.dart';
 import 'forum_agent_context.dart';
 import 'forum_intelligence_source.dart';
 
+final Map<String, Future<ReaderMemoryProfile>> _inFlightMemoryMigrations =
+    <String, Future<ReaderMemoryProfile>>{};
+
+/// Loads [ReaderMemoryProfile] for [siteId] (expired quests pruned) and
+/// performs single-flight one-time migration of legacy `aiUserInterests` into
+/// [ReaderMemoryProfile.pinnedInterests].
+Future<ReaderMemoryProfile> loadReaderMemoryProfileWithMigration({
+  required LivingArtifactStore store,
+  required String siteId,
+  required AppSettingsController settingsController,
+}) {
+  final pending = _inFlightMemoryMigrations[siteId];
+  if (pending != null) return pending;
+  final future = _loadReaderMemoryProfileWithMigrationImpl(
+    store: store,
+    siteId: siteId,
+    settingsController: settingsController,
+  );
+  _inFlightMemoryMigrations[siteId] = future;
+  return future.whenComplete(() {
+    if (identical(_inFlightMemoryMigrations[siteId], future)) {
+      _inFlightMemoryMigrations.remove(siteId);
+    }
+  });
+}
+
+Future<ReaderMemoryProfile> _loadReaderMemoryProfileWithMigrationImpl({
+  required LivingArtifactStore store,
+  required String siteId,
+  required AppSettingsController settingsController,
+}) async {
+  final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+  final existing = await store.load(siteId, ReaderMemoryProfile.artifactId);
+  var profile = (existing?.payload.readerMemory ?? const ReaderMemoryProfile())
+      .pruneExpired(nowMs);
+  final legacy = settingsController.legacyAiUserInterests.trim();
+  if (legacy.isNotEmpty) {
+    final merged = profile.mergeLegacyInterests(legacy);
+    if (!identical(merged, profile)) {
+      profile = merged;
+      await store.save(
+        LivingArtifact(
+          siteId: siteId,
+          id: ReaderMemoryProfile.artifactId,
+          kind: LivingArtifactKind.readerMemory,
+          title: '阅读记忆档案',
+          brief: profile.summaryLine,
+          payload: (existing?.payload ?? const LivingArtifactPayload())
+              .copyWith(readerMemory: profile),
+          createdAtMs: existing?.createdAtMs ?? nowMs,
+          updatedAtMs: nowMs,
+        ),
+      );
+    }
+    await settingsController.clearLegacyAiUserInterests();
+  }
+  return profile;
+}
+
 /// Opens the transparent, user-editable "阅读记忆档案" (Dreaming Memory) adaptive sheet.
 Future<void> showReaderMemorySheet(
   BuildContext context, {
@@ -22,15 +81,23 @@ Future<void> showReaderMemorySheet(
     context: context,
     desktopMaxWidth: 540,
     builder: (ctx, isDialog) {
-      final maxH = math.min(560.0, MediaQuery.sizeOf(ctx).height * 0.72);
-      return EditorialSheetContainer(
+      final size = MediaQuery.sizeOf(ctx);
+      final kb = isDialog ? 0.0 : MediaQuery.viewInsetsOf(ctx).bottom;
+      final avail = math.max(160.0, size.height - kb - 148.0);
+      final maxH = math.min(560.0, math.min(size.height * 0.72, avail));
+      final container = EditorialSheetContainer(
         isDialog: isDialog,
         title: '✦ 阅读记忆档案',
-        subtitle: '纯本地沉淀 · 随时可审阅删改 · 不评判人格',
+        subtitle: '置顶偏好永不覆写 · 纯本地沉淀 · 随时可审阅删改',
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
           child: ReaderMemorySheetBody(providerBuilder: providerBuilder),
         ),
+      );
+      if (kb <= 0) return container;
+      return Padding(
+        padding: EdgeInsets.only(bottom: kb),
+        child: container,
       );
     },
   );
@@ -48,6 +115,7 @@ class ReaderMemorySheetBody extends ConsumerStatefulWidget {
 
 class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   ReaderMemoryProfile _profile = const ReaderMemoryProfile();
+  final TextEditingController _pinCtrl = TextEditingController();
   bool _loading = true;
   bool _dreaming = false;
   EditorialAiProgressPhase _hairlinePhase = EditorialAiProgressPhase.idle;
@@ -56,6 +124,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   final Map<String, int> _dreamStepStartedAtMs = <String, int>{};
   int _dreamStartedAtMs = 0;
   String? _dreamEffortLabel;
+  String? _pinNotice;
   String? _error;
   LlmCancelToken? _cancelToken;
   @override
@@ -67,20 +136,43 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   @override
   void dispose() {
     _cancelToken?.cancel();
+    _pinCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadProfile() async {
     final store = ref.read(livingArtifactStoreProvider);
     final siteId = ref.read(forumRepositoryProvider).siteId;
-    final art = await store.load(siteId, ReaderMemoryProfile.artifactId);
-    final raw = art?.payload.readerMemory ?? const ReaderMemoryProfile();
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
+    final migrated = await loadReaderMemoryProfileWithMigration(
+      store: store,
+      siteId: siteId,
+      settingsController: ref.read(appSettingsProvider.notifier),
+    );
     if (!mounted) return;
     setState(() {
-      _profile = raw.pruneExpired(nowMs);
+      _profile = migrated;
       _loading = false;
     });
+  }
+
+  Future<void> _addPinnedInterest() async {
+    final text = _pinCtrl.text.replaceAll(RegExp(r'[\r\n]+'), ' ').trim();
+    if (text.isEmpty) return;
+    final norm = text.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+    if (_profile.pinnedInterests.any(
+      (e) => e.toLowerCase().replaceAll(RegExp(r'\s+'), '') == norm,
+    )) {
+      _pinCtrl.clear();
+      setState(() => _pinNotice = '该偏好已在置顶列表中');
+      return;
+    }
+    if (_profile.pinnedInterests.length >= kMaxPinnedInterests) {
+      setState(() => _pinNotice = '最多可置顶 $kMaxPinnedInterests 条偏好，请先移除旧条目');
+      return;
+    }
+    _pinCtrl.clear();
+    if (_pinNotice != null) setState(() => _pinNotice = null);
+    await _saveProfile(_profile.addPinnedInterest(text));
   }
 
   Future<void> _saveProfile(ReaderMemoryProfile next) async {
@@ -101,6 +193,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
       updatedAtMs: nowMs,
     );
     await store.save(artifact);
+    ref.read(readerMemoryRevisionProvider.notifier).bump();
     if (!mounted) return;
     setState(() => _profile = next);
   }
@@ -167,10 +260,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
       );
       final prompts = ref
           .read(boardIntelligenceProvider)
-          .prompts(
-            store: ref.read(promptOverrideStoreProvider),
-            userInterests: settings.aiUserInterests,
-          );
+          .prompts(store: ref.read(promptOverrideStoreProvider));
       final agent = ForumResearchAgent(
         request: EditorialRequest(
           provider: provider,
@@ -235,6 +325,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
           });
         },
       );
+      ref.read(readerMemoryRevisionProvider.notifier).bump();
       if (!mounted) return;
       setState(() {
         _profile = result;
@@ -283,7 +374,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
         Flexible(
           child: ListView(
             shrinkWrap: true,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+            padding: const EdgeInsets.only(top: 8, bottom: 12),
             children: <Widget>[
               if (_dreaming) ...<Widget>[
                 EditorialLiveStepLedger(
@@ -333,10 +424,112 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                 ),
                 const SizedBox(height: 12),
               ],
-              if (_profile.isEmpty) ...<Widget>[
+              _MemorySectionHeader(
+                label: '置顶偏好 · 做梦不覆盖 (${_profile.pinnedInterests.length})',
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Theme(
+                      data: DejavuThemeFactory.studioEditorTheme(context),
+                      child: TextField(
+                        key: const Key('reader_memory_pin_input'),
+                        controller: _pinCtrl,
+                        onChanged: (_) {
+                          if (_pinNotice != null) {
+                            setState(() => _pinNotice = null);
+                          }
+                        },
+                        onSubmitted: (_) => unawaited(_addPinnedInterest()),
+                        style: type.uiLabel.copyWith(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: '手动置顶长期偏好（如：数码硬件、NAS、苹果二手）',
+                          hintStyle: TextStyle(
+                            color: tokens.inkMuted,
+                            fontSize: 12,
+                          ),
+                          isDense: true,
+                          filled: true,
+                          fillColor: tokens.bgSubtle,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 9,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            borderSide: BorderSide(color: tokens.borderSubtle),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            borderSide: BorderSide(color: tokens.borderSubtle),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rSm,
+                            ),
+                            borderSide: BorderSide(
+                              color: tokens.accentAi,
+                              width: 1.2,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  EditorialButton(
+                    key: const Key('reader_memory_pin_add_btn'),
+                    label: '置顶',
+                    icon: FLucideIcons.plus,
+                    variant: EditorialButtonVariant.subtle,
+                    compact: true,
+                    onPressed: () => unawaited(_addPinnedInterest()),
+                  ),
+                ],
+              ),
+              if (_pinNotice != null) ...<Widget>[
+                const SizedBox(height: 6),
+                Text(
+                  _pinNotice!,
+                  key: const Key('reader_memory_pin_notice'),
+                  style: type.metaMono.copyWith(
+                    fontSize: 11,
+                    color: tokens.semanticWarning,
+                  ),
+                ),
+              ],
+              if (_profile.pinnedInterests.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 8),
+                _MemoryCardList(
+                  children: <Widget>[
+                    for (final item in _profile.pinnedInterests)
+                      _MemoryItemRow(
+                        title: item,
+                        subtitle: '',
+                        evidence: '手动固定 · 最高优先级',
+                        badge: '置顶',
+                        onRemove: () {
+                          if (_pinNotice != null) {
+                            setState(() => _pinNotice = null);
+                          }
+                          unawaited(
+                            _saveProfile(_profile.removePinnedInterest(item)),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 14),
+              if (!_profile.hasDreamedEntries) ...<Widget>[
                 const EditorialEmptyState(
                   icon: FLucideIcons.sparkles,
-                  title: '还没有沉淀的阅读记忆',
+                  title: '还没有沉淀的做梦记忆',
                   subtitle:
                       '生成「昨日回顾」时会自动给出轻提议供你确认记住，你也可以点击上方按钮直接基于收藏、回帖、划线笔记与单帖有效阅读时长（自动过滤 <15 秒秒关）整理一次。',
                 ),
@@ -360,7 +553,6 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                   ),
                   const SizedBox(height: 14),
                 ],
-
                 if (_profile.stableInterests.isNotEmpty) ...<Widget>[
                   _MemorySectionHeader(
                     label: '长期稳定关注 (${_profile.stableInterests.length})',

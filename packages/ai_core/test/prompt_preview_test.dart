@@ -51,9 +51,9 @@ void main() {
   );
 
   test(
-    'daily catchup prompts register new keys, retire old keys, protect protocolGuard, and fill （未设置）',
+    'daily catchup prompts register keys, omit empty memory noise, and tail-mount scenario-sliced <reader_memory>',
     () async {
-      const registry = PromptRegistry(userInterests: '');
+      const registry = PromptRegistry();
       expect(registry.definitions.length, 29);
       expect(registry.forKey(AiPromptKey.dailyCatchupBrief), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
@@ -80,24 +80,30 @@ void main() {
         );
         expect(resolved.text, contains('【共同铁律】'));
         expect(resolved.text, isNot(contains('{{')));
+        expect(resolved.text, isNot(contains('（未设置）')));
       }
 
       final triage = await registry.resolve(
         AiPromptKey.dailyCatchupTriage,
         variables: const {'date': '2026-12-11'},
       );
-      expect(triage.text, contains('读者偏好：（未设置）'));
       expect(triage.text, contains('最多 10 篇'));
 
-      final recap = await registry.resolve(
-        AiPromptKey.dailyDayRecap,
-        variables: const {'date': '2026-12-10'},
+      const sampleMemory = ReaderMemoryProfile(
+        pinnedInterests: <String>['数码硬件、NAS'],
+        stableInterests: <MemoryStableInterest>[
+          MemoryStableInterest(id: 's1', topic: '离线工具', why: '多次深读'),
+        ],
+        explorationEdges: <MemoryExplorationEdge>[
+          MemoryExplorationEdge(id: 'e1', direction: '工业设计', bridge: '器物延伸'),
+        ],
+        muteSignals: <MemoryMuteSignal>[
+          MemoryMuteSignal(id: 'm1', pattern: '纯水帖', reason: '秒关'),
+        ],
       );
-      expect(recap.text, contains('读者偏好与记忆：\n（未设置）'));
 
       // Full system prompt preview exposes VFS tools (sql/sh/forum_sync, no web)
-      // for Hybrid VFS Editor Agent scenarios (`dailyCatchupBrief`, `dailyDayRecap`),
-      // while keeping legacy card/triage and dreaming prompts standalone.
+      // and tail-mounts Full <reader_memory> for Hybrid VFS Editor Agent scenarios.
       for (final key in const <AiPromptKey>[
         AiPromptKey.dailyCatchupBrief,
         AiPromptKey.dailyDayRecap,
@@ -106,6 +112,8 @@ void main() {
           registry: registry,
           scenarioKey: key,
           webMode: FullPromptPreviewWebMode.clientWeb,
+          readerMemory: sampleMemory,
+          nowMs: 1700000000000,
         );
         expect(
           fullPreview.tools.map((t) => t.name),
@@ -121,7 +129,58 @@ void main() {
           fullPreview.includedPromptKeys,
           contains(AiPromptKey.agentVfsToolGuide),
         );
+        expect(fullPreview.systemPrompt, endsWith('</reader_memory>'));
+        expect(fullPreview.systemPrompt, contains('置顶偏好（最高优先级）：数码硬件、NAS'));
+        expect(fullPreview.systemPrompt, contains('破茧方向'));
+        expect(fullPreview.systemPrompt, contains('秒关降权'));
+        // Static prefix invariant: VFS guide precedes <reader_memory>
+        expect(
+          fullPreview.systemPrompt.indexOf('【VFS / SQL / Shell 工具协作规范】'),
+          lessThan(fullPreview.systemPrompt.indexOf('<reader_memory>')),
+        );
       }
+
+      // Interactive Q&A / Global Search receive Core slice only.
+      for (final key in const <AiPromptKey>[
+        AiPromptKey.forumGlobalQa,
+        AiPromptKey.threadQa,
+        AiPromptKey.threadQaFollowups,
+      ]) {
+        final qaPreview = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: key,
+          readerMemory: sampleMemory,
+          nowMs: 1700000000000,
+        );
+        expect(qaPreview.systemPrompt, endsWith('</reader_memory>'));
+        expect(qaPreview.systemPrompt, contains('数码硬件、NAS'));
+        expect(qaPreview.systemPrompt, contains('离线工具'));
+        expect(qaPreview.systemPrompt, isNot(contains('破茧方向')));
+        expect(qaPreview.systemPrompt, isNot(contains('秒关降权')));
+      }
+
+      // Thread summaries & member profiles stay strictly objective (no memory injected).
+      for (final key in const <AiPromptKey>[
+        AiPromptKey.summaryStandard,
+        AiPromptKey.summaryDebate,
+        AiPromptKey.summaryTakeaways,
+        AiPromptKey.summaryTrade,
+        AiPromptKey.memberProfile,
+        AiPromptKey.memberProfileQa,
+      ]) {
+        final objPreview = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: key,
+          readerMemory: sampleMemory,
+          nowMs: 1700000000000,
+        );
+        expect(
+          objPreview.systemPrompt,
+          isNot(contains('<reader_memory>')),
+          reason: '${key.name} must not inject reader memory',
+        );
+      }
+
       for (final key in const <AiPromptKey>[
         AiPromptKey.dailyCatchupTriage,
         AiPromptKey.dailyCatchupCard,
