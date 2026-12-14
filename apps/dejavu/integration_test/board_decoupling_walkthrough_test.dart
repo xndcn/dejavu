@@ -514,14 +514,15 @@ void main() {
     await settle(700);
     expect(tester.takeException(), isNull);
 
-    // ── Step 1: Dual-board Feed masthead + management button ────────────────
+    // ── Step 1: Dual-board Feed masthead (BC-1 frameless direct tabs) ───────
     expect(find.text('Discovery'), findsWidgets);
     expect(find.text('Buy & Sell'), findsWidgets);
-    expect(find.byKey(const Key('feed_board_manage_button')), findsOneWidget);
     await snap('01_feed_dual_board');
 
-    // ── Step 2: Open Board Visibility Popover (desktop) / Bottom Sheet (mobile)
-    await tester.tap(find.byKey(const Key('feed_board_manage_button')));
+    // ── Step 2: Long-press active board title to open Board Visibility Popover/Sheet
+    await tester.longPress(
+      find.byKey(const ValueKey<String>('feed_board_tab_2')),
+    );
     await settle(400);
     expect(find.text('版块显示与顺序'), findsWidgets);
     expect(find.byKey(const Key('board_primary_badge_2')), findsOneWidget);
@@ -541,7 +542,9 @@ void main() {
       expect(BoardVisibilityManager.hasActivePopover, isFalse);
 
       // Re-open to toggle Buy & Sell off
-      await tester.tap(find.byKey(const Key('feed_board_manage_button')));
+      await tester.longPress(
+        find.byKey(const ValueKey<String>('feed_board_tab_2')),
+      );
       await settle(350);
     }
 
@@ -610,7 +613,9 @@ void main() {
     await settle(400);
 
     // ── Step 5: Hide Buy & Sell -> Single-board pure Discovery mode! ────────
-    await tester.tap(find.byKey(const Key('feed_board_manage_button')));
+    await tester.longPress(
+      find.byKey(const ValueKey<String>('feed_board_tab_2')),
+    );
     await settle(350);
     await tester.tap(find.byKey(const Key('board_visibility_switch_6')));
     await settle(400);

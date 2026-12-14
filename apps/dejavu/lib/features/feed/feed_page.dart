@@ -132,7 +132,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   StreamSubscription<Set<String>>? _favIdsSub;
   StreamSubscription<Map<String, int>>? _noteCountsSub;
   late final FeedKeyboardHandle _keyboard;
-  final GlobalKey _boardManageBtnKey = GlobalKey();
+  final GlobalKey _boardScopeAnchorKey = GlobalKey();
 
   String? _nextSearchPath;
   int? _memberTopicCount;
@@ -1387,6 +1387,73 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     unawaited(_reload(force: false, isStartup: false));
   }
 
+  void _clearSubforum() {
+    if (ref.read(activeSubforumIdProvider) == null) return;
+    _saveLatestSnapshot();
+    unawaited(HapticFeedback.selectionClick());
+    ref.read(activeSubforumIdProvider.notifier).set(null);
+    ref.read(activeSubforumNameProvider.notifier).set(null);
+    _stickyThreads = const <ThreadSummary>[];
+    _pinnedExpanded = false;
+    _velocityRanking = null;
+    _lastVelocitySampledAt = null;
+    final targetBoardId = _effectiveBoardId;
+    if (ref.read(activeFeedModeProvider) == FeedSortMode.latest &&
+        _restoreLatestSnapshot(targetBoardId)) {
+      return;
+    }
+    unawaited(_reload(force: false, isStartup: false));
+  }
+
+  void _selectSubforum(Board sub, {String? parentBoardId}) {
+    final currentParent = ref.read(activeParentBoardProvider);
+    final currentSub = ref.read(activeSubforumIdProvider);
+    final targetParent = parentBoardId ?? currentParent;
+    if (currentParent == targetParent && currentSub == sub.id) return;
+    _saveLatestSnapshot();
+    unawaited(HapticFeedback.selectionClick());
+    if (currentParent != targetParent) {
+      ref.read(activeParentBoardProvider.notifier).set(targetParent);
+      _subforums = const <Board>[];
+    }
+    ref.read(activeSubforumIdProvider.notifier).set(sub.id);
+    ref.read(activeSubforumNameProvider.notifier).set(sub.name);
+    _stickyThreads = const <ThreadSummary>[];
+    _pinnedExpanded = false;
+    _velocityRanking = null;
+    _lastVelocitySampledAt = null;
+    if (ref.read(activeFeedModeProvider) == FeedSortMode.latest &&
+        _restoreLatestSnapshot(sub.id)) {
+      return;
+    }
+    unawaited(_reload(force: false, isStartup: false));
+  }
+
+  void _stepVisibleBoard(int delta) {
+    final roots = ref.read(visibleRootBoardsProvider);
+    if (roots.length <= 1) return;
+    final activeId = ref.read(activeParentBoardProvider);
+    final currentIdx = roots.indexWhere((b) => b.id == activeId);
+    final baseIdx = currentIdx < 0 ? 0 : currentIdx;
+    final nextIdx = (baseIdx + delta + roots.length) % roots.length;
+    _switchParentBoard(roots[nextIdx].id);
+  }
+
+  void _openBoardVisibilityFromMasthead(BuildContext context) {
+    if (ref.read(boardCatalogProvider).roots.length <= 1) return;
+    unawaited(HapticFeedback.selectionClick());
+    final anchor = widget.isWide
+        ? editorialAnchorRectFromContext(_boardScopeAnchorKey.currentContext)
+        : null;
+    unawaited(
+      BoardVisibilityManager.open(
+        context,
+        anchorRect: anchor,
+        align: EditorialPopoverHorizontalAlign.left,
+      ),
+    );
+  }
+
   void _switchMode(FeedSortMode mode) {
     if (ref.read(activeFeedModeProvider) == mode) return;
     _saveLatestSnapshot();
@@ -1428,38 +1495,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         unawaited(_reload(force: false, isStartup: false));
       });
     }
-    final isSingleBoard = roots.length == 1;
-    final boardTabs = isSingleBoard
-        ? _SingleBoardMastheadTitle(
-            key: const Key('feed_single_board_title'),
-            label: subforumName ?? roots.first.name,
-            showCaret: _subforums.isNotEmpty,
-            onTap: _subforums.isNotEmpty
-                ? () => unawaited(_openSubforumSheet(context))
-                : null,
-          )
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              for (final (index, board) in roots.indexed) ...[
-                if (index > 0) const SizedBox(width: 16),
-                _BoardTab(
-                  label: parentBoard == board.id && subforumName != null
-                      ? subforumName
-                      : board.name,
-                  active: parentBoard == board.id,
-                  showCaret: parentBoard == board.id && _subforums.isNotEmpty,
-                  onTap: () {
-                    if (parentBoard == board.id && _subforums.isNotEmpty) {
-                      unawaited(_openSubforumSheet(context));
-                    } else {
-                      _switchParentBoard(board.id);
-                    }
-                  },
-                ),
-              ],
-            ],
-          );
     final feedMode = ref.watch(activeFeedModeProvider);
     final isVelocity =
         widget.memberTopics == null && feedMode == FeedSortMode.velocity;
@@ -1535,208 +1570,49 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               ),
             )
           else
-            // Clean 2-Tier Editorial Masthead (Tier 2 collapses smoothly on mobile scroll)
+            // BC-1 Frameless Adaptive 2-Tier Editorial Masthead
+            // (Collapses to 40px single-line bar on mobile scroll; search anchor locked far right)
             SafeArea(
               bottom: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 10, 12, 0),
-                decoration: BoxDecoration(
-                  color: tokens.bgSurface,
-                  border: Border(
-                    bottom: BorderSide(color: tokens.borderSubtle),
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    // Tier 1: Board Tabs + Inline Subforum Caret + Compact Unread / Pinned Triggers
-                    Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: roots.length <= 2
-                              ? FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: boardTabs,
-                                )
-                              : SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: boardTabs,
-                                ),
-                        ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          flex: 0,
-                          child: LayoutBuilder(
-                            builder: (ctx, _) {
-                              final screenW = MediaQuery.sizeOf(ctx).width;
-                              final maxPillW = widget.isWide
-                                  ? 240.0
-                                  : (screenW < 360 ? 116.0 : 168.0);
-                              return ConstrainedBox(
-                                constraints: BoxConstraints(maxWidth: maxPillW),
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      if (_stickyThreads
-                                          .isNotEmpty) ...<Widget>[
-                                        _MastheadActionPill(
-                                          key: const Key('feed_pinned_toggle'),
-                                          icon: FLucideIcons.pin,
-                                          label: '置顶 ${_stickyThreads.length}',
-                                          active: _pinnedExpanded,
-                                          trailingIcon: _pinnedExpanded
-                                              ? FLucideIcons.chevronUp
-                                              : FLucideIcons.chevronDown,
-                                          onTap: () {
-                                            unawaited(
-                                              HapticFeedback.selectionClick(),
-                                            );
-                                            setState(
-                                              () => _pinnedExpanded =
-                                                  !_pinnedExpanded,
-                                            );
-                                          },
-                                        ),
-                                        const SizedBox(width: 6),
-                                      ],
-                                      _unreadToggle(unreadOnly, tokens),
-                                      if (ref.read(forumAdapterProvider)
-                                          is WritableForumAdapter) ...<Widget>[
-                                        const SizedBox(width: 6),
-                                        Tooltip(
-                                          message: '发布新主题 (Shift+N)',
-                                          child: _MastheadActionPill(
-                                            key: const Key(
-                                              'feed_new_thread_button',
-                                            ),
-                                            icon: FLucideIcons.penLine,
-                                            label: '发帖',
-                                            active: false,
-                                            onTap: () {
-                                              unawaited(
-                                                HapticFeedback.selectionClick(),
-                                              );
-                                              unawaited(
-                                                _openNewThreadComposer(),
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                        if (ref.watch(boardCatalogProvider).roots.length >
-                            1) ...<Widget>[
-                          const SizedBox(width: 4),
-                          _MastheadIconButton(
-                            key: const Key('feed_board_manage_button'),
-                            anchorKey: _boardManageBtnKey,
-                            icon: FLucideIcons.slidersHorizontal,
-                            tooltip: '管理可见版块与默认首版',
-                            onTap: () {
-                              unawaited(HapticFeedback.selectionClick());
-                              final anchor = widget.isWide
-                                  ? editorialAnchorRectFromContext(
-                                      _boardManageBtnKey.currentContext,
-                                    )
-                                  : null;
-                              unawaited(
-                                BoardVisibilityManager.open(
-                                  context,
-                                  anchorRect: anchor,
-                                ),
-                              );
-                            },
-                          ),
-                        ],
-                        if (!widget.isWide) ...<Widget>[
-                          const SizedBox(width: 4),
-                          EditorialSearchAnchorButton(
-                            buttonKey: const Key('feed_search_anchor_btn'),
-                            tooltip: '统一搜索',
-                            onPressed: () => ref
-                                .read(globalSearchLauncherProvider)
-                                .openSearch
-                                ?.call(),
-                          ),
-                        ],
-                        if (widget.isWide) ...<Widget>[
-                          const SizedBox(width: 2),
-                          IconButton(
-                            tooltip: '刷新 (R)',
-                            onPressed: () =>
-                                _reload(force: true, isStartup: false),
-                            visualDensity: VisualDensity.compact,
-                            icon: Icon(
-                              FLucideIcons.refreshCw,
-                              size: 15,
-                              color: tokens.inkSecondary,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _chromeHidden,
+                builder: (context, hidden, _) {
+                  final collapsed = !widget.isWide && hidden;
+                  return Container(
+                    decoration: BoxDecoration(
+                      color: tokens.bgSurface,
+                      border: Border(
+                        bottom: BorderSide(color: tokens.borderSubtle),
+                      ),
+                    ),
+                    child: AnimatedSize(
+                      duration: DejavuMotion.standard(context),
+                      curve: DejavuMotion.standardCurve,
+                      alignment: Alignment.topCenter,
+                      child: collapsed
+                          ? _buildCollapsedMobileMasthead(
+                              context,
+                              tokens: tokens,
+                              type: type,
+                              roots: roots,
+                              parentBoard: parentBoard,
+                              subforumName: subforumName,
+                              feedMode: feedMode,
+                              unreadOnly: unreadOnly,
+                            )
+                          : _buildExpandedMasthead(
+                              context,
+                              tokens: tokens,
+                              type: type,
+                              roots: roots,
+                              parentBoard: parentBoard,
+                              subforumName: subforumName,
+                              feedMode: feedMode,
+                              unreadOnly: unreadOnly,
                             ),
-                          ),
-                        ],
-                      ],
                     ),
-                    // Tier 2: Crisp non-clipping Segmented Sort Control (collapses on scroll on mobile)
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _chromeHidden,
-                      builder: (context, hidden, sortBar) => AnimatedSize(
-                        duration: DejavuMotion.standard(context),
-                        curve: DejavuMotion.standardCurve,
-                        alignment: Alignment.topCenter,
-                        child: !widget.isWide && hidden
-                            ? const SizedBox(height: 8)
-                            : sortBar,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 10, bottom: 10),
-                        child: LayoutBuilder(
-                          builder: (context, constraints) {
-                            final textScale =
-                                MediaQuery.textScalerOf(context).scale(12) /
-                                12.0;
-                            // Keep symmetric two-character labels crisp at 320dp + 1.5x scale.
-                            final showVelocityIcon =
-                                constraints.maxWidth / textScale >= 300;
-                            return EditorialSegmentedControl<FeedSortMode>(
-                              compact: true,
-                              selected: feedMode,
-                              segments: <EditorialSegment<FeedSortMode>>[
-                                const EditorialSegment<FeedSortMode>(
-                                  value: FeedSortMode.latest,
-                                  label: '最新',
-                                ),
-                                const EditorialSegment<FeedSortMode>(
-                                  value: FeedSortMode.hot,
-                                  label: '热门',
-                                ),
-                                const EditorialSegment<FeedSortMode>(
-                                  value: FeedSortMode.digest,
-                                  label: '精华',
-                                ),
-                                EditorialSegment<FeedSortMode>(
-                                  value: FeedSortMode.velocity,
-                                  label: '增速',
-                                  icon: showVelocityIcon
-                                      ? FLucideIcons.trendingUp
-                                      : null,
-                                ),
-                              ],
-                              onChanged: _switchMode,
-                            );
-                          },
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
 
@@ -1753,23 +1629,29 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 : const SizedBox.shrink(),
           ),
 
-          // Compact velocity control strip & cold-start notice (only in velocity mode)
-          if (isVelocity) ...<Widget>[
-            _VelocityControlStrip(
-              window: _velocityWindow,
-              totalCount: visible.length,
-              measuredCount: visibleMeasuredCount,
-              lastSampledAt: _lastVelocitySampledAt,
-              sampling: _velocitySampling,
-              coldStart: visible.isNotEmpty && visibleMeasuredCount == 0,
-              onWindowChanged: _switchVelocityWindow,
-              onSampleRefresh: () => _reload(force: true, isStartup: false),
-            ),
-            if (visible.isNotEmpty && visibleMeasuredCount == 0)
-              const _VelocityColdStartNotice(
-                key: Key('feed_velocity_cold_start_notice'),
+          // Single-line 28px velocity control strip (merges cold-start notice; folds on mobile scroll)
+          if (isVelocity)
+            ValueListenableBuilder<bool>(
+              valueListenable: _chromeHidden,
+              builder: (context, hidden, strip) => AnimatedSize(
+                duration: DejavuMotion.standard(context),
+                curve: DejavuMotion.standardCurve,
+                alignment: Alignment.topCenter,
+                child: !widget.isWide && hidden
+                    ? const SizedBox.shrink()
+                    : strip!,
               ),
-          ],
+              child: _VelocityControlStrip(
+                window: _velocityWindow,
+                totalCount: visible.length,
+                measuredCount: visibleMeasuredCount,
+                lastSampledAt: _lastVelocitySampledAt,
+                sampling: _velocitySampling,
+                coldStart: visible.isNotEmpty && visibleMeasuredCount == 0,
+                onWindowChanged: _switchVelocityWindow,
+                onSampleRefresh: () => _reload(force: true, isStartup: false),
+              ),
+            ),
           // Non-intrusive cold-start crash recovery banner when a prior session
           // persisted an exception into `crash_ring.jsonl`.
           if (widget.memberTopics == null)
@@ -2177,6 +2059,431 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
   }
 
+  String _modeLabel(FeedSortMode mode) => switch (mode) {
+    FeedSortMode.latest => '最新',
+    FeedSortMode.hot => '热门',
+    FeedSortMode.digest => '精华',
+    FeedSortMode.velocity => '增速',
+  };
+
+  Widget _buildExpandedMasthead(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<Board> roots,
+    required String parentBoard,
+    required String? subforumName,
+    required FeedSortMode feedMode,
+    required bool unreadOnly,
+  }) {
+    final canManageBoards = ref.watch(boardCatalogProvider).roots.length > 1;
+    final isWritable = ref.read(forumAdapterProvider) is WritableForumAdapter;
+    final screenW = MediaQuery.sizeOf(context).width;
+    final textScale = MediaQuery.textScalerOf(context).scale(12) / 12.0;
+    final compactCompose =
+        (!widget.isWide && screenW < 360) || textScale > 1.15;
+
+    final Widget leftScope;
+    if (roots.length <= 1) {
+      final singleBoard = roots.isNotEmpty
+          ? roots.first
+          : Board(
+              id: parentBoard,
+              name: ref.watch(boardCatalogProvider).label(parentBoard),
+            );
+      leftScope = Row(
+        key: _boardScopeAnchorKey,
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Flexible(
+            child: _SingleBoardMastheadTitle(
+              key: const Key('feed_single_board_title'),
+              label: singleBoard.name,
+              onTap: _subforums.isNotEmpty
+                  ? () => unawaited(_openSubforumSheet(context))
+                  : (canManageBoards
+                        ? () => _openBoardVisibilityFromMasthead(context)
+                        : null),
+              onLongPress: canManageBoards
+                  ? () => _openBoardVisibilityFromMasthead(context)
+                  : null,
+            ),
+          ),
+          if (_subforums.isNotEmpty) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              child: Text(
+                '/',
+                style: type.uiLabel.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w300,
+                  color: tokens.borderStrong,
+                ),
+              ),
+            ),
+            _SubforumScopeChip(
+              label: subforumName,
+              onOpenPicker: () => unawaited(_openSubforumSheet(context)),
+              onClear: subforumName != null ? _clearSubforum : null,
+            ),
+          ],
+        ],
+      );
+    } else if (roots.length == 2) {
+      leftScope = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: <Widget>[
+            for (final (index, board) in roots.indexed) ...<Widget>[
+              if (index > 0) const SizedBox(width: 14),
+              _DirectBoardTab(
+                key: ValueKey<String>('feed_board_tab_${board.id}'),
+                anchorKey: parentBoard == board.id
+                    ? _boardScopeAnchorKey
+                    : null,
+                label: parentBoard == board.id && subforumName != null
+                    ? subforumName
+                    : board.name,
+                active: parentBoard == board.id,
+                showCaret: parentBoard == board.id && _subforums.isNotEmpty,
+                showClear: parentBoard == board.id && subforumName != null,
+                onClear: _clearSubforum,
+                onLongPress: canManageBoards
+                    ? () => _openBoardVisibilityFromMasthead(context)
+                    : null,
+                onTap: () {
+                  if (parentBoard == board.id) {
+                    if (_subforums.isNotEmpty) {
+                      unawaited(_openSubforumSheet(context));
+                    } else if (canManageBoards) {
+                      _openBoardVisibilityFromMasthead(context);
+                    }
+                  } else {
+                    _switchParentBoard(board.id);
+                  }
+                },
+              ),
+            ],
+          ],
+        ),
+      );
+    } else {
+      final activeRoot = roots.firstWhere(
+        (b) => b.id == parentBoard,
+        orElse: () => roots.first,
+      );
+      leftScope = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Flexible(
+            child: _MultiBoardMastheadTrigger(
+              key: const Key('feed_board_atlas_trigger'),
+              anchorKey: _boardScopeAnchorKey,
+              label: activeRoot.name,
+              onTap: () => unawaited(_openBoardAtlas(context)),
+              onSwipeDelta: _stepVisibleBoard,
+            ),
+          ),
+          if (_subforums.isNotEmpty) ...<Widget>[
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 5),
+              child: Text(
+                '/',
+                style: type.uiLabel.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w300,
+                  color: tokens.borderStrong,
+                ),
+              ),
+            ),
+            _SubforumScopeChip(
+              label: subforumName,
+              onOpenPicker: () => unawaited(_openSubforumSheet(context)),
+              onClear: subforumName != null ? _clearSubforum : null,
+            ),
+          ],
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        // Tier 1: Frameless Adaptive Scope (no left spine) + Fixed Right Actions (Search ALWAYS far right on mobile)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+          child: Row(
+            children: <Widget>[
+              Expanded(child: leftScope),
+              const SizedBox(width: 6),
+              if (isWritable)
+                _MastheadComposeButton(
+                  key: const Key('feed_new_thread_button'),
+                  iconOnly: compactCompose,
+                  onTap: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    unawaited(_openNewThreadComposer());
+                  },
+                ),
+              if (!widget.isWide) ...<Widget>[
+                if (isWritable) const SizedBox(width: 4),
+                EditorialSearchAnchorButton(
+                  buttonKey: const Key('feed_search_anchor_btn'),
+                  tooltip: '统一搜索',
+                  onPressed: () =>
+                      ref.read(globalSearchLauncherProvider).openSearch?.call(),
+                ),
+              ],
+              if (widget.isWide) ...<Widget>[
+                if (isWritable) const SizedBox(width: 4),
+                _MastheadRefreshButton(
+                  onTap: () => _reload(force: true, isStartup: false),
+                ),
+              ],
+            ],
+          ),
+        ),
+        // Tier 2: Letterpress 2px Underline Sort Tabs + Fixed-Width Zero-Shift Quiet Stamps
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 2, 12, 0),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final tScale = MediaQuery.textScalerOf(context).scale(12) / 12.0;
+              final effectiveW = constraints.maxWidth / tScale;
+              final compactUnread = effectiveW < 330;
+              final tabGap = effectiveW < 320 ? 10.0 : 15.0;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: <Widget>[
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: _LetterpressSortTabs(
+                        selected: feedMode,
+                        gap: tabGap,
+                        onChanged: _switchMode,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        if (_stickyThreads.isNotEmpty) ...<Widget>[
+                          _MastheadQuietStamp(
+                            key: const Key('feed_pinned_toggle'),
+                            icon: FLucideIcons.pin,
+                            label: '${_stickyThreads.length}',
+                            tooltip: '置顶 ${_stickyThreads.length}',
+                            active: _pinnedExpanded,
+                            monoLabel: true,
+                            minWidth: 36,
+                            onTap: () {
+                              unawaited(HapticFeedback.selectionClick());
+                              setState(
+                                () => _pinnedExpanded = !_pinnedExpanded,
+                              );
+                            },
+                          ),
+                          const SizedBox(width: 4),
+                        ],
+                        _MastheadQuietStamp(
+                          key: const Key('feed_unread_toggle'),
+                          icon: unreadOnly
+                              ? FLucideIcons.circleDot
+                              : FLucideIcons.circle,
+                          label: compactUnread ? null : '未读',
+                          tooltip: unreadOnly ? '显示全部帖子 (U)' : '只看未读 (U)',
+                          active: unreadOnly,
+                          fixedWidth: compactUnread ? 28 : 54,
+                          onTap: () {
+                            unawaited(HapticFeedback.selectionClick());
+                            _toggleUnread();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCollapsedMobileMasthead(
+    BuildContext context, {
+    required DejavuThemeTokens tokens,
+    required DejavuTypography type,
+    required List<Board> roots,
+    required String parentBoard,
+    required String? subforumName,
+    required FeedSortMode feedMode,
+    required bool unreadOnly,
+  }) {
+    final activeRoot = roots.isNotEmpty
+        ? roots.firstWhere(
+            (b) => b.id == parentBoard,
+            orElse: () => roots.first,
+          )
+        : Board(
+            id: parentBoard,
+            name: ref.watch(boardCatalogProvider).label(parentBoard),
+          );
+    final isWritable = ref.read(forumAdapterProvider) is WritableForumAdapter;
+    final canSwitch = roots.length > 1 || _subforums.isNotEmpty;
+    final modeSummary = feedMode == FeedSortMode.velocity
+        ? '${_modeLabel(feedMode)}(${_velocityWindow.label})'
+        : _modeLabel(feedMode);
+    final metaText = subforumName != null
+        ? '· $modeSummary · $subforumName'
+        : '· $modeSummary';
+
+    return ConstrainedBox(
+      key: const Key('feed_collapsed_masthead'),
+      constraints: const BoxConstraints(minHeight: 40),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () {
+                    unawaited(HapticFeedback.selectionClick());
+                    if (roots.length >= 3) {
+                      unawaited(_openBoardAtlas(context));
+                    } else if (_subforums.isNotEmpty) {
+                      unawaited(_openSubforumSheet(context));
+                    } else {
+                      _chromeHidden.value = false;
+                      widget.onScrollChromeVisibilityChanged?.call(false);
+                    }
+                  },
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text.rich(
+                          TextSpan(
+                            children: <InlineSpan>[
+                              TextSpan(
+                                text: activeRoot.name,
+                                style: type.sectionHeading.copyWith(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: tokens.inkPrimary,
+                                ),
+                              ),
+                              TextSpan(
+                                text: ' $metaText',
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      if (canSwitch) ...<Widget>[
+                        const SizedBox(width: 2),
+                        Icon(
+                          FLucideIcons.chevronDown,
+                          size: 12,
+                          color: tokens.inkMuted,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (unreadOnly) ...<Widget>[
+              GestureDetector(
+                key: const Key('feed_collapsed_unread_badge'),
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  _toggleUnread();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentPrimarySoft,
+                    borderRadius: BorderRadius.circular(
+                      DejavuThemeTokens.rXs + 2,
+                    ),
+                    border: Border.all(color: tokens.accentPrimaryBorder),
+                  ),
+                  child: Text(
+                    '未读 ×',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.accentPrimary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (_stickyThreads.isNotEmpty) ...<Widget>[
+              _MastheadQuietStamp(
+                key: const Key('feed_pinned_toggle'),
+                icon: FLucideIcons.pin,
+                tooltip: '置顶 ${_stickyThreads.length}',
+                active: _pinnedExpanded,
+                fixedWidth: 28,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  setState(() => _pinnedExpanded = !_pinnedExpanded);
+                },
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (isWritable) ...<Widget>[
+              _MastheadComposeButton(
+                key: const Key('feed_new_thread_button'),
+                iconOnly: true,
+                compactSize: 28,
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  unawaited(_openNewThreadComposer());
+                },
+              ),
+              const SizedBox(width: 4),
+            ],
+            // Search anchor stays locked to the exact far right edge!
+            EditorialSearchAnchorButton(
+              buttonKey: const Key('feed_search_anchor_btn'),
+              tooltip: '统一搜索',
+              onPressed: () =>
+                  ref.read(globalSearchLauncherProvider).openSearch?.call(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _unreadToggle(bool unreadOnly, DejavuThemeTokens tokens) => Tooltip(
     message: unreadOnly ? '显示全部帖子 (U)' : '只看未读 (U)',
     child: _MastheadIconToggle(
@@ -2232,12 +2539,125 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
   }
 
+  Future<void> _openBoardAtlas(BuildContext context) async {
+    final roots = ref.read(visibleRootBoardsProvider);
+    final catalog = ref.read(boardCatalogProvider);
+    final activeParent = ref.read(activeParentBoardProvider);
+    final activeSub = ref.read(activeSubforumIdProvider);
+    final canManage = catalog.roots.length > 1;
+
+    Widget buildBody(
+      BuildContext innerCtx,
+      VoidCallback close,
+      VoidCallback onManage,
+    ) {
+      return _BoardAtlasBody(
+        roots: roots,
+        catalog: catalog,
+        activeParentId: activeParent,
+        activeSubforumId: activeSub,
+        activeSubforums: _subforums,
+        canManage: canManage,
+        showHeader: widget.isWide,
+        onSelectBoard: (boardId) {
+          close();
+          _switchParentBoard(boardId);
+        },
+        onSelectSubforum: (parentId, sub) {
+          close();
+          if (sub == null) {
+            if (parentId == activeParent) {
+              _clearSubforum();
+            } else {
+              _switchParentBoard(parentId);
+            }
+          } else {
+            _selectSubforum(sub, parentBoardId: parentId);
+          }
+        },
+        onOpenManage: onManage,
+      );
+    }
+
+    if (widget.isWide) {
+      final anchor = editorialAnchorRectFromContext(
+        _boardScopeAnchorKey.currentContext,
+      );
+      BoardVisibilityManager.dismissActivePopover();
+      VoidCallback? registeredClose;
+      final openManage =
+          await showEditorialAnchoredPopover<bool>(
+            context: context,
+            anchorRect: anchor,
+            width: 320,
+            margin: 12,
+            gap: 6,
+            align: EditorialPopoverHorizontalAlign.left,
+            barrierLabel: '关闭版块舆图',
+            surfaceKey: const Key('feed_board_atlas_popover'),
+            padding: const EdgeInsets.all(12),
+            builder: (popCtx, close) {
+              registeredClose = close;
+              BoardVisibilityManager.registerActivePopover(close);
+              return ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 420),
+                child: SingleChildScrollView(
+                  child: buildBody(
+                    popCtx,
+                    close,
+                    () => Navigator.of(popCtx).pop(true),
+                  ),
+                ),
+              );
+            },
+          ).whenComplete(() {
+            BoardVisibilityManager.clearActivePopover(registeredClose);
+          });
+      if (openManage == true && mounted) {
+        _openBoardVisibilityFromMasthead(this.context);
+      }
+      return;
+    }
+
+    await showEditorialAdaptiveSheet<void>(
+      context: Navigator.of(context, rootNavigator: true).context,
+      desktopMaxWidth: 380,
+      builder: (ctx, isDialog) => EditorialSheetContainer(
+        isDialog: isDialog,
+        title: '版块舆图',
+        subtitle: '${roots.length} 个可见版块 · 左右轻滑刊头亦可快切',
+        trailing: canManage
+            ? _MastheadQuietStamp(
+                key: const Key('feed_board_manage_button'),
+                icon: FLucideIcons.slidersHorizontal,
+                label: '管理',
+                tooltip: '管理可见版块与默认首版',
+                active: false,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted) {
+                      unawaited(BoardVisibilityManager.open(this.context));
+                    }
+                  });
+                },
+              )
+            : null,
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 16),
+        child: SingleChildScrollView(
+          child: buildBody(ctx, () => Navigator.pop(ctx), () {}),
+        ),
+      ),
+    );
+  }
+
   Future<void> _openSubforumSheet(BuildContext context) async {
     final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
     final activeSub = ref.read(activeSubforumIdProvider);
-    final parentName = ref
-        .read(boardCatalogProvider)
-        .label(ref.read(activeParentBoardProvider));
+    final catalog = ref.read(boardCatalogProvider);
+    final parentName = catalog.label(ref.read(activeParentBoardProvider));
+    final canManage = catalog.roots.length > 1;
     await showEditorialAdaptiveSheet<void>(
       context: Navigator.of(context, rootNavigator: true).context,
       desktopMaxWidth: 380,
@@ -2263,20 +2683,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     : null,
                 onTap: () {
                   Navigator.pop(ctx);
-                  if (activeSub == null) return;
-                  _saveLatestSnapshot();
-                  ref.read(activeSubforumIdProvider.notifier).set(null);
-                  ref.read(activeSubforumNameProvider.notifier).set(null);
-                  _stickyThreads = const <ThreadSummary>[];
-                  _pinnedExpanded = false;
-                  _velocityRanking = null;
-                  _lastVelocitySampledAt = null;
-                  final targetBoardId = _effectiveBoardId;
-                  if (ref.read(activeFeedModeProvider) == FeedSortMode.latest &&
-                      _restoreLatestSnapshot(targetBoardId)) {
-                    return;
-                  }
-                  unawaited(_reload(force: false, isStartup: false));
+                  _clearSubforum();
                 },
               ),
               for (final sub in _subforums)
@@ -2292,22 +2699,42 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                       : null,
                   onTap: () {
                     Navigator.pop(ctx);
-                    if (activeSub == sub.id) return;
-                    _saveLatestSnapshot();
-                    ref.read(activeSubforumIdProvider.notifier).set(sub.id);
-                    ref.read(activeSubforumNameProvider.notifier).set(sub.name);
-                    _stickyThreads = const <ThreadSummary>[];
-                    _pinnedExpanded = false;
-                    _velocityRanking = null;
-                    _lastVelocitySampledAt = null;
-                    if (ref.read(activeFeedModeProvider) ==
-                            FeedSortMode.latest &&
-                        _restoreLatestSnapshot(sub.id)) {
-                      return;
-                    }
-                    unawaited(_reload(force: false, isStartup: false));
+                    _selectSubforum(sub);
                   },
                 ),
+              if (canManage) ...<Widget>[
+                Divider(height: 16, color: tokens.borderSubtle),
+                ListTile(
+                  key: const Key('feed_board_manage_button'),
+                  dense: true,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  leading: Icon(
+                    FLucideIcons.slidersHorizontal,
+                    size: 15,
+                    color: tokens.inkSecondary,
+                  ),
+                  title: Text(
+                    '管理可见版块与默认首版',
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12.5,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                  trailing: Icon(
+                    FLucideIcons.arrowUpRight,
+                    size: 14,
+                    color: tokens.inkMuted,
+                  ),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted) {
+                        _openBoardVisibilityFromMasthead(this.context);
+                      }
+                    });
+                  },
+                ),
+              ],
             ],
           ),
         ),
@@ -2367,19 +2794,25 @@ class _VelocityControlStrip extends StatelessWidget {
     return Container(
       key: const Key('feed_velocity_control_strip'),
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      padding: const EdgeInsets.fromLTRB(14, 4, 12, 4),
       decoration: BoxDecoration(
-        color: tokens.bgCanvas,
-        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+        color: coldStart ? tokens.semanticWarningSoft : tokens.bgCanvas,
+        border: Border(
+          bottom: BorderSide(
+            color: coldStart
+                ? tokens.semanticWarningBorder
+                : tokens.borderSubtle,
+          ),
+        ),
       ),
       child: Row(
         children: <Widget>[
           // Mini two-option window capsule
           Container(
-            padding: const EdgeInsets.all(2),
+            padding: const EdgeInsets.all(1.5),
             decoration: BoxDecoration(
               color: tokens.bgSubtle,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm - 1),
               border: Border.all(color: tokens.borderSubtle),
             ),
             child: Row(
@@ -2397,13 +2830,20 @@ class _VelocityControlStrip extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              statsText,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: type.metaMono.copyWith(
-                fontSize: 10.5,
-                color: tokens.inkMuted,
+            child: Tooltip(
+              message: coldStart ? '首次进入尚无历史快照，当前按存活均值估算' : statsText,
+              child: Text(
+                statsText,
+                key: coldStart
+                    ? const Key('feed_velocity_cold_start_notice')
+                    : null,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  fontWeight: coldStart ? FontWeight.w600 : FontWeight.w400,
+                  color: coldStart ? tokens.semanticWarning : tokens.inkMuted,
+                ),
               ),
             ),
           ),
@@ -2412,32 +2852,30 @@ class _VelocityControlStrip extends StatelessWidget {
             enabled: !sampling,
             child: Material(
               color: buttonBg,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm - 1),
               child: InkWell(
                 key: const Key('feed_velocity_sample_button'),
                 onTap: sampling ? null : onSampleRefresh,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm - 1),
                 child: AnimatedContainer(
                   duration: DejavuMotion.micro(context),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    horizontal: 7,
+                    vertical: 3,
                   ),
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                    borderRadius: BorderRadius.circular(
+                      DejavuThemeTokens.rSm - 1,
+                    ),
                     border: Border.all(color: buttonBorder),
                   ),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
                       if (sampling)
-                        EditorialBreathingDot(size: 6.5, color: buttonFg)
+                        EditorialBreathingDot(size: 6, color: buttonFg)
                       else
-                        Icon(
-                          FLucideIcons.refreshCw,
-                          size: 11.5,
-                          color: buttonFg,
-                        ),
+                        Icon(FLucideIcons.refreshCw, size: 11, color: buttonFg),
                       const SizedBox(width: 4),
                       Text(
                         sampleLabel,
@@ -2502,32 +2940,6 @@ class _VelocityWindowChip extends StatelessWidget {
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? tokens.inkPrimary : tokens.inkMuted,
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _VelocityColdStartNotice extends StatelessWidget {
-  const _VelocityColdStartNotice({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
-      decoration: BoxDecoration(
-        color: tokens.semanticWarningSoft,
-        border: Border(bottom: BorderSide(color: tokens.semanticWarningBorder)),
-      ),
-      child: Text(
-        '首次进入尚无历史快照，当前按存活均值估算',
-        style: type.uiLabel.copyWith(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-          color: tokens.semanticWarning,
         ),
       ),
     );
@@ -2679,145 +3091,163 @@ class _InlinePinnedDrawer extends StatelessWidget {
   }
 }
 
-class _BoardTab extends StatelessWidget {
-  const _BoardTab({
+class _DirectBoardTab extends StatelessWidget {
+  const _DirectBoardTab({
     required this.label,
     required this.active,
     required this.onTap,
+    this.anchorKey,
     this.showCaret = false,
+    this.showClear = false,
+    this.onClear,
+    this.onLongPress,
+    super.key,
   });
 
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final GlobalKey? anchorKey;
   final bool showCaret;
+  final bool showClear;
+  final VoidCallback? onClear;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Text(
-                label,
-                style: type.sectionHeading.copyWith(
-                  fontSize: 16.5,
-                  color: active ? tokens.inkPrimary : tokens.inkMuted,
+    return Row(
+      key: anchorKey,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: InkWell(
+            onTap: onTap,
+            onLongPress: onLongPress,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            hoverColor: tokens.bgSubtle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    label,
+                    style: type.sectionHeading.copyWith(
+                      fontSize: active ? 17 : 16,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? tokens.inkPrimary : tokens.inkMuted,
+                    ),
+                  ),
+                  if (showCaret) ...<Widget>[
+                    const SizedBox(width: 3),
+                    Icon(
+                      FLucideIcons.chevronDown,
+                      size: 13.5,
+                      color: tokens.accentPrimary,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (showClear && onClear != null) ...<Widget>[
+          const SizedBox(width: 2),
+          Tooltip(
+            message: '返回主版块',
+            child: InkWell(
+              key: const Key('feed_subforum_clear_button'),
+              onTap: onClear,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+              child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: Icon(
+                  FLucideIcons.x,
+                  size: 12,
+                  color: tokens.accentPrimary,
                 ),
               ),
-              if (showCaret) ...<Widget>[
-                const SizedBox(width: 3),
-                Icon(
-                  FLucideIcons.chevronDown,
-                  size: 14,
-                  color: active ? tokens.accentPrimary : tokens.inkMuted,
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 4),
-          AnimatedContainer(
-            duration: DejavuMotion.standard(context),
-            curve: DejavuMotion.standardCurve,
-            height: 2,
-            width: active ? 24 : 0,
-            decoration: BoxDecoration(
-              color: tokens.accentPrimary,
-              borderRadius: BorderRadius.circular(1),
             ),
           ),
         ],
-      ),
+      ],
     );
   }
 }
 
-class _SingleBoardMastheadTitle extends StatelessWidget {
-  const _SingleBoardMastheadTitle({
+class _MultiBoardMastheadTrigger extends StatefulWidget {
+  const _MultiBoardMastheadTrigger({
     required this.label,
-    required this.showCaret,
-    this.onTap,
-    super.key,
-  });
-
-  final String label;
-  final bool showCaret;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
-    final content = Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(
-            label,
-            style: type.sectionHeading.copyWith(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: tokens.inkPrimary,
-            ),
-          ),
-          if (showCaret) ...<Widget>[
-            const SizedBox(width: 4),
-            Icon(
-              FLucideIcons.chevronDown,
-              size: 14,
-              color: tokens.accentPrimary,
-            ),
-          ],
-        ],
-      ),
-    );
-    if (onTap == null) return content;
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: content,
-    );
-  }
-}
-
-class _MastheadIconButton extends StatelessWidget {
-  const _MastheadIconButton({
-    required this.icon,
-    required this.tooltip,
     required this.onTap,
+    required this.onSwipeDelta,
     this.anchorKey,
     super.key,
   });
 
-  final IconData icon;
-  final String tooltip;
+  final String label;
   final VoidCallback onTap;
+  final ValueChanged<int> onSwipeDelta;
   final GlobalKey? anchorKey;
+
+  @override
+  State<_MultiBoardMastheadTrigger> createState() =>
+      _MultiBoardMastheadTriggerState();
+}
+
+class _MultiBoardMastheadTriggerState
+    extends State<_MultiBoardMastheadTrigger> {
+  double _dragDx = 0;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    return Tooltip(
-      message: tooltip,
+    final type = DejavuTypography.of(context);
+    return GestureDetector(
+      onHorizontalDragStart: (_) => _dragDx = 0,
+      onHorizontalDragUpdate: (details) => _dragDx += details.delta.dx,
+      onHorizontalDragEnd: (details) {
+        final vx = details.primaryVelocity ?? 0;
+        if (_dragDx.abs() > 24 || vx.abs() > 180) {
+          final goNext = _dragDx < 0 || (vx < -180 && _dragDx <= 0);
+          widget.onSwipeDelta(goNext ? 1 : -1);
+        }
+        _dragDx = 0;
+      },
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          key: anchorKey,
-          onTap: onTap,
+          key: widget.anchorKey,
+          onTap: widget.onTap,
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-          child: SizedBox(
-            width: 32,
-            height: 32,
-            child: Center(
-              child: Icon(icon, size: 15, color: tokens.inkSecondary),
+          hoverColor: tokens.bgSubtle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(2, 4, 6, 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                Flexible(
+                  child: Text(
+                    widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: type.sectionHeading.copyWith(
+                      fontSize: 17.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                Icon(
+                  FLucideIcons.chevronDown,
+                  size: 14,
+                  color: tokens.accentPrimary,
+                ),
+              ],
             ),
           ),
         ),
@@ -2826,62 +3256,650 @@ class _MastheadIconButton extends StatelessWidget {
   }
 }
 
-class _MastheadActionPill extends StatelessWidget {
-  const _MastheadActionPill({
-    required this.icon,
+class _SubforumScopeChip extends StatelessWidget {
+  const _SubforumScopeChip({
+    required this.label,
+    required this.onOpenPicker,
+    this.onClear,
+  });
+
+  final String? label;
+  final VoidCallback onOpenPicker;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final active = label != null;
+    final fg = active ? tokens.accentPrimary : tokens.inkMuted;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 112),
+      child: Container(
+        height: 24,
+        decoration: BoxDecoration(
+          color: active ? tokens.accentPrimarySoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs + 2),
+          border: Border.all(
+            color: active ? tokens.accentPrimaryBorder : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Flexible(
+              child: InkWell(
+                key: const Key('feed_subforum_picker_trigger'),
+                onTap: onOpenPicker,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs + 2),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    active ? 7 : 5,
+                    0,
+                    active ? 3 : 5,
+                    0,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Flexible(
+                        child: Text(
+                          label ?? '全版',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 11.5,
+                            fontWeight: active
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: fg,
+                          ),
+                        ),
+                      ),
+                      if (!active) ...<Widget>[
+                        const SizedBox(width: 2),
+                        Icon(FLucideIcons.chevronDown, size: 11.5, color: fg),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            if (active && onClear != null)
+              Tooltip(
+                message: '返回主版块',
+                child: InkWell(
+                  key: const Key('feed_subforum_clear_button'),
+                  onTap: onClear,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(2, 4, 5, 4),
+                    child: Icon(FLucideIcons.x, size: 11.5, color: fg),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SingleBoardMastheadTitle extends StatelessWidget {
+  const _SingleBoardMastheadTitle({
+    required this.label,
+    this.onTap,
+    this.onLongPress,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: type.sectionHeading.copyWith(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: tokens.inkPrimary,
+        ),
+      ),
+    );
+    if (onTap == null && onLongPress == null) return content;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: InkWell(
+        onTap: onTap,
+        onLongPress: onLongPress,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        hoverColor: tokens.bgSubtle,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: content,
+        ),
+      ),
+    );
+  }
+}
+
+class _MastheadRefreshButton extends StatelessWidget {
+  const _MastheadRefreshButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Tooltip(
+      message: '刷新 (R)',
+      child: Semantics(
+        button: true,
+        label: '刷新',
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            hoverColor: tokens.bgSubtle,
+            child: SizedBox(
+              width: 32,
+              height: 32,
+              child: Center(
+                child: Icon(
+                  FLucideIcons.refreshCw,
+                  size: 15,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MastheadComposeButton extends StatelessWidget {
+  const _MastheadComposeButton({
+    required this.onTap,
+    this.iconOnly = false,
+    this.compactSize = 32,
+    super.key,
+  });
+
+  final VoidCallback onTap;
+  final bool iconOnly;
+  final double compactSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Tooltip(
+      message: '发布新主题 (Shift+N)',
+      child: Semantics(
+        button: true,
+        label: '发布新主题',
+        child: TactilePress(
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              hoverColor: tokens.bgSubtle,
+              child: SizedBox(
+                height: compactSize,
+                width: iconOnly ? compactSize : null,
+                child: Padding(
+                  padding: iconOnly
+                      ? EdgeInsets.zero
+                      : const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Icon(
+                        FLucideIcons.penLine,
+                        size: 14,
+                        color: tokens.accentPrimary,
+                      ),
+                      if (!iconOnly) ...<Widget>[
+                        const SizedBox(width: 4),
+                        Text(
+                          '发帖',
+                          maxLines: 1,
+                          softWrap: false,
+                          style: type.uiLabel.copyWith(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LetterpressSortTabs extends StatelessWidget {
+  const _LetterpressSortTabs({
+    required this.selected,
+    required this.onChanged,
+    this.gap = 15,
+  });
+
+  final FeedSortMode selected;
+  final ValueChanged<FeedSortMode> onChanged;
+  final double gap;
+
+  static const List<(FeedSortMode, String)> _items = <(FeedSortMode, String)>[
+    (FeedSortMode.latest, '最新'),
+    (FeedSortMode.hot, '热门'),
+    (FeedSortMode.digest, '精华'),
+    (FeedSortMode.velocity, '增速'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        for (final (index, item) in _items.indexed) ...<Widget>[
+          if (index > 0) SizedBox(width: gap),
+          _LetterpressSortTab(
+            label: item.$2,
+            active: selected == item.$1,
+            tokens: tokens,
+            type: type,
+            onTap: () => onChanged(item.$1),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _LetterpressSortTab extends StatelessWidget {
+  const _LetterpressSortTab({
     required this.label,
     required this.active,
+    required this.tokens,
+    required this.type,
     required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final DejavuThemeTokens tokens;
+  final DejavuTypography type;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: active,
+      label: label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: IntrinsicWidth(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.only(top: 5, bottom: 7),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    softWrap: false,
+                    textAlign: TextAlign.center,
+                    style: type.uiLabel.copyWith(
+                      fontSize: 12.5,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      color: active ? tokens.inkPrimary : tokens.inkMuted,
+                    ),
+                  ),
+                ),
+                AnimatedContainer(
+                  duration: DejavuMotion.micro(context),
+                  curve: DejavuMotion.microCurve,
+                  height: 2,
+                  decoration: BoxDecoration(
+                    color: active ? tokens.accentPrimary : Colors.transparent,
+                    borderRadius: BorderRadius.circular(1),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MastheadQuietStamp extends StatelessWidget {
+  const _MastheadQuietStamp({
+    required this.icon,
+    required this.tooltip,
+    required this.active,
+    required this.onTap,
+    this.label,
+    this.monoLabel = false,
+    this.fixedWidth,
+    this.minWidth,
     super.key,
-    this.trailingIcon,
   });
 
   final IconData icon;
-  final String label;
+  final String? label;
+  final String tooltip;
   final bool active;
+  final bool monoLabel;
+  final double? fixedWidth;
+  final double? minWidth;
   final VoidCallback onTap;
-  final IconData? trailingIcon;
 
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final fg = active ? tokens.accentPrimary : tokens.inkSecondary;
+    final textStyle = (monoLabel ? type.metaMono : type.uiLabel).copyWith(
+      fontSize: 11,
+      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+      color: fg,
+    );
 
-    return TactilePress(
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        toggled: active,
+        label: tooltip,
+        child: TactilePress(
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs + 2.5),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs + 2.5),
+              hoverColor: tokens.bgSubtle,
+              child: AnimatedContainer(
+                duration: DejavuMotion.micro(context),
+                height: 26,
+                width: fixedWidth,
+                constraints: minWidth != null
+                    ? BoxConstraints(minWidth: minWidth!)
+                    : null,
+                padding: fixedWidth != null
+                    ? EdgeInsets.symmetric(horizontal: label != null ? 4 : 0)
+                    : const EdgeInsets.symmetric(horizontal: 6),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: active ? tokens.accentPrimarySoft : Colors.transparent,
+                  borderRadius: BorderRadius.circular(
+                    DejavuThemeTokens.rXs + 2.5,
+                  ),
+                  border: Border.all(
+                    color: active
+                        ? tokens.accentPrimaryBorder
+                        : Colors.transparent,
+                  ),
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Icon(icon, size: 11.5, color: fg),
+                      if (label != null) ...<Widget>[
+                        const SizedBox(width: 3),
+                        Text(
+                          label!,
+                          maxLines: 1,
+                          softWrap: false,
+                          style: textStyle,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardAtlasBody extends StatelessWidget {
+  const _BoardAtlasBody({
+    required this.roots,
+    required this.catalog,
+    required this.activeParentId,
+    required this.activeSubforumId,
+    required this.activeSubforums,
+    required this.canManage,
+    required this.showHeader,
+    required this.onSelectBoard,
+    required this.onSelectSubforum,
+    required this.onOpenManage,
+  });
+
+  final List<Board> roots;
+  final BoardCatalog catalog;
+  final String activeParentId;
+  final String? activeSubforumId;
+  final List<Board> activeSubforums;
+  final bool canManage;
+  final bool showHeader;
+  final ValueChanged<String> onSelectBoard;
+  final void Function(String parentId, Board? subforum) onSelectSubforum;
+  final VoidCallback onOpenManage;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (showHeader) ...<Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  '版块舆图 · ${roots.length} 个可见版块',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.inkMuted,
+                  ),
+                ),
+              ),
+              if (canManage)
+                _MastheadQuietStamp(
+                  key: const Key('feed_board_manage_button'),
+                  icon: FLucideIcons.slidersHorizontal,
+                  label: '管理顺序',
+                  tooltip: '管理可见版块与默认首版',
+                  active: false,
+                  onTap: onOpenManage,
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+        ],
+        for (final (index, board) in roots.indexed) ...<Widget>[
+          _buildBoardCard(context, tokens, type, board),
+          if (index < roots.length - 1) const SizedBox(height: 6),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildBoardCard(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    Board board,
+  ) {
+    final isCurrent = board.id == activeParentId;
+    final subs = isCurrent && activeSubforums.isNotEmpty
+        ? activeSubforums
+        : catalog.children(board.id).toList();
+
+    return Material(
+      color: isCurrent ? tokens.accentPrimarySoft : tokens.bgCanvas,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
       child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-        child: AnimatedContainer(
-          duration: DejavuMotion.micro(context),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4.5),
+        key: ValueKey<String>('feed_atlas_board_${board.id}'),
+        onTap: () => onSelectBoard(board.id),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
           decoration: BoxDecoration(
-            color: active ? tokens.accentPrimarySoft : tokens.bgSubtle,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm + 2),
             border: Border.all(
-              color: active
-                  ? tokens.accentPrimary.withValues(alpha: 0.35)
+              color: isCurrent
+                  ? tokens.accentPrimaryBorder
                   : tokens.borderSubtle,
             ),
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Icon(icon, size: 11.5, color: fg),
-              const SizedBox(width: 4),
-              Text(
-                label,
-                style: type.uiLabel.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                  color: fg,
-                ),
+              Row(
+                children: <Widget>[
+                  Flexible(
+                    child: Text(
+                      board.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: type.sectionHeading.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: isCurrent
+                            ? tokens.accentPrimary
+                            : tokens.inkPrimary,
+                      ),
+                    ),
+                  ),
+                  if (board.subtitle != null &&
+                      board.subtitle!.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        board.subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 11,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const Spacer(),
+                  if (isCurrent)
+                    Icon(
+                      FLucideIcons.check,
+                      size: 14,
+                      color: tokens.accentPrimary,
+                    ),
+                ],
               ),
-              if (trailingIcon != null) ...<Widget>[
-                const SizedBox(width: 2),
-                Icon(trailingIcon, size: 11.5, color: fg),
+              if (subs.isNotEmpty) ...<Widget>[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
+                  children: <Widget>[
+                    _AtlasSubChip(
+                      label: '全部主版',
+                      selected: isCurrent && activeSubforumId == null,
+                      onTap: () => onSelectSubforum(board.id, null),
+                    ),
+                    for (final sub in subs)
+                      _AtlasSubChip(
+                        label: sub.name,
+                        selected: isCurrent && activeSubforumId == sub.id,
+                        onTap: () => onSelectSubforum(board.id, sub),
+                      ),
+                  ],
+                ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AtlasSubChip extends StatelessWidget {
+  const _AtlasSubChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? tokens.accentPrimary : tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+          border: Border.all(
+            color: selected ? tokens.accentPrimary : tokens.borderSubtle,
+          ),
+        ),
+        child: Text(
+          label,
+          style: type.uiLabel.copyWith(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? tokens.inkOnAccent : tokens.inkSecondary,
           ),
         ),
       ),

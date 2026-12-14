@@ -362,7 +362,8 @@ void main() {
           );
           await _settle(tester);
 
-          // Dual-board mode: both Discovery & Buy & Sell shown + manage button present.
+          // Dual-board mode: both Discovery & Buy & Sell shown directly (1-tap);
+          // Tier 1 stays clutter-free without a dedicated sliders icon button.
           expect(find.text('Discovery'), findsOneWidget);
           expect(find.text('Buy & Sell'), findsOneWidget);
           expect(
@@ -371,11 +372,11 @@ void main() {
           );
           expect(
             find.byKey(const Key('feed_board_manage_button')),
-            findsOneWidget,
+            findsNothing,
           );
 
-          // Open desktop anchored popover.
-          await tester.tap(find.byKey(const Key('feed_board_manage_button')));
+          // Tapping active board title (when no subforums) opens desktop anchored popover.
+          await tester.tap(find.text('Discovery'));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 300));
           expect(
@@ -464,13 +465,14 @@ void main() {
             await _settle(tester);
             expect(tester.takeException(), isNull);
             expect(
-              find.byKey(const Key('feed_board_manage_button')),
-              findsOneWidget,
-            );
-            expect(
               find.byKey(const Key('feed_search_anchor_btn')),
               findsOneWidget,
             );
+            // Search anchor stays locked to the far right edge even at 320dp x 1.5x.
+            final searchRect = tester.getRect(
+              find.byKey(const Key('feed_search_anchor_btn')),
+            );
+            expect(searchRect.right, closeTo(320 - 12, 1.5));
           }
         },
       );

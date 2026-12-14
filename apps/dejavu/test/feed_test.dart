@@ -1688,7 +1688,14 @@ void main() {
 
       // Sticky excluded from main list, accessible via inline expandable 置顶 1 drawer.
       expect(find.text('版块置顶公告'), findsNothing);
-      expect(find.text('置顶 1'), findsOneWidget);
+      expect(find.byKey(const Key('feed_pinned_toggle')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('feed_pinned_toggle')),
+          matching: find.text('1'),
+        ),
+        findsOneWidget,
+      );
       expect(find.textContaining('一条极佳的 Discovery 深度技术讨论帖'), findsOneWidget);
 
       final firstRow = find.byKey(const ValueKey('feed_201'));
@@ -3736,5 +3743,192 @@ void main() {
       await tester.runAsync(() => db.close());
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'BC-1 frameless adaptive masthead: 3+ board atlas & swipe, rightmost search anchor in expanded & collapsed states, zero-shift unread stamp, and inline subforum quick-clear',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('dejavu_bc1_test_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final catalog = BoardCatalog('4d4y', const <Board>[
+        Board(id: '2', name: 'Discovery', subtitle: '发现与讨论'),
+        Board(id: '6', name: 'Buy & Sell', subtitle: '二手交易'),
+        Board(id: '7', name: 'Geek Talks', subtitle: '技术与硬件'),
+        Board(id: '64', name: '只讨论 2.0', parentId: '2', isSubforum: true),
+      ]);
+      final now = DateTime.now().toUtc();
+      const sub20 = Board(
+        id: '64',
+        name: '只讨论 2.0',
+        parentId: '2',
+        isSubforum: true,
+      );
+      List<ThreadSummary> makeThreads(String bid, String prefix) =>
+          <ThreadSummary>[
+            for (var i = 0; i < 12; i++)
+              ThreadSummary(
+                id: '${bid}_$i',
+                boardId: bid,
+                title: '$prefix 讨论主题 #$i',
+                authorName: '作者$i',
+                authorId: 'u$i',
+                createdDate: now,
+                replyCount: 10 + i,
+                viewCount: 100 + i * 10,
+                lastPostAt: now.subtract(Duration(minutes: i * 5)),
+                lastPosterName: '回帖$i',
+              ),
+          ];
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        return ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 1,
+          mode: mode,
+          subforums: boardId == '2' ? const <Board>[sub20] : const <Board>[],
+          threads: makeThreads(boardId, '版块$boardId'),
+        );
+      });
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        catalog: catalog,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      await tester.binding.setSurfaceSize(const Size(375, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      Future<void> drain() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 15)),
+          );
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await drain();
+
+      // 3+ visible root boards -> frameless Board Atlas trigger shown.
+      expect(find.byKey(const Key('feed_board_atlas_trigger')), findsOneWidget);
+      expect(find.byKey(const Key('feed_single_board_title')), findsNothing);
+
+      // Search anchor is locked to the far right edge of Tier 1.
+      final expandedSearchRect = tester.getRect(
+        find.byKey(const Key('feed_search_anchor_btn')),
+      );
+      expect(expandedSearchRect.right, closeTo(375 - 12, 1.0));
+
+      // Unread toggle causes ZERO layout shift on sort tabs or itself.
+      final unreadBefore = tester.getRect(
+        find.byKey(const Key('feed_unread_toggle')),
+      );
+      final sortBefore = tester.getRect(find.text('最新'));
+      await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+      await tester.pumpAndSettle();
+      final unreadAfter = tester.getRect(
+        find.byKey(const Key('feed_unread_toggle')),
+      );
+      final sortAfter = tester.getRect(find.text('最新'));
+      expect(unreadAfter.width, closeTo(unreadBefore.width, 0.1));
+      expect(sortAfter.left, closeTo(sortBefore.left, 0.1));
+      await tester.tap(find.byKey(const Key('feed_unread_toggle')));
+      await tester.pumpAndSettle();
+
+      // Open Board Atlas -> management entry present -> pick subforum '只讨论 2.0'
+      await tester.tap(find.byKey(const Key('feed_board_atlas_trigger')));
+      await tester.pumpAndSettle();
+      expect(find.text('版块舆图'), findsOneWidget);
+      expect(find.byKey(const Key('feed_board_manage_button')), findsOneWidget);
+      await tester.tap(find.text('只讨论 2.0'));
+      await drain();
+      expect(container.read(activeSubforumIdProvider), '64');
+      expect(
+        find.byKey(const Key('feed_subforum_clear_button')),
+        findsOneWidget,
+      );
+
+      // Inline × clears subforum back to parent board in 1 tap.
+      await tester.tap(find.byKey(const Key('feed_subforum_clear_button')));
+      await drain();
+      expect(container.read(activeSubforumIdProvider), isNull);
+      expect(find.text('版块2 讨论主题 #0'), findsOneWidget);
+
+      // Horizontal swipe left on board trigger cycles to Buy & Sell (id='6').
+      await tester.fling(
+        find.byKey(const Key('feed_board_atlas_trigger')),
+        const Offset(-80, 0),
+        600,
+      );
+      await drain();
+      expect(container.read(activeParentBoardProvider), '6');
+
+      // Scroll down -> 40px collapsed mobile bar appears with search locked at the exact same far-right edge!
+      final scroll = tester.widget<ListView>(find.byType(ListView)).controller!;
+      scroll.jumpTo(120);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('feed_collapsed_masthead')), findsOneWidget);
+      final collapsedSearchRect = tester.getRect(
+        find.byKey(const Key('feed_search_anchor_btn')),
+      );
+      expect(collapsedSearchRect.right, closeTo(expandedSearchRect.right, 1.0));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      container.dispose();
+      scheduler.close();
+      await tester.runAsync<void>(() => db.close());
+    },
   );
 }

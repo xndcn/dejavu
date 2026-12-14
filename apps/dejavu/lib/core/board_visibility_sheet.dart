@@ -22,6 +22,16 @@ abstract final class BoardVisibilityManager {
 
   static bool get hasActivePopover => _activeDismiss != null;
 
+  static void registerActivePopover(VoidCallback? dismiss) {
+    _activeDismiss = dismiss;
+  }
+
+  static void clearActivePopover(VoidCallback? target) {
+    if (target == null || identical(_activeDismiss, target)) {
+      _activeDismiss = null;
+    }
+  }
+
   static bool dismissActivePopover() {
     final dismiss = _activeDismiss;
     if (dismiss == null) return false;
@@ -36,27 +46,34 @@ abstract final class BoardVisibilityManager {
   ///   and global `Esc` registry hook.
   /// - Mobile or unanchored calls (e.g. Command Palette): `showEditorialAdaptiveSheet`
   ///   wrapped in `EditorialSheetContainer`.
-  static Future<void> open(BuildContext context, {Rect? anchorRect}) async {
+  static Future<void> open(
+    BuildContext context, {
+    Rect? anchorRect,
+    EditorialPopoverHorizontalAlign align =
+        EditorialPopoverHorizontalAlign.right,
+  }) async {
     final isWide =
         MediaQuery.sizeOf(context).width >= DejavuThemeTokens.mediumBreakpoint;
     if (isWide && anchorRect != null) {
       dismissActivePopover();
+      VoidCallback? registeredClose;
       await showEditorialAnchoredPopover<void>(
         context: context,
         anchorRect: anchorRect,
         width: 320,
         margin: 12,
         gap: 6,
-        align: EditorialPopoverHorizontalAlign.right,
+        align: align,
         barrierLabel: '关闭版块显示与顺序',
         surfaceKey: const Key('board_visibility_popover'),
         padding: const EdgeInsets.all(14),
         builder: (popCtx, close) {
+          registeredClose = close;
           _activeDismiss = close;
           return const _BoardVisibilityPopoverBody();
         },
       ).whenComplete(() {
-        _activeDismiss = null;
+        clearActivePopover(registeredClose);
       });
       return;
     }
