@@ -504,6 +504,7 @@ class GenkitAgentRunner {
     LlmCancelToken? cancelToken,
     bool Function(String toolName)? onToolSkipRequested,
     void Function(String delta)? onTextDelta,
+    String? maxTurnsSynthesisPrompt,
     AiRunTraceController? runTraceController,
     String? runTitle,
     String? stageLabel,
@@ -717,22 +718,24 @@ class GenkitAgentRunner {
             stageLabel: stageLabel ?? '上限收尾汇总',
             onTraceEvent: runTrace.recordLlmTurn,
           );
-          final synthesisInstruction = await prompts.resolveInstruction(
+          final resolvedDefaultSynth = await prompts.resolveInstruction(
             AiPromptKey.agentMaxTurnsSynthesis,
           );
+          final synthPromptText =
+              (maxTurnsSynthesisPrompt != null &&
+                  maxTurnsSynthesisPrompt.trim().isNotEmpty)
+              ? maxTurnsSynthesisPrompt.trim()
+              : (resolvedDefaultSynth.isNotEmpty
+                    ? resolvedDefaultSynth
+                    : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。');
           final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
             model: finalModel,
+            system: systemPrompt,
             messages: <gk.Message>[
               ...result.messages,
               gk.Message(
                 role: gk.Role.user,
-                content: <gk.Part>[
-                  gk.TextPart(
-                    text: synthesisInstruction.isNotEmpty
-                        ? synthesisInstruction
-                        : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。',
-                  ),
-                ],
+                content: <gk.Part>[gk.TextPart(text: synthPromptText)],
               ),
             ],
             maxTurns: 1,

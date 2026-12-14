@@ -1186,6 +1186,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                             aiTaskOrchestratorProvider.notifier,
                                           )
                                           .cancel(dailyTaskId),
+                                      onSkipTool: (tool) => ref
+                                          .read(
+                                            aiTaskOrchestratorProvider.notifier,
+                                          )
+                                          .requestSkipTool(dailyTaskId, tool),
                                       onDiscardPartialEdition:
                                           _discardPartialEdition,
                                       onJumpFloor: _jumpToCardFloor,
@@ -1309,6 +1314,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               steps: liveSteps,
               elapsedMs: dailyTask?.liveElapsedMs(nowMs) ?? 0,
               effortLabel: snap?.effortLabel,
+              onSkipTool: (tool) => ref
+                  .read(aiTaskOrchestratorProvider.notifier)
+                  .requestSkipTool(dailyTaskId, tool),
               onStop: () => ref
                   .read(aiTaskOrchestratorProvider.notifier)
                   .cancel(dailyTaskId),
@@ -2015,6 +2023,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             onStopRecap: () => ref
                 .read(aiTaskOrchestratorProvider.notifier)
                 .cancel(dailyTaskId),
+            onSkipTool: (tool) => ref
+                .read(aiTaskOrchestratorProvider.notifier)
+                .requestSkipTool(dailyTaskId, tool),
             onJumpThread: (tid, title, bid, floor, pid) => _peekDailyThread(
               tid,
               title: title,

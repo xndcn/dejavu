@@ -130,12 +130,11 @@
 ## 5. 全站生产切流、提示词工坊与开发者调试工具集成
 
 - **全站生产服务统一接线**：
-  - `ForumResearchAgent`（今日增量日报 Stage 2、历史日报/个人回顾、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（日报日期与 `/current/candidates.tsv`、成员 `/current/member/`、预登记 `[T#]` 别名），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词（`maxTurns: 8`）；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
+  - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验，追平 `maxTurns: 5`、回顾 `maxTurns: 4`；成员画像挂载 `/current/member/`；全局搜索 `maxTurns: 8`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`），默认 `maxTurns: 6`；
   - `ThreadSummaryService`（单帖总结启用工具路径）：挂载 `/current/thread/` 并默认关闭 `remoteForumEnabled`（仅用本地 `sql`/`sh` + 可选联网 `web_search`/`fetch_url`）；
   - `DailyRecapService`：经 `DejavuVfsToolset` 提供 `sql`/`sh`/`forum_sync`（+ 可选联网）。
-- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，收敛为 28 项（关闭交易扩展 27 项）：
-  - 内部控制语：`agentVfsToolGuide`（默认全局注入全部 Agent 会话，取代旧 `agentEditionToolGuide`）；
+- **提示词工坊（`PromptRegistry`）**：移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与废弃专题/雷达模板，收敛为 29 项（关闭交易扩展 28 项）：
   - 工具 Schema：`toolSql`、`toolSh`、`toolForumSync`、`toolWebSearch`、`toolFetchUrl`（5 个正交工具）；
   - 「全量系统提示词总览」直接展示生产态 5 工具拼装与 Schema Token 估算。
 - **开发者调试工作台（`DebugAiLabTab` & `DebugAiRunInspector`）**：

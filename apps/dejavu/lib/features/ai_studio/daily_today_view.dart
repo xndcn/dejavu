@@ -32,6 +32,7 @@ class DailyTodayView extends StatefulWidget {
     required this.boardLabel,
     required this.onTriggerCatchup,
     required this.onStopCatchup,
+    this.onSkipTool,
     required this.onDiscardPartialEdition,
     required this.onJumpFloor,
     required this.onOpenThread,
@@ -67,6 +68,7 @@ class DailyTodayView extends StatefulWidget {
   final String Function(String boardId) boardLabel;
   final VoidCallback onTriggerCatchup;
   final VoidCallback onStopCatchup;
+  final void Function(String toolName)? onSkipTool;
   final ValueChanged<String> onDiscardPartialEdition;
   final void Function(CatchupCard card, int floor, String? postId) onJumpFloor;
   final void Function(String threadId, String title, String boardId)
@@ -226,6 +228,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             ? widget.elapsedMs
             : (snap?.elapsedMs ?? 0),
         effortLabel: snap?.effortLabel,
+        onSkipTool: widget.onSkipTool,
         onStop: widget.onStopCatchup,
       );
     }

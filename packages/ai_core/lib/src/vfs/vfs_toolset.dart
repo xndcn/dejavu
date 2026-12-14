@@ -506,11 +506,12 @@ class DejavuVfsToolset {
             : _clipRunes(posts.first.content.plainText(), 140),
         meta: meta != null ? forum.catalog.label(meta.boardId) : '',
       );
-      vfs.markThreadActive(tid, aliasKey: cite.key);
+      final citeKey = vfs.preferredCiteKeyFor(tid) ?? cite.key;
+      vfs.markThreadActive(tid, aliasKey: citeKey);
       return <String, dynamic>{
         'ok': true,
         'tid': tid,
-        'cite_key': '[${cite.key}]',
+        'cite_key': '[$citeKey]',
         'title': meta?.title ?? '帖子 #$tid',
         'posts_loaded': posts.length,
         'path': '/threads/$tid/posts.md',

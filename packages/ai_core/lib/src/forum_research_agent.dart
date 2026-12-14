@@ -73,12 +73,16 @@ class ForumResearchAgent {
     List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onLedger,
+    bool Function(String toolName)? onToolSkipRequested,
     void Function(CatchupEdition partialEdition)? onEditionUpdate,
   }) => _catchupPipeline.runDailyCatchup(
     dateKey: dateKey,
     boardIds: boardIds,
     cancelToken: cancelToken,
     onProgress: onProgress,
+    onLedger: onLedger,
+    onToolSkipRequested: onToolSkipRequested,
     onEditionUpdate: onEditionUpdate,
   );
 
@@ -115,11 +119,15 @@ class ForumResearchAgent {
     List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onLedger,
+    bool Function(String toolName)? onToolSkipRequested,
   }) => _catchupPipeline.runDayRecap(
     dateKey: dateKey,
     boardIds: boardIds,
     cancelToken: cancelToken,
     onProgress: onProgress,
+    onLedger: onLedger,
+    onToolSkipRequested: onToolSkipRequested,
   );
 
   /// Loads the local consolidated [ReaderMemoryProfile] (expired quests pruned).

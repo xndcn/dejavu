@@ -95,12 +95,36 @@ void main() {
       );
       expect(recap.text, contains('读者偏好与记忆：\n（未设置）'));
 
-      // Full system prompt preview treats all daily/memory prompts as standalone (no VFS tools).
+      // Full system prompt preview exposes VFS tools (sql/sh/forum_sync, no web)
+      // for Hybrid VFS Editor Agent scenarios (`dailyCatchupBrief`, `dailyDayRecap`),
+      // while keeping legacy card/triage and dreaming prompts standalone.
       for (final key in const <AiPromptKey>[
         AiPromptKey.dailyCatchupBrief,
+        AiPromptKey.dailyDayRecap,
+      ]) {
+        final fullPreview = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: key,
+          webMode: FullPromptPreviewWebMode.clientWeb,
+        );
+        expect(
+          fullPreview.tools.map((t) => t.name),
+          containsAll(<String>['sql', 'sh', 'forum_sync']),
+          reason: '${key.name} should expose bounded VFS tools',
+        );
+        expect(
+          fullPreview.tools.map((t) => t.name),
+          isNot(contains('web_search')),
+          reason: '${key.name} keeps web_search disabled',
+        );
+        expect(
+          fullPreview.includedPromptKeys,
+          contains(AiPromptKey.agentVfsToolGuide),
+        );
+      }
+      for (final key in const <AiPromptKey>[
         AiPromptKey.dailyCatchupTriage,
         AiPromptKey.dailyCatchupCard,
-        AiPromptKey.dailyDayRecap,
         AiPromptKey.readerMemoryDream,
       ]) {
         final fullPreview = composeFullSystemPromptPreview(

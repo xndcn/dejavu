@@ -365,10 +365,8 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   // with buildAgentToolSystemPrompt.
   if (scenarioKey == AiPromptKey.threadQaFollowups ||
       scenarioKey == AiPromptKey.floorExplainQuestion ||
-      scenarioKey == AiPromptKey.dailyCatchupBrief ||
       scenarioKey == AiPromptKey.dailyCatchupTriage ||
       scenarioKey == AiPromptKey.dailyCatchupCard ||
-      scenarioKey == AiPromptKey.dailyDayRecap ||
       scenarioKey == AiPromptKey.readerMemoryDream) {
     return FullSystemPromptPreview(
       scenarioKey: scenarioKey,
@@ -379,9 +377,13 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
     );
   }
 
+  final isDailyHybridAgent =
+      scenarioKey == AiPromptKey.dailyCatchupBrief ||
+      scenarioKey == AiPromptKey.dailyDayRecap;
   final isThreadScope = !def.isEdition;
-  final webEnabled = webMode != FullPromptPreviewWebMode.offline;
-  final useNative = webMode == FullPromptPreviewWebMode.nativeWeb;
+  final webEnabled =
+      !isDailyHybridAgent && webMode != FullPromptPreviewWebMode.offline;
+  final useNative = webEnabled && webMode == FullPromptPreviewWebMode.nativeWeb;
 
   included.add(AiPromptKey.agentVfsToolGuide);
   final customVfsGuide = resolvePart(AiPromptKey.agentVfsToolGuide);

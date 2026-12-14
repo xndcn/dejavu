@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'citations.dart';
 import 'daily_catchup.dart';
 import 'daily_catchup_validator.dart';
 import 'editorial_request.dart';
@@ -15,7 +16,11 @@ import 'openai_compatible_provider.dart';
 import 'progress.dart';
 import 'prompt_registry.dart';
 import 'reader_memory.dart';
+import 'step_ledger.dart';
 import 'stores.dart';
+import 'vfs/forum_vfs.dart';
+import 'vfs/vfs_toolset.dart';
+import 'web_search_policy.dart';
 
 /// Internal execution engine for `ForumResearchAgent.runDailyCatchup`,
 /// `regenerateCatchupCard`, `discardCatchupEdition`, and `runDayRecap`.
@@ -54,17 +59,31 @@ final class DailyCatchupPipeline {
     );
   }
 
-  /// Today's manual "追平" pipeline (§4.1).
+  String? get _explicitEffortLabel {
+    final p = request.provider;
+    if (p is OpenAiCompatibleProvider &&
+        p.reasoningEffort != LlmReasoningEffort.auto) {
+      return p.reasoningEffort.shortLabel;
+    }
+    return null;
+  }
+
+  /// Today's manual "追平" pipeline (§4.1 — Hybrid Deterministic Harness + Bounded VFS Editor Agent).
   Future<LivingArtifact> runDailyCatchup({
     String? dateKey,
     List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onLedger,
+    bool Function(String toolName)? onToolSkipRequested,
     void Function(CatchupEdition partialEdition)? onEditionUpdate,
   }) async {
     final token = cancelToken ?? LlmCancelToken();
     token.check();
-
+    final ledger = AiStepLedgerController(
+      onSnapshot: onLedger,
+      effortLabel: _explicitEffortLabel,
+    );
     final nowLocal = clock().toLocal();
     final targetDate = dateKey ?? localDateKey(nowLocal);
     final boards = (boardIds != null && boardIds.isNotEmpty)
@@ -113,6 +132,12 @@ final class DailyCatchupPipeline {
       // ── Stage 0 · Sync & Filter (Zero Token) ────────────────────────────
       final stage0Watch = Stopwatch()..start();
       final stage0Started = DateTime.now().toUtc();
+      final syncStepId = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        title: '同步版块最新帖子',
+        detail: '准备同步时间窗内活跃主题…',
+        toolName: 'forum_sync',
+      );
       final syncedBoards = <String>[];
       var boardsDone = 0;
       final sinceUtc = DateTime.fromMillisecondsSinceEpoch(
@@ -122,7 +147,6 @@ final class DailyCatchupPipeline {
       final singleBoardLabel = boards.length == 1
           ? forum.catalog.label(boards.first)
           : null;
-
       onProgress?.call(
         AiStageProgress(
           stepIndex: 1,
@@ -281,19 +305,26 @@ final class DailyCatchupPipeline {
       );
 
       stage0Watch.stop();
+      final stage0Summary =
+          '候选 ${candidates.length} 帖（追更 ${candidates.where((c) => c.following).length}）';
+      ledger.updateStep(
+        syncStepId,
+        status: AiStepStatus.done,
+        detail: stage0Summary,
+        durationMs: stage0Watch.elapsedMilliseconds,
+        artifacts: <String>['${candidates.length}帖活跃'],
+      );
       runTrace.recordStage(
         name: 'Stage 0 · 同步与筛选',
         durationMs: stage0Watch.elapsedMilliseconds,
         startedAt: stage0Started,
-        summary:
-            '候选 ${candidates.length} 帖（追更 ${candidates.where((c) => c.following).length}）',
+        summary: stage0Summary,
         metrics: <String, Object?>{
           'candidateCount': candidates.length,
           'followingCount': candidates.where((c) => c.following).length,
           'syncedBoards': syncedBoards.length,
         },
       );
-
       // Quiet threshold gate (§4.1 step 1)
       if (candidates.isEmpty ||
           (!hasFollowing &&
@@ -336,10 +367,10 @@ final class DailyCatchupPipeline {
             detail: statusLine,
           ),
         );
+        ledger.complete(receiptSummary: statusLine);
         runTrace.finish(status: 'completed', finalOutputPreview: statusLine);
         return saved;
       }
-
       // ── Stage 1 · Same-Day Story Ledger, Incremental Hydrate & Brief ─────
       final hydratedWatch = Stopwatch()..start();
       final hydratedStarted = DateTime.now().toUtc();
@@ -377,14 +408,31 @@ final class DailyCatchupPipeline {
         });
       }
 
-      final briefTargets = <_CatchupCandidate>[...followingSelected];
+      // Build full ordered catalog of window candidates (up to 120) so every
+      // thread has a stable [T#] ref in `/current/candidates.tsv` for VFS
+      // on-demand progressive disclosure, while pre-hydrating only the core
+      // top subset (`kBriefMaxHydratedThreads = 12`).
+      final orderedCandidates = <_CatchupCandidate>[...followingSelected];
       for (final c in nonFollowing) {
-        if (briefTargets.length >= kBriefMaxHydratedThreads) break;
+        if (orderedCandidates.length >= kBriefMaxCatalogCandidates) break;
         if (selectedIds.add(c.thread.id)) {
-          briefTargets.add(c);
+          orderedCandidates.add(c);
         }
       }
+      final briefTargets = orderedCandidates
+          .take(kBriefMaxHydratedThreads)
+          .toList(growable: false);
+      final catalogOnlyCandidates = orderedCandidates
+          .skip(briefTargets.length)
+          .toList(growable: false);
 
+      final hydrateStepId = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        title: '预抓核心活跃帖正文',
+        detail:
+            '预注入 ${briefTargets.length} 帖 · VFS 目录待命 ${catalogOnlyCandidates.length} 帖',
+        toolName: 'forum_sync',
+      );
       onProgress?.call(
         AiStageProgress(
           stepIndex: 2,
@@ -394,7 +442,6 @@ final class DailyCatchupPipeline {
           detail: '正文 0/${briefTargets.length}',
         ),
       );
-
       final postsByTid = <String, List<Post>>{};
       var hydratedDone = 0;
       await _runPool<_CatchupCandidate>(
@@ -590,14 +637,27 @@ final class DailyCatchupPipeline {
       }
 
       hydratedWatch.stop();
+      final hydrateSummary =
+          '已预抓 ${briefTargets.length} 帖（追更 ${followingSelected.length} · 新帖 $freshTargetCount · 续看 $deltaTargetCount）· 目录挂载 ${orderedCandidates.length} 帖';
+      ledger.updateStep(
+        hydrateStepId,
+        status: AiStepStatus.done,
+        detail: hydrateSummary,
+        durationMs: hydratedWatch.elapsedMilliseconds,
+        artifacts: <String>[
+          '预抓${briefTargets.length}帖',
+          if (catalogOnlyCandidates.isNotEmpty)
+            'VFS待命${catalogOnlyCandidates.length}帖',
+        ],
+      );
       runTrace.recordStage(
-        name: 'Stage 1 · 正文预抓',
+        name: 'Stage 1 · 正文预抓与目录投影',
         durationMs: hydratedWatch.elapsedMilliseconds,
         startedAt: hydratedStarted,
-        summary:
-            '已抓取 ${briefTargets.length} 帖正文（追更 ${followingSelected.length} · 新帖 $freshTargetCount · 续看 $deltaTargetCount）',
+        summary: hydrateSummary,
         metrics: <String, Object?>{
           'hydratedCount': briefTargets.length,
+          'catalogCount': orderedCandidates.length,
           'followingCount': followingSelected.length,
           'freshCount': freshTargetCount,
           'deltaCount': deltaTargetCount,
@@ -605,7 +665,39 @@ final class DailyCatchupPipeline {
         },
       );
 
-      // ── Stage 2 · Single Unified Editorial Brief Pass ────────────────────
+      // Build `/current/candidates.tsv` & stable [T#] alias map for ALL
+      // ordered window candidates (pre-hydrated T1..Tk + VFS-discoverable Tk+1..Tn).
+      final refByTid = <String, String>{};
+      final candByTid = <String, _CatchupCandidate>{};
+      final threadAliases = <String, String>{};
+      final candidatesTsvBuf = StringBuffer()
+        ..writeln(
+          'ref\ttid\tstatus\thydrated\tboard\twin_replies\ttotal_replies\ttitle',
+        );
+      for (var i = 0; i < orderedCandidates.length; i++) {
+        final c = orderedCandidates[i];
+        final ref = 'T${i + 1}';
+        refByTid[c.thread.id] = ref;
+        candByTid[c.thread.id] = c;
+        threadAliases[ref] = c.thread.id;
+        final priorRec = priorContext.coveredByTid[c.thread.id];
+        final status = c.following
+            ? 'FOLLOW#${c.readCursorFloor ?? 1}'
+            : (priorRec != null
+                  ? 'COVERED#${priorRec.coveredMaxFloor ?? '?'}'
+                  : 'NEW');
+        final isHydrated = i < briefTargets.length ? 'yes' : 'no';
+        final cleanTitle = c.thread.title
+            .replaceAll(RegExp(r'[\t\r\n]+'), ' ')
+            .trim();
+        candidatesTsvBuf.writeln(
+          '$ref\t${c.thread.id}\t$status\t$isHydrated\t'
+          '${forum.catalog.label(c.thread.boardId)}\t'
+          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle',
+        );
+      }
+
+      // ── Stage 2 · Bounded VFS Editor Agent (with Plain Single-Shot Fallback) ──
       token.check();
       onProgress?.call(
         AiStageProgress(
@@ -614,8 +706,8 @@ final class DailyCatchupPipeline {
           fraction: 0.65,
           title: isDeltaEdition ? '对比今日已报台账并编排增量简报' : '总编通览编排简报',
           detail: isDeltaEdition
-              ? '新帖 $freshTargetCount · 续看 $deltaTargetCount · 仅报实质变化'
-              : '聚合 ${briefTargets.length} 帖正文 · 兼顾破茧视野',
+              ? '新帖 $freshTargetCount · 续看 $deltaTargetCount · 可按需翻阅 VFS 目录'
+              : '聚合 ${briefTargets.length} 帖正文 · VFS 挂载 ${orderedCandidates.length} 帖待查',
         ),
       );
       final stage2Watch = Stopwatch()..start();
@@ -634,38 +726,182 @@ final class DailyCatchupPipeline {
       final modeHeader = isDeltaEdition
           ? '刊期模式：增量续刊（今日第 ${priorContext.priorEditionCount + 1} 期 · 接续今日前情，只写本窗新变化/新冒头/真实反转，严禁复述已报旧结论）'
           : '刊期模式：今日首期（撰写今日一句气象与完整头版导读）';
+      final catalogHint = catalogOnlyCandidates.isEmpty
+          ? ''
+          : '其余 ${catalogOnlyCandidates.length} 篇活跃帖完整目录已挂载在 `/current/candidates.tsv`（[T${briefTargets.length + 1}]..[T${orderedCandidates.length}]），如有遗珠好帖或破茧候选用 `sh`/`forum_sync` 按需查阅。';
       final userMsg = <String>[
         '刊期：$targetDate　时间窗：${_hm(fromLocal)} → ${_hm(nowLocal)}　版块：$boardHeader',
         modeHeader,
-        '本窗活跃 ${candidates.length} 帖，已抓取前 ${briefTargets.length} 帖正文（其中追更 ${followingSelected.length} 帖；本窗未报新帖 $freshTargetCount 帖、今日已报续看 $deltaTargetCount 帖）',
+        '本窗活跃 ${candidates.length} 帖，已预抓核心 ${briefTargets.length} 帖正文（其中追更 ${followingSelected.length} 帖；本窗未报新帖 $freshTargetCount 帖、今日已报续看 $deltaTargetCount 帖）',
+        if (catalogHint.isNotEmpty) catalogHint,
         if (priorContext.ledgerBlock.isNotEmpty) ...<String>[
           '',
           '=== 今日前期已报台账（严格防复述：repeat 直接跳过，仅 update 标 is_update:true 且标题直写新变化） ===',
           priorContext.ledgerBlock,
         ],
         '',
-        '=== 已抓取正文的核心活跃帖 ===',
+        '=== 已预抓正文的核心活跃帖 ===',
         hydratedBlocks.join('\n\n'),
       ].join('\n');
 
-      final res = await request.stream(
-        forum.siteId,
-        AiFeature.dailyChronicle,
-        <LlmMessage>[
-          LlmMessage.system(resolvedBriefPrompt.text),
-          LlmMessage.user(userMsg),
-        ],
-        cancelToken: token,
-        streaming: false,
-        temperature: 0.2,
-        runTraceController: runTrace,
-        stageLabel: isDeltaEdition ? 'Stage 2 · 增量简报成稿' : 'Stage 2 · 总编通览简报',
-      );
-      totalPromptTokens += res.usage.promptTokens;
-      totalCompletionTokens += res.usage.completionTokens;
+      final useVfsAgent = request.provider is GenkitCapableProvider;
+      String rawBriefText;
+      var vfsExpandedCount = 0;
+      if (useVfsAgent) {
+        final collector = AiCitationCollector();
+        final overrides = await prompts.loadOverrideMap();
+        final toolset = DejavuVfsToolset(
+          forum: forum,
+          citations: collector,
+          cancelToken: token,
+          focus: ForumVfsFocus(
+            taskTitle: isDeltaEdition ? '今日增量追平' : '今日追平总编简报',
+            dateKey: targetDate,
+            candidatesTsv: candidatesTsvBuf.toString(),
+            extraContextMd: priorContext.ledgerBlock.isEmpty
+                ? null
+                : '# 今日前期已报台账\n\n${priorContext.ledgerBlock}',
+            scopedBoardIds: boards,
+          ),
+          threadAliases: const <String, String>{},
+          prompts: prompts,
+          promptOverrides: overrides,
+          clock: clock,
+        );
+        for (final entry in threadAliases.entries) {
+          toolset.vfs.markThreadActive(
+            entry.value,
+            aliasKey: entry.key,
+            activate: false,
+          );
+        }
+        final systemPrompt = await resolveAgentToolSystemPrompt(
+          prompts: prompts,
+          basePrompt: resolvedBriefPrompt.text,
+          webSearchEnabled: false,
+          useNativeWebSearch: false,
+          isThreadScope: false,
+          vfsGuideManifest: toolset.vfs.renderVfsGuide(),
+        );
+        final agentRes = await request.runAgent(
+          forum.siteId,
+          AiFeature.dailyChronicle,
+          systemPrompt: systemPrompt,
+          messages: <LlmMessage>[LlmMessage.user(userMsg)],
+          tools: toolset.buildTools(
+            webEnabled: false,
+            remoteForumEnabled: true,
+          ),
+          maxTurns: kBriefAgentMaxTurns,
+          temperature: 0.2,
+          webSearchEnabled: false,
+          citationCollector: collector,
+          ledgerController: ledger,
+          cancelToken: token,
+          onToolSkipRequested: onToolSkipRequested,
+          maxTurnsSynthesisPrompt:
+              '已达到 VFS 查阅步数上限，请立即停止调用工具，严格按系统提示词约定的 JSON 格式直接输出最终追平简报 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
+          runTraceController: runTrace,
+          runTitle: '今日追平$boardTitleSuffix · ${_hm(nowLocal)}',
+          stageLabel: isDeltaEdition
+              ? 'Stage 2 · VFS 增量简报 Agent'
+              : 'Stage 2 · VFS 总编通览 Agent',
+        );
+        rawBriefText = agentRes.text;
+        totalPromptTokens += agentRes.usage.promptTokens;
+        totalCompletionTokens += agentRes.usage.completionTokens;
+
+        // Dynamically register/refresh any thread the Agent inspected via
+        // VFS (`sh`/`sql`/`forum_sync`) so cold/unhydrated threads and newly
+        // inspected floors validate cleanly and receive clickable [T#楼] chips.
+        final inspectedTids = <String>{
+          ...toolset.vfs.activeThreadIds,
+          for (final c in collector.sources)
+            if (c.threadId != null && c.threadId!.isNotEmpty) c.threadId!,
+        };
+        for (final tid in inspectedTids) {
+          final cand = candByTid[tid];
+          final ref = refByTid[tid];
+          if (cand == null || ref == null) continue;
+          final cachedPosts = await forum.loadCachedThreadPosts(tid);
+          if (cachedPosts.isEmpty) continue;
+          final resolved = resolvePostFloors(cachedPosts);
+          if (resolved.isEmpty) continue;
+          final postIdByFloor = <int, String>{
+            for (final e in resolved) e.floor: e.post.id,
+          };
+          final allFloors = <int>{for (final e in resolved) e.floor};
+          final priorRec = priorContext.coveredByTid[tid];
+          final prevMeta = threadsByRef[ref];
+          if (prevMeta == null) {
+            vfsExpandedCount++;
+            final maxFloor = resolved.last.floor;
+            threadsByRef[ref] = BriefThreadInputMeta(
+              ref: ref,
+              threadId: tid,
+              boardId: cand.thread.boardId,
+              title: cand.thread.title,
+              following: cand.following,
+              readCursorFloor: cand.readCursorFloor,
+              windowReplies: cand.windowReplies ?? resolved.length,
+              coveredMaxFloor: maxFloor,
+              previouslyCoveredToday: priorRec != null,
+              validFloors: allFloors,
+              fallbackJumpFloor: resolved.first.floor,
+              postIdByFloor: postIdByFloor,
+            );
+          } else {
+            final mergedFloors = <int>{...prevMeta.validFloors, ...allFloors};
+            final mergedPostIds = <int, String>{
+              ...prevMeta.postIdByFloor,
+              ...postIdByFloor,
+            };
+            final mergedMax = math.max(
+              prevMeta.coveredMaxFloor ?? 0,
+              resolved.last.floor,
+            );
+            threadsByRef[ref] = BriefThreadInputMeta(
+              ref: prevMeta.ref,
+              threadId: prevMeta.threadId,
+              boardId: prevMeta.boardId,
+              title: prevMeta.title,
+              following: prevMeta.following,
+              readCursorFloor: prevMeta.readCursorFloor,
+              windowReplies: prevMeta.windowReplies,
+              coveredMaxFloor: mergedMax > 0 ? mergedMax : null,
+              previouslyCoveredToday: prevMeta.previouslyCoveredToday,
+              validFloors: mergedFloors,
+              fallbackJumpFloor: prevMeta.fallbackJumpFloor,
+              postIdByFloor: mergedPostIds,
+            );
+          }
+        }
+      } else {
+        final synthStepId = ledger.startStep(
+          phase: AiRunPhase.streaming,
+          title: isDeltaEdition ? '对比今日已报台账并编排增量简报' : '总编通览编排简报',
+        );
+        final res = await request.stream(
+          forum.siteId,
+          AiFeature.dailyChronicle,
+          <LlmMessage>[
+            LlmMessage.system(resolvedBriefPrompt.text),
+            LlmMessage.user(userMsg),
+          ],
+          cancelToken: token,
+          streaming: false,
+          temperature: 0.2,
+          runTraceController: runTrace,
+          stageLabel: isDeltaEdition ? 'Stage 2 · 增量简报成稿' : 'Stage 2 · 总编通览简报',
+        );
+        ledger.updateStep(synthStepId, status: AiStepStatus.done);
+        rawBriefText = res.text;
+        totalPromptTokens += res.usage.promptTokens;
+        totalCompletionTokens += res.usage.completionTokens;
+      }
 
       final validated = validateDailyBriefOutput(
-        rawText: res.text,
+        rawText: rawBriefText,
         threadsByRef: threadsByRef,
         isDelta: isDeltaEdition,
       );
@@ -708,16 +944,19 @@ final class DailyCatchupPipeline {
 
       stage2Watch.stop();
       runTrace.recordStage(
-        name: 'Stage 2 · 总编通览成稿',
+        name: useVfsAgent ? 'Stage 2 · VFS Agent 总编成稿' : 'Stage 2 · 总编通览成稿',
         durationMs: stage2Watch.elapsedMilliseconds,
         startedAt: stage2Started,
         summary:
-            '追更 ${brief.followUpdates.length} · 头条 ${brief.leadStories.length} · 速览 ${brief.quickScan.length} · 破茧 ${brief.serendipity.length} · 丢弃 $totalDroppedClaims',
+            '追更 ${brief.followUpdates.length} · 头条 ${brief.leadStories.length} · 速览 ${brief.quickScan.length} · 破茧 ${brief.serendipity.length}'
+            '${vfsExpandedCount > 0 ? ' · VFS深挖 $vfsExpandedCount 帖' : ''} · 丢弃 $totalDroppedClaims',
         metrics: <String, Object?>{
           'candidateCount': candidates.length,
           'leadCount': brief.leadStories.length,
           'quickScanCount': brief.quickScan.length,
           'serendipityCount': brief.serendipity.length,
+          'vfsAgentEnabled': useVfsAgent,
+          'vfsExpandedCount': vfsExpandedCount,
           'droppedClaims': totalDroppedClaims,
           if (validated.lengthWarnings.isNotEmpty)
             'lengthWarnings': validated.lengthWarnings,
@@ -731,6 +970,12 @@ final class DailyCatchupPipeline {
         scopedBoardId: scopedBoardId,
         edition: finalEdition,
       );
+      if (!useVfsAgent) {
+        ledger.complete(
+          receiptSummary:
+              '${brief.leadStories.length} 条头条 · ${brief.quickScan.length} 条速览',
+        );
+      }
       onProgress?.call(
         AiStageProgress(
           stepIndex: 3,
@@ -748,6 +993,11 @@ final class DailyCatchupPipeline {
       );
       return saved;
     } catch (e) {
+      if (e is LlmCancelledException) {
+        ledger.setPhase(AiRunPhase.cancelled, headline: '已停止追平');
+      } else {
+        ledger.setPhase(AiRunPhase.failed, headline: '追平失败');
+      }
       runTrace.finish(
         status: e is LlmCancelledException ? 'cancelled' : 'error',
         error: e,
@@ -897,10 +1147,15 @@ final class DailyCatchupPipeline {
     List<String>? boardIds,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
+    StepLedgerCallback? onLedger,
+    bool Function(String toolName)? onToolSkipRequested,
   }) async {
     final token = cancelToken ?? LlmCancelToken();
     token.check();
-
+    final ledger = AiStepLedgerController(
+      onSnapshot: onLedger,
+      effortLabel: _explicitEffortLabel,
+    );
     final nowLocal = clock().toLocal();
     final todayKey = localDateKey(nowLocal);
     if (dateKey.compareTo(todayKey) >= 0) {
@@ -938,6 +1193,12 @@ final class DailyCatchupPipeline {
       // ── Stage 0 · Zero-Token Collection ─────────────────────────────────
       final stage0Watch = Stopwatch()..start();
       final stage0Started = DateTime.now().toUtc();
+      final collectStepId = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        title: '整理当日阅读足迹与同版块讨论',
+        detail: '读取本地足迹、划线/笔记与错过候选…',
+        toolName: 'sql',
+      );
       onProgress?.call(
         const AiStageProgress(
           stepIndex: 1,
@@ -1355,12 +1616,23 @@ final class DailyCatchupPipeline {
       }
 
       stage0Watch.stop();
+      final stage0RecapSummary =
+          '足迹 ${footprints.length} 帖（活跃 ${activeReadExcerptBlocks.length}，安静 ${quietReads.length}）· 错过候选 ${topMissed.length} 帖';
+      ledger.updateStep(
+        collectStepId,
+        status: AiStepStatus.done,
+        detail: stage0RecapSummary,
+        durationMs: stage0Watch.elapsedMilliseconds,
+        artifacts: <String>[
+          '足迹${footprints.length}帖',
+          '错过${topMissed.length}帖',
+        ],
+      );
       runTrace.recordStage(
         name: 'Stage 0 · 收集足迹与同版块讨论',
         durationMs: stage0Watch.elapsedMilliseconds,
         startedAt: stage0Started,
-        summary:
-            '足迹 ${footprints.length} 帖（活跃 ${activeReadExcerptBlocks.length}，安静 ${quietReads.length}）· 错过候选 ${topMissed.length} 帖',
+        summary: stage0RecapSummary,
         metrics: <String, Object?>{
           'footprintCount': footprints.length,
           'quietReadCount': quietReads.length,
@@ -1369,8 +1641,38 @@ final class DailyCatchupPipeline {
         },
       );
 
-      // ── Stage 1 · Single LLM Call (`dailyDayRecap`) ─────────────────────
-      token.check();
+      // Build `/current/candidates.tsv` & stable [R#]/[M#] alias map for
+      // on-demand VFS lookup (e.g. inspecting a `[title_only]` missed thread
+      // or checking `/me/highlights/` & `/me/notes/` before finalizing recap).
+      final recapAliases = <String, String>{};
+      final missedRefByTid = <String, String>{};
+      final readRefByTid = <String, String>{};
+      final recapCandidatesTsv = StringBuffer()
+        ..writeln(
+          'ref\tkind\ttid\tboard\thas_excerpt\treplies\tday_replies\ttitle',
+        );
+      for (final entry in readRefs.entries) {
+        final r = entry.value;
+        recapAliases[entry.key] = r.threadId;
+        readRefByTid[r.threadId] = entry.key;
+        final cleanTitle = r.title.replaceAll(RegExp(r'[\t\r\n]+'), ' ').trim();
+        recapCandidatesTsv.writeln(
+          '${entry.key}\tREAD\t${r.threadId}\t${forum.catalog.label(r.boardId)}\t'
+          '${r.validFloors.isNotEmpty ? 'yes' : 'no'}\t\t${r.afterReplies}\t$cleanTitle',
+        );
+      }
+      for (final entry in missedRefs.entries) {
+        final m = entry.value;
+        recapAliases[entry.key] = m.threadId;
+        missedRefByTid[m.threadId] = entry.key;
+        final cleanTitle = m.title.replaceAll(RegExp(r'[\t\r\n]+'), ' ').trim();
+        recapCandidatesTsv.writeln(
+          '${entry.key}\tMISSED\t${m.threadId}\t${forum.catalog.label(m.boardId)}\t'
+          '${m.hasExcerpts ? 'yes' : 'no'}\t${m.replyCount}\t${m.dayReplies ?? ''}\t$cleanTitle',
+        );
+      }
+
+      // ── Stage 1 · Bounded VFS Recap Agent (with Plain Single-Shot Fallback) ─
       onProgress?.call(
         const AiStageProgress(
           stepIndex: 2,
@@ -1422,22 +1724,152 @@ final class DailyCatchupPipeline {
         ],
       ].join('\n');
 
-      final res = await request.stream(
-        forum.siteId,
-        AiFeature.dailyRecap,
-        <LlmMessage>[
-          LlmMessage.system(resolvedPrompt.text),
-          LlmMessage.user(userMsg),
-        ],
-        cancelToken: token,
-        streaming: false,
-        temperature: 0.2,
-        runTraceController: runTrace,
-        stageLabel: 'Stage 1 · 日终回顾',
-      );
+      final useVfsAgent = request.provider is GenkitCapableProvider;
+      String rawRecapText;
+      var vfsExpandedMissed = 0;
+      if (useVfsAgent) {
+        final collector = AiCitationCollector();
+        final overrides = await prompts.loadOverrideMap();
+        final toolset = DejavuVfsToolset(
+          forum: forum,
+          citations: collector,
+          cancelToken: token,
+          focus: ForumVfsFocus(
+            taskTitle: '$dateKey 日终回顾',
+            dateKey: dateKey,
+            candidatesTsv: recapCandidatesTsv.toString(),
+            scopedBoardIds: footprintBoardIds.isEmpty
+                ? boardIds
+                : footprintBoardIds,
+          ),
+          threadAliases: const <String, String>{},
+          prompts: prompts,
+          promptOverrides: overrides,
+          clock: clock,
+        );
+        for (final entry in recapAliases.entries) {
+          toolset.vfs.markThreadActive(
+            entry.value,
+            aliasKey: entry.key,
+            activate: false,
+          );
+        }
+        final systemPrompt = await resolveAgentToolSystemPrompt(
+          prompts: prompts,
+          basePrompt: resolvedPrompt.text,
+          webSearchEnabled: false,
+          useNativeWebSearch: false,
+          isThreadScope: false,
+          vfsGuideManifest: toolset.vfs.renderVfsGuide(),
+        );
+        final agentRes = await request.runAgent(
+          forum.siteId,
+          AiFeature.dailyRecap,
+          systemPrompt: systemPrompt,
+          messages: <LlmMessage>[LlmMessage.user(userMsg)],
+          tools: toolset.buildTools(
+            webEnabled: false,
+            remoteForumEnabled: allowNetwork,
+          ),
+          maxTurns: kRecapAgentMaxTurns,
+          temperature: 0.2,
+          webSearchEnabled: false,
+          citationCollector: collector,
+          ledgerController: ledger,
+          cancelToken: token,
+          onToolSkipRequested: onToolSkipRequested,
+          maxTurnsSynthesisPrompt:
+              '已达到 VFS 查阅步数上限，请立即停止调用工具，严格按系统提示词约定的 JSON 格式直接输出最终日终回顾 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
+          runTraceController: runTrace,
+          runTitle: '$dateKey$boardTitleSuffix 日终回顾',
+          stageLabel: 'Stage 1 · VFS 日终回顾 Agent',
+        );
+        rawRecapText = agentRes.text;
+
+        // Dynamically upgrade any `[title_only]` missed thread (or read thread)
+        // that the Agent inspected via VFS / `forum_sync` into grounded excerpt
+        // evidence so citations and jump_floor validate cleanly.
+        final inspectedTids = <String>{
+          ...toolset.vfs.activeThreadIds,
+          for (final c in collector.sources)
+            if (c.threadId != null && c.threadId!.isNotEmpty) c.threadId!,
+        };
+        for (final tid in inspectedTids) {
+          final cachedPosts = await forum.loadCachedThreadPosts(tid);
+          if (cachedPosts.isEmpty) continue;
+          final resolved = resolvePostFloors(cachedPosts);
+          if (resolved.isEmpty) continue;
+          final allFloors = <int>{for (final e in resolved) e.floor};
+          final postIdByFloor = <int, String>{
+            for (final e in resolved) e.floor: e.post.id,
+          };
+          final mRef = missedRefByTid[tid];
+          if (mRef != null) {
+            final prev = missedRefs[mRef];
+            if (prev != null) {
+              if (!prev.hasExcerpts) vfsExpandedMissed++;
+              missedRefs[mRef] = RecapMissedRefInput(
+                ref: prev.ref,
+                threadId: prev.threadId,
+                boardId: prev.boardId,
+                title: prev.title,
+                replyCount: prev.replyCount,
+                dayReplies: prev.dayReplies,
+                hasExcerpts: true,
+                validFloors: <int>{...prev.validFloors, ...allFloors},
+                cardSeen: prev.cardSeen,
+                postIdByFloor: <int, String>{
+                  ...prev.postIdByFloor,
+                  ...postIdByFloor,
+                },
+              );
+            }
+          }
+          final rRef = readRefByTid[tid];
+          if (rRef != null) {
+            final prev = readRefs[rRef];
+            if (prev != null) {
+              readRefs[rRef] = RecapReadRefInput(
+                ref: prev.ref,
+                threadId: prev.threadId,
+                boardId: prev.boardId,
+                title: prev.title,
+                readCursorFloor: prev.readCursorFloor,
+                afterReplies: prev.afterReplies,
+                validFloors: <int>{...prev.validFloors, ...allFloors},
+                postIdByFloor: <int, String>{
+                  ...prev.postIdByFloor,
+                  ...postIdByFloor,
+                },
+              );
+            }
+          }
+        }
+      } else {
+        final synthStepId = ledger.startStep(
+          phase: AiRunPhase.streaming,
+          title: '生成日终回顾',
+          detail: '整理昨日手账、你走后结局与值得补看',
+        );
+        final res = await request.stream(
+          forum.siteId,
+          AiFeature.dailyRecap,
+          <LlmMessage>[
+            LlmMessage.system(resolvedPrompt.text),
+            LlmMessage.user(userMsg),
+          ],
+          cancelToken: token,
+          streaming: false,
+          temperature: 0.2,
+          runTraceController: runTrace,
+          stageLabel: 'Stage 1 · 日终回顾',
+        );
+        ledger.updateStep(synthStepId, status: AiStepStatus.done);
+        rawRecapText = res.text;
+      }
 
       final validated = validateDayRecapOutput(
-        rawText: res.text,
+        rawText: rawRecapText,
         readRefs: readRefs,
         missedRefs: missedRefs,
       );
@@ -1447,14 +1879,17 @@ final class DailyCatchupPipeline {
 
       stage1Watch.stop();
       runTrace.recordStage(
-        name: 'Stage 1 · 日终回顾成稿',
+        name: useVfsAgent ? 'Stage 1 · VFS Agent 日终回顾成稿' : 'Stage 1 · 日终回顾成稿',
         durationMs: stage1Watch.elapsedMilliseconds,
         startedAt: stage1Started,
         summary:
-            '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length} · 做梦提议 ${validated.dreamProposals.length} · 丢弃 ${validated.droppedClaims}',
+            '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length} · 做梦提议 ${validated.dreamProposals.length}'
+            '${vfsExpandedMissed > 0 ? ' · VFS查实 $vfsExpandedMissed 帖' : ''} · 丢弃 ${validated.droppedClaims}',
         metrics: <String, Object?>{
           'droppedClaims': validated.droppedClaims,
           'dreamProposalCount': validated.dreamProposals.length,
+          'vfsAgentEnabled': useVfsAgent,
+          'vfsExpandedMissed': vfsExpandedMissed,
           if (validated.lengthWarnings.isNotEmpty)
             'lengthWarnings': validated.lengthWarnings,
         },
@@ -1509,6 +1944,12 @@ final class DailyCatchupPipeline {
         updatedAtMs: nowMs,
       );
       await store.save(updatedArtifact);
+      if (!useVfsAgent) {
+        ledger.complete(
+          receiptSummary:
+              '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length}',
+        );
+      }
 
       onProgress?.call(
         const AiStageProgress(
@@ -1524,6 +1965,11 @@ final class DailyCatchupPipeline {
       );
       return updatedArtifact;
     } catch (e) {
+      if (e is LlmCancelledException) {
+        ledger.setPhase(AiRunPhase.cancelled, headline: '已停止日终回顾');
+      } else {
+        ledger.setPhase(AiRunPhase.failed, headline: '日终回顾失败');
+      }
       runTrace.finish(
         status: e is LlmCancelledException ? 'cancelled' : 'error',
         error: e,

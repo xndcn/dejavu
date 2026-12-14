@@ -32,11 +32,11 @@ class DailyRecapView extends StatelessWidget {
     required this.boardLabel,
     required this.onGenerateRecap,
     required this.onStopRecap,
+    this.onSkipTool,
     required this.onJumpThread,
     this.onResolveDreamProposal,
     super.key,
   });
-
   final String dateKey;
   final DayRecap? recap;
   final PastDayLocalStats localStats;
@@ -47,6 +47,7 @@ class DailyRecapView extends StatelessWidget {
   final String Function(String boardId) boardLabel;
   final VoidCallback onGenerateRecap;
   final VoidCallback onStopRecap;
+  final void Function(String toolName)? onSkipTool;
   final void Function(
     String threadId,
     String title,
@@ -150,6 +151,7 @@ class DailyRecapView extends StatelessWidget {
       steps: steps,
       elapsedMs: elapsedMs > 0 ? elapsedMs : (snap?.elapsedMs ?? 0),
       effortLabel: snap?.effortLabel,
+      onSkipTool: onSkipTool,
       onStop: onStopRecap,
     );
   }

@@ -7,6 +7,8 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/daily_recap_view.dart';
+import 'package:dejavu/features/ai_studio/daily_today_view.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/drift.dart' show Value;
@@ -1813,6 +1815,153 @@ void main() {
       expect(opened?.locator, const ContainingPost('pid_nested_9'));
       expect(opened?.replyCount, 42);
       expect(opened?.boardId, '6');
+    },
+  );
+
+  testWidgets(
+    'Dual-platform walkthrough: Hybrid VFS StepLedger (with canSkip tool action + Stop) renders cleanly across Compact 320px/1.5x & Expanded desktop in all 3 themes',
+    (tester) async {
+      const liveLedger = AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        headline: '正在同步远端帖子正文',
+        effortLabel: '均衡',
+        elapsedMs: 4200,
+        steps: <AiStepEntry>[
+          AiStepEntry(
+            id: 's1',
+            phase: AiRunPhase.tooling,
+            title: '同步版块最新帖子',
+            detail: '候选 42 帖（追更 3）',
+            status: AiStepStatus.done,
+            toolName: 'forum_sync',
+            durationMs: 620,
+          ),
+          AiStepEntry(
+            id: 's2',
+            phase: AiRunPhase.tooling,
+            title: '预抓核心活跃帖正文',
+            detail: '预注入 12 帖 · VFS 目录待命 30 帖',
+            status: AiStepStatus.done,
+            toolName: 'forum_sync',
+            durationMs: 910,
+          ),
+          AiStepEntry(
+            id: 's3',
+            phase: AiRunPhase.tooling,
+            title: '按需拉取冷门候选帖',
+            detail: 'forum_sync · fetch_thread(T15)',
+            status: AiStepStatus.running,
+            toolName: 'forum_sync',
+            canSkip: true,
+          ),
+        ],
+      );
+
+      for (final theme in const <DejavuThemeTokens>[
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        for (final viewport in const <({Size size, double textScale})>[
+          (size: Size(320, 760), textScale: 1.5),
+          (size: Size(1280, 860), textScale: 1.0),
+        ]) {
+          String? skippedTool;
+          var stopped = false;
+          await tester.binding.setSurfaceSize(viewport.size);
+          await tester.pumpWidget(
+            MediaQuery(
+              data: MediaQueryData(
+                size: viewport.size,
+                textScaler: TextScaler.linear(viewport.textScale),
+                disableAnimations: true,
+              ),
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(theme),
+                home: Scaffold(
+                  body: SingleChildScrollView(
+                    child: Column(
+                      children: <Widget>[
+                        DailyTodayView(
+                          editions: const <CatchupEdition>[],
+                          dismissedCardIds: const <String>{},
+                          preOpenSeenUpToMs: 0,
+                          localActiveCount: 5,
+                          lastEditionToMs: null,
+                          showCatchupBar: true,
+                          running: true,
+                          stageProgress: null,
+                          stepLedger: liveLedger,
+                          elapsedMs: 4200,
+                          streamingEdition: null,
+                          legacyEntries: const <TimelineDeltaEntry>[],
+                          focusedCardId: null,
+                          developerMode: false,
+                          currentMaxFloorByTid: const <String, int>{},
+                          invalidatedCardIds: const <String>{},
+                          regeneratingCardIds: const <String>{},
+                          boardLabel: (id) => id == '2' ? 'Discovery' : id,
+                          onTriggerCatchup: () {},
+                          onStopCatchup: () => stopped = true,
+                          onSkipTool: (tool) => skippedTool = tool,
+                          onDiscardPartialEdition: (_) {},
+                          onJumpFloor: (_, _, _) {},
+                          onOpenThread: (_, _, _) {},
+                          onToggleDismiss: (_) {},
+                        ),
+                        const SizedBox(height: 16),
+                        DailyRecapView(
+                          dateKey: '2026-12-10',
+                          recap: null,
+                          localStats: const PastDayLocalStats(
+                            footprints: <AgentDailyFootprintDetail>[],
+                            afterActivityCount: 2,
+                            sameBoardActiveCount: 15,
+                          ),
+                          running: true,
+                          stageProgress: null,
+                          stepLedger: liveLedger,
+                          elapsedMs: 4200,
+                          boardLabel: (id) => id == '2' ? 'Discovery' : id,
+                          onGenerateRecap: () {},
+                          onStopRecap: () => stopped = true,
+                          onSkipTool: (tool) => skippedTool = tool,
+                          onJumpThread: (_, _, _, _, _) {},
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          expect(tester.takeException(), isNull);
+          expect(
+            find.byKey(const Key('daily_catchup_progress_card')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('daily_recap_progress_card')),
+            findsOneWidget,
+          );
+          // Verify `跳过` button is rendered for the `canSkip: true` running
+          // VFS tool step and triggers `onSkipTool('forum_sync')`.
+          final skipBtn = find.text('跳过');
+          expect(skipBtn, findsAtLeastNWidgets(1));
+          await tester.ensureVisible(skipBtn.first);
+          await tester.tap(skipBtn.first);
+          await tester.pump();
+          expect(skippedTool, 'forum_sync');
+          // Stop button triggers onStopCatchup cleanly.
+          final stopBtn = find.text('停止').first;
+          await tester.ensureVisible(stopBtn);
+          await tester.tap(stopBtn);
+          await tester.pump();
+          expect(stopped, isTrue);
+        }
+      }
+      await tester.binding.setSurfaceSize(null);
     },
   );
 }

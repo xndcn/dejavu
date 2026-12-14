@@ -119,6 +119,7 @@ class ForumVfs extends VfsBackend {
   final Set<String> _activeThreadIds = <String>{};
   final Set<String> _activeMemberIds = <String>{};
   final Map<String, String> _threadAliases = <String, String>{};
+  final Map<String, String> _preferredCiteKeyByTid = <String, String>{};
   final Map<int, String> _currentSeqToPostId = <int, String>{};
   final Map<String, int> _currentPostIdToSeq = <String, int>{};
 
@@ -127,14 +128,25 @@ class ForumVfs extends VfsBackend {
 
   /// Records a thread as active in this session (e.g. after `forum_sync` or
   /// `sql` result discovery) so it appears in `ls /threads`.
-  void markThreadActive(String threadId, {String? aliasKey}) {
+  void markThreadActive(
+    String threadId, {
+    String? aliasKey,
+    bool activate = true,
+  }) {
     final tid = threadId.trim();
     if (tid.isEmpty) return;
-    _activeThreadIds.add(tid);
+    if (activate) _activeThreadIds.add(tid);
     if (aliasKey != null && aliasKey.isNotEmpty) {
-      _threadAliases[_normalizeAlias(aliasKey)] = tid;
+      final normAlias = _normalizeAlias(aliasKey);
+      _threadAliases[normAlias] = tid;
+      _preferredCiteKeyByTid.putIfAbsent(tid, () => normAlias);
     }
   }
+
+  /// Returns the pre-registered citation key (`T#` / `R#` / `M#`) for [threadId],
+  /// if one was bound via [markThreadActive].
+  String? preferredCiteKeyFor(String threadId) =>
+      _preferredCiteKeyByTid[threadId.trim()];
 
   /// Records a member as active in this session so it appears in `ls /members`.
   void markMemberActive(String userId) {
@@ -547,7 +559,7 @@ name: dejavu-forum-vfs
           ..writeln()
           ..writeln(focus.extraContextMd!);
       }
-      if (_threadAliases.isNotEmpty) {
+      if (_threadAliases.isNotEmpty && focus.candidatesTsv == null) {
         buf
           ..writeln()
           ..writeln('## Pre-registered Thread Citations');
@@ -890,7 +902,21 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       excerpt: excerpt,
       meta: boardLabel,
     );
-    markThreadActive(tid, aliasKey: cite.key);
+    final preferred = _preferredCiteKeyByTid[tid];
+    markThreadActive(tid, aliasKey: preferred ?? cite.key);
+    if (preferred != null && preferred != cite.key) {
+      return AiCitationSource(
+        kind: cite.kind,
+        key: preferred,
+        label: '[$preferred]',
+        title: cite.title,
+        excerpt: cite.excerpt,
+        meta: cite.meta,
+        postId: cite.postId,
+        threadId: cite.threadId,
+        url: cite.url,
+      );
+    }
     return cite;
   }
 

@@ -1586,14 +1586,16 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onProgress: (p) => _onStageProgress(taskId, p),
+                onLedger: (snap) => _onLedger(taskId, snap, effectiveEffort),
+                onToolSkipRequested: runtime.skippedTools.contains,
                 onEditionUpdate: (ed) => _onCatchupEditionUpdate(taskId, ed),
               )
             : await agent.runDayRecap(
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onProgress: (p) => _onStageProgress(taskId, p),
+                onLedger: (snap) => _onLedger(taskId, snap, effectiveEffort),
+                onToolSkipRequested: runtime.skippedTools.contains,
               );
         _completeTask(taskId, resultArtifact: result);
       },

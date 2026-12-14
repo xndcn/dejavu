@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
-
 import 'package:ai_core/ai_core.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:genkit/genkit.dart' as gk;
 import 'package:test/test.dart';
 
 class _MemStore implements LivingArtifactStore {
@@ -146,6 +146,92 @@ class _FakeProvider implements LlmProvider {
   @override
   Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
       Duration.zero;
+
+  @override
+  void close() {}
+}
+
+/// Scriptable [GenkitCapableProvider] that executes real tool-call turns
+/// (e.g. `sh` / `sql` / `forum_sync`) before returning a final JSON payload,
+/// exercising the Hybrid VFS Editor Agent path end to end.
+class _ScriptedGenkitProvider implements GenkitCapableProvider {
+  _ScriptedGenkitProvider(this._turnFn);
+
+  final gk.ModelResponse Function(int turnIndex, gk.ModelRequest req) _turnFn;
+  int turns = 0;
+  final List<List<String>> seenToolNames = <List<String>>[];
+  final List<gk.ModelRequest> requests = <gk.ModelRequest>[];
+
+  @override
+  String get id => 'scripted-genkit';
+
+  @override
+  String get baseUrl => 'https://example.invalid/v1';
+
+  @override
+  String get defaultModel => 'scripted-genkit-model';
+
+  @override
+  AiWebSearchConfig get webSearchConfig => const AiWebSearchConfig();
+
+  @override
+  LlmTraceObserver? get traceObserver => null;
+
+  @override
+  bool supportsNativeWebSearchFor({
+    required AiWebSearchConfig config,
+    required String modelName,
+    required bool webSearchEnabled,
+  }) => false;
+
+  @override
+  gk.Model<Map<String, dynamic>> createGenkitModel({
+    String? modelOverride,
+    AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
+    bool enableNativeWebSearch = false,
+    LlmCancelToken? cancelToken,
+    String? featureTag,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
+  }) {
+    return gk.Model<Map<String, dynamic>>(
+      name: 'scripted/${modelOverride ?? defaultModel}',
+      fn: (req, ctx) async {
+        requests.add(req);
+        seenToolNames.add(
+          (req.tools ?? const <gk.ToolDefinition>[])
+              .map((t) => t.name)
+              .toList(growable: false),
+        );
+        final idx = turns++;
+        return _turnFn(idx, req);
+      },
+    );
+  }
+
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      const <String>['scripted-genkit-model'];
+
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) => throw UnimplementedError('VFS path should use Genkit model');
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) => throw UnimplementedError('VFS path should use Genkit model');
 
   @override
   void close() {}
@@ -1679,6 +1765,528 @@ void main() {
           'fp_bs',
         );
         expect(art.payload.catchup!.recap!.missed.single.threadId, 'm_bs');
+      },
+    );
+  });
+
+  group('Hybrid VFS Editor Agent (Daily Catchup + Day Recap)', () {
+    test(
+      'runDailyCatchup mounts /current/candidates.tsv, lets Agent inspect cold unhydrated thread via sh, dynamically registers it for validation, and emits live StepLedger steps',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final now = DateTime(2026, 12, 11, 14, 0);
+        final base = DateTime(2026, 12, 11, 9, 0);
+
+        // Create 15 active threads: top 12 (T1..T12) are pre-hydrated, while
+        // T15 (`t_gem`) sits outside the top-12 hydration cap and is only in
+        // `/current/candidates.tsv` unless the VFS Agent digs into it!
+        final threads = <ThreadSummary>[
+          for (var i = 1; i <= 14; i++)
+            _t(
+              't_$i',
+              title: '热门讨论 #$i',
+              createdDate: base,
+              lastPostAt: base.add(Duration(minutes: 200 - i)),
+              replyCount: 40 - i,
+            ),
+          _t(
+            't_gem',
+            title: '深度法理案例：离职手机被公司远程抹除判决实录',
+            createdDate: base,
+            lastPostAt: base.add(const Duration(minutes: 10)),
+            replyCount: 4,
+          ),
+        ];
+        final postsByTid = <String, List<Post>>{
+          for (final t in threads)
+            t.id: _makePosts(
+              t.id,
+              count: t.id == 't_gem' ? 4 : 5,
+              baseTime: base,
+            ),
+        };
+        final forum = _FakeForum(
+          activeThreads: threads,
+          postsByTid: postsByTid,
+        );
+        final ledgerSnapshots = <AiStepLedgerSnapshot>[];
+        String? candidatesTsvOutput;
+        String? gemOpOutput;
+
+        final genkitProvider = _ScriptedGenkitProvider((turn, req) {
+          if (turn == 0) {
+            return gk.ModelResponse(
+              finishReason: gk.FinishReason.stop,
+              usage: gk.GenerationUsage(inputTokens: 120, outputTokens: 25),
+              message: gk.Message(
+                role: gk.Role.model,
+                content: <gk.Part>[
+                  gk.ToolRequestPart(
+                    toolRequest: gk.ToolRequest(
+                      ref: 'c1',
+                      name: 'sh',
+                      input: <String, dynamic>{
+                        'command':
+                            'cat /current/candidates.tsv && cat /threads/t_gem/op.md',
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          // Inspect the tool response that Genkit fed back to turn 1.
+          for (final m in req.messages) {
+            for (final p in m.content) {
+              if (p.isToolResponse) {
+                final out = p.toolResponse?.output;
+                if (out is Map) {
+                  final stdout = out['stdout']?.toString() ?? '';
+                  candidatesTsvOutput = stdout;
+                  gemOpOutput = stdout;
+                }
+              }
+            }
+          }
+          return gk.ModelResponse(
+            finishReason: gk.FinishReason.stop,
+            usage: gk.GenerationUsage(inputTokens: 180, outputTokens: 90),
+            message: gk.Message(
+              role: gk.Role.model,
+              content: <gk.Part>[
+                gk.TextPart(
+                  text: jsonEncode(<String, Object?>{
+                    'pulse': '热门帖之外，冷门高质法理实录成为今日破茧亮点。',
+                    'follow_updates': <Object?>[],
+                    'quiet_follows': <String>[],
+                    'lead_stories': <Object?>[
+                      <String, Object?>{
+                        'kicker': '社区焦点',
+                        'headline': '热门讨论 #1 实测落地',
+                        'tag': '深度实测',
+                        'threads': <String>['T1'],
+                        'prose':
+                            '主楼与后续楼层汇总了首轮实测反馈与操作注意事项，整体讨论集中在稳定性与边界条件 [T1#1] [T1#2]。',
+                        'takeaway': '建议先读前两楼核实适用条件。',
+                        'sides': <Object?>[],
+                        'picks': <Object?>[
+                          <String, Object?>{
+                            'ref': 'T1',
+                            'label': '查看首楼实测',
+                            'jump_floor': 1,
+                          },
+                        ],
+                      },
+                    ],
+                    'quick_scan': <Object?>[],
+                    // Cite T15 (`t_gem`) which was NOT pre-hydrated in top 12!
+                    'serendipity': <Object?>[
+                      <String, Object?>{
+                        'ref': 'T15',
+                        'angle': '通过 VFS 深挖出的高密法理实录，详述远程清除边界 [T15#1]',
+                        'why_outside': '跳出高回复热帖看冷门硬核案例',
+                        'jump_floor': 1,
+                      },
+                    ],
+                  }),
+                ),
+              ],
+            ),
+          );
+        });
+
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: genkitProvider,
+            usageLedger: ledger,
+            model: 'scripted-genkit-model',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDailyCatchup(onLedger: ledgerSnapshots.add);
+        expect(genkitProvider.turns, 2);
+        // Bounded VFS toolset: sql + sh + forum_sync, NO web_search.
+        expect(
+          genkitProvider.seenToolNames.first,
+          containsAll(<String>['sql', 'sh', 'forum_sync']),
+        );
+        expect(
+          genkitProvider.seenToolNames.first,
+          isNot(contains('web_search')),
+        );
+        expect(candidatesTsvOutput, contains('T15\tt_gem\tNEW\tno\t'));
+        expect(gemOpOutput, contains('<!-- cite: [T15] tid=t_gem -->'));
+        expect(gemOpOutput, contains('第1楼实测续航表现非常稳定'));
+        final edition = art.payload.catchup!.editions.single;
+        expect(edition.isBrief, isTrue);
+        // Cold thread T15 dynamically registered & validated cleanly!
+        expect(edition.brief!.serendipity, hasLength(1));
+        expect(edition.brief!.serendipity.single.threadId, 't_gem');
+        expect(edition.brief!.serendipity.single.jumpFloor, 1);
+        expect(edition.brief!.serendipity.single.jumpPostId, 't_gem_p1');
+        expect(edition.brief!.threadRefs['T15']?.threadId, 't_gem');
+        // Live StepLedger received both Stage 0/1 harness steps and VFS `sh` step.
+        expect(ledgerSnapshots, isNotEmpty);
+        expect(
+          ledgerSnapshots.last.steps.any((s) => s.toolName == 'sh'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'runDayRecap lets VFS Agent upgrade a [title_only] missed thread into grounded serendipity with floor citations',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final now = DateTime(2026, 12, 11, 10, 0);
+        const pastDate = '2026-12-10';
+        final dayWin = dayWindowMsForDateKey(pastDate);
+        final base = DateTime(2026, 12, 10, 10, 0);
+
+        // 12 missed threads: top 10 get pre-hydrated excerpts (M1..M10),
+        // while M12 (`m_cold_gem`) starts as `[title_only]`.
+        final missedThreads = <ThreadSummary>[
+          for (var i = 1; i <= 11; i++)
+            _t(
+              'm_$i',
+              boardId: '2',
+              title: '同版普通未读帖 #$i',
+              createdDate: base,
+              lastPostAt: base.add(Duration(minutes: 200 - i)),
+              replyCount: 50 - i,
+            ),
+          _t(
+            'm_cold_gem',
+            boardId: '2',
+            title: '冷门宝藏：百年机械表机芯拆解保养指南',
+            createdDate: base,
+            lastPostAt: base.add(const Duration(minutes: 5)),
+            replyCount: 6,
+          ),
+        ];
+        final forum = _FakeForum(
+          footprints: <AgentDailyFootprintDetail>[
+            AgentDailyFootprintDetail(
+              threadId: 'fp_1',
+              boardId: '2',
+              title: '昨天深读的工具实测帖',
+              firstOpenedAtMs: dayWin.startMs + 3600000,
+              lastOpenedAtMs: dayWin.startMs + 3900000,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 6,
+              activeSeconds: 240,
+            ),
+          ],
+          activeThreads: missedThreads,
+          postsByTid: <String, List<Post>>{
+            'fp_1': _makePosts('fp_1', count: 6, baseTime: base),
+            for (final m in missedThreads)
+              m.id: _makePosts(m.id, count: 4, baseTime: base),
+          },
+        );
+        final ledgerSnapshots = <AiStepLedgerSnapshot>[];
+
+        final genkitProvider = _ScriptedGenkitProvider((turn, req) {
+          if (turn == 0) {
+            return gk.ModelResponse(
+              finishReason: gk.FinishReason.stop,
+              usage: gk.GenerationUsage(inputTokens: 110, outputTokens: 20),
+              message: gk.Message(
+                role: gk.Role.model,
+                content: <gk.Part>[
+                  gk.ToolRequestPart(
+                    toolRequest: gk.ToolRequest(
+                      ref: 'r1',
+                      name: 'sh',
+                      input: <String, dynamic>{
+                        'command':
+                            'cat /current/candidates.tsv && cat /threads/m_cold_gem/op.md',
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          return gk.ModelResponse(
+            finishReason: gk.FinishReason.stop,
+            usage: gk.GenerationUsage(inputTokens: 160, outputTokens: 85),
+            message: gk.Message(
+              role: gk.Role.model,
+              content: <gk.Part>[
+                gk.TextPart(
+                  text: jsonEncode(<String, Object?>{
+                    'journal_title': '工具实测与机械之美',
+                    'journal_prose': '昨天主要花时间精读了工具实测帖 [R1#2]，离开后评论区补上了完整参数。',
+                    'day_line': '深读了一篇工具实测帖，并在同版块掘出一篇冷门机械表保养指南。',
+                    'closures': <Object?>[
+                      <String, Object?>{
+                        'ref': 'R1',
+                        'badge': '有结论',
+                        'verdict': 'substantive',
+                        'conclusion': '后续楼层补充了完整参数与对比 [R1#3]',
+                        'jump_floor': 3,
+                      },
+                    ],
+                    'worth_picking_up': <Object?>[
+                      // M12 started as `[title_only]`, but Agent read it via VFS!
+                      <String, Object?>{
+                        'ref': 'M12',
+                        'slot': 'serendipity',
+                        'evidence': 'read',
+                        'reason': '跳出工具主轴的精细工艺实录',
+                        'hook': '主楼详述百年机芯拆洗与上油顺序，干货极密 [M12#1]',
+                        'jump_floor': 1,
+                      },
+                    ],
+                    'tomorrow': <Object?>[],
+                    'dream_proposals': <Object?>[],
+                  }),
+                ),
+              ],
+            ),
+          );
+        });
+
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: genkitProvider,
+            usageLedger: ledger,
+            model: 'scripted-genkit-model',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDayRecap(
+          dateKey: pastDate,
+          onLedger: ledgerSnapshots.add,
+        );
+        expect(genkitProvider.turns, 2);
+        final recap = art.payload.catchup!.recap!;
+        expect(recap.missed, hasLength(1));
+        final gem = recap.missed.single;
+        expect(gem.threadId, 'm_cold_gem');
+        expect(gem.slot, 'serendipity');
+        expect(gem.evidence, 'read');
+        expect(gem.jumpToFloor, 1);
+        expect(gem.postIdByFloor[1], 'm_cold_gem_p1');
+        expect(gem.angle, contains('[M12#1]'));
+        expect(
+          ledgerSnapshots.last.steps.any((s) => s.toolName == 'sh'),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'forum_sync fetch_thread preserves pre-registered [T#] cite_key, /current/context.md stays concise when candidates.tsv mounted, and maxTurns exhaustion synthesizes strict JSON with system prompt',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final now = DateTime(2026, 12, 11, 15, 0);
+        final base = DateTime(2026, 12, 11, 9, 0);
+
+        final threads = <ThreadSummary>[
+          for (var i = 1; i <= 13; i++)
+            _t(
+              't_$i',
+              title: '讨论 #$i',
+              createdDate: base,
+              lastPostAt: base.add(Duration(minutes: 180 - i)),
+              replyCount: 30 - i,
+            ),
+        ];
+        final postsByTid = <String, List<Post>>{
+          for (final t in threads)
+            t.id: _makePosts(t.id, count: 4, baseTime: base),
+        };
+        final forum = _FakeForum(
+          activeThreads: threads,
+          postsByTid: postsByTid,
+        );
+
+        String? fetchCiteKey;
+        String? contextMdOut;
+        var synthesisHadSystemPrompt = false;
+        var synthesisPromptAskedJson = false;
+
+        final genkitProvider = _ScriptedGenkitProvider((turn, req) {
+          // Keep calling tools until maxTurns (5) exhausts, verifying:
+          // turn 0 -> forum_sync(fetch_thread, thread_id: "T13") returns cite_key "[T13]"
+          // turn 1 -> cat /current/context.md stays concise (no duplicate alias dump)
+          // turns 2..4 -> exhaust remaining tool turns so Genkit aborts into final synthesis turn (turn 5)
+          if (turn == 0) {
+            return gk.ModelResponse(
+              finishReason: gk.FinishReason.stop,
+              usage: gk.GenerationUsage(inputTokens: 90, outputTokens: 20),
+              message: gk.Message(
+                role: gk.Role.model,
+                content: <gk.Part>[
+                  gk.ToolRequestPart(
+                    toolRequest: gk.ToolRequest(
+                      ref: 'f1',
+                      name: 'forum_sync',
+                      input: <String, dynamic>{
+                        'action': 'fetch_thread',
+                        'thread_id': 'T13',
+                        'mode': 'peek',
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          if (turn == 1) {
+            for (final m in req.messages) {
+              for (final p in m.content) {
+                if (p.isToolResponse && p.toolResponse?.output is Map) {
+                  final items =
+                      (p.toolResponse!.output as Map)['items'] as List?;
+                  if (items != null && items.isNotEmpty && items.first is Map) {
+                    fetchCiteKey = (items.first as Map)['cite_key']?.toString();
+                  }
+                }
+              }
+            }
+            return gk.ModelResponse(
+              finishReason: gk.FinishReason.stop,
+              usage: gk.GenerationUsage(inputTokens: 90, outputTokens: 20),
+              message: gk.Message(
+                role: gk.Role.model,
+                content: <gk.Part>[
+                  gk.ToolRequestPart(
+                    toolRequest: gk.ToolRequest(
+                      ref: 'c2',
+                      name: 'sh',
+                      input: <String, dynamic>{
+                        'command': 'cat /current/context.md',
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          if (turn < kBriefAgentMaxTurns) {
+            if (turn == 2) {
+              for (final m in req.messages) {
+                for (final p in m.content) {
+                  if (p.isToolResponse && p.toolResponse?.output is Map) {
+                    contextMdOut = (p.toolResponse!.output as Map)['stdout']
+                        ?.toString();
+                  }
+                }
+              }
+            }
+            return gk.ModelResponse(
+              finishReason: gk.FinishReason.stop,
+              usage: gk.GenerationUsage(inputTokens: 80, outputTokens: 15),
+              message: gk.Message(
+                role: gk.Role.model,
+                content: <gk.Part>[
+                  gk.ToolRequestPart(
+                    toolRequest: gk.ToolRequest(
+                      ref: 'c_${turn + 1}',
+                      name: 'sh',
+                      input: <String, dynamic>{'command': 'ls /current'},
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }
+          // Final no-tool synthesis turn triggered after maxTurns exhaustion.
+          synthesisHadSystemPrompt = req.messages.any(
+            (m) => m.role == gk.Role.system && m.text.contains('Dejavu 追平报'),
+          );
+          synthesisPromptAskedJson = req.messages.last.text.contains('JSON');
+          return gk.ModelResponse(
+            finishReason: gk.FinishReason.stop,
+            usage: gk.GenerationUsage(inputTokens: 150, outputTokens: 80),
+            message: gk.Message(
+              role: gk.Role.model,
+              content: <gk.Part>[
+                gk.TextPart(
+                  text: jsonEncode(<String, Object?>{
+                    'pulse': '步数上限兜底依然稳健成稿，冷门帖 T13 通过 forum_sync 核实入选。',
+                    'follow_updates': <Object?>[],
+                    'quiet_follows': <String>[],
+                    'lead_stories': <Object?>[
+                      <String, Object?>{
+                        'kicker': '焦点',
+                        'headline': '讨论 #1 核心进展',
+                        'tag': '深度实测',
+                        'threads': <String>['T1'],
+                        'prose': '主楼与后续楼层完整记录了测试结论与参数对比 [T1#1]。',
+                        'takeaway': '核心结论清晰可复现。',
+                        'sides': <Object?>[],
+                        'picks': <Object?>[
+                          <String, Object?>{
+                            'ref': 'T1',
+                            'label': '直达首楼',
+                            'jump_floor': 1,
+                          },
+                        ],
+                      },
+                    ],
+                    'quick_scan': <Object?>[],
+                    'serendipity': <Object?>[
+                      <String, Object?>{
+                        'ref': 'T13',
+                        'angle': '通过 forum_sync 拉取核实的冷门讨论 [T13#1]',
+                        'why_outside': '拓展常规热帖之外的视角',
+                        'jump_floor': 1,
+                      },
+                    ],
+                  }),
+                ),
+              ],
+            ),
+          );
+        });
+
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: genkitProvider,
+            usageLedger: ledger,
+            model: 'scripted-genkit-model',
+            clock: () => now,
+          ),
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+
+        final art = await agent.runDailyCatchup();
+        expect(fetchCiteKey, '[T13]');
+        expect(
+          contextMdOut,
+          isNot(contains('## Pre-registered Thread Citations')),
+        );
+        expect(synthesisHadSystemPrompt, isTrue);
+        expect(synthesisPromptAskedJson, isTrue);
+        expect(
+          art
+              .payload
+              .catchup!
+              .editions
+              .single
+              .brief!
+              .serendipity
+              .single
+              .threadId,
+          't_13',
+        );
       },
     );
   });
