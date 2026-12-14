@@ -433,11 +433,7 @@ void main() {
 
         // Stream buffer retains accumulated text while task runs
         await Future<void>.delayed(const Duration(milliseconds: 120));
-        expect(
-          orch.currentStreamedTextFor('thread_summary:1001'),
-          contains('首段流式内容'),
-        );
-
+        expect(orch.currentStreamedTextFor(r2.taskId!), contains('首段流式内容'));
         // Cancel slot 3 -> frees slot immediately so a new task can start!
         orch.cancel(r3.taskId!);
         expect(container.read(aiTaskOrchestratorProvider).activeCount, 2);
@@ -1400,7 +1396,7 @@ void main() {
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById(AiTaskOrchestrator.threadSummaryKey('t_desk_1'))
+              .runningTaskForThread('t_desk_1')
               ?.isRunning,
           isTrue,
         );
@@ -1420,7 +1416,7 @@ void main() {
         expect(
           container
               .read(aiTaskOrchestratorProvider)
-              .taskById(AiTaskOrchestrator.threadSummaryKey('t_desk_1'))
+              .runningTaskForThread('t_desk_1')
               ?.isRunning,
           isTrue,
         );

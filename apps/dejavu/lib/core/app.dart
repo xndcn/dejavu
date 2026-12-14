@@ -509,6 +509,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
               AiStudioLaunchIntent(
                 threadId: tid,
                 startInQa: task.targetRoute.openQaTab,
+                summaryMode: task.targetRoute.summaryMode,
               ),
             );
         ref.read(aiSidePaneOpenProvider.notifier).set(true);
@@ -534,6 +535,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                 initialTab: task.targetRoute.openQaTab
                     ? AiStudioTab.qa
                     : AiStudioTab.summary,
+                initialSummaryMode: task.targetRoute.summaryMode,
               );
             }
           } else {
@@ -543,6 +545,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                   AiStudioLaunchIntent(
                     threadId: tid,
                     startInQa: task.targetRoute.openQaTab,
+                    summaryMode: task.targetRoute.summaryMode,
                   ),
                 );
           }
@@ -554,6 +557,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                 AiStudioLaunchIntent(
                   threadId: tid,
                   startInQa: task.targetRoute.openQaTab,
+                  summaryMode: task.targetRoute.summaryMode,
                 ),
               );
           _pushMobileThread(mobileSelection);
@@ -1095,6 +1099,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     BuildContext context,
     ThreadSelection selection, {
     AiStudioTab initialTab = AiStudioTab.summary,
+    SummaryMode? initialSummaryMode,
     Post? focusedPost,
   }) {
     unawaited(
@@ -1102,6 +1107,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         context,
         selection,
         initialTab: initialTab,
+        initialSummaryMode: initialSummaryMode,
         focusedPost: focusedPost,
       ),
     );
@@ -1111,6 +1117,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     BuildContext context,
     ThreadSelection selection, {
     AiStudioTab initialTab = AiStudioTab.summary,
+    SummaryMode? initialSummaryMode,
     Post? focusedPost,
   }) async {
     final initialQuestion = focusedPost != null
@@ -1175,6 +1182,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
                               selection: selection,
                               scrollController: controller,
                               initialTab: initialTab,
+                              initialSummaryMode: initialSummaryMode,
                               initialFocusedPostId: focusedPost?.id,
                               initialFocusedFloor: focusedPost?.floor,
                               initialQuestion: initialQuestion,

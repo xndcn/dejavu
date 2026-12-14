@@ -77,6 +77,7 @@ final class AiStudioLaunchIntent {
   const AiStudioLaunchIntent({
     required this.threadId,
     this.startInQa = false,
+    this.summaryMode,
     this.focusedPostId,
     this.focusedFloor,
     this.prefilledQuestion,
@@ -84,6 +85,7 @@ final class AiStudioLaunchIntent {
 
   final String threadId;
   final bool startInQa;
+  final SummaryMode? summaryMode;
   final String? focusedPostId;
   final int? focusedFloor;
   final String? prefilledQuestion;
@@ -867,6 +869,28 @@ final aiStudioLaunchIntentProvider =
     NotifierProvider<_AiStudioIntentNotifier, AiStudioLaunchIntent?>(
       _AiStudioIntentNotifier.new,
       name: 'aiStudioLaunchIntentProvider',
+    );
+
+/// Remembers the last selected [SummaryMode] per thread across panel / bottom
+/// sheet collapse and reopen cycles.
+class _ThreadSummarySelectedLensNotifier
+    extends Notifier<Map<String, SummaryMode>> {
+  @override
+  Map<String, SummaryMode> build() => const <String, SummaryMode>{};
+
+  void select(String threadId, SummaryMode mode) {
+    if (state[threadId] == mode) return;
+    state = <String, SummaryMode>{...state, threadId: mode};
+  }
+}
+
+final threadSummarySelectedLensProvider =
+    NotifierProvider<
+      _ThreadSummarySelectedLensNotifier,
+      Map<String, SummaryMode>
+    >(
+      _ThreadSummarySelectedLensNotifier.new,
+      name: 'threadSummarySelectedLensProvider',
     );
 
 /// Callback registered by active reader so `AppLifecycleListener` can flush progress immediately.

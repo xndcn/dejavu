@@ -2937,6 +2937,311 @@ final app = 'Dejavu';
       expect(find.textContaining('标准视角结论'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'ThreadSummaryPanel allows switching lenses while generating, runs lenses independently, and preserves active lens across collapse/reopen',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'aiEnabled': true,
+        'llmBaseUrl': 'https://api.openai.com/v1',
+        'llmModel': 'gpt-6.1-terra',
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final adapter = _StubAdapter();
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+      );
+      final tempDir = Directory.systemTemp.createTempSync('dejavu_lens_run_');
+      final secretStore = MemorySecretStore();
+      await secretStore.writeApiKey('sk-test-123');
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tempDir),
+        prefs: prefs,
+        secretStore: secretStore,
+      );
+      await deps.summaryStore.save(
+        StoredSummary(
+          siteId: '4d4y',
+          threadId: 't_lens_run',
+          coveredUntilSortKey: 2,
+          coveredPostCount: 2,
+          summaryMd: '## 概要\n标准视角已缓存结论 [1]',
+          postIdsBySequence: const <int, String>{1: 'p1', 2: 'p2'},
+          mode: SummaryMode.standard,
+          model: 'gpt-6.1-terra',
+          promptVersion: 2,
+          createdAt: DateTime.utc(2026, 12, 11, 10, 0),
+        ),
+      );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_lens_run',
+              postId: 'p1',
+              floor: const Value<int>(1),
+              sortKey: 1,
+              authorId: 'u1',
+              authorName: 'op_user',
+              postedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                0,
+              ).millisecondsSinceEpoch,
+              rawHtml: '<p>主楼讨论内容</p>',
+              contentJson:
+                  '{"blocks":[{"type":"text","inlines":[{"type":"text","text":"主楼讨论内容"}]}]}',
+              contentHash: 'h1',
+              parserVersion: 1,
+              fetchedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                5,
+              ).millisecondsSinceEpoch,
+            ),
+          );
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: '4d4y',
+              threadId: 't_lens_run',
+              postId: 'p2',
+              floor: const Value<int>(2),
+              sortKey: 2,
+              authorId: 'u2',
+              authorName: 'reply_user',
+              postedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                10,
+              ).millisecondsSinceEpoch,
+              rawHtml: '<p>二楼反对意见与补充干货</p>',
+              contentJson:
+                  '{"blocks":[{"type":"text","inlines":[{"type":"text","text":"二楼反对意见与补充干货"}]}]}',
+              contentHash: 'h2',
+              parserVersion: 1,
+              fetchedAtMs: DateTime.utc(
+                2026,
+                12,
+                11,
+                9,
+                15,
+              ).millisecondsSinceEpoch,
+            ),
+          );
+
+      final debateGate = Completer<void>();
+      final takeawaysGate = Completer<void>();
+      final readerHandle = ReaderKeyboardHandle()
+        ..loadAllPosts = ({cancelToken, onPage}) async => (
+          title: '多视角测试帖',
+          boardId: '2',
+          posts: await repo.loadCachedThreadPosts('t_lens_run'),
+        );
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          readerKeyboardHandleProvider.overrideWithValue(readerHandle),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      var streamCallIndex = 0;
+      addTearDown(() async {
+        if (!debateGate.isCompleted) debateGate.complete();
+        if (!takeawaysGate.isCompleted) takeawaysGate.complete();
+        await tester.runAsync(() async {
+          container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+          container.dispose();
+          scheduler.close();
+          await db.close();
+        });
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+
+      Widget buildPanel({bool open = true}) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: open
+                ? ThreadSummaryPanel(
+                    selection: const ThreadSelection(
+                      threadId: 't_lens_run',
+                      locator: PageNumber(1),
+                      initialTitle: '多视角测试帖',
+                      boardId: '2',
+                    ),
+                    providerBuilder: (_) {
+                      final callIdx = streamCallIndex++;
+                      final isDebateCall = callIdx == 0;
+                      return _StubLlmProvider(
+                        onStream: (cancel) async* {
+                          if (isDebateCall) {
+                            yield const LlmChunk(
+                              text: '## 争议焦点\n正在流式生成争议视角内容超过二十四个字符以确保立即可见',
+                            );
+                            await debateGate.future;
+                            yield const LlmChunk(
+                              text: '\n正反方总结完成 [2]',
+                              finishReason: 'stop',
+                              usage: LlmUsage(
+                                promptTokens: 80,
+                                completionTokens: 40,
+                              ),
+                            );
+                          } else {
+                            yield const LlmChunk(
+                              text: '## 干货要点\n正在流式生成干货清单内容超过二十四个字符以确保立即可见',
+                            );
+                            await takeawaysGate.future;
+                            yield const LlmChunk(
+                              text: '\n干货清单整理完成 [2]',
+                              finishReason: 'stop',
+                              usage: LlmUsage(
+                                promptTokens: 60,
+                                completionTokens: 30,
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
+                    onLocatePost: (_) {},
+                    onOpenSettings: () {},
+                    onClose: () {},
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ),
+      );
+
+      await tester.binding.setSurfaceSize(const Size(480, 760));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(buildPanel(open: true));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+
+      // 1) Starts on cached standard lens, then switch to debate and start generating.
+      expect(find.textContaining('标准视角已缓存结论'), findsOneWidget);
+      await tester.tap(find.text('争议与正反方'));
+      await tester.pumpAndSettle();
+      expect(find.text('开始 AI 总结'), findsOneWidget);
+
+      await tester.tap(find.text('开始 AI 总结'));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byKey(const Key('ai_summary_cancel')), findsOneWidget);
+
+      // 2) While debate is still generating, user CAN switch back to standard and read cached summary!
+      await tester.tap(find.text('综合脉络'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.textContaining('标准视角已缓存结论'), findsOneWidget);
+      expect(find.byKey(const Key('ai_summary_cancel')), findsNothing);
+
+      // 3) Switching back to debate shows it is still generating with its stream buffer intact.
+      await tester.tap(find.text('争议与正反方'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byKey(const Key('ai_summary_cancel')), findsOneWidget);
+      expect(find.textContaining('正在流式生成争议视角内容'), findsOneWidget);
+
+      // 3b) While debate is still generating, user can switch to takeaways and start generating it concurrently too!
+      await tester.tap(find.text('干货清单'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('开始 AI 总结'), findsOneWidget);
+      await tester.tap(find.text('开始 AI 总结'));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byKey(const Key('ai_summary_cancel')), findsOneWidget);
+      expect(find.textContaining('正在流式生成干货清单内容'), findsOneWidget);
+
+      // Switch back to debate -> still showing debate's own stream!
+      await tester.tap(find.text('争议与正反方'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.textContaining('正在流式生成争议视角内容'), findsOneWidget);
+      takeawaysGate.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+      );
+      await tester.pump(const Duration(milliseconds: 60));
+
+      // 4) Collapse drawer while debate is generating, then reopen -> MUST stay on debate lens!
+      await tester.pumpWidget(buildPanel(open: false));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpWidget(buildPanel(open: true));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.byKey(const Key('ai_summary_cancel')), findsOneWidget);
+      expect(find.textContaining('正在流式生成争议视角内容'), findsOneWidget);
+
+      // 5) Complete debate generation, then collapse and reopen -> MUST still open on debate lens!
+      debateGate.complete();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('正反方总结完成'), findsOneWidget);
+
+      await tester.pumpWidget(buildPanel(open: false));
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pumpWidget(buildPanel(open: true));
+      for (var i = 0; i < 4; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('正反方总结完成'), findsOneWidget);
+    },
+  );
 }
 
 class _FakeExternalAiBridge implements ExternalAiHandoffBridge {

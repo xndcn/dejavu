@@ -42,6 +42,7 @@ class ThreadSummaryPanel extends ConsumerStatefulWidget {
     this.scrollController,
     this.providerBuilder,
     this.initialTab = AiStudioTab.summary,
+    this.initialSummaryMode,
     this.initialFocusedPostId,
     this.initialFocusedFloor,
     this.initialQuestion,
@@ -54,10 +55,10 @@ class ThreadSummaryPanel extends ConsumerStatefulWidget {
   final ScrollController? scrollController;
   final LlmProviderBuilder? providerBuilder;
   final AiStudioTab initialTab;
+  final SummaryMode? initialSummaryMode;
   final String? initialFocusedPostId;
   final int? initialFocusedFloor;
   final String? initialQuestion;
-
   @override
   ConsumerState<ThreadSummaryPanel> createState() => _ThreadSummaryPanelState();
 }
@@ -84,6 +85,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   }
 
   SummaryMode _mode = SummaryMode.standard;
+  bool _modeChosenByUser = false;
   final ScrollController _lensScrollController = ScrollController();
   final Map<SummaryMode, GlobalKey> _lensTabKeys = <SummaryMode, GlobalKey>{};
   bool _lensCanScrollLeft = false;
@@ -92,6 +94,41 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   String? get _boardId {
     final selected = widget.selection.boardId;
     return selected == null || selected.isEmpty ? _resolvedBoard : selected;
+  }
+
+  void _rememberLens(SummaryMode mode) {
+    final tid = widget.selection.threadId;
+    if (ref.read(threadSummarySelectedLensProvider)[tid] == mode) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.selection.threadId != tid) return;
+      ref.read(threadSummarySelectedLensProvider.notifier).select(tid, mode);
+    });
+  }
+
+  SummaryMode _resolveInitialMode() {
+    final explicit = widget.initialSummaryMode;
+    if (explicit != null) {
+      _modeChosenByUser = true;
+      return explicit;
+    }
+    final remembered = ref.read(
+      threadSummarySelectedLensProvider,
+    )[widget.selection.threadId];
+    if (remembered != null) {
+      _modeChosenByUser = true;
+      return remembered;
+    }
+    final running = ref
+        .read(aiTaskOrchestratorProvider)
+        .runningTaskForThread(widget.selection.threadId);
+    if (running != null &&
+        running.kind == AiTaskKind.threadSummary &&
+        running.targetRoute.summaryMode != null) {
+      _modeChosenByUser = true;
+      return running.targetRoute.summaryMode!;
+    }
+    _modeChosenByUser = false;
+    return _defaultModeForBoard(_boardId);
   }
 
   Future<void> _resolveBoard() async {
@@ -107,7 +144,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     }
     setState(() {
       _resolvedBoard = meta.boardId;
-      _mode = _defaultModeForBoard(_boardId);
+      if (!_modeChosenByUser) {
+        _mode = _defaultModeForBoard(_boardId);
+      }
     });
   }
 
@@ -138,14 +177,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Future<void> _inspectPrompt() async {
     final mode = _mode;
     final cached = _cachedByMode[mode];
-    if (cached == null) return;
+    if (cached == null) {
+      if (mounted && _currentHash != null) {
+        setState(() => _currentHash = null);
+      }
+      return;
+    }
     final registry = _prompts;
     if (registry.forMode(cached.mode) == null) return;
     final prompt = await registry.resolveMode(
       cached.mode,
       variables: {'board_name': _boardName},
     );
-    if (mounted && identical(cached, _cachedByMode[mode])) {
+    if (mounted && _mode == mode && identical(cached, _cachedByMode[mode])) {
       setState(() => _currentHash = prompt.promptHash);
     }
   }
@@ -255,7 +299,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   LlmReasoningEffort? _summaryEffortOverride;
   LlmReasoningEffort? _qaEffortOverride;
-  LlmReasoningEffort? _lastGeneratedSummaryEffort;
+  final Map<SummaryMode, LlmReasoningEffort> _lastGeneratedSummaryEffortByMode =
+      <SummaryMode, LlmReasoningEffort>{};
 
   LlmReasoningEffort _effectiveSummaryEffort(AppSettings settings) =>
       _summaryEffortOverride ?? settings.llmReasoningEffort;
@@ -263,10 +308,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   LlmReasoningEffort _effectiveQaEffort(AppSettings settings) =>
       _qaEffortOverride ?? settings.llmReasoningEffort;
 
-  LlmUsage? _lastUsage;
+  final Map<SummaryMode, LlmUsage> _lastUsageByMode = <SummaryMode, LlmUsage>{};
   String? _localErrorMessage;
   String? _concurrencyNotice;
-  bool _dismissedSummaryLimit = false;
+  final Set<SummaryMode> _dismissedSummaryLimitModes = <SummaryMode>{};
   bool _dismissedQaLimit = false;
   int _loadedPostsCount = 0;
   int _estimatedHandoffChars = 0;
@@ -308,19 +353,21 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   bool _copiedSummary = false;
   Timer? _copyFeedbackTimer;
 
-  String get _summaryTaskId =>
-      AiTaskOrchestrator.threadSummaryKey(widget.selection.threadId);
+  String _summaryTaskIdFor(SummaryMode mode) =>
+      AiTaskOrchestrator.threadSummaryKey(
+        widget.selection.threadId,
+        mode: mode,
+      );
   String get _qaTaskId =>
       AiTaskOrchestrator.threadQaKey(widget.selection.threadId);
   String get _followupsTaskId =>
       AiTaskOrchestrator.threadFollowupsKey(widget.selection.threadId);
 
-  AiManagedTask? _summaryTaskOf(AiOrchestratorState s) =>
-      s.taskById(_summaryTaskId);
+  AiManagedTask? _summaryTaskForMode(AiOrchestratorState s, SummaryMode mode) =>
+      s.summaryTaskForThread(widget.selection.threadId, mode);
   AiManagedTask? _qaTaskOf(AiOrchestratorState s) => s.taskById(_qaTaskId);
   AiManagedTask? _followupsTaskOf(AiOrchestratorState s) =>
       s.taskById(_followupsTaskId);
-
   bool get _isQaGenerating {
     final s = ref.read(aiTaskOrchestratorProvider);
     return (_qaTaskOf(s)?.isRunning ?? false) ||
@@ -513,7 +560,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       _qaController.text = widget.initialQuestion!;
       _qaHasText = _qaController.text.trim().isNotEmpty;
     }
-    _mode = _defaultModeForBoard(_boardId);
+    _mode = _resolveInitialMode();
     unawaited(_loadCachedAndInspectPosts());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -536,17 +583,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     if (oldWidget.selection.threadId != widget.selection.threadId) {
       // NEVER cancel orchestrator AI tasks when switching threads!
       _syncQaBufferListener(null);
-      _lastGeneratedSummaryEffort = null;
+      _lastGeneratedSummaryEffortByMode.clear();
+      _lastUsageByMode.clear();
       _lockedCitation = null;
       _qaUserDetached = false;
       _qaPinnedToActiveTurn = false;
       _resolvedBoard = null;
-      _mode = _defaultModeForBoard(_boardId);
+      _mode = _resolveInitialMode();
       _activeTab = widget.initialTab;
       _cachedByMode.clear();
+      _currentHash = null;
       _localErrorMessage = null;
       _concurrencyNotice = null;
-      _dismissedSummaryLimit = false;
+      _dismissedSummaryLimitModes.clear();
       _dismissedQaLimit = false;
       _applySession(null);
       _qaPostIdsBySeq = const <int, String>{};
@@ -565,7 +614,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       });
     } else if (oldWidget.selection.boardId != widget.selection.boardId) {
       _resolvedBoard = null;
-      _mode = _defaultModeForBoard(_boardId);
+      if (!_modeChosenByUser) {
+        _mode = _defaultModeForBoard(_boardId);
+      }
       unawaited(_loadCachedAndInspectPosts());
     }
   }
@@ -624,13 +675,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final nextByMode = <SummaryMode, StoredSummary>{
       for (final s in allCached) s.mode: s,
     };
-    var targetMode = _mode;
-    if (!nextByMode.containsKey(targetMode) && allCached.isNotEmpty) {
+    final modeBeforeLoad = _mode;
+    final chosenBeforeLoad = _modeChosenByUser;
+    var targetMode = modeBeforeLoad;
+    if (!lenses.contains(targetMode)) {
+      if (allCached.isNotEmpty) {
+        final visibleCached = allCached.where((s) => lenses.contains(s.mode));
+        targetMode = visibleCached.isNotEmpty
+            ? visibleCached.first.mode
+            : _defaultModeForBoard(_boardId);
+      } else {
+        targetMode = _defaultModeForBoard(_boardId);
+      }
+    } else if (!chosenBeforeLoad &&
+        !nextByMode.containsKey(targetMode) &&
+        allCached.isNotEmpty) {
       final visibleCached = allCached.where((s) => lenses.contains(s.mode));
       if (visibleCached.isNotEmpty) {
         targetMode = visibleCached.first.mode;
-      } else if (!lenses.contains(targetMode)) {
-        targetMode = _defaultModeForBoard(_boardId);
       }
     }
     final activeCached = nextByMode[targetMode];
@@ -647,14 +709,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         threadId != widget.selection.threadId) {
       return;
     }
+    final userSwitchedDuringLoad = _mode != modeBeforeLoad;
+    final resolvedMode = userSwitchedDuringLoad ? _mode : targetMode;
     setState(() {
       _applySession(session);
-      _currentHash = prompt?.promptHash;
+      _currentHash = userSwitchedDuringLoad ? null : prompt?.promptHash;
       _loadingCache = false;
       _cachedByMode
         ..clear()
         ..addAll(nextByMode);
-      _mode = targetMode;
+      _mode = resolvedMode;
       _loadedPostsCount = cachedPosts.length;
       _estimatedHandoffChars = _estimateCachedHandoffChars(cachedPosts);
       _highestKnownSortKey = cachedPosts.isEmpty ? 0 : cachedPosts.last.sortKey;
@@ -666,6 +730,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 .length;
     });
     _scrollActiveLensIntoView(animated: false);
+    if (userSwitchedDuringLoad) {
+      unawaited(_inspectPrompt());
+    }
   }
 
   void _showHandoffNotice(String? message) {
@@ -866,8 +933,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     await _sendToExternalAi(kind: kind, explicitChoice: choice);
   }
 
-  void _cancelGeneration() {
-    ref.read(aiTaskOrchestratorProvider.notifier).cancel(_summaryTaskId);
+  void _cancelGeneration({SummaryMode? mode}) {
+    final target = mode ?? _mode;
+    final task = _summaryTaskForMode(
+      ref.read(aiTaskOrchestratorProvider),
+      target,
+    );
+    final taskId = task?.id ?? _summaryTaskIdFor(target);
+    ref.read(aiTaskOrchestratorProvider.notifier).cancel(taskId);
   }
 
   void _cancelQaGeneration() {
@@ -939,8 +1012,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   Future<void> _generate({required bool forceRegenerate}) async {
     final settings = ref.read(appSettingsProvider);
     final effectiveEffort = _effectiveSummaryEffort(settings);
+    final targetMode = _mode;
+    _modeChosenByUser = true;
+    _rememberLens(targetMode);
     setState(() {
-      _dismissedSummaryLimit = false;
+      _dismissedSummaryLimitModes.remove(targetMode);
       _localErrorMessage = null;
       _concurrencyNotice = null;
     });
@@ -950,7 +1026,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           threadId: widget.selection.threadId,
           threadTitle: widget.selection.initialTitle,
           boardId: _boardId,
-          mode: _mode,
+          mode: targetMode,
           forceRegenerate: forceRegenerate,
           effort: effectiveEffort,
           providerBuilder: widget.providerBuilder,
@@ -1082,17 +1158,31 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     }
   }
 
-  String? _resolvePostId(int seq, {required bool fromQa}) {
+  String? _resolvePostId(
+    int seq, {
+    required bool fromQa,
+    Map<int, String>? summaryPostIdsBySeq,
+  }) {
+    final summaryMap =
+        summaryPostIdsBySeq ??
+        _cached?.postIdsBySequence ??
+        const <int, String>{};
     final map = fromQa
-        ? (_qaPostIdsBySeq.isNotEmpty
-              ? _qaPostIdsBySeq
-              : (_cached?.postIdsBySequence ?? const <int, String>{}))
-        : (_cached?.postIdsBySequence ?? _qaPostIdsBySeq);
+        ? (_qaPostIdsBySeq.isNotEmpty ? _qaPostIdsBySeq : summaryMap)
+        : (summaryMap.isNotEmpty ? summaryMap : _qaPostIdsBySeq);
     return map[seq];
   }
 
-  void _handleCitationTap(int seq, {required bool fromQa}) {
-    final postId = _resolvePostId(seq, fromQa: fromQa);
+  void _handleCitationTap(
+    int seq, {
+    required bool fromQa,
+    Map<int, String>? summaryPostIdsBySeq,
+  }) {
+    final postId = _resolvePostId(
+      seq,
+      fromQa: fromQa,
+      summaryPostIdsBySeq: summaryPostIdsBySeq,
+    );
     if (postId == null || postId.isEmpty) return;
     widget.onLocatePost(postId);
   }
@@ -1111,15 +1201,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
 
   Map<String, EditorialCitationData> _buildCitationsMap({
     required bool fromQa,
+    Map<int, String>? summaryPostIdsBySeq,
     List<AiCitationSource> extraCitations = const <AiCitationSource>[],
   }) {
     final map = <String, EditorialCitationData>{};
+    final summaryMap =
+        summaryPostIdsBySeq ??
+        _cached?.postIdsBySequence ??
+        const <int, String>{};
     final seqMap = fromQa
-        ? (_qaPostIdsBySeq.isNotEmpty
-              ? _qaPostIdsBySeq
-              : (_cached?.postIdsBySequence ?? const <int, String>{}))
-        : (_cached?.postIdsBySequence ?? _qaPostIdsBySeq);
-
+        ? (_qaPostIdsBySeq.isNotEmpty ? _qaPostIdsBySeq : summaryMap)
+        : (summaryMap.isNotEmpty ? summaryMap : _qaPostIdsBySeq);
     for (final entry in seqMap.entries) {
       final seq = entry.key;
       final postId = entry.value;
@@ -1144,7 +1236,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             : '${post.postedAt.toLocal().month}/${post.postedAt.toLocal().day} ${post.postedAt.toLocal().hour.toString().padLeft(2, '0')}:${post.postedAt.toLocal().minute.toString().padLeft(2, '0')}',
         primaryActionLabel: '定位原楼 →',
         secondaryActionLabel: '追问此楼',
-        onPrimaryAction: () => _handleCitationTap(seq, fromQa: fromQa),
+        onPrimaryAction: () => _handleCitationTap(
+          seq,
+          fromQa: fromQa,
+          summaryPostIdsBySeq: summaryPostIdsBySeq,
+        ),
         onSecondaryAction: () => setState(() {
           _lockedCitation = null;
           _activeTab = AiStudioTab.qa;
@@ -1218,9 +1314,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ref.read(aiStudioLaunchIntentProvider.notifier).set(null);
+      final nextMode = intent.summaryMode;
       setState(() {
         _activeTab = intent.startInQa ? AiStudioTab.qa : AiStudioTab.summary;
         _lockedCitation = null;
+        if (nextMode != null) {
+          _mode = nextMode;
+          _modeChosenByUser = true;
+          _currentHash = null;
+          _copiedSummary = false;
+        }
         if (intent.focusedPostId != null) {
           _focusedPostId = intent.focusedPostId;
           _focusedFloor = intent.focusedFloor;
@@ -1231,6 +1334,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           _qaHasText = _qaController.text.trim().isNotEmpty;
         }
       });
+      if (nextMode != null) {
+        _rememberLens(nextMode);
+        unawaited(_inspectPrompt());
+        _scrollActiveLensIntoView();
+      }
     });
   }
 
@@ -1242,7 +1350,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final orchestratorState = ref.watch(aiTaskOrchestratorProvider);
     final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
 
-    final summaryTask = _summaryTaskOf(orchestratorState);
+    final threadSummaryTasks = orchestratorState.summaryTasksForThread(
+      widget.selection.threadId,
+    );
+    final summaryTask = _summaryTaskForMode(orchestratorState, _mode);
+    final anySummaryGenerating = threadSummaryTasks.any((t) => t.isRunning);
+    final runningSummaryModes = <SummaryMode>{
+      for (final t in threadSummaryTasks)
+        if (t.isRunning && t.targetRoute.summaryMode != null)
+          t.targetRoute.summaryMode!,
+    };
     final qaTask = _qaTaskOf(orchestratorState);
     final followupsTask = _followupsTaskOf(orchestratorState);
     final taskSummary =
@@ -1262,40 +1379,48 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       qaRunning ? orchestrator.streamBufferFor(_qaTaskId) : null,
     );
 
-    // React to orchestrator completions & failures for this thread.
+    // React to orchestrator completions & failures for this thread (across all lenses).
     ref.listen<AiOrchestratorState>(aiTaskOrchestratorProvider, (prev, next) {
-      final prevSum = prev?.taskById(_summaryTaskId);
-      final nextSum = next.taskById(_summaryTaskId);
-      if (nextSum != null &&
-          nextSum.isCompleted &&
-          nextSum.resultSummary != null &&
-          (nextSum.updatedAtMs != prevSum?.updatedAtMs ||
-              prevSum?.status != AiTaskStatus.completed)) {
+      final nextSums = next.summaryTasksForThread(widget.selection.threadId);
+      final completedSums = <AiManagedTask>[];
+      for (final nextSum in nextSums) {
+        final prevSum = prev?.taskById(nextSum.id);
+        if (nextSum.isCompleted &&
+            nextSum.resultSummary != null &&
+            (nextSum.updatedAtMs != prevSum?.updatedAtMs ||
+                prevSum?.status != AiTaskStatus.completed)) {
+          completedSums.add(nextSum);
+        }
+      }
+      if (completedSums.isNotEmpty) {
         unawaited(HapticFeedback.lightImpact());
         if (mounted) {
           setState(() {
-            final saved = nextSum.resultSummary!;
-            _cachedByMode[saved.mode] = saved;
-            if (saved.mode == _mode) {
-              _currentHash = saved.promptHash;
-            }
-            _lastUsage = nextSum.resultUsage;
-            _lastGeneratedSummaryEffort = nextSum.effort;
-            if (nextSum.resultPostsById.isNotEmpty) {
-              _postIndexById = nextSum.resultPostsById;
-              _loadedPostsCount = nextSum.resultPostsById.length;
-              var maxKey = _highestKnownSortKey;
-              for (final p in nextSum.resultPostsById.values) {
-                if (p.sortKey > maxKey) maxKey = p.sortKey;
+            for (final nextSum in completedSums) {
+              final saved = nextSum.resultSummary!;
+              _cachedByMode[saved.mode] = saved;
+              if (saved.mode == _mode) {
+                _currentHash = saved.promptHash;
               }
-              _highestKnownSortKey = maxKey;
+              if (nextSum.resultUsage != null) {
+                _lastUsageByMode[saved.mode] = nextSum.resultUsage!;
+              }
+              _lastGeneratedSummaryEffortByMode[saved.mode] = nextSum.effort;
+              if (nextSum.resultPostsById.isNotEmpty) {
+                _postIndexById = nextSum.resultPostsById;
+                _loadedPostsCount = nextSum.resultPostsById.length;
+                var maxKey = _highestKnownSortKey;
+                for (final p in nextSum.resultPostsById.values) {
+                  if (p.sortKey > maxKey) maxKey = p.sortKey;
+                }
+                _highestKnownSortKey = maxKey;
+              }
+              _dismissedSummaryLimitModes.remove(saved.mode);
             }
-            _dismissedSummaryLimit = false;
           });
           unawaited(_inspectNewFloors());
         }
       }
-
       final prevQa = prev?.taskById(_qaTaskId);
       final nextQa = next.taskById(_qaTaskId);
       if (nextQa != null &&
@@ -1310,7 +1435,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               if (nextQa.resultPostsById.isNotEmpty) {
                 _postIndexById = nextQa.resultPostsById;
               }
-              _lastUsage = nextQa.resultUsage;
               _focusedPostId = null;
               _focusedFloor = null;
               _applySession(nextQa.resultSession);
@@ -1379,8 +1503,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     );
     ref.listen(boardIntelligenceProvider, (previous, next) {
       if (!next.lenses(_boardId).contains(_mode)) {
-        _cancelGeneration();
-        setState(() => _mode = next.defaultLens(_boardId));
+        _cancelGeneration(mode: _mode);
+        final fallback = next.defaultLens(_boardId);
+        setState(() {
+          _mode = fallback;
+          _currentHash = null;
+        });
+        _rememberLens(fallback);
+        unawaited(_inspectPrompt());
         _scrollActiveLensIntoView(animated: false);
       }
     });
@@ -1391,10 +1521,16 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       if (previous != next && mounted) {
         final archived = ref.read(externalAiHandoffProvider).autoArchived;
         if (archived != null &&
-            archived.threadId == widget.selection.threadId &&
-            archived.kind == ExternalHandoffKind.singleFloor) {
-          _focusedPostId = null;
-          _focusedFloor = null;
+            archived.threadId == widget.selection.threadId) {
+          if (archived.kind == ExternalHandoffKind.singleFloor) {
+            _focusedPostId = null;
+            _focusedFloor = null;
+          } else if (archived.kind == ExternalHandoffKind.threadSummary &&
+              archived.summaryMode != null) {
+            _mode = archived.summaryMode!;
+            _modeChosenByUser = true;
+            _rememberLens(archived.summaryMode!);
+          }
         }
         unawaited(_loadCachedAndInspectPosts());
       }
@@ -1416,7 +1552,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         summaryTask?.targetRoute.summaryMode == null ||
         summaryTask?.targetRoute.summaryMode == _mode;
     final summaryLimit =
-        (!_dismissedSummaryLimit &&
+        (!_dismissedSummaryLimitModes.contains(_mode) &&
             summaryTask != null &&
             summaryTask.isFailed &&
             summaryTaskMatchesMode)
@@ -1458,8 +1594,15 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     final lensDiffersFromCache =
         effectiveCached != null && effectiveCached.mode != _mode;
 
-    final summaryHairlinePhase = generating
-        ? mapAiRunPhase(summaryTask?.ledger?.phase ?? AiRunPhase.tooling)
+    final activeRunningSummaryTask = generating
+        ? summaryTask
+        : (anySummaryGenerating
+              ? threadSummaryTasks.firstWhere((t) => t.isRunning)
+              : null);
+    final summaryHairlinePhase = activeRunningSummaryTask != null
+        ? mapAiRunPhase(
+            activeRunningSummaryTask.ledger?.phase ?? AiRunPhase.tooling,
+          )
         : EditorialAiProgressPhase.idle;
     final qaHairlinePhase = qaGenerating
         ? mapAiRunPhase(
@@ -1484,6 +1627,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             tokens: tokens,
             type: type,
             settings: settings,
+            cachedSummary: effectiveCached,
             generating: generating,
             qaGenerating: qaGenerating,
             summaryLimit: summaryLimit,
@@ -1498,7 +1642,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               tokens,
               type,
               settings,
+              cachedSummary: effectiveCached,
               generating: generating,
+              runningModes: runningSummaryModes,
               summaryLimit: summaryLimit,
             ),
 
@@ -1612,6 +1758,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     tokens,
                     type,
                     settings,
+                    cachedSummary: effectiveCached,
                     summaryTask: summaryTask,
                     generating: generating,
                     summaryLimit: summaryLimit,
@@ -1662,6 +1809,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     required DejavuThemeTokens tokens,
     required DejavuTypography type,
     required AppSettings settings,
+    required StoredSummary? cachedSummary,
     required bool generating,
     required bool qaGenerating,
     required LlmOutputLimitException? summaryLimit,
@@ -1675,7 +1823,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         _activeTab == AiStudioTab.summary &&
         summaryLimit == null &&
         !generating &&
-        _cached != null;
+        cachedSummary != null;
     return Stack(
       children: <Widget>[
         Container(
@@ -1912,12 +2060,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings, {
+    required StoredSummary? cachedSummary,
     required bool generating,
+    required Set<SummaryMode> runningModes,
     required LlmOutputLimitException? summaryLimit,
   }) {
     final lenses = ref.watch(boardIntelligenceProvider).lenses(_boardId);
-    final metaLabel = _cached != null
-        ? '覆盖 ${_cached!.coveredPostCount} 楼'
+    final metaLabel = cachedSummary != null
+        ? '覆盖 ${cachedSummary.coveredPostCount} 楼'
         : (_loadedPostsCount > 0 ? '共 $_loadedPostsCount 楼' : '');
 
     return Container(
@@ -1949,16 +2099,21 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                             label: _prompts.labelFor(mode),
                             selected: _mode == mode,
                             hasCached: _cachedByMode.containsKey(mode),
-                            onTap: generating
-                                ? null
-                                : () {
-                                    setState(() {
-                                      _mode = mode;
-                                      _lockedCitation = null;
-                                    });
-                                    unawaited(_inspectPrompt());
-                                    _scrollActiveLensIntoView();
-                                  },
+                            isRunning: runningModes.contains(mode),
+                            onTap: () {
+                              if (_mode == mode) return;
+                              _modeChosenByUser = true;
+                              _rememberLens(mode);
+                              setState(() {
+                                _mode = mode;
+                                _currentHash = null;
+                                _localErrorMessage = null;
+                                _lockedCitation = null;
+                                _copiedSummary = false;
+                              });
+                              unawaited(_inspectPrompt());
+                              _scrollActiveLensIntoView();
+                            },
                           ),
                       ],
                     ),
@@ -2048,7 +2203,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             ),
           ],
           if (summaryLimit == null &&
-              _cached != null &&
+              cachedSummary != null &&
               !generating) ...<Widget>[
             const SizedBox(width: 2),
             Tooltip(
@@ -2058,7 +2213,9 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
                 onTap: () {
                   unawaited(
-                    Clipboard.setData(ClipboardData(text: _cached!.summaryMd)),
+                    Clipboard.setData(
+                      ClipboardData(text: cachedSummary.summaryMd),
+                    ),
                   );
                   unawaited(HapticFeedback.lightImpact());
                   _markCopied(summary: true);
@@ -2085,6 +2242,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     DejavuThemeTokens tokens,
     DejavuTypography type,
     AppSettings settings, {
+    required StoredSummary? cachedSummary,
     required AiManagedTask? summaryTask,
     required bool generating,
     required LlmOutputLimitException? summaryLimit,
@@ -2135,6 +2293,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
           const SizedBox(height: 14),
           if (streamBuffer != null)
             StreamingAiMarkdown(
+              key: ValueKey<String>('summary_stream_${summaryTask.id}'),
               buffer: streamBuffer,
               placeholder: const Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2163,7 +2322,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         children: [
           EditorialStatusBanner(
             tone: EditorialBannerTone.warn,
-            message: _cached == null
+            message: cachedSummary == null
                 ? limit.message
                 : '${limit.message}已保留上一版摘要。',
             actionLabel: '调整输出上限',
@@ -2209,13 +2368,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     ),
                   ),
                 ),
-              if (_cached != null)
+              if (cachedSummary != null)
                 EditorialButton(
                   label: '查看已保存摘要',
                   compact: true,
                   variant: EditorialButtonVariant.subtle,
                   onPressed: () =>
-                      setState(() => _dismissedSummaryLimit = true),
+                      setState(() => _dismissedSummaryLimitModes.add(_mode)),
                 ),
             ],
           ),
@@ -2234,20 +2393,24 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         ],
       );
     }
-    if (_cached != null) {
-      final tokenInfo = _lastUsage != null && _lastUsage!.totalTokens > 0
-          ? ' · ${_lastUsage!.totalTokens} tok'
+    if (cachedSummary != null) {
+      final modeUsage = _lastUsageByMode[cachedSummary.mode];
+      final tokenInfo = modeUsage != null && modeUsage.totalTokens > 0
+          ? ' · ${modeUsage.totalTokens} tok'
           : '';
       final effectiveEffortForMeta =
-          _lastGeneratedSummaryEffort ??
-          (summaryTask?.isCompleted == true ? summaryTask!.effort : null);
+          _lastGeneratedSummaryEffortByMode[cachedSummary.mode] ??
+          (summaryTask?.isCompleted == true &&
+                  summaryTask?.resultSummary?.mode == cachedSummary.mode
+              ? summaryTask!.effort
+              : null);
       final effortTag = effectiveEffortForMeta?.explicitReceiptTag;
       final effortMeta =
-          effortTag != null && !_cached!.auditSummary.contains('思考：')
+          effortTag != null && !cachedSummary.auditSummary.contains('思考：')
           ? ' · $effortTag'
           : '';
-      final summaryFollowups = (_cached!.suggestedFollowups.isNotEmpty)
-          ? _cached!.suggestedFollowups
+      final summaryFollowups = (cachedSummary.suggestedFollowups.isNotEmpty)
+          ? cachedSummary.suggestedFollowups
           : ThreadQaService.suggestedQuestions(
               contributed: ref
                   .watch(boardIntelligenceProvider)
@@ -2326,7 +2489,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     ],
                   ),
                 ),
-              if (_currentHash != null && _currentHash != _cached!.promptHash)
+              if (_currentHash != null &&
+                  _currentHash != cachedSummary.promptHash)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: ClipRRect(
@@ -2341,46 +2505,56 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     ),
                   ),
                 ),
-              if (_cached!.auditSummary.isNotEmpty ||
-                  _cached!.steps.isNotEmpty ||
-                  (summaryLedger != null &&
+              if (cachedSummary.auditSummary.isNotEmpty ||
+                  cachedSummary.steps.isNotEmpty ||
+                  (summaryTask?.resultSummary?.mode == cachedSummary.mode &&
+                      summaryLedger != null &&
                       summaryLedger.steps.isNotEmpty)) ...<Widget>[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
                   child: EditorialLiveStepLedger(
                     key: ValueKey<String>(
-                      'summary_ledger_${_cached!.threadId}_${_cached!.createdAt.millisecondsSinceEpoch}',
+                      'summary_ledger_${cachedSummary.threadId}_${cachedSummary.mode.name}_${cachedSummary.createdAt.millisecondsSinceEpoch}',
                     ),
                     phase: EditorialAiProgressPhase.completed,
-                    headline: _cached!.auditSummary.isNotEmpty
-                        ? _cached!.auditSummary
+                    headline: cachedSummary.auditSummary.isNotEmpty
+                        ? cachedSummary.auditSummary
                         : (summaryLedger?.buildReceiptSummary() ?? '已完成脉络分析'),
-                    receiptSummary: _cached!.auditSummary.isNotEmpty
-                        ? _cached!.auditSummary
+                    receiptSummary: cachedSummary.auditSummary.isNotEmpty
+                        ? cachedSummary.auditSummary
                         : (summaryLedger?.buildReceiptSummary() ?? ''),
-                    steps: _cached!.steps.isNotEmpty
-                        ? mapAiStepEntries(_cached!.steps)
-                        : (summaryLedger == null
-                              ? const <EditorialLiveStep>[]
-                              : mapAiStepEntries(summaryLedger.steps)),
-                    elapsedMs: _cached!.elapsedMs > 0
-                        ? _cached!.elapsedMs
-                        : (summaryLedger?.elapsedMs ?? 0),
+                    steps: cachedSummary.steps.isNotEmpty
+                        ? mapAiStepEntries(cachedSummary.steps)
+                        : (summaryTask?.resultSummary?.mode ==
+                                      cachedSummary.mode &&
+                                  summaryLedger != null
+                              ? mapAiStepEntries(summaryLedger.steps)
+                              : const <EditorialLiveStep>[]),
+                    elapsedMs: cachedSummary.elapsedMs > 0
+                        ? cachedSummary.elapsedMs
+                        : (summaryTask?.resultSummary?.mode ==
+                                  cachedSummary.mode
+                              ? (summaryLedger?.elapsedMs ?? 0)
+                              : 0),
                     initiallyExpanded: false,
                   ),
                 ),
               ],
               AiEditorialMarkdownView(
-                markdown: _cached!.summaryMd,
+                markdown: cachedSummary.summaryMd,
                 citationsByKey: _buildCitationsMap(
                   fromQa: false,
-                  extraCitations: _cached!.citations,
+                  summaryPostIdsBySeq: cachedSummary.postIdsBySequence,
+                  extraCitations: cachedSummary.citations,
                 ),
                 enableHoverPopover: false,
                 compactFloorCitations: true,
                 onSelectCitation: _lockCitation,
-                onTapFloorCitation: (seq) =>
-                    _handleCitationTap(seq, fromQa: false),
+                onTapFloorCitation: (seq) => _handleCitationTap(
+                  seq,
+                  fromQa: false,
+                  summaryPostIdsBySeq: cachedSummary.postIdsBySequence,
+                ),
                 onTapWebCitation: (_, citation) =>
                     citation?.onPrimaryAction?.call(),
               ),
@@ -2391,7 +2565,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: <Widget>[
                   Text(
-                    '${_cached!.model} · 覆盖 ${_cached!.coveredPostCount} 楼$effortMeta$tokenInfo',
+                    '${cachedSummary.model} · 覆盖 ${cachedSummary.coveredPostCount} 楼$effortMeta$tokenInfo',
                     style: type.metaMono.copyWith(
                       fontSize: 10.5,
                       color: tokens.inkMuted,
@@ -3736,12 +3910,14 @@ class _UnderlineLensTab extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.hasCached = false,
+    this.isRunning = false,
     super.key,
   });
 
   final String label;
   final bool selected;
   final bool hasCached;
+  final bool isRunning;
   final VoidCallback? onTap;
 
   @override
@@ -3780,7 +3956,14 @@ class _UnderlineLensTab extends StatelessWidget {
                 color: selected ? tokens.accentAi : tokens.inkSecondary,
               ),
             ),
-            if (hasCached && !selected) ...<Widget>[
+            if (isRunning) ...<Widget>[
+              const SizedBox(width: 4),
+              AiStatusBreathingDot(
+                running: true,
+                color: tokens.accentAi,
+                size: 5.5,
+              ),
+            ] else if (hasCached && !selected) ...<Widget>[
               const SizedBox(width: 4),
               Container(
                 width: 4.5,

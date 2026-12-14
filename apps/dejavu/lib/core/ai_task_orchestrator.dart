@@ -567,9 +567,44 @@ final class AiOrchestratorState {
 
   AiManagedTask? taskById(String taskId) => tasks[taskId];
 
+  List<AiManagedTask> summaryTasksForThread(String threadId) {
+    final result = tasks.values
+        .where(
+          (t) =>
+              t.kind == AiTaskKind.threadSummary &&
+              t.targetRoute.threadId == threadId,
+        )
+        .toList();
+    result.sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+    return result;
+  }
+
+  AiManagedTask? summaryTaskForThread(String threadId, SummaryMode mode) {
+    final exact =
+        tasks[AiTaskOrchestrator.threadSummaryKey(threadId, mode: mode)];
+    if (exact != null) return exact;
+    final legacy = tasks[AiTaskOrchestrator.threadSummaryKey(threadId)];
+    if (legacy != null &&
+        (legacy.targetRoute.summaryMode == null ||
+            legacy.targetRoute.summaryMode == mode)) {
+      return legacy;
+    }
+    return null;
+  }
+
   AiManagedTask? runningTaskForThread(String threadId) {
-    final summary = tasks[AiTaskOrchestrator.threadSummaryKey(threadId)];
-    if (summary != null && summary.isRunning) return summary;
+    AiManagedTask? runningSummary;
+    for (final t in tasks.values) {
+      if (t.kind == AiTaskKind.threadSummary &&
+          t.targetRoute.threadId == threadId &&
+          t.isRunning) {
+        if (runningSummary == null ||
+            t.updatedAtMs > runningSummary.updatedAtMs) {
+          runningSummary = t;
+        }
+      }
+    }
+    if (runningSummary != null) return runningSummary;
     final qa = tasks[AiTaskOrchestrator.threadQaKey(threadId)];
     if (qa != null && qa.isRunning) return qa;
     final followups = tasks[AiTaskOrchestrator.threadFollowupsKey(threadId)];
@@ -578,10 +613,19 @@ final class AiOrchestratorState {
   }
 
   AiManagedTask? unreadCompletedTaskForThread(String threadId) {
-    final summary = tasks[AiTaskOrchestrator.threadSummaryKey(threadId)];
-    if (summary != null && summary.isCompleted && summary.unreadCompleted) {
-      return summary;
+    AiManagedTask? unreadSummary;
+    for (final t in tasks.values) {
+      if (t.kind == AiTaskKind.threadSummary &&
+          t.targetRoute.threadId == threadId &&
+          t.isCompleted &&
+          t.unreadCompleted) {
+        if (unreadSummary == null ||
+            t.updatedAtMs > unreadSummary.updatedAtMs) {
+          unreadSummary = t;
+        }
+      }
     }
+    if (unreadSummary != null) return unreadSummary;
     final qa = tasks[AiTaskOrchestrator.threadQaKey(threadId)];
     if (qa != null && qa.isCompleted && qa.unreadCompleted) {
       return qa;
@@ -763,7 +807,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       LivingArtifact.dailyId(dateKey, boardId: boardId);
   static String artifactQaKey(String artifactId) => 'artifact_qa:$artifactId';
   static String get globalQaKey => 'global_qa';
-  static String threadSummaryKey(String threadId) => 'thread_summary:$threadId';
+  static String threadSummaryKey(String threadId, {SummaryMode? mode}) =>
+      mode == null
+      ? 'thread_summary:$threadId'
+      : 'thread_summary:$threadId:${mode.name}';
   static String threadQaKey(String threadId) => 'thread_qa:$threadId';
   static String threadFollowupsKey(String threadId) =>
       'thread_followups:$threadId';
@@ -971,14 +1018,12 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   void markThreadTasksRead(String threadId) {
     var changed = false;
     final next = Map<String, AiManagedTask>.of(state.tasks);
-    for (final key in <String>[
-      threadSummaryKey(threadId),
-      threadQaKey(threadId),
-      threadFollowupsKey(threadId),
-    ]) {
-      final t = next[key];
-      if (t != null && t.unreadCompleted) {
-        next[key] = t.copyWith(unreadCompleted: false);
+    for (final entry in state.tasks.entries) {
+      final t = entry.value;
+      if (t.kind.isThreadTask &&
+          t.targetRoute.threadId == threadId &&
+          t.unreadCompleted) {
+        next[entry.key] = t.copyWith(unreadCompleted: false);
         changed = true;
       }
     }
@@ -1126,14 +1171,22 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
     if (trimmed.startsWith('thread_summary:')) {
-      final tid = trimmed.substring('thread_summary:'.length);
+      final rest = trimmed.substring('thread_summary:'.length);
+      if (rest.isEmpty) return null;
+      final sep = rest.indexOf(':');
+      final tid = sep < 0 ? rest : rest.substring(0, sep);
+      final modeName = sep < 0 ? '' : rest.substring(sep + 1);
       if (tid.isEmpty) return null;
       return AiManagedTask(
         id: trimmed,
         kind: AiTaskKind.threadSummary,
         title: '帖子 #$tid',
         shortTitle: '帖子 #$tid',
-        targetRoute: AiTaskTargetRoute(threadId: tid, openQaTab: false),
+        targetRoute: AiTaskTargetRoute(
+          threadId: tid,
+          openQaTab: false,
+          summaryMode: modeName.isEmpty ? null : SummaryMode(modeName),
+        ),
         status: AiTaskStatus.completed,
         startedAtMs: now,
         updatedAtMs: now,
@@ -1907,7 +1960,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     LlmReasoningEffort? effort,
     LlmProviderBuilder? providerBuilder,
   }) {
-    final taskId = threadSummaryKey(threadId);
+    final resolvedMode =
+        mode ?? ref.read(boardIntelligenceProvider).defaultLens(boardId);
+    final taskId = threadSummaryKey(threadId, mode: resolvedMode);
     final slot = _checkSlotAndDedup(taskId);
     if (slot.status != AiTaskStartStatus.started) return slot;
 
@@ -1926,8 +1981,6 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       );
     }
 
-    final resolvedMode =
-        mode ?? ref.read(boardIntelligenceProvider).defaultLens(boardId);
     final displayTitle = (threadTitle != null && threadTitle.trim().isNotEmpty)
         ? threadTitle.trim()
         : '帖子 #$threadId';
