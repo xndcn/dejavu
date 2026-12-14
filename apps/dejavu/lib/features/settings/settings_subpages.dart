@@ -16,6 +16,7 @@ import '../debug/debug_widgets.dart' show confirmDebug;
 import '../feedback/quick_feedback_popover.dart';
 import '../profile/profile_widgets.dart' show formatGroupedInt;
 import 'output_limit_field.dart';
+import 'model_autocomplete_field.dart';
 import 'prompt_workshop.dart';
 import '../ai_studio/reader_memory_sheet.dart';
 import 'typography_studio_panel.dart';
@@ -227,10 +228,13 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   String? _connectionStatus;
   bool _connectionOk = false;
 
-  bool _loadingModels = false;
+  LlmCancelToken? _fetchModelsCancelToken;
   List<String> _discoveredModels = const <String>[];
+  ModelCatalogFetchStatus _modelFetchStatus = ModelCatalogFetchStatus.idle;
+  String? _modelFetchError;
+  String? _fetchedBaseUrlKey;
+  int _modelOpenSignal = 0;
   String? _saveNotice;
-
   @override
   void initState() {
     super.initState();
@@ -271,16 +275,63 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     _apiKeyCtrl = TextEditingController(text: s.apiKey);
     _contextWindow = s.contextWindow;
     _maxOutCtrl = TextEditingController(text: '${s.maxOutputTokens}');
+    _hydrateModelCatalogFromSessionCache(s.llmBaseUrl);
+    _baseUrlCtrl.addListener(_onBaseUrlChanged);
   }
 
   @override
   void dispose() {
+    _fetchModelsCancelToken?.cancel();
+    _fetchModelsCancelToken = null;
+    _baseUrlCtrl.removeListener(_onBaseUrlChanged);
     _baseUrlCtrl.dispose();
     _modelCtrl.dispose();
     _apiKeyCtrl.dispose();
     _maxOutCtrl.dispose();
     _searxngUrlCtrl.dispose();
     super.dispose();
+  }
+
+  void _hydrateModelCatalogFromSessionCache(String baseUrl) {
+    final cached = ref
+        .read(llmModelCatalogCacheProvider.notifier)
+        .lookup(baseUrl);
+    if (cached == null) return;
+    _discoveredModels = cached.models;
+    _modelFetchStatus = cached.status;
+    _modelFetchError = cached.errorMessage;
+    _fetchedBaseUrlKey = cached.normalizedBaseUrl;
+  }
+
+  void _onBaseUrlChanged() {
+    final newKey = normalizeModelCatalogBaseUrlKey(_baseUrlCtrl.text);
+    if (newKey == _fetchedBaseUrlKey &&
+        _modelFetchStatus != ModelCatalogFetchStatus.stale) {
+      return;
+    }
+    if (_fetchModelsCancelToken != null) {
+      _fetchModelsCancelToken!.cancel();
+      _fetchModelsCancelToken = null;
+    }
+    final cached = ref
+        .read(llmModelCatalogCacheProvider.notifier)
+        .lookup(newKey);
+    setState(() {
+      if (cached != null) {
+        _discoveredModels = cached.models;
+        _modelFetchStatus = cached.status;
+        _modelFetchError = cached.errorMessage;
+        _fetchedBaseUrlKey = cached.normalizedBaseUrl;
+      } else {
+        final hadCatalog =
+            _discoveredModels.isNotEmpty || _fetchedBaseUrlKey != null;
+        _discoveredModels = const <String>[];
+        _modelFetchError = null;
+        _modelFetchStatus = hadCatalog
+            ? ModelCatalogFetchStatus.stale
+            : ModelCatalogFetchStatus.idle;
+      }
+    });
   }
 
   AppSettings _draftSettings() {
@@ -372,6 +423,14 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
 
   Future<void> _fetchModels() async {
     final draft = _draftSettings();
+    if (draft.llmBaseUrl.isEmpty && widget.providerBuilder == null) {
+      setState(() {
+        _modelFetchStatus = ModelCatalogFetchStatus.error;
+        _modelFetchError = '请先填写 Base URL';
+      });
+      return;
+    }
+    final targetKey = normalizeModelCatalogBaseUrlKey(draft.llmBaseUrl);
     final provider = widget.providerBuilder != null
         ? widget.providerBuilder!(draft)
         : OpenAiCompatibleProvider(
@@ -384,28 +443,81 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
           );
     if (provider == null) return;
 
+    _fetchModelsCancelToken?.cancel();
+    final cancelToken = LlmCancelToken();
+    _fetchModelsCancelToken = cancelToken;
+
     setState(() {
-      _loadingModels = true;
+      _modelFetchStatus = ModelCatalogFetchStatus.loading;
+      _modelFetchError = null;
       _connectionStatus = null;
     });
     try {
-      final models = await provider.listModels();
-      if (!mounted) return;
+      final models = await provider.listModels(cancelToken: cancelToken);
+      if (!mounted ||
+          cancelToken.isCancelled ||
+          normalizeModelCatalogBaseUrlKey(_baseUrlCtrl.text) != targetKey) {
+        return;
+      }
+      final status = models.isEmpty
+          ? ModelCatalogFetchStatus.notSupported
+          : ModelCatalogFetchStatus.ready;
+      if (targetKey.isNotEmpty) {
+        ref
+            .read(llmModelCatalogCacheProvider.notifier)
+            .put(
+              CachedModelCatalog(
+                normalizedBaseUrl: targetKey,
+                models: models,
+                status: status,
+                fetchedAt: DateTime.now(),
+              ),
+            );
+      }
       setState(() {
         _discoveredModels = models;
-        _loadingModels = false;
-        if (_modelCtrl.text.trim().isEmpty && models.isNotEmpty) {
-          _modelCtrl.text = models.first;
+        _modelFetchStatus = status;
+        _modelFetchError = null;
+        _fetchedBaseUrlKey = targetKey;
+        if (models.isNotEmpty) {
+          if (_modelCtrl.text.trim().isEmpty) {
+            final first = ModelCatalogMatcher.firstRecommendedChatModel(models);
+            if (first != null) _modelCtrl.text = first;
+          }
+          _modelOpenSignal++;
         }
       });
-    } catch (_) {
-      if (!mounted) return;
+    } on LlmCancelledException {
+      if (!mounted || cancelToken.isCancelled) return;
       setState(() {
-        _loadingModels = false;
-        _connectionOk = false;
-        _connectionStatus = '拉取模型列表失败（可手动填写模型名）';
+        _modelFetchStatus = _discoveredModels.isNotEmpty
+            ? ModelCatalogFetchStatus.ready
+            : ModelCatalogFetchStatus.idle;
+      });
+    } catch (error) {
+      if (!mounted ||
+          cancelToken.isCancelled ||
+          normalizeModelCatalogBaseUrlKey(_baseUrlCtrl.text) != targetKey) {
+        return;
+      }
+      final message = switch (error) {
+        LlmAuthException() => '鉴权失败，请检查 API Key（可手动填写）',
+        LlmRateLimitException() => '请求过于频繁，请稍后重试',
+        LlmNetworkException() => '网络超时或连接失败（可手动填写）',
+        _ => '拉取模型列表失败（可手动填写）',
+      };
+      setState(() {
+        // Keep previously discovered models for the same endpoint on transient errors.
+        if (_fetchedBaseUrlKey != targetKey) {
+          _discoveredModels = const <String>[];
+        }
+        _modelFetchStatus = ModelCatalogFetchStatus.error;
+        _modelFetchError = message;
       });
     } finally {
+      if (identical(_fetchModelsCancelToken, cancelToken)) {
+        _fetchModelsCancelToken = null;
+      }
       provider.close();
     }
   }
@@ -635,11 +747,11 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                       onTap: () {
                         setState(() {
                           _presetId = preset.id;
-                          if (preset.baseUrl.isNotEmpty) {
-                            _baseUrlCtrl.text = preset.baseUrl;
-                          }
                           _contextWindow = preset.defaultContextWindow;
                         });
+                        if (preset.baseUrl.isNotEmpty) {
+                          _baseUrlCtrl.text = preset.baseUrl;
+                        }
                       },
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rPill,
@@ -700,53 +812,19 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: <Widget>[
-                  Expanded(
-                    child: _LabeledInput(
-                      label: '模型名',
-                      controller: _modelCtrl,
-                      hint: '例如 gpt-6.1-terra / deepseek-chat',
-                      fieldKey: const Key('settings_model'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  EditorialButton(
-                    key: const Key('settings_list_models'),
-                    label: _loadingModels ? '拉取中…' : '拉取模型',
-                    compact: true,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: _loadingModels ? null : _fetchModels,
-                  ),
-                ],
+              ModelAutocompleteField(
+                controller: _modelCtrl,
+                models: _discoveredModels,
+                fetchStatus: _modelFetchStatus,
+                errorMessage: _modelFetchError,
+                openSignal: _modelOpenSignal,
+                onFetchModels: _fetchModels,
+                onModelChanged: (_) {
+                  if (_saveNotice != null) {
+                    setState(() => _saveNotice = null);
+                  }
+                },
               ),
-              if (_discoveredModels.isNotEmpty) ...<Widget>[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: <Widget>[
-                    for (final m in _discoveredModels.take(10))
-                      InkWell(
-                        onTap: () => setState(() => _modelCtrl.text = m),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: tokens.bgSubtle,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rXs,
-                            ),
-                          ),
-                          child: Text(m, style: type.metaMono),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
               const SizedBox(height: 16),
               // Progressive disclosure accordion for Protocol · Reasoning · Output Limit
               Container(

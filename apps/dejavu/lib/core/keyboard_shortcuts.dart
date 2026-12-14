@@ -8,6 +8,7 @@ import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/feed/feed_page.dart';
 import '../features/feedback/quick_feedback_popover.dart';
 import '../features/reader/thread_reader_pane.dart';
+import '../features/settings/model_autocomplete_field.dart';
 import 'board_visibility_sheet.dart';
 import 'providers.dart';
 
@@ -183,6 +184,9 @@ class _DejavuKeyboardShortcutsLayerState
       if (EditorialEffortSelector.dismissActivePopover()) {
         return true;
       }
+      if (ModelAutocompleteField.dismissActivePopover()) {
+        return true;
+      }
       if (ref.read(readerKeyboardHandleProvider).cancelMinimapScrub?.call() ??
           false) {
         return true;
@@ -284,6 +288,7 @@ class _DejavuKeyboardShortcutsLayerState
         !BoardVisibilityManager.hasActivePopover &&
         !QuickFeedbackManager.hasActivePopover &&
         !IntelligenceHubPage.hasActiveArchivePopover &&
+        !ModelAutocompleteField.hasActivePopover &&
         (key == LogicalKeyboardKey.question ||
             (shift && key == LogicalKeyboardKey.slash))) {
       if (!modalOpen || (widget.isCheatsheetOpen?.call() ?? false)) {
@@ -300,7 +305,8 @@ class _DejavuKeyboardShortcutsLayerState
         DesktopTitleBarAiPill.hasActivePopover ||
         BoardVisibilityManager.hasActivePopover ||
         QuickFeedbackManager.hasActivePopover ||
-        IntelligenceHubPage.hasActiveArchivePopover) {
+        IntelligenceHubPage.hasActiveArchivePopover ||
+        ModelAutocompleteField.hasActivePopover) {
       return false;
     }
 
