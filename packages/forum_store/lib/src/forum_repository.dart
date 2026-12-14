@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:ai_core/ai_core.dart' show ThreadGistInput;
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
@@ -584,6 +585,7 @@ class ForumRepository {
     String threadId,
     PageLocator locator, {
     bool force = false,
+    RequestPriority priority = RequestPriority.user,
     String? scope,
     ForumCancellation? cancellation,
   }) async* {
@@ -627,6 +629,7 @@ class ForumRepository {
           threadId,
           locator,
           scope: scope,
+          priority: priority,
           cancellation: cancellation,
         ),
         revalidation: cached != null,
@@ -657,6 +660,89 @@ class ForumRepository {
       cancellation: cancellation,
     );
     return _saveThreadPage(fresh);
+  }
+
+  /// Only reads or reconciles body pages. Never commits a board list snapshot.
+  Future<ThreadGistInput> loadThreadPostsForGist(
+    String threadId, {
+    ForumCancellation? cancellation,
+    bool forceRefreshTail = false,
+    void Function(String)? onStage,
+  }) async {
+    void check() {
+      if (cancellation?.isCancelled == true) {
+        throw const RequestCancelledException();
+      }
+    }
+
+    Future<ThreadPage> fetch(PageLocator locator) {
+      check();
+      onStage?.call(locator is LastPage ? '拉取末页' : '拉取首楼');
+      return refreshThreadPage(
+        threadId,
+        locator,
+        priority: RequestPriority.prefetch,
+        cancellation: cancellation,
+      );
+    }
+
+    check();
+    const first = PageNumber(1);
+    final headCache = await _readCachedThreadPage(threadId, first);
+    final hasHead = headCache?.page.posts.isNotEmpty == true;
+    final head = hasHead ? headCache!.page : await fetch(first);
+    check();
+    final meta = await _readThreadMeta(threadId);
+    var tail = head;
+    if (head.totalPages > 1 || hasHead) {
+      final cached = head.totalPages == 1
+          ? headCache
+          : await _readCachedThreadPage(threadId, const LastPage());
+      final last = cached?.page.posts.lastOrNull;
+      final refresh =
+          last == null ||
+          policy.shouldRevalidateThreadPage(
+            isLastPage: true,
+            cachedAt: cached?.fetchedAt,
+            now: _clock(),
+            force: forceRefreshTail,
+            listReplyCount: meta?.replyCount,
+            cachedLastFloor: last.floor,
+            listLastPostAt: meta == null
+                ? null
+                : DateTime.fromMillisecondsSinceEpoch(
+                    meta.lastPostAtMs,
+                    isUtc: true,
+                  ),
+            cachedLastPostAt: last.postedAt,
+          );
+      tail = refresh ? await fetch(const LastPage()) : cached!.page;
+    }
+    check();
+    final start = (tail.page == 1 ? tail : head).posts.where(
+      (p) => !p.isDeleted,
+    );
+    final op = start.firstOrNull;
+    final end = tail.posts.where((p) => !p.isDeleted).toList();
+    if (op == null || (op.floor != null && op.floor != 1) || end.isEmpty) {
+      throw const ParseException('未能取得首楼或末页');
+    }
+    final last = end.last;
+    return (
+      title: head.title,
+      opPost: op,
+      headPosts: start.skip(1).take(3).toList(),
+      tailPosts: end.reversed
+          .where((p) => p.id != op.id)
+          .take(15)
+          .toList()
+          .reversed
+          .toList(),
+      totalReplyCount: last.floor != null
+          ? last.floor! - 1
+          : meta?.replyCount ?? end.length - 1,
+      latestSortKey: last.sortKey,
+    );
   }
 
   /// Resolves a feed reply action before the reader presents a viewport.

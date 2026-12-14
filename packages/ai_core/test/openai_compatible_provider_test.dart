@@ -34,6 +34,52 @@ void main() {
 
   for (final mode in [LlmApiMode.chatCompletions, LlmApiMode.responses]) {
     test(
+      'gist effort is none on the wire and never falls back to deep reasoning ${mode.name}',
+      () async {
+        final bodies = <Map<String, dynamic>>[];
+        handler = (req) async {
+          bodies.add(
+            jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>,
+          );
+          req.response.headers.contentType = ContentType.json;
+          req.response.statusCode = 400;
+          req.response.write(
+            jsonEncode({
+              'error': {'message': 'unsupported parameter reasoning_effort'},
+            }),
+          );
+          await req.response.close();
+        };
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'fake',
+          baseUrl: baseUrl,
+          model: 'main',
+          apiMode: mode,
+          reasoningEffort: LlmReasoningEffort.high,
+        );
+        addTearDown(provider.close);
+        await expectLater(
+          provider.chat(
+            const [LlmMessage.user('供电故障')],
+            opts: const LlmOptions(
+              maxTokens: 200,
+              reasoningEffort: LlmReasoningEffort.none,
+            ),
+          ),
+          throwsA(isA<LlmException>()),
+        );
+        final body = bodies.single;
+        if (mode == LlmApiMode.responses) {
+          expect(body['reasoning'], containsPair('effort', 'none'));
+          expect(body['max_output_tokens'], 200);
+        } else {
+          expect(body['reasoning_effort'], 'none');
+          expect(body['max_tokens'], 200);
+        }
+      },
+    );
+
+    test(
       'isolated image request, trace and negotiation ${mode.name}',
       () async {
         var error = '', status = 400, calls = 0;

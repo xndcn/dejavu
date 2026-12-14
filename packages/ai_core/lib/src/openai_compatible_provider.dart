@@ -2059,7 +2059,7 @@ final class OpenAiCompatibleProvider
     var useCompletionTokens = _useCompletionTokens;
     var useResponses = _shouldStartWithResponses(modelName);
     var effectiveReasoning = images.isEmpty
-        ? _toOaiReasoningEffort(reasoningEffort)
+        ? _toOaiReasoningEffort(opts?.reasoningEffort ?? reasoningEffort)
         : oai.ReasoningEffort.none;
     var attemptedFallback = false;
     var attemptedResponsesFallback = false;
@@ -2167,7 +2167,8 @@ final class OpenAiCompatibleProvider
             throw const LlmVisionUnsupportedException();
           }
         }
-        if (!attemptedOmitReasoning &&
+        if (opts?.reasoningEffort != LlmReasoningEffort.none &&
+            !attemptedOmitReasoning &&
             effectiveReasoning != null &&
             _isReasoningEffortUnsupported(error)) {
           trace?.negotiation = 'fallback: omit unsupported reasoning_effort';
@@ -2264,7 +2265,9 @@ final class OpenAiCompatibleProvider
     final modelName = opts?.model ?? _model;
     var useCompletionTokens = _useCompletionTokens;
     var useResponses = _shouldStartWithResponses(modelName);
-    var effectiveReasoning = _toOaiReasoningEffort(reasoningEffort);
+    var effectiveReasoning = _toOaiReasoningEffort(
+      opts?.reasoningEffort ?? reasoningEffort,
+    );
     var attemptedFallback = false;
     var attemptedResponsesFallback = false;
     var attemptedOmitReasoning = false;
@@ -2413,6 +2416,7 @@ final class OpenAiCompatibleProvider
           throw const LlmCancelledException();
         }
         if (!receivedText &&
+            opts?.reasoningEffort != LlmReasoningEffort.none &&
             !attemptedOmitReasoning &&
             effectiveReasoning != null &&
             _isReasoningEffortUnsupported(error)) {

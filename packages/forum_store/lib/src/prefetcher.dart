@@ -41,6 +41,7 @@ class Prefetcher {
   Future<void> prefetchThreadPage(
     String threadId,
     PageLocator locator, {
+    bool reuseFresh = false,
     String? scope,
   }) {
     final locatorKey = switch (locator) {
@@ -50,6 +51,19 @@ class Prefetcher {
     };
     final key = 'thread:$threadId:$locatorKey';
     return _dedupe(key, () async {
+      if (reuseFresh) {
+        // A dismissed feed menu can immediately restore mouse hover. Avoid
+        // downloading the page that its action just populated.
+        await _repository
+            .watchThreadPage(
+              threadId,
+              locator,
+              priority: RequestPriority.prefetch,
+              scope: scope,
+            )
+            .drain<void>();
+        return;
+      }
       await _repository.refreshThreadPage(
         threadId,
         locator,

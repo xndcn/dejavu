@@ -15,6 +15,7 @@ extension type const SummaryMode(String name) {
 
 enum AiFeature {
   threadSummary,
+  threadGist,
   threadQa,
   hotRadar,
   dailyDigest,
@@ -595,4 +596,45 @@ abstract interface class AiImageReadingStore {
   Future<List<StoredImageReading>> listRecent(String siteId, {int limit = 500});
   Future<void> upsert(StoredImageReading reading);
   Future<void> deleteByKey(String siteId, String imageKey);
+}
+
+enum ThreadGistSource { dedicated, summary, dailyBrief }
+
+final class StoredThreadGist {
+  const StoredThreadGist({
+    required this.siteId,
+    required this.threadId,
+    required this.gist,
+    required this.source,
+    required this.coveredReplyCount,
+    this.coveredUntilSortKey,
+    this.model = '',
+    this.promptHash = '',
+    required this.createdAt,
+    required this.updatedAt,
+  });
+  final String siteId, threadId, gist, model, promptHash;
+  final ThreadGistSource source;
+  final int coveredReplyCount;
+  final int? coveredUntilSortKey;
+  final DateTime createdAt, updatedAt;
+
+  bool isStaleFor(int currentReplyCount, {int threshold = 15}) =>
+      coveredReplyCount >= 0 &&
+      currentReplyCount - coveredReplyCount >= threshold;
+}
+
+abstract interface class ThreadGistStore {
+  Future<StoredThreadGist?> load(String siteId, String threadId);
+  Future<Map<String, StoredThreadGist>> loadBatch(
+    String siteId,
+    List<String> threadIds,
+  );
+  Stream<Map<String, StoredThreadGist>> watchBatch(
+    String siteId,
+    List<String> threadIds,
+  );
+  Future<void> save(StoredThreadGist gist, {bool forceOverwrite = false});
+  Future<void> saveAll(List<StoredThreadGist> gists);
+  Future<void> delete(String siteId, String threadId);
 }

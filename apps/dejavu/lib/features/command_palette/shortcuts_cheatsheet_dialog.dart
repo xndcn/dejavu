@@ -98,6 +98,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                                 ('J / K', '下一条 / 上一条（列表与追平卡）'),
                                 ('Enter / O', '打开选中帖子 / 跳至追平卡推荐楼层'),
                                 ('E', '将聚焦追平卡标记「已追平」'),
+                                ('V', '开关列表速览'),
                                 ('U', '开关「只看未读」筛选'),
                                 ('R', '刷新列表 / 触发今日追平'),
                                 ('Shift+N', '在当前版块发布新主题'),

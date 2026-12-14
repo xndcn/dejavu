@@ -154,6 +154,7 @@ class AppSettings {
     this.readerMinimapDwellPrefetch = true,
     this.tradeExtensionEnabled = true,
     this.resumeReadingPosition = true,
+    this.feedGistEnabled = false,
     this.readerInlineNoteDisplayMode = ReaderInlineNoteDisplayMode.hidden,
     this.lastHighlightColorKey = 'c2',
     this.masterPaneWidth = 384,
@@ -199,6 +200,7 @@ class AppSettings {
   final bool readerMinimapDwellPrefetch;
   final bool tradeExtensionEnabled;
   final bool resumeReadingPosition;
+  final bool feedGistEnabled;
   final ReaderInlineNoteDisplayMode readerInlineNoteDisplayMode;
   final String lastHighlightColorKey;
   final double masterPaneWidth;
@@ -310,6 +312,7 @@ class AppSettings {
     bool? readerMinimapDwellPrefetch,
     bool? tradeExtensionEnabled,
     bool? resumeReadingPosition,
+    bool? feedGistEnabled,
     ReaderInlineNoteDisplayMode? readerInlineNoteDisplayMode,
     String? lastHighlightColorKey,
     double? masterPaneWidth,
@@ -360,6 +363,7 @@ class AppSettings {
           readerMinimapDwellPrefetch ?? this.readerMinimapDwellPrefetch,
       tradeExtensionEnabled:
           tradeExtensionEnabled ?? this.tradeExtensionEnabled,
+      feedGistEnabled: feedGistEnabled ?? this.feedGistEnabled,
       resumeReadingPosition:
           resumeReadingPosition ?? this.resumeReadingPosition,
       readerInlineNoteDisplayMode:
@@ -667,6 +671,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       readerMinimapDwellPrefetch:
           prefs.getBool('readerMinimapDwellPrefetch') ?? true,
       tradeExtensionEnabled: tradeExtensionPreference(prefs),
+      feedGistEnabled: prefs.getBool('dejavu_feed_gist_enabled') ?? false,
       resumeReadingPosition: prefs.getBool('resumeReadingPosition') ?? true,
       readerInlineNoteDisplayMode: ReaderInlineNoteDisplayMode.values
           .firstWhere(
@@ -856,6 +861,14 @@ class AppSettingsController extends Notifier<AppSettings> {
   Future<void> setTradeExtensionEnabled(bool enabled) async {
     state = state.copyWith(tradeExtensionEnabled: enabled);
     await prefs.setBool('tradeExtensionEnabled', enabled);
+  }
+
+  Future<void> toggleFeedGistEnabled() =>
+      setFeedGistEnabled(!state.feedGistEnabled);
+
+  Future<void> setFeedGistEnabled(bool enabled) async {
+    state = state.copyWith(feedGistEnabled: enabled);
+    await prefs.setBool('dejavu_feed_gist_enabled', enabled);
   }
 
   Future<void> setResumeReadingPosition(bool enabled) async {

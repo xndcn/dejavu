@@ -25,6 +25,8 @@ import 'network_policy_monitor.dart';
 import 'settings_state.dart';
 import 'video_metadata_cache.dart';
 
+part 'feed_gist_controller.dart';
+
 /// Forum search context used by the shared feed when browsing an author's topics.
 typedef MemberTopics = ({String userId, String username, String? searchPath});
 

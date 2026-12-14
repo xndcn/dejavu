@@ -655,3 +655,25 @@ class AiImageReadingTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => {siteId, imageKey};
 }
+
+@DataClassName('AiThreadGistRow')
+@TableIndex(
+  name: 'ai_thread_gist_updated_idx',
+  columns: {#siteId, #updatedAtMs},
+)
+class AiThreadGistTable extends Table {
+  @override
+  String get tableName => 'ai_thread_gist';
+  TextColumn get siteId => text()();
+  TextColumn get threadId => text()();
+  TextColumn get gist => text()();
+  TextColumn get source => text()();
+  IntColumn get coveredReplyCount => integer().withDefault(const Constant(0))();
+  IntColumn get coveredUntilSortKey => integer().nullable()();
+  TextColumn get model => text().withDefault(const Constant(''))();
+  TextColumn get promptHash => text().withDefault(const Constant(''))();
+  IntColumn get createdAtMs => integer()();
+  IntColumn get updatedAtMs => integer()();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, threadId};
+}

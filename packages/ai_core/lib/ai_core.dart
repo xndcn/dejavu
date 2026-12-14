@@ -46,6 +46,8 @@ export 'src/followup_stream_filter.dart';
 export 'src/post_excerpt_builder.dart';
 export 'src/stores.dart';
 export 'src/usage_analytics.dart';
+export 'src/thread_gist_service.dart';
+export 'src/thread_gist_derivation.dart';
 export 'src/thread_qa_service.dart';
 export 'src/thread_summary_service.dart';
 export 'src/token_estimator.dart';

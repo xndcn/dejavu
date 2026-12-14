@@ -9,7 +9,7 @@
 | 行为 | 源码 | 验证 |
 |---|---|---|
 | 根应用入口、GoRouter 路由、会话失效单次跳转、Forui 主题桥接、桌面 AI 侧栏开关/确保打开分离、建筑风移动 AI Sheet 与 AppLifecycleListener | [`app.dart`](../../apps/dejavu/lib/core/app.dart)、[`main.dart`](../../apps/dejavu/lib/main.dart) | `apps/dejavu/test/reader_test.dart` |
-| 焦点与弹窗分层安全全局快捷键（`Ctrl+K` / `?` 双向开关、`Esc` 严格逐层关闭画廊/弹窗→失焦→AI 侧栏→退回列表、弹窗期屏蔽底层单键） | [`keyboard_shortcuts.dart`](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) | `apps/dejavu/test/keyboard_shortcuts_test.dart` |
+| 焦点与弹窗分层安全全局快捷键（`Ctrl+K` / `?` 双向开关、`Esc` 严格逐层关闭画廊/弹窗→失焦→列表窥视→AI 侧栏→退回列表、弹窗期屏蔽底层单键） | [`keyboard_shortcuts.dart`](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) | `apps/dejavu/test/keyboard_shortcuts_test.dart` |
 | 模糊检索命令面板（带底部键位图例底栏）与对称双栏四组 `?` 快捷键速查浮层 | [`command_palette_dialog.dart`](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart)、[`shortcuts_cheatsheet_dialog.dart`](../../apps/dejavu/lib/features/command_palette/shortcuts_cheatsheet_dialog.dart) | `apps/dejavu/test/keyboard_shortcuts_test.dart` |
 | 设置状态、安全存储与 Linux `0600` 降级 | [`settings_state.dart`](../../apps/dejavu/lib/core/settings_state.dart) | `apps/dejavu/test/shell_test.dart` |
 | Riverpod 组合根、当前登录 Session 持久化、我的工作台分区深链与阅读进度 Flush 注册表 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) | `shell_test.dart` |
@@ -113,3 +113,9 @@
 ## 主模型读图
 
 [组合根](../../apps/dejavu/lib/core/providers.dart) 装配图键订阅，[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以标准端点和模型键保存仅文本到期时间。[任务路由](../../apps/dejavu/lib/core/app.dart) 返回图所在楼层。图片追问使用一次性的 AiStudioLaunchIntent.forImage 传递图键和图号，工作室消费后仅保留面板内焦点，退出后普通楼层解读不会继承图片焦点。AI 搜索带图进入桌面追问时保留原启动意图。本地图证点击后关闭搜索并定位原楼，其他移动搜索结果沿用返回搜索页的导航策略。见 [搜索与聚焦回归](../../apps/dejavu/test/unified_search_test.dart)。[加载桥](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 复用 ForumImageStore，高清要求原图，缺图沿用站点凭据规则并检查重定向。取消时只中止无人共享的下载。后台解码首帧、矫正方向，low、auto、high 的长边和像素上限依次为 768/589824、1024/1048576、1568/2097152。重建纯 RGB 像素并按质量 84 编码 JPEG，原始元数据不出端。见 [缩放、EXIF、AVIF 回归](../../apps/dejavu/test/forum_image_store_test.dart)。
+
+## 列表速览开关与取消
+
+[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 将 `feedGistEnabled` 存入 `dejavu_feed_gist_enabled`，缺省关闭。[快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 仅在工作台版块 Tab 无输入焦点、无覆盖弹窗时用单键 `V` 切换。`gg` 与 `Shift+G` 继续由阅读器处理。`Esc` 在弹窗、失焦及编辑层之后，先收起当前 Feed 窥视，再处理 AI 侧栏及退回列表。[命令面板](../../apps/dejavu/lib/features/command_palette/command_palette_dialog.dart) 和 [速查表](../../apps/dejavu/lib/features/command_palette/shortcuts_cheatsheet_dialog.dart) 同步登记。[快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)
+
+[providers.dart](../../apps/dejavu/lib/core/providers.dart) 通过 [FeedGistController](../../apps/dejavu/lib/core/feed_gist_controller.dart) 装配存储、仅本地回填、按需服务与任务状态。每帖使用同一个实现 `ForumCancellation` 的 `LlmCancelToken` 抓取和生成。单帖停止只影响本帖，批量停止同时传递给两个工作任务。速览在创建客户端之前拦截空白 API Key。模型未配置、认证或预算错误由列表提示，提供直达 AI 连接或预算设置的操作。批量的范围固定为发起时所在的版块、子版和排序，关闭速览或切换版块、子版、排序、主标签时停止该批次，避免按钮消失后继续消耗 Token。[开关取消测试](../../apps/dejavu/test/feed_gist_cases.dart) · [双端走查](../../apps/dejavu/integration_test/feed_gist_walkthrough_test.dart)

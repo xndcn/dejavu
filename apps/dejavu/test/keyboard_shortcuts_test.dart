@@ -4,6 +4,7 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/command_palette/command_palette_dialog.dart';
 import 'package:dejavu/features/command_palette/shortcuts_cheatsheet_dialog.dart';
+import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -88,6 +89,28 @@ void main() {
         DejavuThemePreference.songYan,
       );
 
+      expect(container.read(appSettingsProvider).feedGistEnabled, isFalse);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      await tester.pump();
+      expect(prefs.getBool('dejavu_feed_gist_enabled'), isTrue);
+      container.invalidate(appSettingsProvider);
+      expect(container.read(appSettingsProvider).feedGistEnabled, isTrue);
+      var first = 0, last = 0;
+      container.read(readerKeyboardHandleProvider)
+        ..jumpFirstFloor = () {
+          first++;
+        }
+        ..jumpLastPage = () => last++;
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      expect((first, last), (1, 1));
+      container.read(activeNavTabProvider.notifier).set(1);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      expect(container.read(appSettingsProvider).feedGistEnabled, isTrue);
+      container.read(activeNavTabProvider.notifier).set(0);
       // Focus EditableText -> single-key shortcuts MUST stay silent!
       await tester.tap(find.byKey(const Key('sample_input')));
       await tester.pump();
@@ -98,6 +121,8 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
       await tester.pump();
 
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+      expect(container.read(appSettingsProvider).feedGistEnabled, isTrue);
       // State unchanged while typing in EditableText!
       expect(
         container.read(appSettingsProvider).themePreference,
@@ -114,6 +139,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byKey(const Key('command_palette_input')), findsOneWidget);
+      await tester.enterText(
+        find.byKey(const Key('command_palette_input')),
+        '速览',
+      );
+      await tester.pump();
+      expect(find.text('开关列表速览'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const Key('command_palette_input')),

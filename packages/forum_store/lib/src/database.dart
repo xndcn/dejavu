@@ -37,13 +37,14 @@ part 'database.g.dart';
     AuthoredPostSourceTable,
     BoardListPageTable,
     AiImageReadingTable,
+    AiThreadGistTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -340,6 +341,12 @@ class DejavuDatabase extends _$DejavuDatabase {
       }
       if (from < 22) {
         await _createTableIfMissing(m, 'ai_image_reading', aiImageReadingTable);
+      }
+      if (from < 23) {
+        await _createTableIfMissing(m, 'ai_thread_gist', aiThreadGistTable);
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS ai_thread_gist_updated_idx ON ai_thread_gist(site_id, updated_at_ms)',
+        );
       }
     },
     beforeOpen: (details) async {

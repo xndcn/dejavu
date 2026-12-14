@@ -109,6 +109,7 @@ class EditorialRequest {
     void Function(String)? onDelta,
     int? outputLimit,
     bool streaming = true,
+    LlmReasoningEffort? reasoningEffort,
     List<LlmImageAttachment> images = const [],
     double? temperature,
     AiRunTraceController? runTraceController,
@@ -151,6 +152,7 @@ class EditorialRequest {
       final opts = LlmOptions(
         model: model,
         maxTokens: maxOut,
+        reasoningEffort: reasoningEffort,
         temperature: temperature,
         runId: runTraceController?.runId,
         stageLabel: stageLabel,

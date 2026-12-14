@@ -120,6 +120,7 @@ class AgentSqlExecutor {
     'local_post_note',
     'local_post_highlight',
     'ai_summary',
+    'ai_thread_gist',
     'ai_image_reading',
     'ai_living_artifact',
     'ai_thread_qa_session',

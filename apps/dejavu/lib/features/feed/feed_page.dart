@@ -22,6 +22,8 @@ import 'feed_row.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
 
+part 'feed_gist_strip.dart';
+
 /// Preserved in-memory state of a board's `最新` (`FeedSortMode.latest`) tab so
 /// switching to `热门 / 精华 / 增速`, changing boards, or visiting other
 /// top-level tabs (`情报 / 我的`) never resets loaded pages, scroll position,
@@ -74,6 +76,7 @@ class FeedKeyboardHandle {
   VoidCallback? movePrevious;
   VoidCallback? openHighlighted;
   VoidCallback? refresh;
+  bool Function()? closeGistPeek;
   VoidCallback? toggleUnread;
   VoidCallback? showBoard;
   VoidCallback? openNewThread;
@@ -245,6 +248,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     handle.openHighlighted = _openKeyboardHighlighted;
     handle.refresh = () => _reload(force: true, isStartup: false);
     handle.toggleUnread = _toggleUnread;
+    handle.closeGistPeek = _closeGistPeek;
     if (widget.memberTopics == null) {
       handle.openNewThread = _openNewThreadComposer;
     }
@@ -428,6 +432,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _keyboard.openHighlighted = null;
       _keyboard.refresh = null;
       _keyboard.toggleUnread = null;
+      _keyboard.closeGistPeek = null;
     }
     super.deactivate();
   }
@@ -437,6 +442,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _saveLatestSnapshot();
     unawaited(_firstPageSub?.cancel());
     unawaited(_readSub?.cancel());
+    unawaited(_gistSub?.cancel());
     unawaited(_summarySub?.cancel());
     unawaited(_favIdsSub?.cancel());
     unawaited(_noteCountsSub?.cancel());
@@ -601,6 +607,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   ];
 
   Future<void> _reload({required bool force, required bool isStartup}) async {
+    _peekId = null;
     final gen = ++_generation;
     final op = ++_progressOp;
     _firstLoadEmissions = 0;
@@ -1185,11 +1192,115 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
   }
 
+  StreamSubscription<Map<String, StoredThreadGist>>? _gistSub;
+  Map<String, StoredThreadGist> _gists = const {};
+  String? _peekId;
+  bool _gistsReady = false;
+
+  bool _closeGistPeek() {
+    if (_peekId == null) return false;
+    setState(() => _peekId = null);
+    return true;
+  }
+
+  void _acceptGists(Map<String, StoredThreadGist> values) {
+    if (!mounted) return;
+    if (_scrollController.hasClients &&
+        _scrollController.offset > 0 &&
+        ref.read(appSettingsProvider).feedGistEnabled) {
+      // Anchor the first visible headline, not the clipped tail of the
+      // previous row, which may itself be gaining a new annotation.
+      final position = _scrollController.position;
+      final offset = position.pixels;
+      final viewport =
+          position.context.storageContext.findRenderObject() as RenderBox?;
+      if (viewport != null && viewport.attached && viewport.hasSize) {
+        final top = viewport.localToGlobal(Offset.zero).dy;
+        RenderBox? anchor;
+        var firstY = double.infinity;
+        for (final key in _rowKeys.values) {
+          final box = key.currentContext?.findRenderObject() as RenderBox?;
+          if (box == null || !box.attached || !box.hasSize) continue;
+          final y = box.localToGlobal(Offset.zero).dy;
+          if (y >= top && y < firstY && y < top + viewport.size.height) {
+            anchor = box;
+            firstY = y;
+          }
+        }
+        if (anchor case final box?) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                !_scrollController.hasClients ||
+                !box.attached ||
+                !viewport.attached ||
+                position != _scrollController.position ||
+                offset != position.pixels) {
+              return;
+            }
+            final delta =
+                box.localToGlobal(Offset.zero).dy -
+                viewport.localToGlobal(Offset.zero).dy -
+                (firstY - top);
+            if (!delta.isFinite || delta.abs() <= .5) return;
+            _restoringScroll = true;
+            try {
+              position.jumpTo(
+                (offset + delta).clamp(0, position.maxScrollExtent),
+              );
+            } finally {
+              _restoringScroll = false;
+            }
+          });
+        }
+      }
+    }
+    setState(() {
+      _gists = values;
+      _gistsReady = true;
+      if (!values.containsKey(_peekId)) _peekId = null;
+    });
+  }
+
+  Future<void> _runGists(List<String> ids, {bool batch = false}) async {
+    final error = await ref
+        .read(feedGistControllerProvider.notifier)
+        .run(
+          ids,
+          batch: batch,
+          refreshIds: ids.where(_gists.containsKey).toSet(),
+        );
+    if (!mounted || error == null) return;
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+      SnackBar(
+        content: Text(error.message),
+        action: error.settings == null
+            ? null
+            : SnackBarAction(
+                label: 'AI 设置',
+                onPressed: () {
+                  if (!mounted) return;
+                  ref.read(aiSettingsTabProvider.notifier).set(error.settings!);
+                  ref
+                      .read(meWorkspaceSectionProvider.notifier)
+                      .set(MeWorkspaceSection.ai);
+                  ref.read(activeNavTabProvider.notifier).set(2);
+                },
+              ),
+      ),
+    );
+  }
+
   void _rewatchMetadataStreams() {
     final ids = _mergedNormalThreads.map((t) => t.id).toList();
     unawaited(_readSub?.cancel());
+    unawaited(_gistSub?.cancel());
     unawaited(_summarySub?.cancel());
     final repo = ref.read(forumRepositoryProvider);
+    _gistsReady = false;
+    _gistSub = ref
+        .read(threadGistStoreProvider)
+        .watchBatch(repo.siteId, ids)
+        .listen(_acceptGists);
     _readSub = repo.watchReadStates(ids).listen((map) {
       if (!mounted) return;
       setState(() => _readStates = map);
@@ -1505,6 +1616,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final avatarCache = ref.watch(avatarCacheProvider);
     final adapter = ref.watch(forumAdapterProvider);
     final aiSettings = ref.watch(appSettingsProvider);
+    final backfill = ref.watch(feedGistBackfillProvider);
+    final gistTasks = ref.watch(feedGistControllerProvider);
+    final gistController = ref.read(feedGistControllerProvider.notifier);
+    ref.listen(appSettingsProvider.select((s) => s.feedGistEnabled), (
+      _,
+      enabled,
+    ) {
+      if (enabled) _closeGistPeek();
+    });
     final aiState = ref.watch(aiTaskOrchestratorProvider);
     final aiOrchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
 
@@ -1626,6 +1746,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
               ),
             ),
 
+          if (aiSettings.feedGistEnabled &&
+              !isVelocity &&
+              widget.memberTopics == null)
+            _GistStrip(
+              threads: _mergedNormalThreads,
+              gists: _gists,
+              tasks: gistTasks,
+              ready: _gistsReady && !backfill.isLoading,
+              onRun: (ids) => unawaited(_runGists(ids, batch: true)),
+              stop: gistController.stopBatch,
+            ),
           // In-place smooth expandable Pinned Archival Drawer (no jarring modal)
           AnimatedSize(
             duration: DejavuMotion.standard(context),
@@ -1801,10 +1932,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                           final unreadAiTask = aiState
                               .unreadCompletedTaskForThread(thread.id);
                           final row = KeyedSubtree(
-                            key: isVelocity
+                            // Velocity reorders independently of the frozen list.
+                            // Never move a live row across ranks or between modes.
+                            key: isVelocity && !aiSettings.feedGistEnabled
                                 ? null
                                 : _rowKeys.putIfAbsent(
-                                    thread.id,
+                                    isVelocity
+                                        ? 'velocity:$index:${thread.id}'
+                                        : thread.id,
                                     GlobalKey.new,
                                   ),
                             child: EditorialFeedRow(
@@ -1852,6 +1987,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               highlighted:
                                   widget.isWide && index == _highlightedIndex,
                               hasAiSummary: _summarizedIds.contains(thread.id),
+                              threadGist: _gists[thread.id],
+                              showGistInline: aiSettings.feedGistEnabled,
+                              gistGenerating: gistTasks.runningThreadIds
+                                  .contains(thread.id),
+                              gistStage: gistTasks.stages[thread.id],
+                              onGenerateGist: () =>
+                                  unawaited(_runGists([thread.id])),
+                              onStopGist: () =>
+                                  gistController.stopThread(thread.id),
+                              gistPeekOpen: _peekId == thread.id,
+                              onToggleGistPeek: () => setState(
+                                () => _peekId = _peekId == thread.id
+                                    ? null
+                                    : thread.id,
+                              ),
+                              onOpenAiStudio: () {
+                                _closeGistPeek();
+                                _openThread(thread, openAiOnEnter: true);
+                              },
                               aiRunning: runningAiTask != null,
                               aiUnreadCompleted: unreadAiTask != null,
                               aiStepRatio: runningAiTask?.stepRatioLabel ?? '',
@@ -1965,6 +2119,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                         aiOrchestrator.cancel(runningAiTask.id)
                                   : null,
                               onPrefetchIntent: () {
+                                if (gistTasks.runningThreadIds.contains(
+                                  thread.id,
+                                )) {
+                                  return;
+                                }
                                 unawaited(
                                   ref
                                       .read(prefetcherProvider)
@@ -1976,6 +2135,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                               ?.lastReadPostId,
                                         ),
                                         scope: _scopeKey,
+                                        reuseFresh: true,
                                       ),
                                 );
                               },
@@ -2270,6 +2430,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             builder: (context, constraints) {
               final tScale = MediaQuery.textScalerOf(context).scale(12) / 12.0;
               final effectiveW = constraints.maxWidth / tScale;
+              final gistEnabled = ref.read(appSettingsProvider).feedGistEnabled;
               final compactUnread = effectiveW < 330;
               final tabGap = effectiveW < 320 ? 10.0 : 15.0;
               return Row(
@@ -2292,6 +2453,21 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
+                        _MastheadQuietStamp(
+                          key: const Key('feed_gist_toggle'),
+                          icon: FLucideIcons.sparkles,
+                          label: compactUnread ? null : '速览',
+                          tooltip: gistEnabled ? '关闭列表速览 (V)' : '开启列表速览 (V)',
+                          active: gistEnabled,
+                          isAiAccent: true,
+                          fixedWidth: compactUnread ? 28 : 54,
+                          onTap: () => unawaited(
+                            ref
+                                .read(appSettingsProvider.notifier)
+                                .toggleFeedGistEnabled(),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
                         if (_stickyThreads.isNotEmpty) ...<Widget>[
                           _MastheadQuietStamp(
                             key: const Key('feed_pinned_toggle'),
@@ -3624,6 +3800,7 @@ class _MastheadQuietStamp extends StatelessWidget {
     required this.tooltip,
     required this.active,
     required this.onTap,
+    this.isAiAccent = false,
     this.label,
     this.monoLabel = false,
     this.fixedWidth,
@@ -3631,6 +3808,7 @@ class _MastheadQuietStamp extends StatelessWidget {
     super.key,
   });
 
+  final bool isAiAccent;
   final IconData icon;
   final String? label;
   final String tooltip;
@@ -3644,7 +3822,9 @@ class _MastheadQuietStamp extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final fg = active ? tokens.accentPrimary : tokens.inkSecondary;
+    final fg = active
+        ? (isAiAccent ? tokens.accentAi : tokens.accentPrimary)
+        : tokens.inkSecondary;
     final textStyle = (monoLabel ? type.metaMono : type.uiLabel).copyWith(
       fontSize: 11,
       fontWeight: active ? FontWeight.w600 : FontWeight.w500,
@@ -3677,13 +3857,19 @@ class _MastheadQuietStamp extends StatelessWidget {
                     : const EdgeInsets.symmetric(horizontal: 6),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: active ? tokens.accentPrimarySoft : Colors.transparent,
+                  color: active
+                      ? (isAiAccent
+                            ? tokens.accentAiSoft
+                            : tokens.accentPrimarySoft)
+                      : Colors.transparent,
                   borderRadius: BorderRadius.circular(
                     DejavuThemeTokens.rXs + 2.5,
                   ),
                   border: Border.all(
                     color: active
-                        ? tokens.accentPrimaryBorder
+                        ? (isAiAccent
+                              ? tokens.accentAiBorder
+                              : tokens.accentPrimaryBorder)
                         : Colors.transparent,
                   ),
                 ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -12,6 +13,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/avatar_cache.dart';
 import 'feed_velocity.dart';
 import 'feed_velocity_widgets.dart';
+
+part 'feed_gist_widgets.dart';
 
 enum ThreadReadVisualState { neverRead, hasNewReplies, caughtUp }
 
@@ -55,6 +58,15 @@ class EditorialFeedRow extends StatefulWidget {
     this.showBottomBorder = true,
     this.onMarkRead,
     this.onQuickAiSummary,
+    this.threadGist,
+    this.showGistInline = false,
+    this.gistGenerating = false,
+    this.gistStage,
+    this.onGenerateGist,
+    this.onStopGist,
+    this.gistPeekOpen = false,
+    this.onToggleGistPeek,
+    this.onOpenAiStudio,
     this.onBackgroundAiSummary,
     this.onStopAiSummary,
     this.aiRunning = false,
@@ -97,6 +109,13 @@ class EditorialFeedRow extends StatefulWidget {
   final bool showBottomBorder;
   final VoidCallback? onMarkRead;
   final VoidCallback? onQuickAiSummary;
+  final StoredThreadGist? threadGist;
+  final bool showGistInline, gistGenerating, gistPeekOpen;
+  final String? gistStage;
+  final VoidCallback? onGenerateGist,
+      onStopGist,
+      onToggleGistPeek,
+      onOpenAiStudio;
   final VoidCallback? onBackgroundAiSummary;
   final VoidCallback? onStopAiSummary;
   final bool aiRunning;
@@ -159,6 +178,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final isDesktop = DejavuMotion.isDesktopPlatform();
+    final gist = widget.threadGist;
+    final stale = gist?.isStaleFor(widget.thread.replyCount) ?? false;
     final now = widget.now ?? DateTime.now();
     final readStateLabel = switch (widget.readState) {
       ThreadReadVisualState.neverRead => '未读帖子',
@@ -231,8 +252,24 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                       highlightQuery: widget.highlightQuery,
                     ),
                   ),
+                  if (gist != null &&
+                      (widget.showGistInline || widget.gistPeekOpen)) ...[
+                    const SizedBox(height: 5),
+                    _GistAnnotation(widget, gist, stale),
+                  ],
                   const SizedBox(height: 6),
                   _Byline(
+                    refresh:
+                        widget.showGistInline &&
+                            gist != null &&
+                            stale &&
+                            !widget.gistGenerating
+                        ? _GistRefresh(
+                            widget.thread.id,
+                            widget.thread.replyCount - gist.coveredReplyCount,
+                            widget.onGenerateGist,
+                          )
+                        : null,
                     thread: widget.thread,
                     readState: widget.readState,
                     velocity: widget.velocity,
@@ -272,7 +309,15 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     child: _ActivityRail(
                       thread: widget.thread,
                       readState: widget.readState,
-                      hasAiSummary: widget.hasAiSummary,
+                      hasAiSummary: widget.hasAiSummary || gist != null,
+                      stale: stale && !widget.gistGenerating,
+                      gistGenerating: widget.gistGenerating,
+                      gistStage: widget.gistStage,
+                      onBadgeTap: !widget.showGistInline && gist != null
+                          ? widget.onToggleGistPeek
+                          : widget.gistGenerating
+                          ? widget.onStopGist
+                          : null,
                       aiRunning: widget.aiRunning,
                       aiUnreadCompleted: widget.aiUnreadCompleted,
                       aiStepRatio: widget.aiStepRatio,
@@ -307,7 +352,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                   ),
                 ),
               ),
-            if (widget.aiRunning)
+            if (widget.aiRunning || widget.gistGenerating)
               Positioned(
                 left: 0,
                 right: 0,
@@ -345,8 +390,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           _cancelIntent();
         },
         child: GestureDetector(
-          onSecondaryTapDown: (details) =>
-              _showContextMenu(context, details.globalPosition),
+          onSecondaryTapDown: (details) {
+            _cancelIntent();
+            unawaited(_showContextMenu(context, details.globalPosition));
+          },
           child: rowContent,
         ),
       );
@@ -418,7 +465,41 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
     return rowContent;
   }
 
+  // Capture intent and label together. The row can finish generating while
+  // a menu is open. A visible Stop command must never dispatch Generate.
+  ({
+    String symbol,
+    IconData icon,
+    String label,
+    String? hint,
+    VoidCallback? run,
+  })
+  get _gistAction => widget.gistGenerating
+      ? (
+          symbol: '■',
+          icon: FLucideIcons.square,
+          label: '停止此帖极速省流',
+          hint: null,
+          run: widget.onStopGist,
+        )
+      : widget.threadGist != null
+      ? (
+          symbol: '↻',
+          icon: FLucideIcons.refreshCw,
+          label: '刷新一句话速览',
+          hint: null,
+          run: widget.onGenerateGist,
+        )
+      : (
+          symbol: '✦',
+          icon: FLucideIcons.sparkles,
+          label: '一句话省流',
+          hint: '（极速 · 仅首末页）',
+          run: widget.onGenerateGist,
+        );
+
   Future<void> _showContextMenu(BuildContext context, Offset globalPos) async {
+    final gist = _gistAction;
     final overlay =
         Navigator.of(
               context,
@@ -437,6 +518,14 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       items: <PopupMenuEntry<String>>[
         const PopupMenuItem<String>(value: 'open', child: Text('打开帖子')),
         PopupMenuItem<String>(value: 'replies', child: Text(_replyActionLabel)),
+        if (gist.run != null)
+          PopupMenuItem<String>(
+            value: 'gist',
+            child: Text(
+              '${gist.symbol} ${gist.label}${gist.hint ?? ''}',
+              style: TextStyle(color: DejavuThemeTokens.of(context).accentAi),
+            ),
+          ),
         if (widget.aiRunning) ...<PopupMenuEntry<String>>[
           if (widget.onQuickAiSummary != null)
             PopupMenuItem<String>(
@@ -484,6 +573,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       ],
     );
     switch (choice) {
+      case 'gist':
+        gist.run?.call();
       case 'open':
         widget.onOpenThread();
       case 'replies':
@@ -509,6 +600,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
   }
 
   Future<void> _showMobileActionSheet(BuildContext context) async {
+    final gist = _gistAction;
     final tokens = DejavuThemeTokens.of(context);
     await showModalBottomSheet<void>(
       useRootNavigator: true,
@@ -543,6 +635,29 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     widget.onOpenReplies();
                   },
                 ),
+                if (gist.run != null)
+                  ListTile(
+                    key: const Key('feed_sheet_gist'),
+                    leading: Icon(gist.icon, size: 18, color: tokens.accentAi),
+                    title: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(gist.label),
+                        if (gist.hint case final hint?)
+                          Text(
+                            hint,
+                            style: DejavuTypography.of(ctx).uiLabel.copyWith(
+                              fontSize: 12,
+                              color: tokens.inkSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      gist.run?.call();
+                    },
+                  ),
                 if (widget.aiRunning) ...<Widget>[
                   if (widget.onQuickAiSummary != null)
                     ListTile(
@@ -1281,6 +1396,7 @@ class _Byline extends StatelessWidget {
     required this.readState,
     required this.rowSurfaceColor,
     this.velocity,
+    this.refresh,
     this.onInspectVelocity,
     this.uncachedRemoteMeta = false,
     this.uncachedMetaLabel = '远端未缓存',
@@ -1290,6 +1406,7 @@ class _Byline extends StatelessWidget {
     this.onTapNoteCount,
   });
 
+  final Widget? refresh;
   final ThreadSummary thread;
   final ThreadReadVisualState readState;
   final Color rowSurfaceColor;
@@ -1313,18 +1430,32 @@ class _Byline extends StatelessWidget {
 
     final metric = velocity;
     if (metric != null) {
+      final telemetry = _VelocityTelemetryTrigger(
+        threadId: thread.id,
+        metric: metric,
+        caughtUp: caughtUp,
+        rowSurfaceColor: rowSurfaceColor,
+        onTap: onInspectVelocity,
+      );
       return Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: <Widget>[
           Expanded(child: _FeedMetadataText(thread.authorName, style: style)),
           const SizedBox(width: 8),
-          _VelocityTelemetryTrigger(
-            threadId: thread.id,
-            metric: metric,
-            caughtUp: caughtUp,
-            rowSurfaceColor: rowSurfaceColor,
-            onTap: onInspectVelocity,
-          ),
+          if (refresh == null)
+            telemetry
+          else ...[
+            Flexible(
+              flex: 3,
+              fit: FlexFit.tight,
+              child: FittedBox(
+                alignment: Alignment.centerRight,
+                fit: BoxFit.scaleDown,
+                child: telemetry,
+              ),
+            ),
+            refresh!,
+          ],
         ],
       );
     }
@@ -1481,6 +1612,7 @@ class _Byline extends StatelessWidget {
             ],
           ),
         ),
+        ?refresh,
       ],
     );
   }
@@ -1602,6 +1734,10 @@ class _ActivityRail extends StatelessWidget {
     required this.readState,
     required this.hasAiSummary,
     required this.now,
+    required this.stale,
+    required this.gistGenerating,
+    this.gistStage,
+    this.onBadgeTap,
     this.aiRunning = false,
     this.aiUnreadCompleted = false,
     this.aiStepRatio = '',
@@ -1611,6 +1747,9 @@ class _ActivityRail extends StatelessWidget {
   final ThreadReadVisualState readState;
   final bool hasAiSummary;
   final DateTime now;
+  final bool stale, gistGenerating;
+  final String? gistStage;
+  final VoidCallback? onBadgeTap;
   final bool aiRunning;
   final bool aiUnreadCompleted;
   final String aiStepRatio;
@@ -1625,7 +1764,8 @@ class _ActivityRail extends StatelessWidget {
         ? formatLastPostTime(thread.lastPostAt, now: now)
         : '—';
     final timeLabel = hasValidTime ? '末回时间：$time' : '末回时间未知';
-    final showAiSlot = aiRunning || aiUnreadCompleted || hasAiSummary;
+    final showAiSlot =
+        aiRunning || aiUnreadCompleted || hasAiSummary || gistGenerating;
 
     Widget buildAiBadge() {
       if (aiRunning) {
@@ -1702,22 +1842,46 @@ class _ActivityRail extends StatelessWidget {
           ),
         );
       }
+      Widget badge = Container(
+        width: 16,
+        height: 12,
+        alignment: Alignment.center,
+        decoration: stale
+            ? null
+            : BoxDecoration(
+                color: tokens.accentAiSoft,
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              ),
+        child: Icon(
+          FLucideIcons.sparkles,
+          size: 10.5,
+          color: stale ? tokens.inkMuted : tokens.accentAi,
+        ),
+      );
+      if (stale) {
+        badge = CustomPaint(
+          painter: _DashedSealPainter(
+            borderColor: tokens.accentAiBorder,
+            fillColor: tokens.bgCanvas.withValues(alpha: 0),
+          ),
+          child: badge,
+        );
+      }
+      if (gistGenerating && !MediaQuery.disableAnimationsOf(context)) {
+        badge = _GistPulse(badge);
+      }
       return Tooltip(
         triggerMode: TooltipTriggerMode.manual,
-        message: 'AI 已解析',
-        child: Container(
-          width: 16,
-          height: 12,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: tokens.accentAiSoft,
-            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-          ),
-          child: Icon(
-            FLucideIcons.sparkles,
-            size: 10.5,
-            color: tokens.accentAi,
-          ),
+        message: gistGenerating
+            ? (gistStage ?? '生成速览中')
+            : stale
+            ? '速览有新进展'
+            : 'AI 已解析',
+        child: GestureDetector(
+          key: Key('feed_gist_badge_${thread.id}'),
+          behavior: HitTestBehavior.opaque,
+          onTap: onBadgeTap,
+          child: badge,
         ),
       );
     }

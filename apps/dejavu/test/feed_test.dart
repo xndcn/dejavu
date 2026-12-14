@@ -15,6 +15,7 @@ import 'package:dejavu/features/feed/feed_velocity.dart';
 import 'package:dejavu/features/feed/feed_velocity_widgets.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -24,6 +25,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+part 'feed_gist_cases.dart';
 
 class _FeedStubAdapter implements UserProfileAdapter {
   _FeedStubAdapter(this.handler, {this.memberItems = const []});
@@ -124,6 +127,10 @@ EditorialFeedRow _feedRow({
   bool highlighted = false,
   bool image = false,
   bool attachment = false,
+  StoredThreadGist? gist,
+  bool showGist = false,
+  VoidCallback? onGist,
+  VoidCallback? stopGist,
   bool ai = false,
   bool digest = false,
   bool enableSwipeActions = false,
@@ -155,6 +162,11 @@ EditorialFeedRow _feedRow({
     now: now ?? DateTime(2026, 11, 26, 12),
     selected: selected,
     highlighted: highlighted,
+    threadGist: gist,
+    showGistInline: showGist,
+    onGenerateGist: onGist,
+    gistGenerating: stopGist != null,
+    onStopGist: stopGist,
     hasAiSummary: ai,
     avatarCache: AvatarDiskCache(Directory.systemTemp),
     avatarUri: null,
@@ -204,6 +216,7 @@ Finder _replyRail() => find.byWidgetPredicate(
 );
 
 void main() {
+  _gistCases();
   TestWidgetsFlutterBinding.ensureInitialized();
   test(
     'discovered trade boards survive a restart and a third root participates in AI and footprints',
@@ -2175,6 +2188,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened?.threadId, 't_steady');
       expect(opened?.openReplies, isFalse);
+
+      await tester.tap(find.byKey(const Key('feed_gist_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('feed_gist_strip')), findsNothing);
 
       // Advance clock by 1.5h and tap 采样校准 -> measured differential state!
       fakeClock = fakeClock.add(const Duration(minutes: 90));

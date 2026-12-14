@@ -177,3 +177,12 @@
 [图片菜单](../../apps/dejavu/lib/features/reader/post_image_menu.dart) 支持长按和桌面右键。[暗房底栏](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) 支持主动读图、取消、抽屉对照和聚焦追问，路由层通过 PopScope 统一处理桌面 Esc 和 Android 系统返回。只有可见的图注抽屉消耗第一次返回，读图中仍可离开画廊。帖内查找显示图证来源。标注变化时重查已打开的查找条，保留当前楼层并避免主动跳页。见 [三主题、320dp × 1.5 回归](../../apps/dejavu/test/reader_test.dart)。
 
 [双端集成走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 使用合成铭牌、临时缓存、内存数据库和本机回环模型。进入 `apps/dejavu` 后执行 `flutter test -d linux integration_test/image_reading_walkthrough_test.dart`，Android 将设备名换为测试模拟器 ID。可加 `--dart-define=IMAGE_WALK_CAPTURE=true` 保存过程截图。走查涵盖菜单读图、取消重试、逐层返回、聚焦追问、图证放大、帖内查找和全站搜索回跳。
+
+## Feed 速览 · 夹注丝线
+
+- [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 的 Tier 2 在置顶和未读左侧提供「速览」，有效宽度不足 330 时收成 28px 图标。默认关闭，切换只改变显示。按当前加载帖号订阅缓存，异步新增夹注时保持首个可见标题的位置，保护「最新」快照。
+- [28px 融合条](../../apps/dejavu/lib/features/feed/feed_gist_strip.dart) 仅在开启且为版块最新、热门或精华时出现。作者主题不显示，增速保留自己的采样条和单帖能力。统计当前已加载非置顶帖，显式点击一次最多处理 8 篇，按列表顺序选择无速览且回复数 ≥10 或已过期的帖。运行时显示真实篇数、阶段、停止和 2px 发丝线。停止保留完成项和原有缓存。
+- [EditorialFeedRow](../../apps/dejavu/lib/features/feed/feed_row.dart) 与 [夹注及窥视](../../apps/dejavu/lib/features/feed/feed_gist_widgets.dart) 在标题和署名之间只为已有缓存插入 1–2 行，12px、行高 1.48、上 5 下 6，丝线右留 8px。新鲜态为 2px `accentAi` 实线和 `inkSecondary`。过期态为 38% AI 虚线和 `inkMuted` 斜体，署名末尾只显示 11.5px 刷新图标。追平后统一退至 1.5px `borderStrong` 和淡墨，过期保留 65% 虚线和斜体。
+- 关闭时行高不变，右轨 16×12 微标点击原位窥视，可更新或进入 AI 工作室，交互不触发跳楼。过期微标透明底、1px AI 虚线和淡墨图标。既有总结进度与未查看完成标志优先。桌面右键、移动长按提供生成、刷新或停止，打开菜单时绑定当时的操作，任务完成后点击既有的「停止」不会再次生成。移动端「极速 · 仅首末页」说明按整组换行。单帖运行时显示发丝线和可减弱的脉冲。[三主题、窄屏、交互和锚点测试](../../apps/dejavu/test/feed_gist_cases.dart) 随 [feed_test.dart](../../apps/dejavu/test/feed_test.dart) 执行。
+
+- [双端速览集成走查](../../apps/dejavu/integration_test/feed_gist_walkthrough_test.dart) 在真实应用外壳中使用合成帖子、内存 Drift 和本机 HTTP 模型，验证历史回填、右轨窥视、无密钥拦截、桌面右键或 Android 长按、单帖首末页各一次、账本、批量中途停止、冻结列表、三主题和增速条互斥。切换列表范围或关闭速览时取消该批次，保留已完成条目。进入 `apps/dejavu` 后执行 `flutter test -d linux integration_test/feed_gist_walkthrough_test.dart`，Android 将 linux 换成设备 ID。可选 `--dart-define=GIST_CAPTURE=true` 截图，默认写到 Linux 的 `/tmp/dejavu_gist_walk/` 或 Android 的 `/sdcard/Download/dejavu_gist_walk_<时间戳>/`，每次重装独立留存，实际目录见 `GIST_CAPTURE_DIR`。

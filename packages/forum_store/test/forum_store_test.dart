@@ -384,6 +384,63 @@ void main() {
         await db.close();
       });
 
+      test(
+        'gist reads only first and last page, reuses fresh cache and never changes frozen board',
+        () async {
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: [_makeSummary('B'), _makeSummary('A', replies: 45)],
+          );
+          await repo.refreshThreadList('2', page: 1);
+          final before = await db.select(db.boardListPageTable).get();
+          expect(before, isNotEmpty);
+          final requested = <PageLocator>[];
+          adapter.onPage = (id, locator) async {
+            requested.add(locator);
+            final first = locator is PageNumber;
+            return ThreadPage(
+              threadId: id,
+              title: 'title',
+              page: first ? 1 : 3,
+              totalPages: 3,
+              posts: [
+                for (var n = first ? 1 : 41; n <= (first ? 20 : 46); n++)
+                  _makePost(n, 'body', postedAt: now),
+              ],
+            );
+          };
+          final result = await repo.loadThreadPostsForGist('A');
+          expect(result.opPost.floor, 1);
+          expect(result.headPosts, hasLength(3));
+          expect(result.tailPosts.last.floor, 46);
+          expect(result.totalReplyCount, 45);
+          await repo.loadThreadPostsForGist('A');
+          final prefetcher = Prefetcher(repo);
+          await prefetcher.prefetchThreadPage(
+            'A',
+            const PageNumber(1),
+            reuseFresh: true,
+          );
+          await prefetcher.prefetchThreadPage(
+            'A',
+            const LastPage(),
+            reuseFresh: true,
+          );
+          expect(requested, [const PageNumber(1), const LastPage()]);
+          await repo.loadThreadPostsForGist('A', forceRefreshTail: true);
+          expect(requested, [
+            const PageNumber(1),
+            const LastPage(),
+            const LastPage(),
+          ]);
+          expect(adapter.listCalls, 1);
+          expect(await db.select(db.boardListPageTable).get(), before);
+          expect(await db.select(db.readStateTable).get(), isEmpty);
+        },
+      );
+
       test('reply landing crosses pages using the frozen open time', () async {
         final entry = ReadProgress(
           siteId: repo.siteId,
@@ -1699,7 +1756,7 @@ void main() {
 
         final upgraded = DejavuDatabase(NativeDatabase(file));
         addTearDown(upgraded.close);
-        expect(upgraded.schemaVersion, 22);
+        expect(upgraded.schemaVersion, 23);
         final upgradedRepo = ForumRepository(
           adapter: adapter,
           db: upgraded,

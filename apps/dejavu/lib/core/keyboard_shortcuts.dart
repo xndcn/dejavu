@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -260,6 +262,12 @@ class _DejavuKeyboardShortcutsLayerState
               false)) {
         return true;
       }
+      if (onWorkspace &&
+          ref.read(activeNavTabProvider) == 0 &&
+          (ref.read(feedKeyboardHandleProvider).closeGistPeek?.call() ??
+              false)) {
+        return true;
+      }
       if (ref.read(aiSidePaneOpenProvider)) {
         ref.read(aiSidePaneOpenProvider.notifier).set(false);
         return true;
@@ -353,6 +361,10 @@ class _DejavuKeyboardShortcutsLayerState
       ref
           .read(appSettingsProvider.notifier)
           .toggleThemeQuick(currentlyDark: isDark);
+      return true;
+    }
+    if (key == LogicalKeyboardKey.keyV && activeTab == 0 && !shift) {
+      unawaited(ref.read(appSettingsProvider.notifier).toggleFeedGistEnabled());
       return true;
     }
     if (key == LogicalKeyboardKey.keyU && activeTab == 0) {

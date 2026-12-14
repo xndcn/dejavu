@@ -64,6 +64,7 @@ final class LlmOptions {
   const LlmOptions({
     this.model,
     this.maxTokens,
+    this.reasoningEffort,
     this.temperature,
     this.runId,
     this.stageLabel,
@@ -72,6 +73,7 @@ final class LlmOptions {
 
   final String? model;
   final int? maxTokens;
+  final LlmReasoningEffort? reasoningEffort;
   final double? temperature;
   final String? runId;
   final String? stageLabel;

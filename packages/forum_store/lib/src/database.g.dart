@@ -19462,6 +19462,632 @@ class AiImageReadingTableCompanion extends UpdateCompanion<ImageReadingRow> {
   }
 }
 
+class $AiThreadGistTableTable extends AiThreadGistTable
+    with TableInfo<$AiThreadGistTableTable, AiThreadGistRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiThreadGistTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _gistMeta = const VerificationMeta('gist');
+  @override
+  late final GeneratedColumn<String> gist = GeneratedColumn<String>(
+    'gist',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _coveredReplyCountMeta = const VerificationMeta(
+    'coveredReplyCount',
+  );
+  @override
+  late final GeneratedColumn<int> coveredReplyCount = GeneratedColumn<int>(
+    'covered_reply_count',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _coveredUntilSortKeyMeta =
+      const VerificationMeta('coveredUntilSortKey');
+  @override
+  late final GeneratedColumn<int> coveredUntilSortKey = GeneratedColumn<int>(
+    'covered_until_sort_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _modelMeta = const VerificationMeta('model');
+  @override
+  late final GeneratedColumn<String> model = GeneratedColumn<String>(
+    'model',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _promptHashMeta = const VerificationMeta(
+    'promptHash',
+  );
+  @override
+  late final GeneratedColumn<String> promptHash = GeneratedColumn<String>(
+    'prompt_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _createdAtMsMeta = const VerificationMeta(
+    'createdAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> createdAtMs = GeneratedColumn<int>(
+    'created_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    threadId,
+    gist,
+    source,
+    coveredReplyCount,
+    coveredUntilSortKey,
+    model,
+    promptHash,
+    createdAtMs,
+    updatedAtMs,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_thread_gist';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiThreadGistRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('gist')) {
+      context.handle(
+        _gistMeta,
+        gist.isAcceptableOrUnknown(data['gist']!, _gistMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_gistMeta);
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('covered_reply_count')) {
+      context.handle(
+        _coveredReplyCountMeta,
+        coveredReplyCount.isAcceptableOrUnknown(
+          data['covered_reply_count']!,
+          _coveredReplyCountMeta,
+        ),
+      );
+    }
+    if (data.containsKey('covered_until_sort_key')) {
+      context.handle(
+        _coveredUntilSortKeyMeta,
+        coveredUntilSortKey.isAcceptableOrUnknown(
+          data['covered_until_sort_key']!,
+          _coveredUntilSortKeyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('model')) {
+      context.handle(
+        _modelMeta,
+        model.isAcceptableOrUnknown(data['model']!, _modelMeta),
+      );
+    }
+    if (data.containsKey('prompt_hash')) {
+      context.handle(
+        _promptHashMeta,
+        promptHash.isAcceptableOrUnknown(data['prompt_hash']!, _promptHashMeta),
+      );
+    }
+    if (data.containsKey('created_at_ms')) {
+      context.handle(
+        _createdAtMsMeta,
+        createdAtMs.isAcceptableOrUnknown(
+          data['created_at_ms']!,
+          _createdAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMsMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, threadId};
+  @override
+  AiThreadGistRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiThreadGistRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      gist: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}gist'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      coveredReplyCount: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}covered_reply_count'],
+      )!,
+      coveredUntilSortKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}covered_until_sort_key'],
+      ),
+      model: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model'],
+      )!,
+      promptHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}prompt_hash'],
+      )!,
+      createdAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at_ms'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $AiThreadGistTableTable createAlias(String alias) {
+    return $AiThreadGistTableTable(attachedDatabase, alias);
+  }
+}
+
+class AiThreadGistRow extends DataClass implements Insertable<AiThreadGistRow> {
+  final String siteId;
+  final String threadId;
+  final String gist;
+  final String source;
+  final int coveredReplyCount;
+  final int? coveredUntilSortKey;
+  final String model;
+  final String promptHash;
+  final int createdAtMs;
+  final int updatedAtMs;
+  const AiThreadGistRow({
+    required this.siteId,
+    required this.threadId,
+    required this.gist,
+    required this.source,
+    required this.coveredReplyCount,
+    this.coveredUntilSortKey,
+    required this.model,
+    required this.promptHash,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['thread_id'] = Variable<String>(threadId);
+    map['gist'] = Variable<String>(gist);
+    map['source'] = Variable<String>(source);
+    map['covered_reply_count'] = Variable<int>(coveredReplyCount);
+    if (!nullToAbsent || coveredUntilSortKey != null) {
+      map['covered_until_sort_key'] = Variable<int>(coveredUntilSortKey);
+    }
+    map['model'] = Variable<String>(model);
+    map['prompt_hash'] = Variable<String>(promptHash);
+    map['created_at_ms'] = Variable<int>(createdAtMs);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  AiThreadGistTableCompanion toCompanion(bool nullToAbsent) {
+    return AiThreadGistTableCompanion(
+      siteId: Value(siteId),
+      threadId: Value(threadId),
+      gist: Value(gist),
+      source: Value(source),
+      coveredReplyCount: Value(coveredReplyCount),
+      coveredUntilSortKey: coveredUntilSortKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(coveredUntilSortKey),
+      model: Value(model),
+      promptHash: Value(promptHash),
+      createdAtMs: Value(createdAtMs),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory AiThreadGistRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiThreadGistRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      gist: serializer.fromJson<String>(json['gist']),
+      source: serializer.fromJson<String>(json['source']),
+      coveredReplyCount: serializer.fromJson<int>(json['coveredReplyCount']),
+      coveredUntilSortKey: serializer.fromJson<int?>(
+        json['coveredUntilSortKey'],
+      ),
+      model: serializer.fromJson<String>(json['model']),
+      promptHash: serializer.fromJson<String>(json['promptHash']),
+      createdAtMs: serializer.fromJson<int>(json['createdAtMs']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'threadId': serializer.toJson<String>(threadId),
+      'gist': serializer.toJson<String>(gist),
+      'source': serializer.toJson<String>(source),
+      'coveredReplyCount': serializer.toJson<int>(coveredReplyCount),
+      'coveredUntilSortKey': serializer.toJson<int?>(coveredUntilSortKey),
+      'model': serializer.toJson<String>(model),
+      'promptHash': serializer.toJson<String>(promptHash),
+      'createdAtMs': serializer.toJson<int>(createdAtMs),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+    };
+  }
+
+  AiThreadGistRow copyWith({
+    String? siteId,
+    String? threadId,
+    String? gist,
+    String? source,
+    int? coveredReplyCount,
+    Value<int?> coveredUntilSortKey = const Value.absent(),
+    String? model,
+    String? promptHash,
+    int? createdAtMs,
+    int? updatedAtMs,
+  }) => AiThreadGistRow(
+    siteId: siteId ?? this.siteId,
+    threadId: threadId ?? this.threadId,
+    gist: gist ?? this.gist,
+    source: source ?? this.source,
+    coveredReplyCount: coveredReplyCount ?? this.coveredReplyCount,
+    coveredUntilSortKey: coveredUntilSortKey.present
+        ? coveredUntilSortKey.value
+        : this.coveredUntilSortKey,
+    model: model ?? this.model,
+    promptHash: promptHash ?? this.promptHash,
+    createdAtMs: createdAtMs ?? this.createdAtMs,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+  );
+  AiThreadGistRow copyWithCompanion(AiThreadGistTableCompanion data) {
+    return AiThreadGistRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      gist: data.gist.present ? data.gist.value : this.gist,
+      source: data.source.present ? data.source.value : this.source,
+      coveredReplyCount: data.coveredReplyCount.present
+          ? data.coveredReplyCount.value
+          : this.coveredReplyCount,
+      coveredUntilSortKey: data.coveredUntilSortKey.present
+          ? data.coveredUntilSortKey.value
+          : this.coveredUntilSortKey,
+      model: data.model.present ? data.model.value : this.model,
+      promptHash: data.promptHash.present
+          ? data.promptHash.value
+          : this.promptHash,
+      createdAtMs: data.createdAtMs.present
+          ? data.createdAtMs.value
+          : this.createdAtMs,
+      updatedAtMs: data.updatedAtMs.present
+          ? data.updatedAtMs.value
+          : this.updatedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiThreadGistRow(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('gist: $gist, ')
+          ..write('source: $source, ')
+          ..write('coveredReplyCount: $coveredReplyCount, ')
+          ..write('coveredUntilSortKey: $coveredUntilSortKey, ')
+          ..write('model: $model, ')
+          ..write('promptHash: $promptHash, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    threadId,
+    gist,
+    source,
+    coveredReplyCount,
+    coveredUntilSortKey,
+    model,
+    promptHash,
+    createdAtMs,
+    updatedAtMs,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiThreadGistRow &&
+          other.siteId == this.siteId &&
+          other.threadId == this.threadId &&
+          other.gist == this.gist &&
+          other.source == this.source &&
+          other.coveredReplyCount == this.coveredReplyCount &&
+          other.coveredUntilSortKey == this.coveredUntilSortKey &&
+          other.model == this.model &&
+          other.promptHash == this.promptHash &&
+          other.createdAtMs == this.createdAtMs &&
+          other.updatedAtMs == this.updatedAtMs);
+}
+
+class AiThreadGistTableCompanion extends UpdateCompanion<AiThreadGistRow> {
+  final Value<String> siteId;
+  final Value<String> threadId;
+  final Value<String> gist;
+  final Value<String> source;
+  final Value<int> coveredReplyCount;
+  final Value<int?> coveredUntilSortKey;
+  final Value<String> model;
+  final Value<String> promptHash;
+  final Value<int> createdAtMs;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const AiThreadGistTableCompanion({
+    this.siteId = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.gist = const Value.absent(),
+    this.source = const Value.absent(),
+    this.coveredReplyCount = const Value.absent(),
+    this.coveredUntilSortKey = const Value.absent(),
+    this.model = const Value.absent(),
+    this.promptHash = const Value.absent(),
+    this.createdAtMs = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiThreadGistTableCompanion.insert({
+    required String siteId,
+    required String threadId,
+    required String gist,
+    required String source,
+    this.coveredReplyCount = const Value.absent(),
+    this.coveredUntilSortKey = const Value.absent(),
+    this.model = const Value.absent(),
+    this.promptHash = const Value.absent(),
+    required int createdAtMs,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       threadId = Value(threadId),
+       gist = Value(gist),
+       source = Value(source),
+       createdAtMs = Value(createdAtMs),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<AiThreadGistRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? threadId,
+    Expression<String>? gist,
+    Expression<String>? source,
+    Expression<int>? coveredReplyCount,
+    Expression<int>? coveredUntilSortKey,
+    Expression<String>? model,
+    Expression<String>? promptHash,
+    Expression<int>? createdAtMs,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (threadId != null) 'thread_id': threadId,
+      if (gist != null) 'gist': gist,
+      if (source != null) 'source': source,
+      if (coveredReplyCount != null) 'covered_reply_count': coveredReplyCount,
+      if (coveredUntilSortKey != null)
+        'covered_until_sort_key': coveredUntilSortKey,
+      if (model != null) 'model': model,
+      if (promptHash != null) 'prompt_hash': promptHash,
+      if (createdAtMs != null) 'created_at_ms': createdAtMs,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiThreadGistTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? threadId,
+    Value<String>? gist,
+    Value<String>? source,
+    Value<int>? coveredReplyCount,
+    Value<int?>? coveredUntilSortKey,
+    Value<String>? model,
+    Value<String>? promptHash,
+    Value<int>? createdAtMs,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return AiThreadGistTableCompanion(
+      siteId: siteId ?? this.siteId,
+      threadId: threadId ?? this.threadId,
+      gist: gist ?? this.gist,
+      source: source ?? this.source,
+      coveredReplyCount: coveredReplyCount ?? this.coveredReplyCount,
+      coveredUntilSortKey: coveredUntilSortKey ?? this.coveredUntilSortKey,
+      model: model ?? this.model,
+      promptHash: promptHash ?? this.promptHash,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (gist.present) {
+      map['gist'] = Variable<String>(gist.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (coveredReplyCount.present) {
+      map['covered_reply_count'] = Variable<int>(coveredReplyCount.value);
+    }
+    if (coveredUntilSortKey.present) {
+      map['covered_until_sort_key'] = Variable<int>(coveredUntilSortKey.value);
+    }
+    if (model.present) {
+      map['model'] = Variable<String>(model.value);
+    }
+    if (promptHash.present) {
+      map['prompt_hash'] = Variable<String>(promptHash.value);
+    }
+    if (createdAtMs.present) {
+      map['created_at_ms'] = Variable<int>(createdAtMs.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiThreadGistTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('threadId: $threadId, ')
+          ..write('gist: $gist, ')
+          ..write('source: $source, ')
+          ..write('coveredReplyCount: $coveredReplyCount, ')
+          ..write('coveredUntilSortKey: $coveredUntilSortKey, ')
+          ..write('model: $model, ')
+          ..write('promptHash: $promptHash, ')
+          ..write('createdAtMs: $createdAtMs, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -19524,6 +20150,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $BoardListPageTableTable(this);
   late final $AiImageReadingTableTable aiImageReadingTable =
       $AiImageReadingTableTable(this);
+  late final $AiThreadGistTableTable aiThreadGistTable =
+      $AiThreadGistTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -19600,6 +20228,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'ai_image_reading_updated_idx',
     'CREATE INDEX ai_image_reading_updated_idx ON ai_image_reading (site_id, updated_at_ms)',
   );
+  late final Index aiThreadGistUpdatedIdx = Index(
+    'ai_thread_gist_updated_idx',
+    'CREATE INDEX ai_thread_gist_updated_idx ON ai_thread_gist (site_id, updated_at_ms)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -19634,6 +20266,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     authoredPostSourceTable,
     boardListPageTable,
     aiImageReadingTable,
+    aiThreadGistTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -19653,6 +20286,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiImageReadingThreadIdx,
     aiImageReadingPostIdx,
     aiImageReadingUpdatedIdx,
+    aiThreadGistUpdatedIdx,
   ];
 }
 
@@ -29686,6 +30320,333 @@ typedef $$AiImageReadingTableTableProcessedTableManager =
       ImageReadingRow,
       PrefetchHooks Function()
     >;
+typedef $$AiThreadGistTableTableCreateCompanionBuilder =
+    AiThreadGistTableCompanion Function({
+      required String siteId,
+      required String threadId,
+      required String gist,
+      required String source,
+      Value<int> coveredReplyCount,
+      Value<int?> coveredUntilSortKey,
+      Value<String> model,
+      Value<String> promptHash,
+      required int createdAtMs,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$AiThreadGistTableTableUpdateCompanionBuilder =
+    AiThreadGistTableCompanion Function({
+      Value<String> siteId,
+      Value<String> threadId,
+      Value<String> gist,
+      Value<String> source,
+      Value<int> coveredReplyCount,
+      Value<int?> coveredUntilSortKey,
+      Value<String> model,
+      Value<String> promptHash,
+      Value<int> createdAtMs,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$AiThreadGistTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $AiThreadGistTableTable> {
+  $$AiThreadGistTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get gist => $composableBuilder(
+    column: $table.gist,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get coveredReplyCount => $composableBuilder(
+    column: $table.coveredReplyCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get coveredUntilSortKey => $composableBuilder(
+    column: $table.coveredUntilSortKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiThreadGistTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $AiThreadGistTableTable> {
+  $$AiThreadGistTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get gist => $composableBuilder(
+    column: $table.gist,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get coveredReplyCount => $composableBuilder(
+    column: $table.coveredReplyCount,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get coveredUntilSortKey => $composableBuilder(
+    column: $table.coveredUntilSortKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiThreadGistTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $AiThreadGistTableTable> {
+  $$AiThreadGistTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get gist =>
+      $composableBuilder(column: $table.gist, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<int> get coveredReplyCount => $composableBuilder(
+    column: $table.coveredReplyCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get coveredUntilSortKey => $composableBuilder(
+    column: $table.coveredUntilSortKey,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get model =>
+      $composableBuilder(column: $table.model, builder: (column) => column);
+
+  GeneratedColumn<String> get promptHash => $composableBuilder(
+    column: $table.promptHash,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get createdAtMs => $composableBuilder(
+    column: $table.createdAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$AiThreadGistTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $AiThreadGistTableTable,
+          AiThreadGistRow,
+          $$AiThreadGistTableTableFilterComposer,
+          $$AiThreadGistTableTableOrderingComposer,
+          $$AiThreadGistTableTableAnnotationComposer,
+          $$AiThreadGistTableTableCreateCompanionBuilder,
+          $$AiThreadGistTableTableUpdateCompanionBuilder,
+          (
+            AiThreadGistRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $AiThreadGistTableTable,
+              AiThreadGistRow
+            >,
+          ),
+          AiThreadGistRow,
+          PrefetchHooks Function()
+        > {
+  $$AiThreadGistTableTableTableManager(
+    _$DejavuDatabase db,
+    $AiThreadGistTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiThreadGistTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiThreadGistTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiThreadGistTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> gist = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<int> coveredReplyCount = const Value.absent(),
+                Value<int?> coveredUntilSortKey = const Value.absent(),
+                Value<String> model = const Value.absent(),
+                Value<String> promptHash = const Value.absent(),
+                Value<int> createdAtMs = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiThreadGistTableCompanion(
+                siteId: siteId,
+                threadId: threadId,
+                gist: gist,
+                source: source,
+                coveredReplyCount: coveredReplyCount,
+                coveredUntilSortKey: coveredUntilSortKey,
+                model: model,
+                promptHash: promptHash,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String threadId,
+                required String gist,
+                required String source,
+                Value<int> coveredReplyCount = const Value.absent(),
+                Value<int?> coveredUntilSortKey = const Value.absent(),
+                Value<String> model = const Value.absent(),
+                Value<String> promptHash = const Value.absent(),
+                required int createdAtMs,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => AiThreadGistTableCompanion.insert(
+                siteId: siteId,
+                threadId: threadId,
+                gist: gist,
+                source: source,
+                coveredReplyCount: coveredReplyCount,
+                coveredUntilSortKey: coveredUntilSortKey,
+                model: model,
+                promptHash: promptHash,
+                createdAtMs: createdAtMs,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiThreadGistTableTable, AiThreadGistRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $AiThreadGistTableTable,
+                    AiThreadGistRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiThreadGistTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $AiThreadGistTableTable,
+      AiThreadGistRow,
+      $$AiThreadGistTableTableFilterComposer,
+      $$AiThreadGistTableTableOrderingComposer,
+      $$AiThreadGistTableTableAnnotationComposer,
+      $$AiThreadGistTableTableCreateCompanionBuilder,
+      $$AiThreadGistTableTableUpdateCompanionBuilder,
+      (
+        AiThreadGistRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $AiThreadGistTableTable,
+          AiThreadGistRow
+        >,
+      ),
+      AiThreadGistRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -29769,4 +30730,6 @@ class $DejavuDatabaseManager {
       $$BoardListPageTableTableTableManager(_db, _db.boardListPageTable);
   $$AiImageReadingTableTableTableManager get aiImageReadingTable =>
       $$AiImageReadingTableTableTableManager(_db, _db.aiImageReadingTable);
+  $$AiThreadGistTableTableTableManager get aiThreadGistTable =>
+      $$AiThreadGistTableTableTableManager(_db, _db.aiThreadGistTable);
 }

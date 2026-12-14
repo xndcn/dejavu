@@ -373,6 +373,16 @@ class _CommandPaletteDialogState extends ConsumerState<CommandPaletteDialog> {
         },
       ),
       PaletteCommand(
+        id: 'act_feed_gist',
+        group: '视图',
+        title: '开关列表速览',
+        keywords: 'gist 速览 微摘要',
+        icon: FLucideIcons.sparkles,
+        shortcutHint: 'V',
+        onRun: () =>
+            ref.read(appSettingsProvider.notifier).toggleFeedGistEnabled(),
+      ),
+      PaletteCommand(
         id: 'act_unread',
         group: '视图',
         title: '开关「只看未读」筛选',

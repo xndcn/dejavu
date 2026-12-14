@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart';
@@ -56,7 +57,7 @@ class DriftSummaryStore implements SummaryStore {
   }
 
   @override
-  Future<void> save(StoredSummary summary) async {
+  Future<void> save(StoredSummary summary) => _db.transaction(() async {
     final encodedMap = jsonEncode(<String, String>{
       for (final entry in summary.postIdsBySequence.entries)
         '${entry.key}': entry.value,
@@ -89,7 +90,8 @@ class DriftSummaryStore implements SummaryStore {
             createdAtMs: summary.createdAt.toUtc().millisecondsSinceEpoch,
           ),
         );
-  }
+    await DriftThreadGistStore(_db)._fromSummary(summary);
+  });
 
   @override
   Future<void> delete(
@@ -1015,7 +1017,7 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
   }
 
   @override
-  Future<void> save(LivingArtifact artifact) async {
+  Future<void> save(LivingArtifact artifact) => _db.transaction(() async {
     await _db
         .into(_db.aiLivingArtifactTable)
         .insertOnConflictUpdate(
@@ -1039,7 +1041,8 @@ class DriftLivingArtifactStore implements LivingArtifactStore {
             updatedAtMs: artifact.updatedAtMs,
           ),
         );
-  }
+    await DriftThreadGistStore(_db)._fromDaily(artifact);
+  });
 
   @override
   Future<void> delete(String siteId, String id) async {
@@ -1220,5 +1223,191 @@ final class DriftImageReadingStore implements AiImageReadingStore {
     await (db.delete(_table)
           ..where((t) => t.siteId.equals(siteId) & t.imageKey.equals(imageKey)))
         .go();
+  }
+}
+
+class DriftThreadGistStore implements ThreadGistStore {
+  DriftThreadGistStore(this._db);
+  final DejavuDatabase _db;
+
+  SimpleSelectStatement<$AiThreadGistTableTable, AiThreadGistRow> _query(
+    String site,
+    List<String> ids,
+  ) =>
+      _db.select(_db.aiThreadGistTable)
+        ..where((t) => t.siteId.equals(site) & t.threadId.isIn(ids));
+
+  Map<String, StoredThreadGist> _map(List<AiThreadGistRow> rows) => {
+    for (final r in rows)
+      r.threadId: StoredThreadGist(
+        siteId: r.siteId,
+        threadId: r.threadId,
+        gist: r.gist,
+        source: ThreadGistSource.values.byName(r.source),
+        coveredReplyCount: r.coveredReplyCount,
+        coveredUntilSortKey: r.coveredUntilSortKey,
+        model: r.model,
+        promptHash: r.promptHash,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          r.createdAtMs,
+          isUtc: true,
+        ),
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(
+          r.updatedAtMs,
+          isUtc: true,
+        ),
+      ),
+  };
+
+  @override
+  Future<StoredThreadGist?> load(String siteId, String threadId) async =>
+      (await loadBatch(siteId, [threadId]))[threadId];
+  @override
+  Future<Map<String, StoredThreadGist>> loadBatch(
+    String siteId,
+    List<String> threadIds,
+  ) async => threadIds.isEmpty
+      ? const {}
+      : _map(await _query(siteId, threadIds).get());
+  @override
+  Stream<Map<String, StoredThreadGist>> watchBatch(
+    String siteId,
+    List<String> threadIds,
+  ) => threadIds.isEmpty
+      ? Stream.value(const {})
+      : _query(siteId, threadIds).watch().map(_map);
+
+  @override
+  Future<void> save(StoredThreadGist gist, {bool forceOverwrite = false}) =>
+      _write(gist, force: forceOverwrite);
+
+  Future<void> _write(
+    StoredThreadGist g, {
+    bool force = false,
+    int? replyCount,
+  }) async {
+    final count = replyCount ?? g.coveredReplyCount;
+    final updated = g.updatedAt.millisecondsSinceEpoch;
+    final row = AiThreadGistRow(
+      siteId: g.siteId,
+      threadId: g.threadId,
+      gist: g.gist,
+      source: g.source.name,
+      coveredReplyCount: count,
+      coveredUntilSortKey: g.coveredUntilSortKey,
+      model: g.model,
+      promptHash: g.promptHash,
+      createdAtMs: g.createdAt.millisecondsSinceEpoch,
+      updatedAtMs: updated,
+    );
+    // Compare atomically in SQL, even when a summary and a batch finish together.
+    await _db
+        .into(_db.aiThreadGistTable)
+        .insert(
+          row,
+          onConflict: DoUpdate(
+            (_) => row
+                .toCompanion(false)
+                .copyWith(createdAtMs: const Value.absent()),
+            where: force
+                ? null
+                : (old) {
+                    final noRegression =
+                        old.updatedAtMs.isSmallerOrEqualValue(updated) &
+                        old.coveredReplyCount.isSmallerOrEqualValue(count);
+                    final changed =
+                        old.updatedAtMs.isSmallerThanValue(updated) |
+                        old.coveredReplyCount.isSmallerThanValue(count) |
+                        (old.source.equals(g.source.name) &
+                            old.gist.equals(g.gist).not());
+                    return noRegression & changed;
+                  },
+          ),
+        );
+  }
+
+  @override
+  Future<void> saveAll(List<StoredThreadGist> gists) =>
+      _db.transaction(() async {
+        for (final gist in gists) {
+          await save(gist);
+        }
+      });
+
+  @override
+  Future<void> delete(String siteId, String threadId) async {
+    await (_db.delete(_db.aiThreadGistTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+  }
+
+  Future<void> _fromSummary(StoredSummary summary) async {
+    // The board can have moved on while this summary was being generated.
+    // Only the actual input to that run can establish its coverage.
+    final gist = deriveGistFromSummary(
+      summary,
+      replyCountHint: math.max(0, summary.coveredPostCount - 1),
+    );
+    if (gist != null) await save(gist);
+  }
+
+  Future<void> _fromDaily(LivingArtifact artifact) async {
+    final gists = extractGistsFromDailyArtifact(artifact);
+    if (gists.isEmpty) return;
+    final missing = gists
+        .where((g) => g.coveredReplyCount < 0)
+        .map((g) => g.threadId)
+        .toList();
+    final counts = <String, int>{};
+    if (missing.isNotEmpty) {
+      final rows =
+          await (_db.select(_db.threadMetaTable)..where(
+                (t) =>
+                    t.siteId.equals(artifact.siteId) & t.threadId.isIn(missing),
+              ))
+              .get();
+      for (final r in rows) {
+        counts[r.threadId] = r.replyCount;
+      }
+    }
+    for (final g in gists) {
+      await _write(g, replyCount: counts[g.threadId]);
+    }
+  }
+
+  Future<void> backfillFromExistingSummariesAndBriefs(String siteId) async {
+    final summaries = DriftSummaryStore(_db);
+    final artifacts = DriftLivingArtifactStore(_db);
+    const size = 32;
+    for (var offset = 0; ; offset += size) {
+      final rows =
+          await (_db.select(_db.aiSummaryTable)
+                ..where((t) => t.siteId.equals(siteId))
+                ..orderBy([(t) => OrderingTerm.desc(t.createdAtMs)])
+                ..limit(size, offset: offset))
+              .get();
+      await _db.transaction(() async {
+        for (final r in rows) {
+          await _fromSummary(summaries._toDomain(r));
+        }
+      });
+      if (rows.length < size) break;
+    }
+    for (var offset = 0; ; offset += size) {
+      final rows =
+          await (_db.select(_db.aiLivingArtifactTable)
+                ..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.kind.equals(LivingArtifactKind.daily.name),
+                )
+                ..orderBy([(t) => OrderingTerm.desc(t.updatedAtMs)])
+                ..limit(size, offset: offset))
+              .get();
+      for (final r in rows) {
+        await _db.transaction(() => _fromDaily(artifacts._toDomain(r)));
+      }
+      if (rows.length < size) break;
+    }
   }
 }
