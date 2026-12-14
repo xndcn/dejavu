@@ -17,6 +17,7 @@ dev_dependencies:
   crypto: ^3.0.6
   enough_convert: ^1.7.0
   html: ^0.15.6
+  http: ^1.6.0
   ai_core:
     path: packages/ai_core
   drift: ^2.35.0

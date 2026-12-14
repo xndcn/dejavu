@@ -153,3 +153,5 @@
 [表定义](../../packages/forum_store/lib/src/tables.dart)与[迁移](../../packages/forum_store/lib/src/database.dart)在受保护的 `local_post_highlight` 上通过 `_addColumnIfMissing` 幂等补齐 `origin TEXT NOT NULL DEFAULT 'user'` 和 `ai_mode TEXT NOT NULL DEFAULT ''`。既有快照、索引和选择器保持不变。
 
 [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 在正文与快照 upsert、读取、删除撤销中保留这两列。`updateHighlightAiContent` 按站点与 ID 单次更新非空解读、来源、模式、颜色与修改时间，保留锚点和创建时间。解读提交时用生成前的修改时间、正文、模式、来源与颜色做条件更新。目标已删改、同选区被抢先写入或快照已移除时抛出 `HighlightConflictException` 并回滚，避免覆盖新笔记或留下孤立划线。`highlightAt` 按当前正文重锚比较区间。来源与颜色组合筛选作用于同一行，楼层仍携带全部划线用于整楼撤销。[迁移、回读、撤销、来源与 Agent 投影测试](../../packages/forum_store/test/collections_store_test.dart)
+
+[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 额外接收可选 allowedBoardIds。受限时无关联版块的楼层、历史统计、读图、阅读记录和摘要不可读。帖子与读图 FTS 以可见语义行原 rowid 建临时索引。[隔离回归](ai-evals.md)。

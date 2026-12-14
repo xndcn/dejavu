@@ -262,25 +262,13 @@ class ForumVfs extends VfsBackend {
   /// Returns boards allowed under the active `focus.scopedBoardIds` or
   /// `forum.visibleBoardIds` constraint (including child subforums of allowed
   /// roots). Falls back to all catalog boards when unconstrained.
+  Set<String>? get allowedBoardIds =>
+      forum.expandedBoards(focus.scopedBoardIds ?? forum.visibleBoardIds);
   List<Board> get visibleBoards {
-    final explicit = focus.scopedBoardIds;
-    final filter = (explicit != null && explicit.isNotEmpty)
-        ? explicit
-        : forum.visibleBoardIds;
-    final all = forum.catalog.boards.toList();
-    if (filter == null || filter.isEmpty) return all;
-    final allowedRoots = <String>{
-      for (final id in filter) forum.catalog.rootOf(id),
-    };
-    final allowedDirect = filter.toSet();
-    final matched = all
-        .where(
-          (b) =>
-              allowedDirect.contains(b.id) ||
-              allowedRoots.contains(forum.catalog.rootOf(b.id)),
-        )
+    final ids = allowedBoardIds;
+    return forum.catalog.boards
+        .where((b) => ids == null || ids.contains(b.id))
         .toList();
-    return matched.isEmpty ? all : matched;
   }
 
   /// Generates `/VFS.md` dynamically using the active site's allowed board scope.
@@ -350,12 +338,13 @@ name: dejavu-forum-vfs
     if (hits.isEmpty) return const <VfsSearchHit>[];
     return <VfsSearchHit>[
       for (var i = 0; i < hits.length; i++)
-        VfsSearchHit(
-          path: '/threads/${hits[i].id}/meta.md',
-          lineNumber: 1,
-          line:
-              'tid=${hits[i].id}\tfid=${hits[i].boardId}\t${hits[i].replyCount}回\t${hits[i].authorName}\t${hits[i].title}',
-        ),
+        if (allowedBoardIds?.contains(hits[i].boardId) != false)
+          VfsSearchHit(
+            path: '/threads/${hits[i].id}/meta.md',
+            lineNumber: 1,
+            line:
+                'tid=${hits[i].id}\tfid=${hits[i].boardId}\t${hits[i].replyCount}回\t${hits[i].authorName}\t${hits[i].title}',
+          ),
     ];
   }
 
@@ -802,6 +791,10 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     } catch (_) {
       meta = null;
     }
+    if (tid != _effectiveCurrentThreadId &&
+        allowedBoardIds?.contains(meta?.boardId) == false) {
+      throw VfsException('EACCES', '不在本次可见版块范围内', path: '/threads/$tid');
+    }
     return (meta: meta, posts: posts);
   }
 
@@ -1065,13 +1058,6 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
             data.posts.any((p) => p.content.collectImages().isNotEmpty)) &&
         const {'images.tsv', 'op.md', 'posts.md', 'pages'}.contains(file) &&
         imageService != null) {
-      final scope = focus.scopedBoardIds ?? forum.visibleBoardIds;
-      if (tid != _effectiveCurrentThreadId &&
-          scope != null &&
-          scope.isNotEmpty &&
-          !visibleBoards.any((b) => b.id == data.meta?.boardId)) {
-        throw VfsException('EACCES', '不在本次可见版块范围内', path: norm);
-      }
       final seq = tid == _effectiveCurrentThreadId
           ? _compressWithFloorTracking(tid, data.posts).postIdsBySequence
           : {for (final (i, p) in data.posts.indexed) p.floor ?? i + 1: p.id};
@@ -1665,21 +1651,35 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     switch (segs[2]) {
       case 'profile.md':
         final stats = await forum.getUserActivityStats(uid);
+        var name = stats.profile?.username.trim() ?? '';
+        if (name.isEmpty) {
+          final id = uid.replaceAll("'", "''");
+          final result = await forum.executeReadOnlySql('''
+          SELECT author_name FROM (
+            SELECT author_name,posted_ms AS ts,sort_key AS seq FROM v_posts WHERE author_id='$id'
+            UNION ALL
+            SELECT author_name,created_ms,0 FROM v_threads WHERE author_id='$id'
+          ) WHERE trim(author_name)<>'' ORDER BY ts DESC,seq DESC LIMIT 1
+          ''', allowedBoardIds: allowedBoardIds);
+          name = result.rows.firstOrNull?.firstOrNull?.toString().trim() ?? '';
+        }
+        if (name.isEmpty) name = 'UID $uid';
         final buf = StringBuffer()
           ..writeln('---')
           ..writeln('user_id: $uid')
-          ..writeln('username: ${_yamlScalar(stats.profile?.username ?? '')}')
+          ..writeln('username: ${_yamlScalar(name)}')
           ..writeln('cached_total_posts: ${stats.cachedTotalPosts}')
           ..writeln('starter_op_count: ${stats.starterOpCount}')
           ..writeln('distinct_threads: ${stats.distinctThreadCount}')
           ..writeln('avg_chars: ${stats.avgChars}')
           ..writeln('---')
           ..writeln()
-          ..writeln('# 成员档案 · ${stats.profile?.username ?? 'UID $uid'}')
+          ..writeln('# 成员档案 · $name')
           ..writeln();
         if (stats.boardBreakdown.isNotEmpty) {
           buf.writeln('## 版块分布');
           for (final b in stats.boardBreakdown) {
+            if (allowedBoardIds?.contains(b.boardId) == false) continue;
             buf.writeln(
               '- ${b.boardName} (fid=${b.boardId}): 共 ${b.totalPosts} 条（主楼 ${b.starterOpCount} / 回帖 ${b.replyCount}）',
             );
@@ -1689,6 +1689,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         if (stats.topParticipatedThreads.isNotEmpty) {
           buf.writeln('## 高频参与主题');
           for (final t in stats.topParticipatedThreads) {
+            if (allowedBoardIds?.contains(t.boardId) == false) continue;
             final cite = citations.registerThread(
               threadId: t.threadId,
               title: t.threadTitle,
@@ -1707,6 +1708,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         final buf = StringBuffer()
           ..writeln('tid\tfid\tboard\tdate\treplies\ttitle');
         for (final t in items) {
+          if (allowedBoardIds?.contains(t.boardId) == false) continue;
           final cite = citations.registerThread(
             threadId: t.threadId,
             title: t.title,
@@ -1730,6 +1732,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
             'cite\tdate\ttid\tfloor\trole\tboard\tthread_title\tcontent',
           );
         for (final p in posts) {
+          if (allowedBoardIds?.contains(p.boardId) == false) continue;
           final postCite = citations.registerMemberPost(
             postId: p.postId,
             threadId: p.threadId,

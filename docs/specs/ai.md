@@ -157,3 +157,5 @@
 
 - [格式协商](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 只依据网关报错的参数、消息和字段级 detail 判断格式支持。若 422 拒绝的是其他参数，即使 input 回显含有整份 Schema 也不改写能力缓存。[协议回归](../../packages/ai_core/test/openai_compatible_provider_test.dart) 检查错误请求次数。
 - [预览映射与终稿校验](../../packages/ai_core/lib/src/daily_catchup_validator.dart) 等待 ref 的闭合引号，避免 T10 的前缀被挂到 T1。只有当前尚未闭合的头条允许仅凭标题起排，闭合后需有正文和合法来源。终稿拒绝把嵌套对象或数组转成正文，也拒绝闭合代码围栏后附加的说明。[校验回归](../../packages/ai_core/test/daily_catchup_validator_test.dart) 同时覆盖不完整输入与错误字段类型。
+
+[生产服务评测与分层验收](ai-evals.md) 由 [Headless 工作流](../../tool/eval_workflows.dart) 复用本页的真实编排入口，保留结构化终态验证、预算、用量与追踪。模型输出和确定性断言分开保存。评测预设不改变客户端配置。

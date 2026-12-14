@@ -621,9 +621,15 @@ final class _SyntheticBenchmarkForumContext extends AgentForumContext {
   @override
   Future<AgentSqlResult> executeReadOnlySql(
     String sql, {
+    Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
-  }) => _sql.execute(sql, maxRows: maxRows, cancelToken: cancelToken);
+  }) => _sql.execute(
+    sql,
+    allowedBoardIds: allowedBoardIds ?? expandedBoards(visibleBoardIds),
+    maxRows: maxRows,
+    cancelToken: cancelToken,
+  );
 
   @override
   Future<ThreadSummary?> loadCachedThreadMeta(String threadId) async {

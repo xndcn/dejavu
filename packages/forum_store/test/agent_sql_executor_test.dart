@@ -48,6 +48,8 @@ void main() {
           'SELECT * FROM ai_prompt_override',
           'SELECT * FROM post_cache',
           'SELECT * FROM unknown_table',
+          'SELECT * FROM main.post_cache_fts',
+          "SELECT * FROM 'post_cache'",
         ];
         for (final sql in blocked) {
           final v = AgentSqlExecutor.validateSql(sql);
@@ -206,6 +208,38 @@ void main() {
     });
 
     tearDown(() => db.close());
+
+    test(
+      'unjoined FTS follows each scope without shadowing application search',
+      () async {
+        const q =
+            "SELECT rowid FROM post_cache_fts WHERE post_cache_fts MATCH '国行箱'";
+        final results = await Future.wait([
+          for (final ids in <Set<String>?>[
+            {'2'},
+            {'6'},
+            {},
+            null,
+          ])
+            executor.execute(q, allowedBoardIds: ids),
+        ]);
+        expect(results.every((r) => r.ok), true);
+        expect(results.map((r) => r.rows.length), [0, 1, 0, 1]);
+        expect(
+          (await executor.execute('SELECT missing FROM post_cache_fts')).ok,
+          false,
+        );
+        expect(
+          await db
+              .customSelect(
+                "SELECT name FROM sqlite_temp_master WHERE name='post_cache_fts'",
+              )
+              .get(),
+          isEmpty,
+        );
+        expect(await db.customSelect(q).get(), hasLength(1));
+      },
+    );
 
     test(
       'queries v_threads, v_posts, v_favorites, v_notes, v_highlights with site isolation & cell clipping',

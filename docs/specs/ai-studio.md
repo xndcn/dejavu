@@ -150,3 +150,7 @@
 [回顾的重新生成菜单](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 先让菜单路由返回选择结果，再从仍挂载的触发器打开确认层，避免透明遮罩遗留并拦截停止操作。运行中的[本期依据](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 显示尚未定稿标识和当前预览已知的候选、头条或足迹统计。核对结果、用量和追踪入口等到保存后显示。窄屏在成稿期间隐藏历史依据入口。
 
 [DailySectionRule](../../apps/dejavu/lib/features/ai_studio/daily_streaming.dart) 供今日简报和回顾共用，优先保证栏目名的阅读宽度，分隔线使用余下空间，大字号允许自然换行。日期眉带在窄屏大字时保留两个完整页签名和状态点，省略附加的生成状态文字与帖数。
+
+## 导出评测用例
+
+[AI 运行检视器](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 的共用时间线提供「导出评测用例」。[自适应弹窗](../../apps/dejavu/lib/features/debug/debug_regression_sheet.dart) 允许输入批注、补充帖号并选择隐去正文和身份信息，默认开启。运行中禁用，导出不联网。完成后显示私有路径，取消不落盘。详见[数据契约](ai-evals.md#调试台回流)与[测试](../../apps/dejavu/test/regression_export_test.dart)。

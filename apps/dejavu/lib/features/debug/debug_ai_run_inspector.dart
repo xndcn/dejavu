@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/debug/debug_hub.dart';
 import '../ai_studio/markdown_editorial_view.dart';
+import 'debug_regression_sheet.dart';
 import 'debug_widgets.dart';
 
 /// Opens a full-size editorial adaptive sheet inspecting a single [AiRunTrace]
@@ -500,6 +501,13 @@ class AiRunTimelineBody extends StatelessWidget {
             value: pretty(run.toJson()),
             label: '复制脱敏 Run JSON',
             copiedLabel: '已复制 JSON',
+          ),
+          action(
+            '导出评测用例',
+            run.status == 'running'
+                ? null
+                : () => showRegressionSheet(context, run),
+            icon: FLucideIcons.archive,
           ),
           action(
             '全屏检视报告',

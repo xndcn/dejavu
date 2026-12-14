@@ -3,6 +3,31 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test(
+    'failed and partial sync receipts distinguish readable threads',
+    () async {
+      final tool = DejavuVfsToolset(
+        forum: _FakeVfsForumContext(),
+        citations: AiCitationCollector(),
+        cancelToken: LlmCancelToken(),
+      ).forumSyncTool();
+      Future<Map<String, dynamic>> fetch(List<String> ids) async =>
+          (await tool({
+            'action': 'fetch_thread',
+            'thread_ids': ids,
+            'mode': 'page',
+            'page': 1,
+          })).output;
+      final failed = await fetch(['404']);
+      expect(failed['ok'], false);
+      expect(failed['summary'], isNot(contains('直接阅读')));
+      expect(failed['summary'], contains('未能同步'));
+      final mixed = await fetch(['101', '404']);
+      expect(mixed['ok'], true);
+      expect(mixed['summary'], contains('失败 1'));
+    },
+  );
+
   group('ForumVfs projection, policy, and auto citation hooks', () {
     late _FakeVfsForumContext forum;
     late AiCitationCollector citations;
@@ -423,6 +448,7 @@ final class _FakeVfsForumContext extends AgentForumContext {
   @override
   Future<AgentSqlResult> executeReadOnlySql(
     String sql, {
+    Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
   }) async => const AgentSqlResult(
@@ -453,7 +479,10 @@ final class _FakeVfsForumContext extends AgentForumContext {
     String threadId,
     int page, {
     LlmCancelToken? cancelToken,
-  }) async => _posts;
+  }) async {
+    if (threadId == '404') throw const ForbiddenException();
+    return _posts;
+  }
 
   @override
   Future<List<ThreadSummary>> listBoardThreads({

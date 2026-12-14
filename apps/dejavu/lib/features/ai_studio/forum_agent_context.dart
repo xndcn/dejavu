@@ -696,9 +696,15 @@ class ForumAgentContext extends AgentForumContext {
   @override
   Future<AgentSqlResult> executeReadOnlySql(
     String sql, {
+    Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
-  }) => _sqlExecutor.execute(sql, maxRows: maxRows, cancelToken: cancelToken);
+  }) => _sqlExecutor.execute(
+    sql,
+    allowedBoardIds: allowedBoardIds ?? expandedBoards(visibleBoardIds),
+    maxRows: maxRows,
+    cancelToken: cancelToken,
+  );
 
   @override
   Future<ThreadSummary?> loadCachedThreadMeta(String threadId) =>

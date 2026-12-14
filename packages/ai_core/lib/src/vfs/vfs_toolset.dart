@@ -316,6 +316,7 @@ class DejavuVfsToolset {
 
         final result = await forum.executeReadOnlySql(
           query,
+          allowedBoardIds: vfs.allowedBoardIds,
           maxRows: maxRows,
           cancelToken: cancelToken,
         );
@@ -594,8 +595,11 @@ class DejavuVfsToolset {
       'total': ids.length,
       'items': results,
       if (okCount == 0) 'error': '所选帖子均未能拉取成功，请检查 tid 或网络状态。',
-      'summary':
-          '已同步 $okCount/${ids.length} 篇帖子（$mode），可在 /threads/<tid>/ 直接阅读',
+      'summary': okCount == 0
+          ? '未能同步所选 ${ids.length} 篇帖子（$mode），请检查提示或改用已有缓存'
+          : okCount < ids.length
+          ? '已同步 $okCount 篇，失败 ${ids.length - okCount} 篇（$mode），仅成功项可按返回路径阅读'
+          : '已同步 $okCount/${ids.length} 篇帖子（$mode），可在 /threads/<tid>/ 直接阅读',
       'artifacts': artifacts,
     });
   }
@@ -638,6 +642,10 @@ class DejavuVfsToolset {
           );
           posts = peek.posts;
           meta = peek.meta;
+      }
+      if (posts.isEmpty ||
+          vfs.allowedBoardIds?.contains(meta?.boardId) == false) {
+        return {'ok': false, 'tid': tid, 'error': '该页无可读取的楼层或超出本次范围'};
       }
       final cite = citations.registerThread(
         threadId: tid,
@@ -696,9 +704,12 @@ class DejavuVfsToolset {
       boardId: boardId,
       cancelToken: cancelToken,
     );
+    final visible = res.items
+        .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
+        .toList();
     final buf = StringBuffer()
       ..writeln('cite\ttid\tfid\tdate\treplies\tauthor\ttitle');
-    for (final t in res.items) {
+    for (final t in visible) {
       final cite = citations.registerThread(
         threadId: t.id,
         title: t.title,
@@ -721,14 +732,16 @@ class DejavuVfsToolset {
       'action': 'search_remote',
       'query': query,
       'remote_used': res.remoteUsed,
-      'total_count': res.totalCount,
-      'returned': res.items.length,
+      'total_count': vfs.allowedBoardIds == null
+          ? res.totalCount
+          : visible.length,
+      'returned': visible.length,
       'saved_to': outPath,
       'tsv_preview': previewLines,
       if (res.note != null) 'note': res.note,
       'summary':
-          '远端搜索「$query」命中 ${res.items.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
-      'artifacts': <String>['${res.items.length} 帖', outPath],
+          '远端搜索「$query」命中 ${visible.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
+      'artifacts': <String>['${visible.length} 帖', outPath],
     });
   }
 
@@ -742,11 +755,14 @@ class DejavuVfsToolset {
         'error': 'fetch_author 需要纯数字 user_id（UID），如 "10086"。',
       });
     }
-    final items = await forum.getAuthorThreads(
+    final allItems = await forum.getAuthorThreads(
       uid,
       limit: 25,
       cancelToken: cancelToken,
     );
+    final items = allItems
+        .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
+        .toList();
     vfs.markMemberActive(uid);
     for (final t in items) {
       final cite = citations.registerThread(
@@ -801,6 +817,7 @@ class DejavuVfsToolset {
       ..writeln('bucket\tcite\ttid\tfid\treplies\tauthor\ttitle');
     void appendBucket(String bucket, Iterable<ThreadSummary> threads) {
       for (final t in threads) {
+        if (vfs.allowedBoardIds?.contains(t.boardId) == false) continue;
         final cite = citations.registerThread(
           threadId: t.id,
           title: t.title,

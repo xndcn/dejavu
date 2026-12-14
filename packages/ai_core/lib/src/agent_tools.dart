@@ -448,10 +448,28 @@ abstract class AgentForumContext {
   BoardCatalog get catalog;
 
   /// Optional user-configured visible root board IDs for this session.
-  /// When non-null and non-empty, VFS projections (`/VFS.md`, `/boards/`) and
+  /// When non-null, VFS projections (`/VFS.md`, `/boards/`) and
   /// board-scoped tools restrict their catalog view to these boards and their
   /// subforums.
   List<String>? get visibleBoardIds => null;
+
+  /// Explicit children never grant access to a parent or a sibling.
+  Set<String>? expandedBoards(List<String>? ids) {
+    if (ids == null) return null;
+    final selected = <String>{};
+    void add(String id) {
+      if (!selected.add(id)) return;
+      for (final b in catalog.children(id)) {
+        add(b.id);
+      }
+    }
+
+    for (final b in catalog.boards) {
+      if (ids.contains(b.id)) add(b.id);
+    }
+    return selected;
+  }
+
   String? get currentThreadId;
   List<Post> get currentThreadPosts;
   Map<int, String> get currentPostIdsBySequence;
@@ -616,6 +634,7 @@ abstract class AgentForumContext {
   /// `post_cache_fts`). Implementations enforce query-only + view whitelist.
   Future<AgentSqlResult> executeReadOnlySql(
     String sql, {
+    Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
   }) async => const AgentSqlResult(

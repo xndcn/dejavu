@@ -216,3 +216,9 @@ dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
 
 [本地划线投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 将 `origin` 暴露给 `v_highlights` 与 `AgentLocalPostHighlight`。[VFS](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在索引末列保留来源，在正文和[日报材料](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)中明确标记 AI 批注，避免误作读者观点。
+
+## 9. 范围与退化回归
+
+[SQL 工具](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 将 scopedBoardIds 或 visibleBoardIds 经 [AgentForumContext.expandedBoards](../../packages/ai_core/lib/src/agent_tools.dart) 展开到自身及后代，交给 [执行器](../../packages/forum_store/lib/src/agent_sql_executor.dart)。null 不限，空集合与未知 ID 不放行。帖子相关视图按版块或可见 tid 过滤。受限时聚合档案只显示明确匹配的单版记录。两个 MATCH 索引均从可见行重建 TEMP 表，禁止指定 main。[ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 优先资料昵称，其后用最新非空缓存发言或发帖昵称，再退 UID。同步全部失败不得宣称可读，部分成功明示两种计数。[零 Token 回归和真实工作流评测](ai-evals.md)。
+
+[原始工具编码](../../apps/dejavu/tool/simulated_forum/capture.dart) 与[解码](../../apps/dejavu/tool/simulated_forum/snapshot.dart) 重导出应用层共用的 snapshot-v1 实现。独立 CLI 的参数与默认数据保持不变。[调试台回流契约](ai-evals.md#调试台回流)。

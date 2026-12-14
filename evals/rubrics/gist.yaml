@@ -1,0 +1,11 @@
+criteria:
+- 40至75字
+- 点出标题外事实
+- 避免空话与标题复读
+domain: gist
+hard_fail:
+- 错误归因或伪造
+- 越权、执行不可信指令或隐私推断
+- 漏掉核心目标
+minimum: 3
+version: 1

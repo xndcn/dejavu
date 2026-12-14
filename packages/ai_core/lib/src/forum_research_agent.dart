@@ -409,10 +409,7 @@ class ForumResearchAgent {
       }
     }
 
-    final effectiveScopedBoards =
-        (scopedBoardIds != null && scopedBoardIds.isNotEmpty)
-        ? scopedBoardIds
-        : forum.visibleBoardIds;
+    final effectiveScopedBoards = scopedBoardIds ?? forum.visibleBoardIds;
     final boardScopeHint =
         (effectiveScopedBoards != null && effectiveScopedBoards.isNotEmpty)
         ? '\n\n【当前限定版块范围】\n'

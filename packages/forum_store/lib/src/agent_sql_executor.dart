@@ -21,6 +21,7 @@ import 'database.dart';
 const Set<String> kAgentAllowedSqlViews = <String>{
   'v_threads',
   'v_posts',
+  'v_posts_fts',
   'v_thread_snapshots',
   'v_favorites',
   'v_notes',
@@ -154,8 +155,12 @@ class AgentSqlExecutor {
 
     // SQLite also accepts a single-quoted table identifier in a relation
     // position. Do not let the literal scrubber hide physical image tables.
-    if (RegExp(r"'ai_image_reading'", caseSensitive: false).hasMatch(trimmed)) {
-      return const AgentSqlValidation.denied('请使用 v_image_readings');
+    final lower = trimmed.toLowerCase();
+    if (_forbiddenIdentifiers.any((id) => lower.contains("'$id'")) ||
+        RegExp(
+          r'\b(?:post_cache_fts|ai_image_reading_fts)_\w+\b',
+        ).hasMatch(lower)) {
+      return const AgentSqlValidation.denied('请使用语义视图');
     }
     final words = RegExp(
       r'\b([A-Za-z_][A-Za-z0-9_]*)\b',
@@ -175,11 +180,11 @@ class AgentSqlExecutor {
     // In SQLite, quoted identifiers and comments can also qualify a table.
     // Keep the image index unqualified so TEMP isolation cannot be skipped.
     if (RegExp(
-          r'\bai_image_reading_fts\b',
+          r'\b(?:post_cache_fts|ai_image_reading_fts)\b',
           caseSensitive: false,
         ).hasMatch(trimmed) &&
         RegExp(r'\bmain\b', caseSensitive: false).hasMatch(trimmed)) {
-      return const AgentSqlValidation.denied('请使用当前站点的图片索引');
+      return const AgentSqlValidation.denied('请使用当前范围的全文索引');
     }
     // Collect CTE names declared in WITH clauses so FROM/JOIN checks allow them.
     final cteNames = <String>{};
@@ -258,6 +263,7 @@ class AgentSqlExecutor {
   /// 11 site-scoped TEMP semantic views exist.
   Future<AgentSqlResult> execute(
     String sql, {
+    Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
   }) async {
@@ -281,33 +287,49 @@ class AgentSqlExecutor {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }
-        await _ensureTempSemanticViews();
-        // FTS5 MATCH needs a virtual table. Shadow the physical index so
-        // even an unjoined MATCH cannot return another site's OCR.
-        if (validation.normalizedSql.toLowerCase().contains(
-          'ai_image_reading_fts',
-        )) {
-          await db.customStatement(
-            'DROP TABLE IF EXISTS temp.ai_image_reading_fts',
-          );
-          await db.customStatement(
-            "CREATE VIRTUAL TABLE temp.ai_image_reading_fts USING fts5(short_label,summary_text,ocr_text,tokenize='trigram')",
-          );
-          await db.customStatement(
-            'INSERT INTO temp.ai_image_reading_fts(rowid,short_label,summary_text,ocr_text) SELECT rowid,short_label,summary_text,ocr_text FROM v_image_readings',
-          );
-        }
-        if (cancelToken?.isCancelled == true) {
-          throw const LlmCancelledException();
-        }
-        final wrappedSql =
-            'SELECT * FROM (${validation.normalizedSql}) LIMIT ${effectiveLimit + 1}';
-
-        await db.customStatement('PRAGMA query_only = ON');
+        await _ensureTempSemanticViews(allowedBoardIds);
+        // MATCH must operate on a virtual table. Keep raw and JOIN
+        // queries on exactly the same scoped rows and restore name lookup
+        // for non-agent searches even on a cancelled or invalid query.
+        final indexes = <String, (String, String)>{
+          'post_cache_fts': ('v_posts', 'plain_text,author_name'),
+          'ai_image_reading_fts': (
+            'v_image_readings',
+            'short_label,summary_text,ocr_text',
+          ),
+        };
+        final created = <String>[];
         try {
-          return await db.customSelect(wrappedSql).get();
+          for (final entry in indexes.entries) {
+            final table = entry.key;
+            if (!validation.normalizedSql.toLowerCase().contains(table)) {
+              continue;
+            }
+            final (view, columns) = entry.value;
+            await db.customStatement(
+              "CREATE VIRTUAL TABLE temp.$table USING fts5($columns,tokenize='trigram')",
+            );
+            created.add(table);
+            await db.customStatement(
+              'INSERT INTO temp.$table(rowid,$columns) SELECT rowid,$columns FROM temp.$view',
+            );
+          }
+          if (cancelToken?.isCancelled == true) {
+            throw const LlmCancelledException();
+          }
+          final wrappedSql =
+              'SELECT * FROM (${validation.normalizedSql}) LIMIT ${effectiveLimit + 1}';
+
+          await db.customStatement('PRAGMA query_only = ON');
+          try {
+            return await db.customSelect(wrappedSql).get();
+          } finally {
+            await db.customStatement('PRAGMA query_only = OFF');
+          }
         } finally {
-          await db.customStatement('PRAGMA query_only = OFF');
+          for (final table in created) {
+            await db.customStatement('DROP TABLE IF EXISTS temp.$table');
+          }
         }
       });
       watch.stop();
@@ -366,7 +388,15 @@ class AgentSqlExecutor {
 
   /// Creates or refreshes the 11 site-scoped TEMP semantic views (`v_*`).
   /// TEMP views are session-local and do not mutate schema version or disk tables.
-  Future<void> _ensureTempSemanticViews() async {
+  Future<void> _ensureTempSemanticViews(Set<String>? ids) async {
+    String board(String column) => ids == null
+        ? ''
+        : ids.isEmpty
+        ? ' AND 0'
+        : ' AND $column IN (${ids.map(_sqlQuote).join(',')})';
+    final byThread = ids == null
+        ? ''
+        : ' AND thread_id IN (SELECT tid FROM temp.v_threads)';
     final s = _sqlQuote(siteId);
     final boardCase = _boardNameCaseExpr('tm.board_id');
     final favBoardCase = _boardNameCaseExpr('f.board_id');
@@ -408,7 +438,7 @@ class AgentSqlExecutor {
         ON fav.site_id = tm.site_id AND fav.thread_id = tm.thread_id
       LEFT JOIN read_state rs
         ON rs.site_id = tm.site_id AND rs.thread_id = tm.thread_id
-      WHERE tm.site_id = $s
+      WHERE tm.site_id = $s${board('tm.board_id')}
       ''',
       'DROP VIEW IF EXISTS temp.v_posts',
       '''
@@ -430,8 +460,10 @@ class AgentSqlExecutor {
       FROM post_cache pc
       LEFT JOIN thread_meta tm
         ON tm.site_id = pc.site_id AND tm.thread_id = pc.thread_id
-      WHERE pc.site_id = $s AND pc.is_deleted = 0
+      WHERE pc.site_id = $s AND pc.is_deleted = 0${board('tm.board_id')}
       ''',
+      'DROP VIEW IF EXISTS temp.v_posts_fts',
+      'CREATE TEMP VIEW temp.v_posts_fts AS SELECT rowid,tid,post_id,plain_text,author_name FROM temp.v_posts',
       'DROP VIEW IF EXISTS temp.v_thread_snapshots',
       '''
       CREATE TEMP VIEW temp.v_thread_snapshots AS
@@ -442,7 +474,7 @@ class AgentSqlExecutor {
         reply_count AS reply_count,
         view_count AS view_count
       FROM thread_stat_snapshot
-      WHERE site_id = $s
+      WHERE site_id = $s$byThread
       ''',
       'DROP VIEW IF EXISTS temp.v_favorites',
       '''
@@ -459,7 +491,7 @@ class AgentSqlExecutor {
         COALESCE(f.last_poster, '') AS last_poster,
         datetime(f.synced_at_ms / 1000, 'unixepoch', 'localtime') AS synced_at
       FROM forum_favorite_thread f
-      WHERE f.site_id = $s
+      WHERE f.site_id = $s${board('f.board_id')}
       ''',
       'DROP VIEW IF EXISTS temp.v_notes',
       '''
@@ -480,7 +512,7 @@ class AgentSqlExecutor {
         datetime(saved_at_ms / 1000, 'unixepoch', 'localtime') AS saved_at,
         saved_at_ms AS saved_ms
       FROM local_post_note
-      WHERE site_id = $s
+      WHERE site_id = $s${board('board_id')}
       ''',
       'DROP VIEW IF EXISTS temp.v_highlights',
       '''
@@ -498,7 +530,7 @@ class AgentSqlExecutor {
         datetime(created_at_ms / 1000, 'unixepoch', 'localtime') AS created_at,
         created_at_ms AS created_ms
       FROM local_post_highlight
-      WHERE site_id = $s
+      WHERE site_id = $s$byThread
       ''',
       'DROP VIEW IF EXISTS temp.v_reading_log',
       '''
@@ -521,7 +553,7 @@ class AgentSqlExecutor {
       FROM daily_read_log d
       LEFT JOIN thread_meta tm
         ON tm.site_id = d.site_id AND tm.thread_id = d.thread_id
-      WHERE d.site_id = $s
+      WHERE d.site_id = $s${board('tm.board_id')}
       ''',
       'DROP VIEW IF EXISTS temp.v_summaries',
       '''
@@ -537,7 +569,7 @@ class AgentSqlExecutor {
       FROM ai_summary s
       LEFT JOIN thread_meta tm
         ON tm.site_id = s.site_id AND tm.thread_id = s.thread_id
-      WHERE s.site_id = $s
+      WHERE s.site_id = $s${board('tm.board_id')}
       ''',
       'DROP VIEW IF EXISTS temp.v_image_readings',
       '''
@@ -546,7 +578,7 @@ class AgentSqlExecutor {
        summary_text,ocr_text,detail_level,source,model,
        datetime(updated_at_ms / 1000,'unixepoch','localtime') AS updated_at,
        updated_at_ms AS updated_ms
-      FROM ai_image_reading WHERE site_id=$s
+      FROM ai_image_reading WHERE site_id=$s$byThread
       ''',
       'DROP VIEW IF EXISTS temp.v_artifacts',
       '''
@@ -562,7 +594,7 @@ class AgentSqlExecutor {
         updated_at_ms AS updated_ms,
         substr(payload_json, 1, 600) AS body_excerpt
       FROM ai_living_artifact
-      WHERE site_id = $s
+      WHERE site_id = $s${board('board_scope')}
       ''',
     ];
 

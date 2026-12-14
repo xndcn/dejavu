@@ -24,3 +24,12 @@ research/
 .env
 .env.*
 *.snapshot.json.gz
+
+# Evaluation environments and run artifacts
+evals/.venv
+evals/logs/
+evals/.cache/
+evals/**/__pycache__/
+evals/*.egg-info/
+tool/.eval_cache/
+*.eval

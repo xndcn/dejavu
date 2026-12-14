@@ -15,8 +15,12 @@ typedef RemoteCall = ({
 /// The only forum transport in a trial. Never instantiate a live adapter.
 final class SimulatedRemote
     implements SearchForumAdapter, UserProfileAdapter, BoardCatalogSource {
-  SimulatedRemote(this.snapshot, {DateTime? at})
-    : _now = at?.toUtc() ?? snapshot.lastInstant {
+  SimulatedRemote(
+    this.snapshot, {
+    DateTime? at,
+    this.profiles = const {},
+    this.latency = Duration.zero,
+  }) : _now = at?.toUtc() ?? snapshot.lastInstant {
     if (_now.isBefore(snapshot.from) || !_now.isBefore(snapshot.until)) {
       throw const FormatException('Start time outside snapshot window');
     }
@@ -32,6 +36,8 @@ final class SimulatedRemote
   Set<ForumCapability> get capabilities => const {ForumCapability.search};
 
   final ForumSnapshot snapshot;
+  final Map<String, UserProfile> profiles;
+  final Duration latency;
   static const listSize = 75;
   DateTime _now;
   DateTime clock() => _now;
@@ -59,15 +65,19 @@ final class SimulatedRemote
     _failures[(operation, target)] = error;
   }
 
-  void _request(
+  Future<void> _request(
     RemoteOperation op,
     String target,
     String detail, [
     ForumCancellation? token,
-  ]) {
+  ]) async {
     if (_closed) throw StateError('Simulated forum is closed');
     if (token?.isCancelled == true) throw const RequestCancelledException();
     _calls.add((operation: op, target: target, detail: detail, at: _now));
+    if (latency > Duration.zero) {
+      await Future<void>.delayed(latency);
+      if (token?.isCancelled == true) throw const RequestCancelledException();
+    }
     if (offline) throw const NetworkException('模拟论坛离线');
     final failure = _failures.remove((op, target));
     if (failure != null) throw failure;
@@ -79,7 +89,7 @@ final class SimulatedRemote
     PageLocator at, {
     ForumCancellation? cancellation,
   }) async {
-    _request(RemoteOperation.thread, threadId, switch (at) {
+    await _request(RemoteOperation.thread, threadId, switch (at) {
       PageNumber(:final page) => 'page=$page',
       LastPage() => 'tail',
       ContainingPost(:final postId) => 'pid=$postId',
@@ -175,7 +185,7 @@ final class SimulatedRemote
         (mode == ThreadListMode.hot
             ? ThreadListSort.replies
             : ThreadListSort.lastPost);
-    _request(
+    await _request(
       RemoteOperation.board,
       boardId,
       '${mode.name}/${sort.name}/$number/${timeQuery?.filterSeconds ?? 0}',
@@ -208,7 +218,7 @@ final class SimulatedRemote
     ForumCancellation? cancellation,
   }) async {
     final page = _page(query.pagePath);
-    _request(
+    await _request(
       RemoteOperation.search,
       query.keyword,
       '${query.boardId ?? "all"}/$page',
@@ -242,7 +252,7 @@ final class SimulatedRemote
     String postId, {
     ForumCancellation? cancellation,
   }) async {
-    _request(RemoteOperation.locate, postId, '', cancellation);
+    await _request(RemoteOperation.locate, postId, '', cancellation);
     for (final t in topics.values) {
       final page = _postPage(t, postId);
       if (page != null) return (threadId: t.summary.id, page: page);
@@ -256,7 +266,7 @@ final class SimulatedRemote
     String? pagePath,
   }) async {
     final page = _page(pagePath);
-    _request(RemoteOperation.author, userId, 'page=$page');
+    await _request(RemoteOperation.author, userId, 'page=$page');
     final rows = _list()..removeWhere((t) => t.authorId != userId);
     return UserThreadsPage(
       userId: userId,
@@ -286,7 +296,8 @@ final class SimulatedRemote
 
   @override
   Future<UserProfile> fetchUserProfile(String userId) async {
-    _request(RemoteOperation.profile, userId, '');
+    await _request(RemoteOperation.profile, userId, '');
+    if (profiles[userId] case final UserProfile profile) return profile;
     throw const ForbiddenException('未采集用户资料');
   }
 

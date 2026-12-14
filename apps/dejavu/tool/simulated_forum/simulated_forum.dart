@@ -7,9 +7,11 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:sqlite3/sqlite3.dart' as sql;
 
+import 'fixtures.dart';
 import 'remote.dart';
 import 'snapshot.dart';
 
+export 'fixtures.dart';
 export 'remote.dart';
 export 'snapshot.dart';
 
@@ -99,9 +101,17 @@ final class SimulatedForum {
     ForumSeed seed = ForumSeed.baseline,
     required ForumSnapshot snapshot,
     DateTime? at,
+    PersonaSeed persona = const PersonaSeed(),
+    Map<String, UserProfile> profiles = const {},
+    Duration latency = Duration.zero,
     List<String>? visibleBoardIds,
   }) async {
-    final remote = SimulatedRemote(snapshot, at: at);
+    final remote = SimulatedRemote(
+      snapshot,
+      at: at,
+      profiles: profiles,
+      latency: latency,
+    );
     final fs = _TimedMemory(remote);
     sql.sqlite3.registerVirtualFileSystem(fs);
     try {
@@ -112,6 +122,7 @@ final class SimulatedForum {
         if (seed != ForumSeed.empty) {
           await db.transaction(() => world._seed(seed));
         }
+        await db.transaction(() => persona.apply(db, remote));
         return await body(world);
       } finally {
         world._scheduler.close();
