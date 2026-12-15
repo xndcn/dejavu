@@ -488,8 +488,14 @@ void main() {
       expect(finalCalls, hasLength(1));
       for (final c in intermediateCalls) {
         expect(c.system, isNot(contains(followupMarker)));
+        expect(
+          c.system,
+          isNot(
+            contains(followupProtocolSuffix.split(followupMarker).first.trim()),
+          ),
+        );
       }
-      expect(finalCalls.single.system, contains(followupMarker));
+      expect(finalCalls.single.system, contains(followupProtocolSuffix));
       expect(chunkRes.summary.suggestedFollowups, <String>[
         '关键差异？',
         '后续更新？',

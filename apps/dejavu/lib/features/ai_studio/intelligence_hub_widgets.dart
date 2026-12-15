@@ -621,9 +621,9 @@ class DockedEvidenceBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Container(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final kicker = Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 6,
                       vertical: 2,
@@ -637,15 +637,16 @@ class DockedEvidenceBar extends StatelessWidget {
                     ),
                     child: Text(
                       citation.kickerLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: type.metaMono.copyWith(
                         fontSize: 10.5,
                         color: fg,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
+                  );
+                  final title = Expanded(
                     child: Text(
                       citation.title,
                       maxLines: 1,
@@ -655,18 +656,19 @@ class DockedEvidenceBar extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ),
-                  if (citation.onPrimaryAction != null)
-                    EditorialButton(
-                      label: primaryLabel,
-                      compact: true,
-                      variant: citation.voice == EditorialCitationVoice.thread
-                          ? EditorialButtonVariant.primary
-                          : EditorialButtonVariant.ai,
-                      onPressed: citation.onPrimaryAction,
-                    ),
-                  const SizedBox(width: 4),
-                  IconButton(
+                  );
+                  final action = citation.onPrimaryAction == null
+                      ? null
+                      : EditorialButton(
+                          label: primaryLabel,
+                          compact: true,
+                          variant:
+                              citation.voice == EditorialCitationVoice.thread
+                              ? EditorialButtonVariant.primary
+                              : EditorialButtonVariant.ai,
+                          onPressed: citation.onPrimaryAction,
+                        );
+                  final close = IconButton(
                     key: const Key('docked_evidence_close_btn'),
                     tooltip: '关闭证据坞',
                     visualDensity: VisualDensity.compact,
@@ -676,8 +678,45 @@ class DockedEvidenceBar extends StatelessWidget {
                       size: 15,
                       color: tokens.inkMuted,
                     ),
-                  ),
-                ],
+                  );
+                  final scale = MediaQuery.textScalerOf(context).scale(12) / 12;
+                  if (constraints.maxWidth < 410 * scale) {
+                    return Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: kicker,
+                              ),
+                            ),
+                            close,
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            title,
+                            if (action != null) ...[
+                              const SizedBox(width: 8),
+                              action,
+                            ],
+                          ],
+                        ),
+                      ],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      kicker,
+                      const SizedBox(width: 8),
+                      title,
+                      ?action,
+                      const SizedBox(width: 4),
+                      close,
+                    ],
+                  );
+                },
               ),
               if (citation.excerpt.trim().isNotEmpty) ...<Widget>[
                 const SizedBox(height: 6),

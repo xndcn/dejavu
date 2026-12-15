@@ -23,7 +23,7 @@ import 'ai_studio_ui_bridge.dart';
 ///   multi-line blockquotes, and horizontal rules.
 /// - Rich inlines: bold, italic, strikethrough, inline code, links (with 4D4Y
 ///   in-app peek routing), `<br>` line breaks, and clickable semantic `[n]`,
-///   `[T#]`, `[P#]`, `[W#]` citation chips.
+///   `[T#]`, `[T1#4]`, `[P#]`, `[W#]`, `[I#]` citation chips.
 /// - Incremental streaming block reuse when [isStreaming] is true.
 class AiEditorialMarkdownView extends StatefulWidget {
   const AiEditorialMarkdownView({
@@ -32,6 +32,7 @@ class AiEditorialMarkdownView extends StatefulWidget {
     this.onTapFloorCitation,
     this.citationPreviewBuilder,
     this.onTapThreadTag,
+    this.onTapThreadFloorTag,
     this.onTapMemberPostTag,
     this.onTapWebCitation,
     this.citationsByKey = const <String, EditorialCitationData>{},
@@ -45,11 +46,12 @@ class AiEditorialMarkdownView extends StatefulWidget {
   final void Function(int sequenceNumber)? onTapFloorCitation;
   final String? Function(int sequenceNumber)? citationPreviewBuilder;
   final void Function(String tag)? onTapThreadTag;
+  final void Function(String tag, int floor)? onTapThreadFloorTag;
   final void Function(String tag)? onTapMemberPostTag;
   final void Function(String key, EditorialCitationData? citation)?
   onTapWebCitation;
 
-  /// Optional structured citation map keyed by `'14'`, `'T3'`, `'P2'`, `'W1'`.
+  /// Optional structured citation map keyed by `'14'`, `'T3'`, `'T3#4'`, `'P2'`, `'W1'`.
   /// When present, renders semantic inline context pills with desktop rich
   /// hover popovers (when [enableHoverPopover] is true) and mobile bottom-sheet
   /// evidence pager (`‹ 1 / N ›`), or invokes [onSelectCitation] when provided
@@ -77,6 +79,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       widget.isStreaming &&
       widget.onTapFloorCitation == null &&
       widget.onTapThreadTag == null &&
+      widget.onTapThreadFloorTag == null &&
       widget.onTapMemberPostTag == null &&
       widget.onTapWebCitation == null &&
       widget.citationPreviewBuilder == null &&
@@ -102,13 +105,14 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     _clearBlocks();
   }
 
+  // Keep the pager scan and inline rendering on the same token grammar.
+  static const _citationPattern =
+      r'\[(?:(?<thread>T\d+)(?:#(?<threadFloor>\d+)楼?)?|'
+      r'(?<other>(?<floor>\d+)|(?<web>W\d+)|(?<member>P\d+)|(?<image>I\d+|图\d+·#\d+)))\]';
   static final RegExp _citationScanRegex = RegExp(
-    r'(\[([^\]]+)\]\((https?://[^\s)]+)\)|\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\]|\[(I\d+|图\d+·#\d+)\])',
+    r'\[[^\]]+\]\((?<url>https?://[^\s)]+)\)|' + _citationPattern,
   );
-
-  static final RegExp _inlineCitationRegex = RegExp(
-    r'(\[(\d+)\]|\[(T\d+)\]|\[(W\d+)\]|\[(P\d+)\]|\[(I\d+|图\d+·#\d+)\])',
-  );
+  static final RegExp _inlineCitationRegex = RegExp(_citationPattern);
 
   static final RegExp _brTagRegex = RegExp(r'<br\s*/?>', caseSensitive: false);
 
@@ -269,33 +273,67 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     return null;
   }
 
+  static ({String tag, int? floor})? _threadReference(RegExpMatch match) {
+    final tag = match.namedGroup('thread');
+    if (tag == null) return null;
+    final raw = match.namedGroup('threadFloor');
+    if (raw == null) return (tag: tag, floor: null);
+    final floor = int.tryParse(raw);
+    if (floor == null || floor < 1) return null;
+    return (tag: tag, floor: floor);
+  }
+
+  EditorialCitationData? _threadCitation(String tag, int? floor) {
+    final base = widget.citationsByKey[tag];
+    if (floor == null) return base;
+    final key = '$tag#$floor';
+    final exact = widget.citationsByKey[key];
+    if (exact != null || base == null) return exact;
+
+    final openFloor = widget.onTapThreadFloorTag;
+    return EditorialCitationData(
+      key: key,
+      voice: base.voice,
+      code: '¶ $key',
+      title: base.title,
+      contextLabel: base.contextLabel,
+      excerpt: base.excerpt,
+      meta: base.meta,
+      primaryActionLabel: '前往 #$floor 楼 →',
+      onPrimaryAction: openFloor == null
+          ? base.onPrimaryAction
+          : () => openFloor(tag, floor),
+      secondaryActionLabel: base.secondaryActionLabel,
+      onSecondaryAction: base.onSecondaryAction,
+    );
+  }
+
   List<EditorialCitationData> _collectOrderedCitations() {
     if (widget.citationsByKey.isEmpty) return const <EditorialCitationData>[];
-    final seen = <String>{};
-    final ordered = <EditorialCitationData>[];
+    final ordered = <String, EditorialCitationData>{};
+    final citedThreads = <String>{};
     for (final match in _citationScanRegex.allMatches(widget.markdown)) {
-      final key =
-          match.group(4) ??
-          match.group(5) ??
-          match.group(6) ??
-          match.group(7) ??
-          match.group(8);
-      if (key != null) {
-        if (!seen.add(key)) continue;
-        final data = widget.citationsByKey[key];
-        if (data != null) ordered.add(data);
-        continue;
-      }
-      final url = match.group(3);
+      final url = match.namedGroup('url');
+      final EditorialCitationData? data;
       if (url != null) {
-        final data = _findCitationByUrl(url);
-        if (data != null && seen.add(data.key)) ordered.add(data);
+        data = _findCitationByUrl(url);
+      } else if (_threadReference(match) case final thread?) {
+        data = _threadCitation(thread.tag, thread.floor);
+        citedThreads.add(thread.tag);
+      } else {
+        final key = match.namedGroup('other');
+        if (key == null) continue;
+        data = widget.citationsByKey[key];
+      }
+      if (data != null) ordered[data.key] = data;
+    }
+    // Don't append a second, thread-only page for a floor-only reference.
+    for (final entry in widget.citationsByKey.entries) {
+      if (!citedThreads.contains(entry.key)) {
+        ordered.putIfAbsent(entry.value.key, () => entry.value);
       }
     }
-    for (final entry in widget.citationsByKey.entries) {
-      if (seen.add(entry.key)) ordered.add(entry.value);
-    }
-    return ordered;
+    return ordered.values.toList();
   }
 
   /// Advances [_tailStart] over completed top-level Markdown blocks that will
@@ -1432,7 +1470,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
   }
 
   Widget _buildCitationChip({
-    required String keyId,
+    required EditorialCitationData? data,
     required String fallbackLabel,
     required EditorialCitationVoice fallbackVoice,
     required VoidCallback directAction,
@@ -1440,7 +1478,6 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
     required List<EditorialCitationData> orderedCitations,
     required bool useDesktopPopover,
   }) {
-    final data = widget.citationsByKey[keyId];
     if (data == null) {
       return AiCitationChip(
         label: fallbackLabel,
@@ -1506,12 +1543,10 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
         spans.add(TextSpan(text: text.substring(cursor, match.start)));
       }
       final full = match.group(0)!;
-      final floorSeqStr = match.group(2);
-      final threadTag = match.group(3);
-      final webTag = match.group(4);
-      final memberPostTag = match.group(5);
-
-      final imageTag = match.group(6);
+      final floorSeqStr = match.namedGroup('floor');
+      final webTag = match.namedGroup('web');
+      final memberPostTag = match.namedGroup('member');
+      final imageTag = match.namedGroup('image');
       if (imageTag != null && widget.citationsByKey[imageTag] != null) {
         final data = widget.citationsByKey[imageTag]!;
         final t = DejavuThemeTokens.of(context);
@@ -1568,7 +1603,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
                 child: _buildCitationChip(
-                  keyId: floorSeqStr,
+                  data: widget.citationsByKey[floorSeqStr],
                   fallbackLabel: '[$seq]',
                   fallbackVoice: EditorialCitationVoice.floor,
                   fallbackTooltip: widget.citationPreviewBuilder?.call(seq),
@@ -1582,25 +1617,35 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
         } else {
           spans.add(TextSpan(text: full));
         }
-      } else if (threadTag != null &&
-          (widget.onTapThreadTag != null ||
-              widget.citationsByKey.containsKey(threadTag))) {
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: _buildCitationChip(
-                keyId: threadTag,
-                fallbackLabel: '[$threadTag]',
-                fallbackVoice: EditorialCitationVoice.thread,
-                directAction: () => widget.onTapThreadTag?.call(threadTag),
-                orderedCitations: orderedCitations,
-                useDesktopPopover: useDesktopPopover,
+      } else if (_threadReference(match) case final thread?) {
+        final (:tag, :floor) = thread;
+        final data = _threadCitation(tag, floor);
+        final openFloor = widget.onTapThreadFloorTag;
+        final openThread = widget.onTapThreadTag;
+        if (data == null &&
+            openThread == null &&
+            (floor == null || openFloor == null)) {
+          spans.add(TextSpan(text: full));
+        } else {
+          spans.add(
+            WidgetSpan(
+              alignment: PlaceholderAlignment.middle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: _buildCitationChip(
+                  data: data,
+                  fallbackLabel: full,
+                  fallbackVoice: EditorialCitationVoice.thread,
+                  directAction: floor != null && openFloor != null
+                      ? () => openFloor(tag, floor)
+                      : () => openThread?.call(tag),
+                  orderedCitations: orderedCitations,
+                  useDesktopPopover: useDesktopPopover,
+                ),
               ),
             ),
-          ),
-        );
+          );
+        }
       } else if (webTag != null &&
           (widget.onTapWebCitation != null ||
               widget.citationsByKey.containsKey(webTag))) {
@@ -1611,7 +1656,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: _buildCitationChip(
-                keyId: webTag,
+                data: data,
                 fallbackLabel: '[$webTag]',
                 fallbackVoice: EditorialCitationVoice.web,
                 directAction: () => widget.onTapWebCitation?.call(webTag, data),
@@ -1631,7 +1676,7 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: _buildCitationChip(
-                keyId: memberPostTag,
+                data: widget.citationsByKey[memberPostTag],
                 fallbackLabel: '[$memberPostTag]',
                 fallbackVoice: EditorialCitationVoice.floor,
                 directAction: () =>

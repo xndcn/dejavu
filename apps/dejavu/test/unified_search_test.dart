@@ -6,7 +6,9 @@ import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/intelligence_hub_widgets.dart';
 import 'package:dejavu/features/feed/feed_row.dart';
+import 'package:dejavu/features/search/ai_search_track_view.dart';
 import 'package:dejavu/features/search/unified_search_sheet.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/drift.dart' hide isNotNull, isNull;
@@ -24,6 +26,7 @@ final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
   ForumSearchQuery? lastQuery;
   bool throwCooldown = false;
   int resolveCalls = 0;
+  ThreadPage? secondPage;
 
   @override
   String get siteId => '4d4y';
@@ -83,30 +86,33 @@ final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
     String threadId,
     PageLocator at, {
     ForumCancellation? cancellation,
-  }) async => ThreadPage(
-    threadId: threadId,
-    title: '家里换了半自动意式咖啡机三个月真实体验',
-    boardId: '2',
-    page: 1,
-    totalPages: 3,
-    posts: <Post>[
-      Post(
-        id: '75010001',
-        sortKey: 1,
-        floor: 1,
-        authorName: 'roast_lab',
-        authorId: '101',
-        postedAt: DateTime.utc(2026, 12, 9, 19, 20),
-        content: Content(<Block>[
-          TextBlock(<Inline>[
-            const TextRun('半自动意式咖啡机配平刀磨豆机，定时预热 HomeKit 插座真香。'),
+  }) async {
+    if (at == const PageNumber(2) && secondPage != null) return secondPage!;
+    return ThreadPage(
+      threadId: threadId,
+      title: '家里换了半自动意式咖啡机三个月真实体验',
+      boardId: '2',
+      page: 1,
+      totalPages: 3,
+      posts: <Post>[
+        Post(
+          id: '75010001',
+          sortKey: 1,
+          floor: 1,
+          authorName: 'roast_lab',
+          authorId: '101',
+          postedAt: DateTime.utc(2026, 12, 9, 19, 20),
+          content: Content(<Block>[
+            TextBlock(<Inline>[
+              const TextRun('半自动意式咖啡机配平刀磨豆机，定时预热 HomeKit 插座真香。'),
+            ]),
           ]),
-        ]),
-        rawHtml: '<p>raw1</p>',
-        contentHash: 'h1',
-      ),
-    ],
-  );
+          rawHtml: '<p>raw1</p>',
+          contentHash: 'h1',
+        ),
+      ],
+    );
+  }
 
   @override
   Future<ForumSearchPage> searchThreads(
@@ -974,6 +980,176 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
+  );
+
+  testWidgets(
+    'AI search cites T1 by floor alone and opens the cached fourth post',
+    (tester) async {
+      final h = await createHarness();
+      final db = h.deps.database;
+      addTearDown(db.close);
+      // Sparse cache: floor 4 is the second row, not position 4 or PID 4.
+      final op = await db.select(db.postCacheTable).getSingle();
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            op.copyWith(
+              postId: '95000342',
+              floor: const Value(4),
+              sortKey: 400,
+            ),
+          );
+      const session = LivingArtifact(
+        siteId: '4d4y',
+        id: 'qa:floor',
+        kind: LivingArtifactKind.adHocQa,
+        title: '磨豆机',
+        createdAtMs: 1,
+        updatedAtMs: 1,
+        payload: LivingArtifactPayload(
+          sources: [
+            ArtifactSourceEntry(
+              key: 'T1',
+              title: '磨豆机讨论',
+              origin: ArtifactSourceOrigin.agentDiscovered,
+              threadId: '3479812',
+              boardId: '2',
+              postId: '75010001',
+            ),
+            ArtifactSourceEntry(
+              key: 'T2',
+              title: '其他主题',
+              origin: ArtifactSourceOrigin.agentDiscovered,
+              threadId: '999',
+              boardId: '2',
+            ),
+          ],
+        ),
+        qaTurns: [
+          ArtifactQaTurn(
+            id: 'a',
+            question: '怎么选？',
+            answerMd: '实测见 [T1#4]，补充见 [T1#54楼]。',
+            isGlobalAsk: true,
+          ),
+        ],
+      );
+      final controller = TextEditingController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      ThreadSelection? opened;
+      EditorialCitationData? docked;
+      var drawer = false;
+      var dismissed = false;
+      await tester.binding.setSurfaceSize(const Size(1024, 768));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(h.deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: h.prefs,
+                initialSecretStore: h.deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, update) => AiSearchTrackView(
+                  draftController: controller,
+                  draftFocus: focus,
+                  activeSession: session,
+                  history: const [session],
+                  includeRemote: false,
+                  isDialog: true,
+                  onToggleIncludeRemote: (_) {},
+                  onSelectHistorySession: (_) {},
+                  onDeleteHistorySession: (_) {},
+                  onClearHistory: () {},
+                  onNewSession: () {},
+                  onOpenThread: (s) => opened = s,
+                  onDismissSurface: () => dismissed = true,
+                  dockedCitation: docked,
+                  onUpdateDockedCitation: (c) => update(() => docked = c),
+                  sourcesDrawerOpen: drawer,
+                  onToggleSourcesDrawer: (show) => update(() => drawer = show),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('¶ T1#4'));
+      await tester.pumpAndSettle();
+      expect(opened, isNull);
+      expect(docked?.key, 'T1#4');
+      expect(docked?.title, '磨豆机讨论');
+      await tester.tap(find.byKey(const Key('ai_search_sources_btn')));
+      await tester.pumpAndSettle();
+      final sources = tester.widget<IntelligenceSourcesDrawer>(
+        find.byType(IntelligenceSourcesDrawer),
+      );
+      expect(sources.citedKeys, {'T1'});
+      expect(sources.focusedSourceKey, 'T1');
+      expect(find.byKey(const Key('source_card_T1')), findsOneWidget);
+      expect(find.byKey(const Key('source_card_T2')), findsNothing);
+      await tester.tap(find.byKey(const Key('ai_search_sources_btn')));
+      await tester.pumpAndSettle();
+      await tester.binding.setSurfaceSize(const Size(320, 760));
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('前往 #4 楼 →'));
+      await tester.pumpAndSettle();
+      expect(dismissed, isTrue);
+      expect(opened?.threadId, '3479812');
+      expect(opened?.locator, const ContainingPost('95000342'));
+      expect(opened?.spotlightOnEnter, isTrue);
+      expect(opened?.spotlightIsAi, isTrue);
+
+      // The second page was evicted. A floor hint must beat the saved OP cursor.
+      opened = null;
+      h.adapter.secondPage = ThreadPage(
+        threadId: '3479812',
+        title: '磨豆机讨论',
+        boardId: '2',
+        page: 2,
+        totalPages: 3,
+        posts: [
+          Post(
+            id: '95000999',
+            sortKey: 5400,
+            floor: 54,
+            authorId: '101',
+            authorName: 'test',
+            postedAt: DateTime.utc(2026, 12, 10),
+            content: Content([
+              TextBlock([const TextRun('补充')]),
+            ]),
+            rawHtml: '<p>补充</p>',
+            contentHash: 'h54',
+          ),
+        ],
+      );
+      await tester.tap(find.text('¶ T1#54'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('前往 #54 楼 →'));
+      await tester.pumpAndSettle();
+      expect(find.text('定位楼层'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
+      await tester.pumpAndSettle();
+      expect(opened?.threadId, '3479812');
+      expect(opened?.locator, const ContainingPost('95000999'));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+    },
   );
 
   testWidgets(

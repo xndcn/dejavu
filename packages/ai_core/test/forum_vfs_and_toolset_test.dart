@@ -59,6 +59,8 @@ void main() {
         expect(guide, contains('v_threads'));
         expect(guide, contains('v_highlights'));
         expect(guide, contains('Discovery'));
+        expect(guide, contains('[T1#4]'));
+        expect(guide, contains('never cite bare'));
 
         final ctxMd = await vfs.readFile('/current/context.md');
         expect(ctxMd, contains('current_thread_id: 101'));
@@ -81,7 +83,7 @@ void main() {
         expect(opMd, isNot(contains('二楼反驳意见')));
 
         final postsMd = await vfs.readFile('/threads/101/posts.md');
-        expect(postsMd, contains('[#1 pid=p1]'));
+        expect(postsMd, contains('[#1 pid=p1] [1] Alice |'));
         expect(postsMd, contains('二楼反驳意见'));
 
         final p1 = await vfs.readFile('/threads/101/pages/p01.md');
@@ -141,22 +143,23 @@ void main() {
         );
 
         final postsMd = await vfs.readFile('/threads/202/posts.md');
-        expect(postsMd, contains('[#49 pid=p202_49]'));
-        expect(postsMd, contains('[#50 pid=p202_50]'));
-        expect(postsMd, contains('[#59 pid=p202_59]'));
-        expect(postsMd, contains('[#60 pid=p202_60]'));
-        expect(postsMd, isNot(contains('[#1 pid=p202_49]')));
-        expect(postsMd, isNot(contains('[#2 pid=p202_50]')));
-
         final opMd = await vfs.readFile('/threads/202/op.md');
-        expect(opMd, contains('[#49 pid=p202_49]'));
-        expect(opMd, contains('[#51 pid=p202_51]'));
-        expect(opMd, isNot(contains('[#2 pid=p202_51]')));
-
         final p2 = await vfs.readFile('/threads/202/pages/p02.md');
-        expect(p2, contains('[#59 pid=p202_59]'));
-        expect(p2, contains('[#60 pid=p202_60]'));
-        expect(p2, isNot(contains('[#1 pid=p202_59]')));
+        for (final md in [postsMd, opMd, p2]) {
+          expect(md, isNot(contains('] [49]')));
+          expect(md, isNot(matches(RegExp(r'\] \[\d+\]|\[#\d+ pid='))));
+        }
+        for (final md in [postsMd, opMd]) {
+          expect(md, contains('[T1#49 pid=p202_49] Carol |'));
+          expect(md, contains('[T1#51 pid=p202_51] Carol |'));
+        }
+        expect(postsMd, contains('[T1#50 pid=p202_50] Dave |'));
+        expect(opMd, isNot(contains('p202_50')));
+        for (final md in [postsMd, p2]) {
+          expect(md, contains('[T1#59 pid=p202_59] Carol |'));
+          expect(md, contains('[T1#60 pid=p202_60] Dave |'));
+        }
+        expect(p2, isNot(contains('p202_49')));
       },
     );
 

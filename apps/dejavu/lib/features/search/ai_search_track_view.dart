@@ -9,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../reader/image_reading_widgets.dart';
+import '../reader/thread_peek_sheet.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
@@ -95,7 +96,14 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
   LlmReasoningEffort? _effortOverride;
   String? _localNotice;
 
-  static final RegExp _citedKeyRegex = RegExp(r'\[(T\d+|P\d+|W\d+)\]');
+  static final RegExp _citedKeyRegex = RegExp(
+    r'\[(?:(T\d+)(?:#\d+楼?)?|(P\d+|W\d+))\]',
+  );
+
+  String? get _focusedSourceKey {
+    final key = widget.dockedCitation?.key;
+    return key != null && key.startsWith('T') ? key.split('#').first : key;
+  }
 
   static const List<({String label, String prompt, bool tradeOnly})>
   _allStarterPrompts = <({String label, String prompt, bool tradeOnly})>[
@@ -195,7 +203,18 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     }
   }
 
-  void _openSource(ArtifactSourceEntry src) {
+  void _openThreadFloor(String tag, int floor) {
+    final source = widget.activeSession?.payload.sources
+        .where((src) => src.key == tag)
+        .firstOrNull;
+    if (source == null) {
+      setState(() => _localNotice = '找不到引用来源 [$tag]。');
+      return;
+    }
+    _openSource(source, focusFloor: floor);
+  }
+
+  void _openSource(ArtifactSourceEntry src, {int? focusFloor}) {
     if (src.origin == ArtifactSourceOrigin.web &&
         src.url != null &&
         src.url!.isNotEmpty) {
@@ -215,6 +234,10 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
       return;
     }
     if (src.threadId != null && src.threadId!.isNotEmpty) {
+      if (focusFloor != null) {
+        unawaited(_locateFloor(src, focusFloor));
+        return;
+      }
       // NEVER cancel a running AI search task when jumping to a thread!
       final locator = src.postId != null && src.postId!.isNotEmpty
           ? ContainingPost(src.postId!)
@@ -229,6 +252,51 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         ),
       );
     }
+  }
+
+  Future<void> _locateFloor(ArtifactSourceEntry src, int floor) async {
+    final tid = src.threadId!;
+    final sessionId = widget.activeSession?.id;
+    String? postId;
+    try {
+      final posts = await ref
+          .read(forumRepositoryProvider)
+          .loadCachedThreadPosts(tid);
+      postId = resolvePostFloors(
+        posts,
+      ).where((entry) => entry.floor == floor).firstOrNull?.post.id;
+    } catch (_) {
+      // A historical citation can outlive the local thread cache.
+    }
+    if (!mounted || widget.activeSession?.id != sessionId) return;
+    if (postId == null) {
+      // Keep the explicit floor when the original PID is no longer cached.
+      await showThreadPeekSheet(
+        context,
+        target: ThreadLinkTarget(
+          threadId: tid,
+          canonicalUri: ref.read(forumAdapterProvider).threadWebUri(tid),
+        ),
+        targetFloor: floor,
+        sourceLabel: 'AI 搜索来源 · #$floor',
+        onEnterFullThread: (selection) {
+          widget.onDismissSurface();
+          widget.onOpenThread(selection);
+        },
+      );
+      return;
+    }
+    widget.onDismissSurface();
+    widget.onOpenThread(
+      ThreadSelection(
+        threadId: tid,
+        locator: ContainingPost(postId),
+        initialTitle: src.title,
+        boardId: src.boardId,
+        spotlightOnEnter: true,
+        spotlightIsAi: true,
+      ),
+    );
   }
 
   void _openImageSource(AiCitationSource src, bool ask) {
@@ -564,7 +632,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                       sources: sources,
                       citedKeys: citedKeys,
                       subtitle: '点击预览摘录 · 点 ↗ 直达原帖',
-                      focusedSourceKey: widget.dockedCitation?.key,
+                      focusedSourceKey: _focusedSourceKey,
                       onToggleFocus: (key) => _selectSourceByKey(sources, key),
                       onOpenSource: (src) {
                         widget.onToggleSourcesDrawer?.call(false);
@@ -609,7 +677,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     final keys = <String>{};
     for (final turn in art.qaTurns) {
       for (final m in _citedKeyRegex.allMatches(turn.answerMd)) {
-        keys.add(m.group(1)!);
+        keys.add(m[1] ?? m[2]!);
       }
     }
     return keys;
@@ -638,7 +706,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         sources: sources,
         citedKeys: citedKeys,
         subtitle: '点击预览摘录 · 点 ↗ 直达原帖',
-        focusedSourceKey: widget.dockedCitation?.key,
+        focusedSourceKey: _focusedSourceKey,
         onToggleFocus: (key) {
           _selectSourceByKey(sources, key);
           Navigator.of(sheetCtx).pop();
@@ -1268,6 +1336,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                         ),
                   },
                   enableHoverPopover: false,
+                  onTapThreadFloorTag: _openThreadFloor,
                   onSelectCitation: widget.onUpdateDockedCitation,
                 ),
                 if (isLastTurn && !turn.isGlobalAsk) ...<Widget>[

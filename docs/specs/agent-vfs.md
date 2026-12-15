@@ -59,7 +59,7 @@
 │   └── <tid>/
 │       ├── meta.md                  # YAML Frontmatter + cite_key([T#]) + 缓存页边界 + 收藏/阅读进度
 │       ├── op.md                    # 高信噪比快读：首楼 + 楼主全部后续补充楼层
-│       ├── posts.md                 # PostCompressor 无损渲染的已缓存全部楼层（[#n pid=...]）
+│       ├── posts.md                 # 已缓存楼层（当前帖 [#n pid=...]，跨帖 [T1#4 pid=...]）
 │       ├── pages/p01.md ...         # 按页切分正文（每页默认 50 楼切片或按缓存页分组）
 │       ├── images.tsv               # 配图授权编号、缓存和已读摘录
 │       ├── links.tsv                # 帖内提取的外链与视频（floor, kind, title, url）
@@ -95,6 +95,8 @@
 
 ### 自动引用芯片挂钩契约
 - 读取 `/threads/<tid>/{meta,op,posts}.md` 或 `/threads/<tid>/pages/p*.md` 时，VFS 拦截层自动调用 `AiCitationCollector.registerThread`，并在文本头注入 `<!-- cite: [T#] tid=<tid> -->`；单帖模式下同步维护 `seq -> postId`。
+- [ForumVfs._renderCompressedPosts](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 对 `posts.md`、`op.md` 和 `pages/p*.md` 共用同一规则。当前帖保留 `[#1 pid=p1] [1] Alice | …` 及原序号映射。其他帖按真实楼号和已登记的主题编号输出 `[T1#4 pid=…] Alice | …`，仅剥去压缩器行首对应的 `[4] ` 前缀，保留作者正文。稀疏缓存切页、只看楼主均不重新编号。[投影回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)
+- `renderVfsGuide()` 与 [forumGlobalQa、agentVfsToolGuide](../../packages/ai_core/lib/src/prompt_registry.dart) 约定单帖用 `[n]`，跨帖用 `[T1]` 引主题、`[T1#4]` 引实际楼层，不拆写为 `[T1][4]`，不单用 `[4]` 或 `[#4]`。成员发言、查验图证、网页分别沿用已登记的 `[P#]`、`[I#]`、`[W#]`。日报和回顾的专用编号按各自输出协议。
 - 读取 `/members/<uid>/posts.tsv` 时自动调用 `AiCitationCollector.registerMemberPost` 分配稳定 `[P#]`。
 - `sql` 查询结果包含 `tid`（或 `thread_id`）列时，自动复用/分配 `[T#]` 映射表并在响应附注中显式列出，杜绝芯片悬空或幻觉编号。
 

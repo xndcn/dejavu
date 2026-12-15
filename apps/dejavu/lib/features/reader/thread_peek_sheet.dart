@@ -397,6 +397,10 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     }
     if (t.lastPage) return const LastPage();
     if (t.page != null && t.page! > 1) return PageNumber(t.page!);
+    // A floor-only citation can survive eviction of its PID. Try the site's
+    // usual page size, then verify the floor against the returned page.
+    final floor = _activeTargetFloor;
+    if (floor != null && floor > 0) return PageNumber((floor - 1) ~/ 50 + 1);
     if (resumeEnabled && progress?.lastReadPostId != null) {
       return ContainingPost(progress!.lastReadPostId!);
     }
@@ -584,7 +588,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
   String? _resolveFocusPostId(ThreadPage? page, bool resumeEnabled) {
     final explicit = _resolveExplicitFocusPostId(page);
-    if (explicit != null) return explicit;
+    if (explicit != null || _activeTargetFloor != null) return explicit;
     return resumeEnabled ? _readProgress?.lastReadPostId : null;
   }
 
@@ -676,6 +680,9 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   String _landingSummary(bool resumeEnabled) {
     final t = _activeTarget;
     final explicitPid = _resolveExplicitFocusPostId(_page);
+    if (_activeTargetFloor != null && explicitPid == null && _page != null) {
+      return '当前页未找到 #$_activeTargetFloor 楼';
+    }
     if (explicitPid != null || _activeTargetFloor != null) {
       final matched = explicitPid != null
           ? _page?.posts.where((p) => p.id == explicitPid).firstOrNull
@@ -699,10 +706,11 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   String _primaryCtaLabel(bool resumeEnabled, {bool compact = false}) {
     final t = _activeTarget;
     final explicitPid = _resolveExplicitFocusPostId(_page);
-    if (explicitPid != null || _activeTargetFloor != null) {
-      final matched = explicitPid != null
-          ? _page?.posts.where((p) => p.id == explicitPid).firstOrNull
-          : null;
+    if (_activeTargetFloor != null && explicitPid == null) return '完整阅读 →';
+    if (explicitPid != null) {
+      final matched = _page?.posts
+          .where((p) => p.id == explicitPid)
+          .firstOrNull;
       final floorNum = matched?.floor ?? _activeTargetFloor;
       if (compact) {
         return floorNum != null ? '定位 #$floorNum →' : '定位楼层 →';

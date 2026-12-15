@@ -881,6 +881,131 @@ final app = 'Dejavu';
     },
   );
 
+  testWidgets('Thread floors share evidence ordering with all citation types', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    EditorialCitationData citation(String key, EditorialCitationVoice voice) =>
+        EditorialCitationData(
+          key: key,
+          voice: voice,
+          code: key,
+          title: '来源 $key',
+          onPrimaryAction: () => opened.add(key),
+        );
+    final citations = {
+      '14': citation('14', EditorialCitationVoice.floor),
+      'T1': citation('T1', EditorialCitationVoice.thread),
+      'T1#5': citation('T1#5', EditorialCitationVoice.thread),
+      'W1': citation('W1', EditorialCitationVoice.web),
+      'P1': citation('P1', EditorialCitationVoice.floor),
+      'I1': citation('I1', EditorialCitationVoice.floor),
+    };
+    Future<void> render({required bool desktop}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper)
+              .copyWith(
+                platform: desktop
+                    ? TargetPlatform.linux
+                    : TargetPlatform.android,
+              ),
+          home: Scaffold(
+            body: AiEditorialMarkdownView(
+              markdown: '[W1] [T1#4] [T1#4楼] [P1] [I1] [14] [T1#5] [T1]',
+              citationsByKey: citations,
+              enableHoverPopover: desktop,
+              onTapThreadFloorTag: (tag, floor) =>
+                  opened.add('jump $tag#$floor'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tester.binding.setSurfaceSize(const Size(360, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await render(desktop: false);
+    expect(find.text('¶ T1#4'), findsNWidgets(2));
+    await tester.tap(find.text('¶ T1#4').last);
+    await tester.pumpAndSettle();
+    final pager = tester.widget<EditorialCitationEvidenceSheet>(
+      find.byType(EditorialCitationEvidenceSheet),
+    );
+    expect(pager.initialIndex, 1);
+    expect(pager.citations.map((c) => c.key), [
+      'W1',
+      'T1#4',
+      'P1',
+      'I1',
+      '14',
+      'T1#5',
+      'T1',
+    ]);
+    expect(pager.citations[1].title, '来源 T1');
+    expect(pager.citations[5], same(citations['T1#5']));
+    await tester.tap(find.byKey(const Key('citation_sheet_primary')));
+    await tester.pumpAndSettle();
+    expect(opened, ['jump T1#4']);
+
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    await render(desktop: true);
+    expect(
+      tester
+          .widgetList<EditorialCitationPopover>(
+            find.byType(EditorialCitationPopover),
+          )
+          .map((w) => w.citation.key),
+      contains('T1#4'),
+    );
+    for (final label in ['¶ T1#4', 'T1#5', 'T1', 'W1', 'P1', '[I1]', '14']) {
+      await tester.tap(find.text(label).first);
+    }
+    expect(opened, [
+      'jump T1#4',
+      'jump T1#4',
+      'T1#5',
+      'T1',
+      'W1',
+      'P1',
+      'I1',
+      '14',
+    ]);
+  });
+
+  testWidgets('Thread floor chips require evidence or a navigation callback', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    Future<void> render(AiEditorialMarkdownView child) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(body: child),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await render(const AiEditorialMarkdownView(markdown: '[T1#4]'));
+    expect(find.byType(AiCitationChip), findsNothing);
+    expect(find.text('[T1#4]', findRichText: true), findsOneWidget);
+    await render(
+      AiEditorialMarkdownView(
+        markdown: '[T1#4] [T1] [T1#0]',
+        onTapThreadFloorTag: (tag, floor) => opened.add('$tag#$floor'),
+      ),
+    );
+    expect(find.byType(AiCitationChip), findsOneWidget);
+    await tester.tap(find.text('[T1#4]'));
+    await render(
+      AiEditorialMarkdownView(markdown: '[T1#4楼]', onTapThreadTag: opened.add),
+    );
+    await tester.tap(find.text('[T1#4楼]'));
+    expect(opened, ['T1#4', 'T1']);
+  });
+
   testWidgets(
     'AiEditorialMarkdownView renders [n], [T#], [W#] semantic pills with desktop hover & mobile evidence pager',
     (tester) async {

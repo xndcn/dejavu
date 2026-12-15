@@ -4,6 +4,60 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'search and single-thread prompts distinguish evidence and next steps',
+    () async {
+      const registry = PromptRegistry();
+      final search = (await registry.resolve(AiPromptKey.forumGlobalQa)).text;
+      final guide = (await registry.resolve(
+        AiPromptKey.agentVfsToolGuide,
+      )).text;
+      for (final prompt in [search, guide]) {
+        expect(prompt, contains('[T1#4]'));
+        expect(prompt, contains('严禁拆'));
+        expect(prompt, contains('裸数字'));
+      }
+      expect(search, isNot(contains('[#n]')));
+      expect(search, contains('[I#]'));
+      expect(guide, contains('单帖'));
+      expect(guide, contains('[n]'));
+
+      final summary = (await registry.resolve(
+        AiPromptKey.summaryStandard,
+      )).text;
+      expect(summary, contains('原始错误码与错误提示'));
+      final trade = (await registry.resolve(AiPromptKey.summaryTrade)).text;
+      expect(trade, contains('已知条件和缺失细项'));
+      for (final prompt in [guide, trade]) {
+        expect(prompt, contains('按楼层先后'));
+        expect(prompt, contains('view_image'));
+        expect(prompt, contains('[I#]'));
+        expect(prompt, contains('未答复'));
+        expect(prompt, contains('待确认'));
+      }
+      final refresh = (await registry.resolve(
+        AiPromptKey.threadQaFollowups,
+      )).text;
+      for (final prompt in [refresh, followupProtocolSuffix]) {
+        expect(prompt, contains('禁止复述'));
+        expect(prompt, contains('未展开'));
+        expect(prompt, contains('下一步'));
+        expect(prompt, isNot(contains('帖内可查')));
+      }
+      expect(refresh, contains('最多16字'));
+      expect(followupProtocolSuffix, contains('最多22字'));
+      final lines = followupProtocolSuffix
+          .split(followupMarker)
+          .last
+          .trim()
+          .split('\n');
+      expect(lines, hasLength(3));
+      expect(lines, everyElement(matches(RegExp(r'^- <.+>$'))));
+      expect(trade, endsWith(followupProtocolSuffix));
+      expect(search, endsWith(followupProtocolSuffix));
+    },
+  );
+
+  test(
     'offline summary preview resolves actual prompt and compressor in every mode',
     () async {
       final posts = [
