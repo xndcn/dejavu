@@ -47,7 +47,13 @@ inspect view --host 127.0.0.1 --log-dir "$run"
 
 ## 结果判读
 
-`python -m dejavu_eval.calibrate "$LAB/calibration/anchors.yaml" --log "$run_file" --output "$LAB/calibration/review-drafts.yaml"` 只补入 judge、draft_review 和来源，不改 human。建议先独立完成原模板的人工评审再合并，避免预览评语造成锚定。比例一致率为两者相同的比例。Cohen κ 使用各自阳性率与阴性率计算随机一致概率。
+`python -m dejavu_eval.calibrate "$LAB/calibration/anchors.yaml" --log "$run_file" --output "$LAB/calibration/review-drafts.yaml"` 只补入 judge、draft_review 和来源，不改 human。建议先独立完成原模板的人工评审再合并，避免预览评语造成锚定。也可直接启动本地防锚定交互标注台：
+
+```bash
+python -m dejavu_eval.calibrate_ui "$LAB/calibration/anchors.yaml" --log "$run_file"
+```
+
+仅允许绑定回环地址（默认 `127.0.0.1:8765`），未提交人工判定前服务端自动屏蔽盲审评语与分值，支持引用芯片跳转原楼、快捷键（`P`/`F`/`U`/`J`/`K`/`N`）、每次点击原子写回 `anchors.yaml`，并在总览页实时计算一致率、2×2 混淆矩阵与 Cohen's κ。比例一致率为两者相同的比例。Cohen κ 使用各自阳性率与阴性率计算随机一致概率。
 
 对比实验在导入双向判决后输出 comparison.json，arms 给出原始日志映射。评分差在两个方向均同号才记胜负，两次均无差记平，其他记为 order_sensitive。最终报告只采集完整 epoch。每个 trial 的 code_grader 与 blind_judge 都通过才记为成功。pass@k 与 pass^k 分别是至少一次成功与每次成功的题目比例。引用按同一步内的唯一引用去重，context 只供核对不进入分母。出现多次评审时保留历史，不要在不同版本之间混用评审包。
 

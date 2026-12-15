@@ -193,3 +193,94 @@ class Mining(unittest.TestCase):
         bins = mine([thread(1, 300), thread(2, 660)])
         self.assertEqual(bins["price"][0]["unverified_spread"], 360)
         self.assertEqual(len(bins["multi_image"]), 2)
+
+
+class CalibrationWorkbench(unittest.TestCase):
+    def test_blind_lock_atomic_save_and_security(self):
+        import yaml
+        from fastapi.testclient import TestClient
+        from dejavu_eval.calibrate_ui import _check_host, create_app
+
+        with self.assertRaises(ValueError):
+            _check_host("0.0.0.0")
+        self.assertEqual(_check_host("127.0.0.1"), "127.0.0.1")
+
+        with tempfile.TemporaryDirectory() as td:
+            anchors_path = Path(td) / "anchors.yaml"
+            drafts_path = Path(td) / "review-drafts.yaml"
+            rows = [
+                {
+                    "id": "s1",
+                    "epoch": 1,
+                    "domain": "summary",
+                    "draft": "check summary",
+                    "draft_pass_if": "accurate",
+                    "draft_fail_if": "hallucinated",
+                    "human": None,
+                    "judge": True,
+                    "draft_review": "secret judge reasoning",
+                },
+                {
+                    "id": "s2",
+                    "epoch": 1,
+                    "domain": "qa",
+                    "draft": "check qa",
+                    "draft_pass_if": "grounded",
+                    "draft_fail_if": "unsupported",
+                    "human": None,
+                    "judge": False,
+                    "draft_review": "missed floor",
+                },
+            ]
+            anchors_path.write_text(
+                yaml.safe_dump(rows, allow_unicode=True, sort_keys=False),
+                encoding="utf-8",
+            )
+            client = TestClient(create_app(anchors_path, drafts_path=drafts_path))
+
+            # HTML serves cleanly
+            r0 = client.get("/")
+            self.assertEqual(r0.status_code, 200)
+            self.assertIn("Dejavu 人工校准工作台", r0.text)
+
+            # Before human labels, judge detail is server-side stripped (anti-anchoring)
+            item0 = client.get("/api/item/0").json()
+            self.assertTrue(item0["judgeLocked"])
+            self.assertIsNone(item0["judge"])
+            state0 = client.get("/api/state").json()
+            self.assertIsNone(state0["items"][0]["judge"])
+            self.assertEqual(state0["progress"]["labeled"], 0)
+
+            # Invalid human value rejected
+            bad = client.post("/api/item/0", json={"human": "yes"})
+            self.assertEqual(bad.status_code, 400)
+
+            # Submit human=True on s1 and human=False on s2 -> unlocks judge & kappa=1.0
+            res1 = client.post(
+                "/api/item/0", json={"human": True, "human_note": "符合原楼"}
+            ).json()
+            self.assertFalse(res1["item"]["judgeLocked"])
+            self.assertTrue(res1["item"]["judge"]["passed"])
+            self.assertEqual(res1["item"]["anchor"]["human_note"], "符合原楼")
+
+            res2 = client.post("/api/item/1", json={"human": False}).json()
+            self.assertEqual(res2["progress"]["labeled"], 2)
+            self.assertEqual(res2["metrics"]["agreement"], 1.0)
+            self.assertEqual(res2["metrics"]["kappa"], 1.0)
+            self.assertEqual(res2["metrics"]["matrix"], {"tp": 1, "fp": 0, "tn": 1, "fn": 0})
+
+            # Persisted atomically to anchors.yaml with original fields intact
+            saved = yaml.safe_load(anchors_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved[0]["human"], True)
+            self.assertEqual(saved[0]["human_note"], "符合原楼")
+            self.assertEqual(saved[0]["draft_pass_if"], "accurate")
+            self.assertEqual(saved[1]["human"], False)
+
+            # Sync drafts works
+            synced = client.post("/api/sync-drafts").json()
+            self.assertTrue(Path(synced["path"]).is_file())
+
+            # Fixture image endpoint blocks traversal & invalid names, serves whitelisted png
+            self.assertIn(client.get("/api/fixture-image/..%2FREADME").status_code, (400, 404))
+            self.assertEqual(client.get("/api/fixture-image/bad.name").status_code, 400)
+            self.assertEqual(client.get("/api/fixture-image/spec").status_code, 200)

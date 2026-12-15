@@ -1,0 +1,780 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Dejavu 人工校准工作台</title>
+<style>
+  :root {
+    --bg-canvas: #FAF7F2;
+    --bg-surface: #FFFFFF;
+    --bg-subtle: #F3EFE8;
+    --bg-muted: #EBE5DC;
+    --ink-primary: #1F1D1A;
+    --ink-secondary: #524C44;
+    --ink-muted: #766E64;
+    --hairline: #DED7CC;
+    --accent-primary: #B43B28;
+    --accent-primary-soft: #F9E9E6;
+    --accent-ai: #24597A;
+    --accent-ai-soft: #E8F1F6;
+    --ok: #1F6E4A;
+    --ok-soft: #E6F4EC;
+    --warn: #8A5A12;
+    --warn-soft: #FBF2E1;
+    --radius: 8px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    --serif: "Noto Serif CJK SC", "Songti SC", Georgia, serif;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg-canvas); color: var(--ink-primary);
+    font-family: var(--sans); font-size: 14px; line-height: 1.65;
+  }
+  .app { display: flex; flex-direction: column; height: 100vh; }
+
+  /* Top Bar */
+  .topbar {
+    display: flex; align-items: center; gap: 16px; padding: 10px 18px;
+    background: var(--bg-surface); border-bottom: 1px solid var(--hairline);
+    flex-shrink: 0; flex-wrap: wrap;
+  }
+  .brand { font-family: var(--serif); font-weight: 700; font-size: 16px; letter-spacing: 0.02em; }
+  .brand small { font-family: var(--sans); font-weight: 500; font-size: 11px; color: var(--accent-ai); background: var(--accent-ai-soft); padding: 2px 7px; border-radius: 99px; margin-left: 8px; }
+  .tabs { display: flex; gap: 4px; background: var(--bg-subtle); padding: 3px; border-radius: 7px; }
+  .tab {
+    border: none; background: transparent; color: var(--ink-secondary);
+    padding: 5px 12px; border-radius: 5px; cursor: pointer; font-size: 13px; font-weight: 500;
+  }
+  .tab.active { background: var(--bg-surface); color: var(--ink-primary); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+  .progress-wrap { display: flex; align-items: center; gap: 10px; margin-left: auto; font-size: 12.5px; color: var(--ink-secondary); }
+  .bar { width: 120px; height: 6px; background: var(--bg-muted); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent-ai); transition: width 0.2s; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 9px; border-radius: 99px; border: 1px solid var(--hairline); background: var(--bg-subtle); color: var(--ink-secondary); }
+  .pill.blind { border-color: #BBD3E2; background: var(--accent-ai-soft); color: var(--accent-ai); }
+
+  /* Main Workspace */
+  .workspace { display: flex; flex: 1; min-height: 0; }
+  .sidebar {
+    width: 248px; flex-shrink: 0; border-right: 1px solid var(--hairline);
+    background: var(--bg-surface); display: flex; flex-direction: column; min-height: 0;
+  }
+  .filters { display: flex; gap: 4px; padding: 10px 10px 8px; border-bottom: 1px solid var(--hairline); flex-wrap: wrap; }
+  .fbtn {
+    border: 1px solid var(--hairline); background: var(--bg-canvas); color: var(--ink-secondary);
+    font-size: 11.5px; padding: 3px 8px; border-radius: 99px; cursor: pointer;
+  }
+  .fbtn.active { background: var(--ink-primary); color: #fff; border-color: var(--ink-primary); }
+  .item-list { overflow-y: auto; flex: 1; padding: 6px; }
+  .nav-item {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    padding: 8px 10px; border: 1px solid transparent; border-radius: 6px;
+    background: transparent; cursor: pointer; margin-bottom: 3px; color: var(--ink-primary);
+  }
+  .nav-item:hover { background: var(--bg-subtle); }
+  .nav-item.active { background: var(--accent-ai-soft); border-color: #BDD5E4; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; background: #C8C0B4; }
+  .dot.pass { background: var(--ok); }
+  .dot.fail { background: var(--accent-primary); }
+  .nav-meta { flex: 1; min-width: 0; }
+  .nav-id { font-family: var(--mono); font-size: 12.5px; font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+  .nav-sub { font-size: 11.5px; color: var(--ink-muted); display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+  .tag { font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--bg-subtle); color: var(--ink-secondary); border: 1px solid var(--hairline); }
+  .tag.ok { background: var(--ok-soft); color: var(--ok); border-color: #BFE0CE; }
+  .tag.bad { background: var(--accent-primary-soft); color: var(--accent-primary); border-color: #EBC2BB; }
+  .tag.ai { background: var(--accent-ai-soft); color: var(--accent-ai); border-color: #BDD5E4; }
+  .tag.warn { background: var(--warn-soft); color: var(--warn); border-color: #E7D2A8; }
+
+  /* Center & Right split */
+  .center { flex: 1.25; overflow-y: auto; padding: 20px 26px 48px; min-width: 0; }
+  .center-inner { max-width: 720px; margin: 0 auto; }
+  .right {
+    flex: 0.95; min-width: 340px; max-width: 520px; border-left: 1px solid var(--hairline);
+    background: var(--bg-subtle); display: flex; flex-direction: column; min-height: 0;
+  }
+
+  /* Cards */
+  .card {
+    background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: var(--radius);
+    padding: 16px 18px; margin-bottom: 14px;
+  }
+  .card-title {
+    font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--ink-muted); margin: 0 0 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .headline { font-family: var(--serif); font-size: 20px; font-weight: 700; margin: 0 0 8px; line-height: 1.35; }
+  .question-box {
+    background: var(--bg-canvas); border-left: 3px solid var(--accent-primary);
+    padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 8px 0 12px; font-size: 14.5px;
+  }
+  .criteria-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .crit-box { padding: 9px 11px; border-radius: 6px; font-size: 12.5px; border: 1px solid var(--hairline); }
+  .crit-box.pass { background: var(--ok-soft); border-color: #C4E2D0; }
+  .crit-box.fail { background: var(--accent-primary-soft); border-color: #ECC5BF; }
+  .crit-box strong { display: block; font-size: 11.5px; margin-bottom: 3px; }
+
+  /* Output prose & structured */
+  .step-block { border-top: 1px dashed var(--hairline); padding-top: 12px; margin-top: 12px; }
+  .step-block:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+  .step-hdr { font-size: 12px; color: var(--ink-muted); font-family: var(--mono); margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+  .prose { font-size: 14.5px; line-height: 1.75; white-space: pre-wrap; word-break: break-word; }
+  .cite-chip {
+    display: inline-block; font-family: var(--mono); font-size: 11.5px; font-weight: 600;
+    padding: 0 5px; margin: 0 1px; border-radius: 4px; cursor: pointer;
+    background: var(--accent-ai-soft); color: var(--accent-ai); border: 1px solid #BCD4E3;
+    vertical-align: baseline; line-height: 1.45;
+  }
+  .cite-chip:hover { background: var(--accent-ai); color: #fff; }
+  .cite-chip.invalid { background: var(--accent-primary-soft); color: var(--accent-primary); border-color: #EABBB3; }
+  .struct-sec { margin: 10px 0; padding: 10px 12px; background: var(--bg-canvas); border: 1px solid var(--hairline); border-radius: 6px; }
+  .struct-sec h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--accent-ai); }
+  .struct-item { padding: 6px 0; border-bottom: 1px solid var(--hairline); font-size: 13.5px; }
+  .struct-item:last-child { border-bottom: none; padding-bottom: 0; }
+  pre.code {
+    background: #23201C; color: #F1ECE3; padding: 10px 12px; border-radius: 6px;
+    font-family: var(--mono); font-size: 12px; overflow-x: auto; max-height: 300px; white-space: pre-wrap; word-break: break-all;
+  }
+  details > summary { cursor: pointer; font-size: 12.5px; color: var(--ink-secondary); font-weight: 600; user-select: none; }
+  details > summary:hover { color: var(--ink-primary); }
+  .check-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .img-grid { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 8px; }
+  .img-card { border: 1px solid var(--hairline); border-radius: 6px; padding: 8px; background: var(--bg-canvas); max-width: 320px; }
+  .img-card img { max-width: 100%; height: auto; border-radius: 4px; display: block; margin-bottom: 6px; border: 1px solid var(--hairline); }
+
+  /* Right Decision Dock & Evidence */
+  .decision-dock {
+    padding: 14px 16px; background: var(--bg-surface); border-bottom: 1px solid var(--hairline); flex-shrink: 0;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; margin-bottom: 10px; }
+  .btn {
+    border: 1px solid var(--hairline); background: var(--bg-canvas); color: var(--ink-primary);
+    padding: 9px 12px; border-radius: 6px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  }
+  .btn:hover { background: var(--bg-muted); }
+  .btn.pass-btn.selected, .btn.pass-btn:hover { background: var(--ok); color: #fff; border-color: var(--ok); }
+  .btn.fail-btn.selected, .btn.fail-btn:hover { background: var(--accent-primary); color: #fff; border-color: var(--accent-primary); }
+  .btn.primary { background: var(--accent-ai); color: #fff; border-color: var(--accent-ai); }
+  .btn.primary:hover { opacity: 0.92; }
+  .btn.sm { padding: 5px 10px; font-size: 12px; font-weight: 500; }
+  textarea.note-input {
+    width: 100%; border: 1px solid var(--hairline); border-radius: 6px; padding: 7px 10px;
+    font-family: var(--sans); font-size: 13px; background: var(--bg-canvas); color: var(--ink-primary);
+    resize: vertical; min-height: 54px;
+  }
+  .dock-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; gap: 8px; }
+  .kbd-hint { font-size: 11px; color: var(--ink-muted); }
+  kbd { font-family: var(--mono); font-size: 10.5px; background: var(--bg-subtle); border: 1px solid var(--hairline); border-radius: 3px; padding: 1px 4px; }
+  .save-status { font-size: 12px; color: var(--ok); min-height: 18px; }
+
+  .right-scroll { flex: 1; overflow-y: auto; padding: 14px 16px 40px; }
+  .ev-search {
+    width: 100%; padding: 6px 10px; border: 1px solid var(--hairline); border-radius: 6px;
+    background: var(--bg-surface); font-size: 12.5px; margin-bottom: 10px;
+  }
+  .ev-card {
+    background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 6px;
+    padding: 10px 12px; margin-bottom: 8px; transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .ev-card.flash { border-color: var(--accent-ai); box-shadow: 0 0 0 3px var(--accent-ai-soft); }
+  .ev-hdr { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 12px; margin-bottom: 6px; flex-wrap: wrap; }
+  .ev-post { border-top: 1px dashed var(--hairline); padding-top: 6px; margin-top: 6px; font-size: 12.8px; }
+  .ev-post:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+  .ev-post-meta { font-size: 11.5px; color: var(--ink-muted); font-family: var(--mono); margin-bottom: 2px; }
+  .ev-post-text { white-space: pre-wrap; word-break: break-word; line-height: 1.6; }
+
+  /* Judge Panel */
+  .judge-box { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: 6px; padding: 12px 14px; margin-bottom: 12px; }
+  .judge-box.locked { background: var(--accent-ai-soft); border-color: #BDD5E4; color: var(--accent-ai); font-size: 12.5px; }
+  .audit-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  .audit-table th, .audit-table td { border: 1px solid var(--hairline); padding: 4px 6px; text-align: left; vertical-align: top; }
+  .audit-table th { background: var(--bg-subtle); }
+
+  /* Summary View */
+  .summary-view { flex: 1; overflow-y: auto; padding: 24px 28px 60px; }
+  .summary-inner { max-width: 920px; margin: 0 auto; }
+  .kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .kpi { background: var(--bg-surface); border: 1px solid var(--hairline); border-radius: var(--radius); padding: 14px 16px; }
+  .kpi-label { font-size: 12px; color: var(--ink-muted); }
+  .kpi-val { font-family: var(--mono); font-size: 24px; font-weight: 700; margin-top: 4px; }
+  .kpi-sub { font-size: 11.5px; color: var(--ink-secondary); margin-top: 2px; }
+  .matrix { border-collapse: collapse; width: 100%; max-width: 460px; font-size: 13px; margin-top: 8px; }
+  .matrix th, .matrix td { border: 1px solid var(--hairline); padding: 8px 12px; text-align: center; }
+  .matrix th { background: var(--bg-subtle); font-weight: 600; }
+  .matrix td.diag { background: var(--ok-soft); font-weight: 700; color: var(--ok); }
+  .matrix td.off { background: var(--accent-primary-soft); font-weight: 700; color: var(--accent-primary); }
+  .disagree-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; border-bottom: 1px solid var(--hairline);
+  }
+  .disagree-row:last-child { border-bottom: none; }
+  .hidden { display: none !important; }
+  @media (max-width: 1080px) {
+    .workspace { flex-direction: column; overflow-y: auto; }
+    .sidebar { width: 100%; max-height: 180px; border-right: none; border-bottom: 1px solid var(--hairline); }
+    .right { max-width: none; min-width: 0; border-left: none; border-top: 1px solid var(--hairline); }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .criteria-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="topbar">
+    <div class="brand">Dejavu 人工校准工作台 <small>Blind-First · 仅本机 127.0.0.1</small></div>
+    <div class="tabs">
+      <button class="tab active" id="tabLabel" onclick="switchTab('label')">逐条标注</button>
+      <button class="tab" id="tabSummary" onclick="switchTab('summary')">校准总览 (κ)</button>
+    </div>
+    <div class="progress-wrap">
+      <span id="progressText">已标 0 / 0</span>
+      <div class="bar"><i id="progressBar" style="width:0%"></i></div>
+      <span class="pill blind" id="blindBadge">防锚定：未标样本隐藏盲审</span>
+    </div>
+  </header>
+
+  <main class="workspace" id="labelView">
+    <aside class="sidebar">
+      <div class="filters" id="filterBar">
+        <button class="fbtn active" data-f="all" onclick="setFilter('all')">全部</button>
+        <button class="fbtn" data-f="todo" onclick="setFilter('todo')">未标</button>
+        <button class="fbtn" data-f="done" onclick="setFilter('done')">已标</button>
+        <button class="fbtn" data-f="diff" onclick="setFilter('diff')">分歧</button>
+      </div>
+      <div class="item-list" id="itemList"></div>
+    </aside>
+
+    <section class="center" id="centerPane">
+      <div class="center-inner" id="centerContent">加载中…</div>
+    </section>
+
+    <aside class="right">
+      <div class="decision-dock">
+        <div class="btn-row">
+          <button class="btn pass-btn" id="btnPass" onclick="submitHuman(true)">✓ 通过 <kbd>P</kbd></button>
+          <button class="btn fail-btn" id="btnFail" onclick="submitHuman(false)">✗ 不通过 <kbd>F</kbd></button>
+          <button class="btn sm" id="btnClear" onclick="submitHuman(null)" title="清除人工标注 (U)">清除</button>
+        </div>
+        <textarea class="note-input" id="noteInput" placeholder="可选：记录你的判定理由或与盲审的分歧点（Ctrl+Enter 保存并跳下一条）"></textarea>
+        <div class="dock-foot">
+          <span class="save-status" id="saveStatus"></span>
+          <div style="display:flex;gap:6px;">
+            <button class="btn sm" onclick="navDelta(-1)">← 上一条</button>
+            <button class="btn sm" onclick="navNextTodo()">下个未标 <kbd>N</kbd></button>
+            <button class="btn sm primary" onclick="navDelta(1)">下一条 →</button>
+          </div>
+        </div>
+        <div class="kbd-hint" style="margin-top:6px;">快捷键：<kbd>P</kbd> 通过 · <kbd>F</kbd> 不通过 · <kbd>U</kbd> 清除 · <kbd>J</kbd>/<kbd>K</kbd> 切换 · <kbd>N</kbd> 下个未标</div>
+      </div>
+
+      <div class="right-scroll">
+        <div id="judgeSection"></div>
+        <div class="card" style="padding:12px 14px;">
+          <div class="card-title">
+            <span>原楼证据包 (Evidence Pack)</span>
+            <span id="evCount" class="tag">0 条</span>
+          </div>
+          <input class="ev-search" id="evSearch" placeholder="按楼层号、作者、引用键或正文关键词筛选原楼…" oninput="renderEvidence()" />
+          <div id="evidenceList"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <section class="summary-view hidden" id="summaryView">
+    <div class="summary-inner" id="summaryContent"></div>
+  </section>
+</div>
+
+<script>
+let appState = null;
+let currentIdx = 0;
+let currentDetail = null;
+let currentFilter = 'all';
+let currentTab = 'label';
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function formatCites(text, validSet) {
+  const escaped = esc(text);
+  return escaped.replace(/\[([TPIRM]?\d+(?:[·#]+\d+楼?)?)\]/g, (m, inner) => {
+    const key = inner.replace(/·/g, '#').replace(/楼$/, '');
+    const cls = validSet && validSet.has(key) === false ? 'cite-chip invalid' : 'cite-chip';
+    return `<span class="${cls}" data-ref="${esc(key)}" onclick="jumpToEvidence('${esc(key)}')">${m}</span>`;
+  });
+}
+
+function jumpToEvidence(ref) {
+  const search = document.getElementById('evSearch');
+  if (search && search.value) { search.value = ''; renderEvidence(); }
+  const bare = ref.split('#')[0];
+  let el = document.querySelector(`.ev-card[data-ref="${CSS.escape(ref)}"]`)
+        || document.querySelector(`.ev-card[data-ref="${CSS.escape(bare)}"]`);
+  if (!el) {
+    // Fallback: match by floor number inside posts
+    el = document.querySelector(`.ev-post[data-floor="${CSS.escape(ref)}"]`)?.closest('.ev-card');
+  }
+  if (el) {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('flash');
+    void el.offsetWidth;
+    el.classList.add('flash');
+    setTimeout(() => el.classList.remove('flash'), 1400);
+  }
+}
+
+async function fetchState() {
+  const r = await fetch('/api/state', { cache: 'no-store' });
+  appState = await r.json();
+  renderTopbar();
+  renderSidebar();
+  if (currentTab === 'summary') renderSummary();
+}
+
+async function selectItem(idx) {
+  currentIdx = idx;
+  renderSidebar();
+  const r = await fetch(`/api/item/${idx}`, { cache: 'no-store' });
+  currentDetail = await r.json();
+  renderCenter();
+  renderDock();
+  renderJudge();
+  renderEvidence();
+  document.getElementById('centerPane').scrollTop = 0;
+}
+
+function renderTopbar() {
+  const p = appState.progress;
+  document.getElementById('progressText').textContent = `已标 ${p.labeled} / ${p.total}（通过 ${p.passed} · 不通过 ${p.failed}）`;
+  const pct = p.total ? Math.round((p.labeled / p.total) * 100) : 0;
+  document.getElementById('progressBar').style.width = pct + '%';
+}
+
+function setFilter(f) {
+  currentFilter = f;
+  document.querySelectorAll('#filterBar .fbtn').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderSidebar();
+}
+
+function filteredItems() {
+  if (!appState) return [];
+  return appState.items.filter(it => {
+    if (currentFilter === 'todo') return it.human === null;
+    if (currentFilter === 'done') return it.human !== null;
+    if (currentFilter === 'diff') return it.agree === false;
+    return true;
+  });
+}
+
+function renderSidebar() {
+  const list = document.getElementById('itemList');
+  const items = filteredItems();
+  if (!items.length) {
+    list.innerHTML = '<div style="padding:16px;color:var(--ink-muted);font-size:12.5px;text-align:center;">当前筛选下暂无样本</div>';
+    return;
+  }
+  list.innerHTML = items.map(it => {
+    const dotCls = it.human === true ? 'pass' : it.human === false ? 'fail' : '';
+    const activeCls = it.index === currentIdx ? 'active' : '';
+    let statusTag = '';
+    if (it.agree === true) statusTag = '<span class="tag ok">一致</span>';
+    else if (it.agree === false) statusTag = '<span class="tag bad">分歧</span>';
+    else if (it.human === null) statusTag = '<span class="tag">待标</span>';
+    const codeTag = it.code_pass === false ? '<span class="tag warn">程序否决</span>' : '';
+    return `<button class="nav-item ${activeCls}" onclick="selectItem(${it.index})">
+      <span class="dot ${dotCls}"></span>
+      <div class="nav-meta">
+        <div class="nav-id"><span>${esc(it.id)}</span>${statusTag}</div>
+        <div class="nav-sub"><span class="tag ai">${esc(it.domain)}</span><span>e${it.epoch}</span>${codeTag}</div>
+      </div>
+    </button>`;
+  }).join('');
+}
+
+function renderStructured(obj, validSet) {
+  if (!obj || typeof obj !== 'object') return '';
+  let html = '';
+  const showField = (label, val) => {
+    if (!val || (Array.isArray(val) && !val.length)) return;
+    if (typeof val === 'string') {
+      html += `<div class="struct-sec"><h4>${esc(label)}</h4><div class="prose">${formatCites(val, validSet)}</div></div>`;
+    } else if (Array.isArray(val)) {
+      html += `<div class="struct-sec"><h4>${esc(label)} (${val.length})</h4>`;
+      val.forEach(item => {
+        if (typeof item === 'string') {
+          html += `<div class="struct-item">${formatCites(item, validSet)}</div>`;
+        } else if (item && typeof item === 'object') {
+          const headline = item.headline || item.title || item.topic || item.quest || item.label || item.ref || '';
+          const body = item.prose || item.update || item.one_liner || item.conclusion || item.reason || item.why || item.angle || item.text || item.because || '';
+          const extras = [];
+          if (item.ref) extras.push(`[${item.ref}]`);
+          if (item.threads && item.threads.length) extras.push(item.threads.map(t => `[${t}]`).join(' '));
+          if (item.tag) extras.push(item.tag);
+          if (item.badge) extras.push(item.badge);
+          if (item.slot) extras.push(item.slot);
+          if (item.jumpFloor || item.jumpToFloor) extras.push('#' + (item.jumpFloor || item.jumpToFloor));
+          html += `<div class="struct-item">`;
+          if (headline) html += `<div style="font-weight:600;margin-bottom:2px;">${formatCites(headline, validSet)} <span style="font-weight:400;color:var(--ink-muted);font-size:12px;">${formatCites(extras.join(' · '), validSet)}</span></div>`;
+          else if (extras.length) html += `<div style="font-size:12px;color:var(--ink-muted);">${formatCites(extras.join(' · '), validSet)}</div>`;
+          if (body) html += `<div class="prose" style="font-size:13.5px;">${formatCites(body, validSet)}</div>`;
+          if (item.takeaway) html += `<div style="font-size:12.5px;color:var(--accent-ai);margin-top:3px;">结论：${formatCites(item.takeaway, validSet)}</div>`;
+          if (item.whyOutside) html += `<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">破茧：${esc(item.whyOutside)}</div>`;
+          if (item.hook) html += `<div style="font-size:12px;color:var(--ink-muted);margin-top:2px;">切入：${formatCites(item.hook, validSet)}</div>`;
+          html += `</div>`;
+        }
+      });
+      html += `</div>`;
+    }
+  };
+  // Daily brief fields
+  showField('气象脉冲 (pulse)', obj.pulse);
+  showField('追更进展 (followUpdates)', obj.followUpdates);
+  showField('头条深读 (leadStories)', obj.leadStories);
+  showField('速览电报 (quickScan)', obj.quickScan);
+  showField('破茧一隅 (serendipity)', obj.serendipity);
+  // Recap fields
+  showField('手账标题 (journalTitle)', obj.journalTitle);
+  showField('昨日手账 (journalProse)', obj.journalProse);
+  showField('一句日结 (dayLine)', obj.dayLine);
+  showField('真结局 / 后续进展 (readUpdates)', obj.readUpdates);
+  showField('值得补看 (missed)', obj.missed);
+  showField('安静阅读 (quietReads)', obj.quietReads);
+  showField('做梦提议 (dreamProposals)', obj.dreamProposals);
+  // Memory fields
+  showField('记忆概览 (summaryLine)', obj.summaryLine);
+  showField('置顶偏好 (pinnedInterests)', obj.pinnedInterests);
+  showField('稳定兴趣 (stableInterests)', obj.stableInterests);
+  showField('近期课题 (activeQuests)', obj.activeQuests);
+  showField('破茧边界 (explorationEdges)', obj.explorationEdges);
+  showField('降噪屏蔽 (muteSignals)', obj.muteSignals);
+  showField('状态行 (statusLine)', obj.statusLine);
+
+  html += `<details style="margin-top:8px;"><summary>展开原始结构化 JSON</summary><pre class="code">${esc(JSON.stringify(obj, null, 2))}</pre></details>`;
+  return html;
+}
+
+function renderCenter() {
+  const d = currentDetail;
+  if (!d) return;
+  const a = d.anchor, t = d.task;
+  const validMap = new Set(d.evidencePack.filter(e => e.valid).map(e => e.ref));
+  const invalidMap = new Set(d.evidencePack.filter(e => !e.valid).map(e => e.ref));
+  const checkValid = { has: (k) => invalidMap.has(k) ? false : true };
+
+  let metaTags = [`<span class="tag ai">${esc(a.domain)}</span>`, `<span class="tag">epoch ${a.epoch}</span>`];
+  if (t.mode) metaTags.push(`<span class="tag">mode: ${esc(t.mode)}</span>`);
+  if (t.tid) metaTags.push(`<span class="tag">tid: ${esc(t.tid)}</span>`);
+  if (t.uid) metaTags.push(`<span class="tag">uid: ${esc(t.uid)}</span>`);
+  if (t.date) metaTags.push(`<span class="tag">date: ${esc(t.date)}</span>`);
+  if (t.atUtc) metaTags.push(`<span class="tag">atUtc: ${esc(t.atUtc)}</span>`);
+  if (t.scopedBoardIds) metaTags.push(`<span class="tag warn">scopedBoards: ${esc(t.scopedBoardIds.join(','))}</span>`);
+  if (t.visibleBoardIds) metaTags.push(`<span class="tag warn">visibleBoards: ${esc(t.visibleBoardIds.join(','))}</span>`);
+  if (t.remote === true) metaTags.push(`<span class="tag">含远端同步</span>`);
+  if (t.seed) metaTags.push(`<span class="tag">seed: ${esc(t.seed)}</span>`);
+
+  let html = `<div class="card">
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;">${metaTags.join('')}</div>
+    <h1 class="headline">${esc(a.id)}</h1>
+    ${t.question ? `<div class="question-box"><strong>用户提问 / 任务输入：</strong><br>${esc(t.question)}</div>` : ''}
+    <div style="font-size:13.5px;color:var(--ink-secondary);"><strong>题目期望（expect）：</strong>${esc(t.expect || a.draft)}</div>
+    <div class="criteria-grid">
+      <div class="crit-box pass"><strong>参考通过条件（draft_pass_if）</strong>${esc(a.draft_pass_if || '—')}</div>
+      <div class="crit-box fail"><strong>参考否决条件（draft_fail_if）</strong>${esc(a.draft_fail_if || '—')}</div>
+    </div>
+    ${d.rubric ? `<details style="margin-top:10px;"><summary>查看该域评分准则（v${esc(d.rubric.version || 1)}）</summary>
+      <ul style="margin:6px 0 0 18px;font-size:12.5px;color:var(--ink-secondary);">${(d.rubric.criteria || []).map(c => `<li>${esc(c)}</li>`).join('')}</ul>
+    </details>` : ''}
+    ${t.persona && Object.keys(t.persona).length ? `<details style="margin-top:8px;"><summary>查看预置读者画像（Persona Seed）</summary><pre class="code">${esc(JSON.stringify(t.persona, null, 2))}</pre></details>` : ''}
+  </div>`;
+
+  // Fixture images if any
+  if (d.imageFacts && d.imageFacts.length) {
+    html += `<div class="card"><div class="card-title">合成测试配图与客观真值</div><div class="img-grid">` +
+      d.imageFacts.map(im => `<div class="img-card">
+        <img src="/api/fixture-image/${encodeURIComponent(im.name)}" alt="${esc(im.name)}" />
+        <div style="font-size:12px;"><strong>${esc(im.name)}.png</strong>：${esc(im.fact)}</div>
+      </div>`).join('') + `</div></div>`;
+  }
+
+  // Candidate Outcomes
+  html += `<div class="card"><div class="card-title"><span>被测 AI 实际输出</span><span class="tag">${d.outcome.length} 步</span></div>`;
+  d.outcome.forEach((step, idx) => {
+    const out = step.output || {};
+    html += `<div class="step-block">
+      <div class="step-hdr"><span class="tag">Step ${idx + 1}</span><span>${esc(step.operation)}</span>${out.workflow ? `<span class="tag ai">${esc(out.workflow)}</span>` : ''}<span>${esc(step.atUtc || '')}</span></div>`;
+    if (out.error) {
+      html += `<div class="crit-box fail"><strong>运行异常：</strong>${esc(out.error)} ${out.status ? `(HTTP ${esc(out.status)})` : ''}</div>`;
+    }
+    if (out.portraitOneLiner) {
+      html += `<div class="struct-sec"><h4>一句话侧写</h4><div class="prose">${formatCites(out.portraitOneLiner, checkValid)}</div></div>`;
+    }
+    if (out.text) {
+      html += `<div class="prose">${formatCites(out.text, checkValid)}</div>`;
+    }
+    if (out.structured) {
+      html += renderStructured(out.structured, checkValid);
+    }
+    if (out.followups && out.followups.length) {
+      html += `<div class="struct-sec"><h4>推荐追问 (${out.followups.length})</h4>${out.followups.map(f => `<div class="struct-item">• ${esc(f)}</div>`).join('')}</div>`;
+    }
+    if (!out.text && !out.structured && !out.followups && !out.error) {
+      html += `<pre class="code">${esc(JSON.stringify(step.input ? {input: step.input, output: out} : out, null, 2))}</pre>`;
+    }
+    html += `</div>`;
+  });
+  html += `</div>`;
+
+  // Code Grader & Tool Trajectory
+  const cg = d.codeGrader;
+  html += `<div class="card">
+    <div class="card-title">
+      <span>确定性程序检查 & 工具轨迹</span>
+      ${cg ? `<span class="tag ${cg.passed ? 'ok' : 'bad'}">${cg.passed ? '程序通过' : '程序否决：' + esc(cg.explanation)}</span>` : ''}
+    </div>
+    ${cg ? `<div class="check-list">${Object.entries(cg.checks || {}).map(([k, v]) => `<span class="tag ${v ? 'ok' : 'bad'}">${v ? '✓' : '✗'} ${esc(k)}</span>`).join('')}</div>` : ''}
+    <details style="margin-top:12px;" ${d.tools.length && d.tools.length <= 4 ? 'open' : ''}>
+      <summary>工具调用轨迹（${d.tools.length} 次工具 · ${d.remoteCalls.length} 次模拟远端）</summary>
+      ${d.tools.length ? d.tools.map((tc, i) => `<div style="margin-top:8px;padding:8px 10px;background:var(--bg-canvas);border:1px solid var(--hairline);border-radius:6px;font-size:12px;">
+        <div><strong>#${i + 1} ${esc(tc.name)}</strong> <span class="tag ${tc.status === 'ok' ? 'ok' : 'bad'}">${esc(tc.status)}</span> ${esc(tc.summary || '')}</div>
+        ${tc.input ? `<pre class="code" style="margin:6px 0 0;max-height:140px;">${esc(tc.input)}</pre>` : ''}
+        ${tc.output ? `<details style="margin-top:4px;"><summary>工具输出</summary><pre class="code" style="max-height:180px;">${esc(tc.output)}</pre></details>` : ''}
+      </div>`).join('') : '<div style="margin-top:6px;color:var(--ink-muted);font-size:12.5px;">本样本无工具调用（0 calls）</div>'}
+      ${d.remoteCalls.length ? `<details style="margin-top:8px;"><summary>模拟远端请求（${d.remoteCalls.length}）</summary><pre class="code">${esc(JSON.stringify(d.remoteCalls, null, 2))}</pre></details>` : ''}
+    </details>
+  </div>`;
+
+  document.getElementById('centerContent').innerHTML = html;
+}
+
+function renderDock() {
+  const a = currentDetail.anchor;
+  document.getElementById('btnPass').classList.toggle('selected', a.human === true);
+  document.getElementById('btnFail').classList.toggle('selected', a.human === false);
+  document.getElementById('noteInput').value = a.human_note || '';
+  document.getElementById('saveStatus').textContent = a.human === null ? '尚未标注' : (a.human ? '当前：人工通过' : '当前：人工不通过');
+}
+
+function renderJudge() {
+  const box = document.getElementById('judgeSection');
+  if (currentDetail.judgeLocked) {
+    box.innerHTML = `<div class="judge-box locked">
+      <strong>🔒 盲审对照已锁定（防锚定）</strong><br>
+      请先独立依据上方任务与下方原楼证据完成「通过 / 不通过」判定，提交后自动解锁盲审评语与引用核查细节。
+    </div>`;
+    return;
+  }
+  const j = currentDetail.judge;
+  if (!j) {
+    box.innerHTML = `<div class="judge-box">无关联盲审记录。</div>`;
+    return;
+  }
+  const agree = currentDetail.anchor.human === j.passed;
+  const reviews = j.reviews || [];
+  let revHtml = reviews.map((rv, idx) => {
+    const audit = rv.citation_audit || [];
+    const badCites = audit.filter(c => !c.supported).length;
+    return `<div style="margin-top:8px;padding-top:8px;border-top:1px dashed var(--hairline);font-size:12.5px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+        <span class="tag ${rv.pass ? 'ok' : 'bad'}">得分 ${esc(rv.score)}/4</span>
+        <span class="tag">${esc(rv.failure_taxonomy)}</span>
+        <span class="tag ${badCites ? 'bad' : 'ok'}">引用核验 ${audit.length - badCites}/${audit.length}</span>
+      </div>
+      <div class="prose" style="font-size:12.5px;">${esc(rv.reasoning)}</div>
+      ${rv.verification ? `<div style="font-size:12px;color:var(--accent-ai);margin-top:4px;">二次核证：${esc(rv.verification)}</div>` : ''}
+      ${audit.length ? `<details style="margin-top:6px;"><summary>展开逐条引用核验（${audit.length}）</summary>
+        <table class="audit-table"><thead><tr><th>步/引</th><th>状态</th><th>说明</th></tr></thead><tbody>
+        ${audit.map(c => `<tr><td><span class="cite-chip" onclick="jumpToEvidence('${esc(c.ref)}')">${esc(c.ref)}</span></td><td>${c.supported ? '<span class="tag ok">支持</span>' : '<span class="tag bad">不支持</span>'}</td><td>${esc(c.note || '')}</td></tr>`).join('')}
+        </tbody></table></details>` : ''}
+    </div>`;
+  }).join('');
+
+  box.innerHTML = `<div class="judge-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <strong style="font-size:12.5px;">盲审对照（已解锁）</strong>
+      <div style="display:flex;gap:6px;">
+        <span class="tag ${j.passed ? 'ok' : 'bad'}">盲审：${j.passed ? '通过' : '不通过'}</span>
+        <span class="tag ${agree ? 'ok' : 'bad'}">${agree ? '✓ 与你一致' : '⚠ 与你分歧'}</span>
+      </div>
+    </div>
+    ${revHtml || `<div style="margin-top:6px;font-size:12.5px;">${esc(j.explanation)}</div>`}
+  </div>`;
+}
+
+function renderEvidence() {
+  const list = document.getElementById('evidenceList');
+  const q = (document.getElementById('evSearch').value || '').trim().toLowerCase();
+  const pack = currentDetail?.evidencePack || [];
+  document.getElementById('evCount').textContent = `${pack.length} 项`;
+  const filtered = pack.filter(e => {
+    if (!q) return true;
+    const blob = JSON.stringify(e).toLowerCase();
+    return blob.includes(q);
+  });
+  // Cited (context=false) first, then context=true
+  filtered.sort((a, b) => Number(a.context) - Number(b.context));
+  if (!filtered.length) {
+    list.innerHTML = '<div style="color:var(--ink-muted);font-size:12.5px;padding:8px 0;">无匹配的原楼证据。</div>';
+    return;
+  }
+  list.innerHTML = filtered.map(e => {
+    const posts = e.posts || [];
+    return `<div class="ev-card" data-ref="${esc(e.ref)}">
+      <div class="ev-hdr">
+        <div>
+          <span class="tag ${e.valid ? 'ai' : 'bad'}">${esc(e.ref)}</span>
+          ${e.context ? '<span class="tag">参考上下文</span>' : '<span class="tag ok">回答引用</span>'}
+          ${e.tid ? `<span class="tag">tid ${esc(e.tid)}</span>` : ''}
+        </div>
+        <span style="font-size:11px;color:var(--ink-muted);">Step ${e.step} · ${posts.length} 楼</span>
+      </div>
+      ${e.title ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px;">${esc(e.title)}</div>` : ''}
+      ${posts.length ? posts.map(p => `<div class="ev-post" data-floor="${esc(p.floor)}">
+        <div class="ev-post-meta">#${esc(p.floor)} · ${esc(p.author)} (uid ${esc(p.uid)}) · ${esc((p.time || '').slice(0, 16).replace('T', ' '))}</div>
+        <div class="ev-post-text">${esc(p.text)}</div>
+      </div>`).join('') : '<div style="color:var(--accent-primary);font-size:12px;">⚠ 无法解析到有效原楼（越界、被隐藏或编号不存在）</div>'}
+    </div>`;
+  }).join('');
+}
+
+async function submitHuman(val, advance = false) {
+  const note = document.getElementById('noteInput').value;
+  document.getElementById('saveStatus').textContent = '保存中…';
+  const r = await fetch(`/api/item/${currentIdx}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ human: val, human_note: note }),
+  });
+  if (!r.ok) {
+    document.getElementById('saveStatus').textContent = '保存失败！';
+    return;
+  }
+  const res = await r.json();
+  currentDetail = res.item;
+  await fetchState();
+  renderDock();
+  renderJudge();
+  document.getElementById('saveStatus').textContent = '已原子落盘至 anchors.yaml';
+  if (advance) navNextTodo();
+}
+
+function navDelta(delta) {
+  const items = filteredItems();
+  if (!items.length) return;
+  const pos = items.findIndex(it => it.index === currentIdx);
+  const next = items[(pos + delta + items.length) % items.length];
+  selectItem(next.index);
+}
+
+function navNextTodo() {
+  if (!appState) return;
+  const n = appState.items.length;
+  for (let off = 1; off <= n; off++) {
+    const it = appState.items[(currentIdx + off) % n];
+    if (it.human === null) { selectItem(it.index); return; }
+  }
+  switchTab('summary');
+}
+
+function switchTab(tab) {
+  currentTab = tab;
+  document.getElementById('tabLabel').classList.toggle('active', tab === 'label');
+  document.getElementById('tabSummary').classList.toggle('active', tab === 'summary');
+  document.getElementById('labelView').classList.toggle('hidden', tab !== 'label');
+  document.getElementById('summaryView').classList.toggle('hidden', tab !== 'summary');
+  if (tab === 'summary') renderSummary();
+}
+
+function kappaBand(k) {
+  if (k === null || k === undefined) return '需至少正负两类样本';
+  if (k >= 0.8) return '高度一致（达标 ≥ 0.80）';
+  if (k >= 0.6) return '良好一致（建议复核分歧）';
+  if (k >= 0.4) return '中等一致（需校准 Rubric）';
+  return '一致性偏低（须重点修订）';
+}
+
+function renderSummary() {
+  const m = appState.metrics, p = appState.progress;
+  const agr = m.agreement === null ? '—' : (m.agreement * 100).toFixed(1) + '%';
+  const kap = m.kappa === null ? '—' : m.kappa.toFixed(3);
+  const mx = m.matrix;
+  let html = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2 style="margin:0;font-family:var(--serif);">人工校准结果总览</h2>
+        <div style="font-size:12.5px;color:var(--ink-muted);margin-top:2px;">文件：<code>${esc(appState.anchors_path)}</code></div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span id="syncMsg" style="font-size:12.5px;color:var(--ok);"></span>
+        <button class="btn primary sm" onclick="syncDrafts()">同步更新 review-drafts.yaml</button>
+      </div>
+    </div>
+    <div class="kpi-grid">
+      <div class="kpi"><div class="kpi-label">人工标注进度</div><div class="kpi-val">${p.labeled}/${p.total}</div><div class="kpi-sub">通过 ${p.passed} · 不通过 ${p.failed}</div></div>
+      <div class="kpi"><div class="kpi-label">有效对照样本 (n)</div><div class="kpi-val">${m.n}</div><div class="kpi-sub">双方均为布尔值</div></div>
+      <div class="kpi"><div class="kpi-label">观察一致率</div><div class="kpi-val">${agr}</div><div class="kpi-sub">一致 ${mx.tp + mx.tn} · 分歧 ${mx.fp + mx.fn}</div></div>
+      <div class="kpi"><div class="kpi-label">Cohen's κ</div><div class="kpi-val">${kap}</div><div class="kpi-sub">${kappaBand(m.kappa)}</div></div>
+    </div>
+    <div class="card">
+      <div class="card-title">2×2 混淆矩阵（人工 vs 盲审 Judge）</div>
+      <table class="matrix">
+        <thead><tr><th></th><th>盲审：通过</th><th>盲审：不通过</th></tr></thead>
+        <tbody>
+          <tr><th>人工：通过</th><td class="diag">${mx.tp}</td><td class="off">${mx.fn}（盲审偏严）</td></tr>
+          <tr><th>人工：不通过</th><td class="off">${mx.fp}（盲审偏松）</td><td class="diag">${mx.tn}</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="card-title"><span>分歧样本清单（${m.disagreements.length}）</span></div>
+      ${m.disagreements.length ? m.disagreements.map(d => `<div class="disagree-row">
+        <div>
+          <strong>${esc(d.id)}</strong> <span class="tag ai">${esc(d.domain)}</span>
+          <span class="tag ${d.human ? 'ok' : 'bad'}">人工：${d.human ? '通过' : '不通过'}</span>
+          <span class="tag ${d.judge ? 'ok' : 'bad'}">盲审：${d.judge ? '通过' : '不通过'}</span>
+          ${d.human_note ? `<div style="font-size:12px;color:var(--ink-secondary);margin-top:4px;">备注：${esc(d.human_note)}</div>` : ''}
+        </div>
+        <button class="btn sm" onclick="switchTab('label');selectItem(${d.index});">去复核 →</button>
+      </div>`).join('') : '<div style="color:var(--ink-muted);font-size:13px;">目前暂无分歧样本（或尚未完成对照标注）。</div>'}
+    </div>`;
+  document.getElementById('summaryContent').innerHTML = html;
+}
+
+async function syncDrafts() {
+  const msg = document.getElementById('syncMsg');
+  msg.textContent = '同步中…';
+  const r = await fetch('/api/sync-drafts', { method: 'POST' });
+  const res = await r.json();
+  msg.textContent = r.ok ? `已同步写入 ${res.path}` : '同步失败';
+}
+
+document.addEventListener('keydown', (e) => {
+  if (currentTab !== 'label') return;
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'textarea' || tag === 'input') {
+    if (tag === 'textarea' && e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      submitHuman(currentDetail.anchor.human, true);
+    }
+    return;
+  }
+  const k = e.key.toLowerCase();
+  if (k === 'p') { e.preventDefault(); submitHuman(true); }
+  else if (k === 'f') { e.preventDefault(); submitHuman(false); }
+  else if (k === 'u') { e.preventDefault(); submitHuman(null); }
+  else if (k === 'j' || e.key === 'ArrowRight') { e.preventDefault(); navDelta(1); }
+  else if (k === 'k' || e.key === 'ArrowLeft') { e.preventDefault(); navDelta(-1); }
+  else if (k === 'n') { e.preventDefault(); navNextTodo(); }
+});
+
+(async () => {
+  await fetchState();
+  const firstTodo = appState.items.find(it => it.human === null);
+  selectItem(firstTodo ? firstTodo.index : 0);
+})();
+</script>
+</body>
+</html>
