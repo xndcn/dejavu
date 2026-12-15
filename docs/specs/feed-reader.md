@@ -1,7 +1,7 @@
 # 列表、阅读画布与媒体画廊（`feed-reader`）
 
 > 状态：M3.4–M3.5、v4.0 双端走查精修、S3-C 列表读态、C1 增速榜及 B1·L1 收藏与读书笔记已实现\
-> 核对日期：2026-12-15\
+> 核对日期：2026-12-16\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.2–6.3、[`docs/interaction-spec.md`](../interaction-spec.md) §1、§3–4
 
 ## 实现锚点
@@ -59,7 +59,8 @@
 - [阅读页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)采用**方案 B 报刊双层滚动题头带**。两层共用 `bgSurface`，层间用左右各内缩 12px 的 1px 发丝线，底边为全宽 1px `borderSubtle`，紧接 2px `ReadingProgressHairline`。楼号只由当前楼层的作者栏及其吸顶副本展示。
   - Tier 1 至少 44px，返回或焦点切换、`第 X / Y 页` 和工具列恒定单行。点击多页帖的页码 `reader_page_scrubber_trigger` 打开跳页器。筛选、收藏、`Aa` 与桌面工具保留直达入口，`EditorialSearchAnchorButton` 固定最右。320dp × 1.5 倍字号下，静息筛选收为 32px 列表筛选图标，激活时以短标签、完整提示和清除键保留筛选状态。
   - Tier 2 在越过首楼标题（滚动偏移 > 130px）且帖名非空时滑出全宽单行 `reader_header_title_ribbon`，长标题省略，悬停或长按查看全文，轻点不改变位置。手机横屏仅保留 42px 单行工具栏。两层共用一次 `AnimatedSize`，标题带随高度淡入淡出，减少动态效果时即时切换。移动端深滚整组收起仅留 2px 进度线，反向轻滑恢复。筛选或排版变化使滚动偏移被动缩短时，`_syncMasthead` 通过正文的 `ScrollMetricsNotification` 重新判断标题带显隐，不触发自动翻页。切换筛选保留页码起笔位置。
-  - `_updateReadingPosition` 按布局后最上方可见楼层 ID 反查页码，读到上一楼尾部的分页线时归入下一页。前插校正期间保留原锚点，缺少有效楼层时回退到总页数范围内的最小已加载页。页码、跳页器初值和微图手柄共用 `_currentReadingPage`。跨页及显隐题头带复用 `ReadingScope` 内的正文列表。底部胶囊按自身含安全区的高度滑动，短按下一楼、长按上一楼将相邻楼层对齐阅读区顶部并保留胶囊。移动端 `_buildFooter` 为「加载下一页」和末页页脚固定留出 68px 底幕与安全区，胶囊显隐不改变页尾可滚动距离。[滚动、三主题、横屏与前插锚点回归](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)
+  - [边界翻页](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) `_loadAdjacentPage` 本地优先：上下边界 200px 内或点「加载下一页」时订阅 `watchThreadPage`，首个本地页或已预取页立即挂载，缺页或过期页才联网并与在途预取共享单飞（排队中的预取升为用户优先级）。后台复核结果以视口锚点补偿合入，复核失败保留本地页，离线时已缓存的邻页照常展开。向下挂载新页后预取下一页，保持一页预读；回复跳转预览期间不翻页、不预取。微图停留预窥跳过已挂载页，同样先读本地。仅整页位于视口顶楼之上的复核页做锚点补偿，向下追加不打断惯性滚动。切帖或跳页时取消信号随锚点一并撤销。规则见 [`cache.md`](cache.md)。[本地优先翻页回归](../../apps/dejavu/test/reader_test.dart)
+- `_updateReadingPosition` 按布局后最上方可见楼层 ID 反查页码，读到上一楼尾部的分页线时归入下一页。前插校正期间保留原锚点，缺少有效楼层时回退到总页数范围内的最小已加载页。页码、跳页器初值和微图手柄共用 `_currentReadingPage`。跨页及显隐题头带复用 `ReadingScope` 内的正文列表。底部胶囊按自身含安全区的高度滑动，短按下一楼、长按上一楼将相邻楼层对齐阅读区顶部并保留胶囊。移动端 `_buildFooter` 为「加载下一页」和末页页脚固定留出 68px 底幕与安全区，胶囊显隐不改变页尾可滚动距离。[滚动、三主题、横屏与前插锚点回归](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)
   - [Linux 与 Android 题头带走查](../../apps/dejavu/integration_test/reader_masthead_walkthrough_test.dart)使用完整应用、内存数据库和四页合成帖。从 `apps/dejavu` 执行 `flutter test -d linux integration_test/reader_masthead_walkthrough_test.dart`，Android 将 linux 换为设备 ID。可用 `--dart-define=MASTHEAD_CAPTURE=true` 保存截图，Linux 用 `MASTHEAD_OUT` 指定目录，Android 查看日志中的 `MASTHEAD_CAPTURE_DIR`。覆盖续载回滚、跳页、筛选与恢复、排印、查找、三主题、手机横竖屏与桌面三栏。
 - 滚动浏览帖子正文时，通过 Sliver 管线原生吸顶层（`_SliverStickyFloorOverlay` + `AbstractLayoutBuilder` 同步布局回调）在 `RenderViewport.performLayout` 阶段（含 `SuperSliverList` 高度校正 `scrollOffsetCorrection` 重排后）直接将当前楼层的作者、发帖时间与楼层号元信息栏固定在视口坐标 `y = 0`，避免列表项重绘、双层位移抵消抖动与 1 帧滞后；楼层间（含首楼下内联 AI 脉络卡与跨页书页脚分割线）零间隙衔接，上一楼吸顶栏保持固定直至下一楼元信息栏触及其底边并逐像素平滑顶出接替，吸顶区拦截点击穿透且支持右键/长按楼层菜单；移动端隐藏顶栏时紧贴进度发丝线下方呈现。回归覆盖 [scroll_perf_and_anchor_test.dart](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart)。
 - 点击任意楼层（含吸顶栏）的作者头像或用户名弹出他人成员档案弹层/右侧抽屉（[member_dossier_sheet.dart](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)）：利用楼层 `AuthorPreview` 零等待展示身份并后台 SWR 补齐 `space.php` 完整资料，支持一键「本帖只看 TA」、查看本地缓存交集与实时分页拉取 TA 的主题；阅读器同时以 90 秒闲置暂停策略采集有效阅读时长落入 `reading_activity`。回归覆盖 [settings_test.dart](../../apps/dejavu/test/settings_test.dart)。
@@ -72,6 +73,7 @@
 - [阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)在切帖或退出时先捕获当前帖号、可见楼层和回复数，再异步写入活动与阅读断点。Android 和 Linux 重开帖子时将已存楼层的起点对齐阅读区顶部，以滚动后的首个可见楼层更新断点。恢复跳转完成布局前保留原断点。续读到页首时，后续滚动才触发自动前插上一页。前插控件在加载期间保持高度，阅读器在本帧布局完成后采样可见楼层进行位置补偿。在同一楼内小幅滚动后反复进出应仍回到该楼，主动回滚到较早楼层后则从较早楼层续读。档案首页和足迹列表可在写入完成后立即反映新的阅读位置。
 
 - [EditorialFeedPane](../../apps/dejavu/lib/features/feed/feed_page.dart) 同时承载版块与作者主题。作者视图显示作者名、搜索结果总数和独立的未读筛选，使用论坛返回的下一页链接续查；搜索结果复用主列表的去重、读态书脊、续读、交易标记和帖子操作。翻页失败保留已加载结果并提供「重试下一页」。[双端导航与断网重试测试](../../apps/dejavu/test/settings_test.dart)
+- 主题列表翻页由滚动到 80% 或「加载下一页」「重试下一页」触发。滚动触发用预取优先级，点按用用户优先级，页尾骨架露出时排队中的请求升为用户优先级。第 1 页复核等列表请求进行期间的点按会记下，请求结束后补发。规则见 [`cache.md`](cache.md)「主题列表翻页」。[忙时补发与优先级回归](../../apps/dejavu/test/feed_test.dart)
 
 - 作者列表启动优先显示已缓存的完整分页结果；过期时后台复核，顺序或成员变化由更新提示合入。加载正文失败保留未读状态。子版块选择面板在根导航器打开，以便遮盖工作台与 HUD。桌面右键菜单使用根层菜单的本地坐标定位，换帖后的刷新与楼层跳转由新阅读器处理。[帖子列表](../../apps/dejavu/lib/features/feed/feed_page.dart)、[列表行](../../apps/dejavu/lib/features/feed/feed_row.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)
 

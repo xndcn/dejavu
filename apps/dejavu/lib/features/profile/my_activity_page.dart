@@ -15,6 +15,20 @@ import 'profile_widgets.dart';
 
 enum _DraftSort { recentUpdated, createdTime }
 
+/// Session-scoped sync cursors keyed by `siteId:threads|posts`. Lets a page
+/// reopened within [MyActivityStore.mirrorTtl] skip the on-open download and
+/// still continue pagination. Cleared on restart, which forces a fresh sync.
+final myActivitySyncCursorsProvider =
+    Provider<
+      Map<String, ({int page, String? nextPath, int count, DateTime syncedAt})>
+    >(
+      (ref) =>
+          <
+            String,
+            ({int page, String? nextPath, int count, DateTime syncedAt})
+          >{},
+    );
+
 /// Plan C "发言" workspace:
 /// Unifies the complete personal writing lifecycle into three honest tabs:
 /// 1. `已发主题` (`☁ 4D4Y 同步`, `my.php?item=threads`)
@@ -103,8 +117,8 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
     _keyboardHandle.handleEscape = _handleEscape;
     _keyboardHandle.openFindBar = _openFindBar;
     _ensureStreams();
-    unawaited(_syncThreads());
-    unawaited(_syncPosts());
+    unawaited(_syncThreads(onlyIfStale: true));
+    unawaited(_syncPosts(onlyIfStale: true));
   }
 
   void _applyLaunchIntentIfAny() {
@@ -271,9 +285,32 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
     } catch (_) {}
   }
 
-  Future<void> _syncThreads({bool loadMore = false}) async {
+  Future<void> _syncThreads({
+    bool loadMore = false,
+    bool onlyIfStale = false,
+  }) async {
     final adapter = ref.read(forumAdapterProvider);
     if (adapter is! MyActivityForumAdapter) return;
+    // Opening the page shows the local mirror; a recent sync of this session
+    // needs no request and keeps its pagination cursor for "load more".
+    final cursorKey = '${adapter.siteId}:threads';
+    final cursors = ref.read(myActivitySyncCursorsProvider);
+    final cursor = cursors[cursorKey];
+    if (onlyIfStale &&
+        cursor != null &&
+        await ref
+            .read(myActivityStoreProvider)
+            .isMirrorFresh(adapter.siteId, syncedAt: cursor.syncedAt)) {
+      if (!mounted) return;
+      setState(() {
+        _threadsPage = cursor.page;
+        _threadsNextPath = cursor.nextPath;
+        _syncedThreadsCount = cursor.count;
+        _initialThreadsSynced = true;
+      });
+      return;
+    }
+    if (!mounted) return;
     if (loadMore) {
       if (_loadingMoreThreads || _threadsNextPath == null) return;
       setState(() {
@@ -291,13 +328,22 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
 
     final cancel = _ActivityCancellation();
     _threadsCancel = cancel;
+    // Anything authored after the request left is not in its response.
+    final syncStartedAt = DateTime.now().toUtc();
     try {
       final targetPage = loadMore ? _threadsPage + 1 : 1;
-      final page = await adapter.fetchMyThreads(
-        page: targetPage,
-        pagePath: loadMore ? _threadsNextPath : null,
-        cancellation: cancel,
-      );
+      // Through the shared scheduler: concurrency, spacing and 429 backoff.
+      final page = await ref
+          .read(appDependenciesProvider)
+          .scheduler
+          .schedule(
+            () => adapter.fetchMyThreads(
+              page: targetPage,
+              pagePath: loadMore ? _threadsNextPath : null,
+              cancellation: cancel,
+            ),
+            cancellation: cancel,
+          );
       if (!mounted || cancel.isCancelled) return;
       final store = ref.read(myActivityStoreProvider);
       await store.replaceMyThreads(
@@ -317,6 +363,12 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
         _syncingThreads = false;
         _loadingMoreThreads = false;
       });
+      cursors[cursorKey] = (
+        page: _threadsPage,
+        nextPath: _threadsNextPath,
+        count: _syncedThreadsCount,
+        syncedAt: syncStartedAt,
+      );
       unawaited(_refreshBoardCounts());
     } catch (e) {
       if (!mounted || cancel.isCancelled) return;
@@ -328,9 +380,32 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
     }
   }
 
-  Future<void> _syncPosts({bool loadMore = false}) async {
+  Future<void> _syncPosts({
+    bool loadMore = false,
+    bool onlyIfStale = false,
+  }) async {
     final adapter = ref.read(forumAdapterProvider);
     if (adapter is! MyActivityForumAdapter) return;
+    // Opening the page shows the local mirror; a recent sync of this session
+    // needs no request and keeps its pagination cursor for "load more".
+    final cursorKey = '${adapter.siteId}:posts';
+    final cursors = ref.read(myActivitySyncCursorsProvider);
+    final cursor = cursors[cursorKey];
+    if (onlyIfStale &&
+        cursor != null &&
+        await ref
+            .read(myActivityStoreProvider)
+            .isMirrorFresh(adapter.siteId, syncedAt: cursor.syncedAt)) {
+      if (!mounted) return;
+      setState(() {
+        _postsPage = cursor.page;
+        _postsNextPath = cursor.nextPath;
+        _syncedPostsCount = cursor.count;
+        _initialPostsSynced = true;
+      });
+      return;
+    }
+    if (!mounted) return;
     if (loadMore) {
       if (_loadingMorePosts || _postsNextPath == null) return;
       setState(() {
@@ -348,13 +423,21 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
 
     final cancel = _ActivityCancellation();
     _postsCancel = cancel;
+    // Anything authored after the request left is not in its response.
+    final syncStartedAt = DateTime.now().toUtc();
     try {
       final targetPage = loadMore ? _postsPage + 1 : 1;
-      final page = await adapter.fetchMyPosts(
-        page: targetPage,
-        pagePath: loadMore ? _postsNextPath : null,
-        cancellation: cancel,
-      );
+      final page = await ref
+          .read(appDependenciesProvider)
+          .scheduler
+          .schedule(
+            () => adapter.fetchMyPosts(
+              page: targetPage,
+              pagePath: loadMore ? _postsNextPath : null,
+              cancellation: cancel,
+            ),
+            cancellation: cancel,
+          );
       if (!mounted || cancel.isCancelled) return;
       final store = ref.read(myActivityStoreProvider);
       await store.replaceMyPosts(
@@ -374,6 +457,12 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
         _syncingPosts = false;
         _loadingMorePosts = false;
       });
+      cursors[cursorKey] = (
+        page: _postsPage,
+        nextPath: _postsNextPath,
+        count: _syncedPostsCount,
+        syncedAt: syncStartedAt,
+      );
       unawaited(_refreshBoardCounts());
     } catch (e) {
       if (!mounted || cancel.isCancelled) return;
@@ -402,9 +491,11 @@ class _MyActivityPageState extends ConsumerState<MyActivityPage> {
     if (firstPostId == null || firstPostId.isEmpty) {
       _showToast('正在定位主题首楼…');
       try {
-        final page1 = await ref
-            .read(forumRepositoryProvider)
-            .refreshThreadPage(entry.threadId, const PageNumber(1));
+        final repo = ref.read(forumRepositoryProvider);
+        // Post IDs are stable, so a cached first page is enough.
+        final page1 =
+            await repo.cachedFirstPage(entry.threadId) ??
+            await repo.refreshThreadPage(entry.threadId, const PageNumber(1));
         final op =
             page1.posts.where((p) => p.floor == 1).firstOrNull ??
             page1.posts.firstOrNull;

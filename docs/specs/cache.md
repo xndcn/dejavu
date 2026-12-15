@@ -1,0 +1,99 @@
+# 缓存、请求合并与取数规则（`cache`）
+
+> 状态：生效（正文页单飞、列表与搜索合并、本地优先翻页、列表翻页优先级、活动镜像有效期）\
+> 核对日期：2026-12-16\
+> 上游：[`storage.md`](storage.md)（表结构、SWR 落盘、删改校正）· [`feed-reader.md`](feed-reader.md)（阅读器翻页交互）· [`app-shell.md`](app-shell.md)（配图缓存）
+
+本文汇总全站「何时读本地、何时联网、并发请求怎样合并」的规则，作为防止重复下载与性能回退的唯一依据。表结构和落盘细节仍以 `storage.md` 为准。
+
+## 实现锚点
+
+| 行为 | 源码 | 验证 |
+|---|---|---|
+| 键控单飞：引用计数取消、仅排队期的作用域释放、优先级继承、强制刷新取新、跨键加入 `tryJoin` | [`single_flight.dart`](../../packages/forum_store/lib/src/single_flight.dart) | [`request_coalescing_test.dart`](../../packages/forum_store/test/request_coalescing_test.dart) |
+| 预取升级 `RequestPromotion`、作用域信号 `scopeSignal` | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart) | 同上 |
+| 有界 TTL 内存缓存（LRU 淘汰，失败不入缓存） | [`memory_cache.dart`](../../packages/forum_store/lib/src/memory_cache.dart) | 同上 |
+| 正文页、版块列表、时间窗口、远端搜索、楼层定位的合并入口 `_coalesce`；末页与第 n 页同页共享 `_joinEquivalentThreadPage` 及按实际页号的落盘排序 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | 同上、[`forum_store_test.dart`](../../packages/forum_store/test/forum_store_test.dart) |
+| 成员资料 SWR 合并 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | 同上 |
+| 发言镜像有效期 `isMirrorFresh` | [`my_activity_store.dart`](../../packages/forum_store/lib/src/my_activity_store.dart)、[`my_activity_page.dart`](../../apps/dejavu/lib/features/profile/my_activity_page.dart) | 同上、[`compose_test.dart`](../../apps/dejavu/test/compose_test.dart) |
+| 主题列表翻页：优先级分场景、排队请求升级、忙时补发 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_loadNextPage` / `_scheduleNextPageCheck`、`ForumRepository.promoteThreadListRequest` | [`feed_test.dart`](../../apps/dejavu/test/feed_test.dart)、[`request_coalescing_test.dart`](../../packages/forum_store/test/request_coalescing_test.dart) |
+| 统一预取（缓存判定后再合并） | [`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | 同上 |
+| 阅读器本地优先翻页、微图停留预窥 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) `_loadAdjacentPage` / `_handleMinimapDwellPrefetch` | [`reader_test.dart`](../../apps/dejavu/test/reader_test.dart)「boundary paging is local-first」 |
+| 应用层直连 `refreshThreadPage` 白名单、适配器读取必须经调度器 | [`network_access_rules_test.dart`](../../apps/dejavu/test/network_access_rules_test.dart) | 本身即守护测试 |
+| 远端收藏分页经调度器 | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) `syncRemoteFavorites` | `collections_store_test.dart` |
+| 统一搜索按钮强制取新，切换模式复用近期结果 | [`unified_search_sheet.dart`](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [`unified_search_test.dart`](../../apps/dejavu/test/unified_search_test.dart) |
+
+## 业界对照与选型
+
+- **TanStack Query**：按查询键去重在途请求，`staleTime` 内的预取不联网。对应本仓库的 SWR 策略与 `Prefetcher`。
+- **Go `x/sync/singleflight`**：同键并发调用只执行一次。本仓库在此之上加了调用方引用计数，每个调用方可以单独取消。
+- **Glide 预取**：预取用低优先级，不抢占正在执行的请求。对应调度器的两级队列，以及排队中任务的升级。
+- **`package:async` 的 `AsyncCache.ephemeral`**：只能合并单个无键调用，不支持取消、优先级或强制取新，所以不采用。Riverpod 的 family 去重仅限应用层，无法覆盖纯 Dart 包。因此在 `forum_store` 中自建约 200 行的 `SingleFlight` 与 `ExpiringMemoryCache`，不引入新依赖。
+
+## 缓存层级一览
+
+| 数据 | 存放 | 有效期 / 上限 | 失效与淘汰 |
+|---|---|---|---|
+| 正文页 `thread_page` + `post_cache` | Drift | 末页 10 分钟，或列表回复数、末回时间领先时立即复核；其余页 24 小时 | `CacheEvictor` 200 MiB 整帖淘汰 |
+| 版块「最新」列表页 | Drift `board_list_page_cache` | 首页 60 秒（`listFirstPageTtl`） | 后台复核可延迟提交，见 `storage.md` |
+| 成员主题搜索页 | Drift `member_topic_page` | 首页 60 秒 | 显式刷新或成员变化时重新分页 |
+| 成员资料 | Drift `user_profile_cache` | 15 分钟 | `force` 刷新 |
+| 远端主题收藏 | Drift `forum_favorite_thread` | 收藏页自动同步间隔 5 分钟 | 手动同步；分页抓取经调度器 |
+| 我的主题 / 回帖镜像 | Drift 镜像表 + 会话游标 | 本会话 5 分钟（`MyActivityStore.mirrorTtl`） | 之后本机发帖、手动同步或重启 |
+| 远端搜索结果 | 内存 `ExpiringMemoryCache` | 3 分钟，32 条 | 失败不缓存；搜索按钮（`force`）总是重新请求 |
+| 楼层 ID → 主题与页码 | 先查 `post_cache`，再查内存 | 6 小时，256 条 | 未找到不缓存 |
+| 正文配图 | 应用缓存目录 | 300 MiB | 见 `storage.md`「应用侧配图缓存」 |
+| 头像 | 磁盘 | 30 天，500 MiB | 按修改时间修剪 |
+| 视频元数据 | 内存 + 文件 | 点播 6 小时，直播 30 秒（直播不落盘） | 见 `forum.md` |
+
+## 请求合并（单飞）契约
+
+所有经 `ForumRepository._coalesce` 或 `SingleFlight` 发出的请求都满足：
+
+1. **同键一飞**：键由请求的语义参数组成。正文页为 `threadId + 页号 / 末页 / 楼层 ID`。列表为 `版块 + 模式 + 页号`，时间窗口另加秒数和排序。搜索为全部查询字段，关键词去除首尾空白。定位为楼层 ID，资料为 `站点 + 用户`。
+2. **引用计数取消**：调用方通过自己的 `cancellation` 离开时，立即收到 `RequestCancelledException`，其他调用方不受影响。最后一个调用方离开后才中止共享请求，并将其移出在途表，后来者不会加入已取消的请求。
+3. **作用域只释放排队中的调用方**：`scope` 经 `scopeSignal` 观察 `cancelScope`。请求发出后不因作用域被中止，与调度器原有语义一致。共享任务本身不挂作用域，版块页撤销预取不会影响已经加入同一请求的阅读器。
+4. **优先级继承**：用户优先级的调用方加入仍在排队的预取时，任务移到用户队列队尾，诊断上下文同步记为 `user`。已经执行的请求不被抢占，也不会降级。
+5. **强制刷新取新**：`watchThreadPage(force: true)`、`watchThreadList(force: true)` 与资料 `force` 以 `joinDispatched: false` 调用，只加入尚未发出的请求。已发出的旧请求继续服务原来的调用方。
+6. **落盘一次且有序**：正文页在飞行内只落一次盘。重叠的请求按发出序号提交（排序键见第 9 条），较早发出但较晚到达的响应不写库，并把较新的缓存页返回给它的调用方。列表合并的是网络响应，各调用方的写入策略（`updateListCache`、写代际）保持各自独立。资料在飞行内只写一次。
+7. **进度回调**：只有发起者的 `onProgress` 接收传输进度，后加入的调用方没有字节进度。
+8. **末页与第 n 页同页共享**：仓库记住每帖最近一次已知总页数 n（来自响应与 `thread_meta`，最多 512 帖）。`PageNumber(n)` 与 `LastPage` 互相加入对方在途的请求，但不改写请求本身：`LastPage` 仍表示「此刻的末页」。共享响应先校验：`PageNumber(n)` 要求返回第 n 页，`LastPage` 要求返回页即末页。不符时（帖子已增页或删减）该调用方再发自己的请求。强制刷新同样只加入尚未发出的请求。
+9. **按实际页号排序落盘**：正文页的提交序号按帖子与**服务端返回的页号**记录，而非按定位器。较早发出的 `LastPage` 响应晚到时，不会覆盖较新的 `PageNumber(n)` 写入，反之亦然。
+
+## 本地优先规则（红线）
+
+- **UI 读帖子页一律用 `watchThreadPage` / `loadThreadPage`**。首个本地页立即呈现，只有缺页或过期页才联网，复核失败时保留本地页。`refreshThreadPage` 是纯网络接口：应用层直接调用必须先读本地（如 `cachedFirstPage`），并登记在 `network_access_rules_test.dart` 白名单中，写明原因。
+- **预取即 SWR**：`Prefetcher.prefetchThreadPage` 先按缓存策略判定，再加入单飞，有效期内零请求。不要再写无条件抓取的预取。
+- **阅读器翻页**：向下挂载新页后预取下一页，保持一页预读。仅当复核页整页位于视口顶楼之上时才做锚点补偿；向下追加不移动视口，也不打断惯性滚动。回复跳转预览期间不翻页、不预取。
+- **用户动作可强制取新**：下拉刷新、发帖后跳末页、增速采样等以 `force` 语义取数，绝不复用发出时间早于用户操作的响应。
+- **所有论坛请求经 `RequestScheduler`**：包括适配器的扩展接口（「我的主题 / 回帖」、远端收藏分页）。调度器提供并发上限、间隔抖动与 429 退避。应用层不直接调用适配器的读取方法，必须调用时包在 `scheduler.schedule` 内，并由 `network_access_rules_test.dart` 守护。
+- **有服务端频控的接口必须有内存缓存**（如远端搜索），相同查询在有效期内不再请求。
+- **不可变映射永久复用**：楼层 ID 所属主题不会变化，解析结果缓存复用。只缓存成功结果。
+
+## 主题列表翻页
+
+[EditorialFeedPane._loadNextPage](../../apps/dejavu/lib/features/feed/feed_page.dart) 是唯一入口：
+
+- **触发**：滚动到可滚动距离的 80%，或点列表底部「加载下一页」、筛选空态的「加载下一页」、失败横幅的「重试下一页」。增速榜模式、已无下一页、该页已请求过时不发请求。
+- **每次联网，不读本地缓存**：第 1 页是冻结展示的，第 2 页起若用旧缓存拼接会错位，所以第 2 页起始终请求论坛。跨页重复的主题按 ID 去重。同一会话内切走再回来，用内存快照恢复已加载的分页。
+- **不预读下一页**：80% 阈值本身起预取作用。`Prefetcher` 不再提供列表页预取。
+- **优先级分场景**：滚动触发属于投机加载，用预取优先级。点按钮或重试用用户优先级。滚动触发的请求仍在排队、而页尾骨架已露出（`extentAfter < 1`）或用户点了按钮时，经 [ForumRepository.promoteThreadListRequest](../../packages/forum_store/lib/src/forum_repository.dart) 把排队中的请求升为用户优先级。升级只调整调度队列，不新发请求，也不多写一次库。
+- **忙时不丢请求**：第 1 页后台复核等列表请求进行期间，滚动触发会跳过；这期间的点按会记下（仅限当前版块与模式的代际）。请求结束后的下一帧重新检查：有记下的点按，或仍越过 80% 阈值，就补发翻页。
+- **成员主题翻页**：`refreshMemberTopics` 按 `用户 + 页号 + 分页路径` 合并请求；重新开始（`restart`）时不复用已发出的请求。
+
+[请求升级与成员主题合并测试](../../packages/forum_store/test/request_coalescing_test.dart) · [忙时补发与优先级回归](../../apps/dejavu/test/feed_test.dart)「pagination resumes after page one revalidates」
+
+## 新增取数入口检查清单
+
+1. 是否已有本地数据，能否先呈现、再在后台复核？
+2. 同一数据是否可能被多个入口同时请求（阅读器、预取、AI、预窥、设置页）？若可能，接入 `_coalesce` / `SingleFlight`，并确定键。
+3. 是否存在「必须取新」的用户动作？给这些调用传 `joinDispatched: false`。
+4. 取消信号是否由每个调用方单独传入，作用域是否只用于批量撤销排队中的工作？
+5. 写入是否幂等，重叠响应是否可能覆盖较新的数据？
+6. 测试是否断言请求次数（`requestedLocators`、`calls`、`listCalls` 等）？只断言 UI 结果不够，重复下载在界面上看不出来。
+
+## 已知限制
+
+- `ContainingPost` 在响应返回前不知道落在哪一页，仍按楼层 ID 单独请求；它与同页请求的落盘顺序仍受第 9 条保护。
+- 共享请求在发起者的 Zone 中运行，`ForumRequestContext.isRevalidation` 反映的是发起者。若任务在调度间隔等待期间被升级，诊断标签可能仍是 `prefetch`。两者都只影响诊断。
+- 升级后不降级：唯一的用户调用方离开后，任务仍留在用户队列。

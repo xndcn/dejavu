@@ -4141,4 +4141,151 @@ void main() {
       await tester.runAsync<void>(() => db.close());
     },
   );
+
+  for (final tapWhileBusy in [false, true]) {
+    testWidgets('pagination resumes after page one revalidates '
+        '(${tapWhileBusy ? 'tap → user priority' : 'scroll → prefetch'})', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final tmp = Directory.systemTemp.createTempSync('feed_pagination_');
+      var now = DateTime.utc(2026, 12, 16, 9);
+      final log = <String>[];
+      Completer<void>? pageOneGate;
+      ThreadSummary row(int page, int i) => ThreadSummary(
+        id: 'p${page}_$i',
+        boardId: '2',
+        title: '第 $page 页主题 $i',
+        authorName: '作者',
+        authorId: 'u$i',
+        createdDate: now.subtract(const Duration(days: 1)),
+        replyCount: i,
+        viewCount: i * 10,
+        lastPostAt: now.subtract(Duration(minutes: page * 100 + i)),
+        lastPosterName: '回帖',
+      );
+      final adapter = _FeedStubAdapter((boardId, page, mode) async {
+        log.add('p$page:${ForumRequestContext.priority}');
+        if (page == 1) await pageOneGate?.future;
+        return ThreadListPage(
+          boardId: boardId,
+          page: page,
+          totalPages: 3,
+          mode: mode,
+          threads: [for (var i = 1; i <= 20; i++) row(page, i)],
+        );
+      });
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        clock: () => now,
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(tmp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      ProviderContainer session() {
+        final container = ProviderContainer(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        return container;
+      }
+
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        // Let Drift's stream-query timers in the fake zone finish first.
+        await tester.pump(const Duration(milliseconds: 50));
+        scheduler.close();
+        await tester.runAsync<void>(() => db.close());
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      Widget host(ProviderContainer container) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
+          ),
+        ),
+      );
+      Future<void> drain() async {
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 30));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+        }
+      }
+
+      // The footer skeleton animates while a page is loading, so wait on real
+      // async time (Drift, scheduler) instead of pumpAndSettle.
+      Future<void> settle() async {
+        for (var i = 0; i < 6; i++) {
+          await drain();
+        }
+      }
+
+      // A previous session left page one in the local cache.
+      await tester.pumpWidget(host(session()));
+      await drain();
+      await settle();
+      expect(log, ['p1:user']);
+
+      // Next session: the stale cache shows at once, revalidation is held.
+      await tester.pumpWidget(const SizedBox.shrink());
+      now = now.add(const Duration(minutes: 5));
+      log.clear();
+      pageOneGate = Completer<void>();
+      await tester.pumpWidget(host(session()));
+      await drain();
+      expect(find.text('第 1 页主题 1'), findsOneWidget);
+      expect(log, ['p1:user']);
+
+      final list = tester.widget<ListView>(find.byType(ListView)).controller!;
+      list.jumpTo(list.position.maxScrollExtent);
+      await drain();
+      if (tapWhileBusy) {
+        final button = find.text('加载下一页');
+        await tester.ensureVisible(button);
+        await tester.tap(button);
+        await drain();
+      }
+      // Nothing is sent while page one is still revalidating.
+      expect(log, ['p1:user']);
+
+      pageOneGate.complete();
+      await drain();
+      await settle();
+      expect(log, ['p1:user', tapWhileBusy ? 'p2:user' : 'p2:prefetch']);
+      expect(find.text('第 2 页主题 1', skipOffstage: false), findsOneWidget);
+    });
+  }
 }

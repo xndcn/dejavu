@@ -147,7 +147,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   int _generation = 0;
   int _progressOp = 0;
   bool _initialLoading = true;
-  bool _networkBusy = false;
+  bool _networkBusyValue = false;
+  bool get _networkBusy => _networkBusyValue;
+
+  /// Clearing the flag re-checks pagination: a reader who reached the
+  /// threshold or tapped "加载下一页" while page one was revalidating would
+  /// otherwise wait for the next scroll event.
+  set _networkBusy(bool value) {
+    final released = _networkBusyValue && !value;
+    _networkBusyValue = value;
+    if (released) _scheduleNextPageCheck();
+  }
+
+  /// Generation in which a user asked for the next page while another list
+  /// request was running. A board, mode or reload change drops the request.
+  int? _nextPageWantedGen;
+  bool _nextPageCheckScheduled = false;
   bool _loadingMore = false;
   final _downloadFraction = ValueNotifier<double?>(null);
   String? _errorMessage;
@@ -650,13 +665,52 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
 
     // 80% scroll threshold triggers next-page prefetch (disabled in local velocity mode).
-    if (!_isVelocityMode &&
-        pos.maxScrollExtent > 0 &&
-        pos.pixels >= pos.maxScrollExtent * 0.80 &&
-        !_networkBusy &&
-        !_nextPageFailed) {
+    if (_reachedPaginationThreshold(pos) && !_networkBusy) {
       unawaited(_loadNextPage());
     }
+    // The footer skeleton is on screen: the reader is now waiting for it.
+    if (_loadingMore && pos.extentAfter < 1) _promotePendingNextPage();
+  }
+
+  bool _reachedPaginationThreshold(ScrollPosition pos) =>
+      !_isVelocityMode &&
+      !_nextPageFailed &&
+      pos.maxScrollExtent > 0 &&
+      pos.pixels >= pos.maxScrollExtent * 0.80;
+
+  void _scheduleNextPageCheck() {
+    if (_nextPageCheckScheduled) return;
+    _nextPageCheckScheduled = true;
+    // After the frame that applied the finished request, so the scroll
+    // extent already includes any rows it added.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _nextPageCheckScheduled = false;
+      if (!mounted || _networkBusy) return;
+      final wanted = _nextPageWantedGen == _generation;
+      _nextPageWantedGen = null;
+      final atThreshold =
+          _scrollController.hasClients &&
+          _reachedPaginationThreshold(_scrollController.position);
+      if (wanted || atThreshold) {
+        unawaited(_loadNextPage(userInitiated: wanted));
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// Raises a queued speculative page request to user priority. Sends no
+  /// extra request: it only reorders the shared scheduler queue.
+  void _promotePendingNextPage() {
+    if (!_loadingMore || widget.memberTopics != null) return;
+    ref
+        .read(forumRepositoryProvider)
+        .promoteThreadListRequest(
+          _effectiveBoardId,
+          page: _lastPage + 1,
+          mode:
+              ref.read(activeFeedModeProvider).remoteMode ??
+              ThreadListMode.latest,
+        );
   }
 
   void _toggleUnread() {
@@ -1220,10 +1274,21 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
   }
 
-  Future<void> _loadNextPage() async {
-    if (_isVelocityMode || _networkBusy || !_hasNextPage) return;
+  /// Scroll-triggered loads are speculative and run at prefetch priority.
+  /// [userInitiated] (the footer button, retry, empty-filter action) runs at
+  /// user priority, promotes a pending speculative request, and is kept until
+  /// a running list request finishes instead of being dropped.
+  Future<void> _loadNextPage({bool userInitiated = false}) async {
+    if (_isVelocityMode || !_hasNextPage) return;
     final nextPage = _lastPage + 1;
-    if (_requestedPages.contains(nextPage)) return;
+    if (_requestedPages.contains(nextPage)) {
+      if (userInitiated) _promotePendingNextPage();
+      return;
+    }
+    if (_networkBusy) {
+      if (userInitiated) _nextPageWantedGen = _generation;
+      return;
+    }
     final gen = _generation;
     final op = ++_progressOp;
     _requestedPages.add(nextPage);
@@ -1260,7 +1325,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           mode:
               ref.read(activeFeedModeProvider).remoteMode ??
               ThreadListMode.latest,
-          priority: RequestPriority.prefetch,
+          priority: userInitiated
+              ? RequestPriority.user
+              : RequestPriority.prefetch,
           scope: _scopeKey,
           onProgress: (received, total) {
             if (!mounted || gen != _generation || op != _progressOp) return;
@@ -1948,7 +2015,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                   : _errorMessage!,
               actionLabel: _nextPageFailed ? '重试下一页' : '重试',
               onAction: _nextPageFailed
-                  ? _loadNextPage
+                  ? () => unawaited(_loadNextPage(userInitiated: true))
                   : () => _reload(force: true, isStartup: false),
             ),
 
@@ -2005,7 +2072,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     onAction: isVelocity
                         ? () => _reload(force: true, isStartup: false)
                         : (hasMorePages
-                              ? _loadNextPage
+                              ? () => unawaited(
+                                  _loadNextPage(userInitiated: true),
+                                )
                               : () => _reload(force: true, isStartup: false)),
                   )
                 else
@@ -2243,7 +2312,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                               ?.lastReadPostId,
                                         ),
                                         scope: _scopeKey,
-                                        reuseFresh: true,
                                       ),
                                 );
                               },
@@ -2832,7 +2900,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           label: '加载下一页',
           compact: true,
           variant: EditorialButtonVariant.ghost,
-          onPressed: _loadNextPage,
+          onPressed: () => unawaited(_loadNextPage(userInitiated: true)),
         ),
       ),
     );

@@ -3,6 +3,7 @@ import 'package:forum_core/forum_core.dart';
 
 import 'database.dart';
 import 'reparser.dart';
+import 'request_scheduler.dart';
 
 /// Read-model combining a remote `forum_favorite_thread` entry with any locally
 /// cached `thread_meta`, `read_state`, `ai_summary`, and `local_post_note` count.
@@ -272,6 +273,7 @@ class CollectionsStore {
     this.catalog,
     this.reparser,
     this.tradeEnabled,
+    this.scheduler,
     DateTime Function()? clock,
   }) : _clock = clock ?? (() => DateTime.now().toUtc());
 
@@ -280,6 +282,9 @@ class CollectionsStore {
   final BoardCatalog? catalog;
   final RawHtmlReparser? reparser;
   final bool Function()? tradeEnabled;
+
+  /// Paces remote favorites pages with the rest of the forum traffic.
+  final RequestScheduler? scheduler;
   final DateTime Function() _clock;
 
   String get siteId => adapter.siteId;
@@ -724,11 +729,16 @@ class CollectionsStore {
       if (cancellation?.isCancelled == true) {
         throw const NetworkException('收藏同步已取消');
       }
-      final result = await favAdapter.fetchFavoriteThreads(
+      final pagePath = nextPath;
+      Future<FavoriteThreadsPage> fetch() => favAdapter.fetchFavoriteThreads(
         page: page,
-        pagePath: nextPath,
+        pagePath: pagePath,
         cancellation: cancellation,
       );
+      final pacer = scheduler;
+      final result = pacer == null
+          ? await fetch()
+          : await pacer.schedule(fetch, cancellation: cancellation);
       pagesFetched++;
       for (final entry in result.items) {
         if (seenTids.add(entry.threadId)) {

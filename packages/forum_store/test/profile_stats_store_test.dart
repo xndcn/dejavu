@@ -149,7 +149,10 @@ void main() {
         page: 1,
         cancellation: cancel,
       );
-      expect(adapter.authorCancellation, same(cancel));
+      // The adapter gets the shared flight's cancellation, which fires once
+      // every caller has cancelled (see request_coalescing_test.dart).
+      expect(adapter.authorCancellation, isNotNull);
+      expect(adapter.authorCancellation!.isCancelled, isFalse);
       await repo.refreshMemberTopics('9', page: 2, path: first.nextPagePath);
       await repo.refreshMemberTopics('9', page: 1);
       await repo.markThreadRead(

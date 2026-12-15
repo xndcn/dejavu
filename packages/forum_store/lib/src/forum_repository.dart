@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:ai_core/ai_core.dart'
@@ -16,6 +17,8 @@ import 'page_reconciler.dart';
 import 'profile_stats_store.dart';
 import 'reparser.dart';
 import 'request_scheduler.dart';
+import 'memory_cache.dart';
+import 'single_flight.dart';
 import 'revalidation_policy.dart';
 
 final class ReadProgress {
@@ -281,6 +284,119 @@ class ForumRepository {
 
   final Map<String, int> _listWriteGeneration = <String, int>{};
 
+  /// One network request per thread page locator, shared by the reader,
+  /// prefetcher, AI tasks and previews.
+  final SingleFlight<String, ThreadPage> _threadPageFlights =
+      SingleFlight<String, ThreadPage>();
+  int _threadPageDispatchSeq = 0;
+
+  /// Highest dispatch sequence committed per thread and *returned* page
+  /// number while flights overlap. Keyed by the physical page, so `LastPage`
+  /// and `PageNumber(n)` responses for the same page are ordered together and
+  /// a superseded older response never overwrites a newer one.
+  final Map<String, Map<int, int>> _threadPageCommittedSeq =
+      <String, Map<int, int>>{};
+  final Map<String, int> _threadPageActiveFlights = <String, int>{};
+
+  /// Last server page count seen per thread (responses and meta reads).
+  /// Only steers request sharing between `LastPage` and `PageNumber(n)`;
+  /// every shared response is checked before it is accepted.
+  final LinkedHashMap<String, int> _knownTotalPages =
+      LinkedHashMap<String, int>();
+  static const int _knownTotalPagesLimit = 512;
+
+  void _rememberTotalPages(String threadId, int? totalPages) {
+    if (totalPages == null || totalPages < 1) return;
+    _knownTotalPages
+      ..remove(threadId)
+      ..[threadId] = totalPages;
+    while (_knownTotalPages.length > _knownTotalPagesLimit) {
+      _knownTotalPages.remove(_knownTotalPages.keys.first);
+    }
+  }
+
+  /// Board list fetches shared by the feed, SWR revalidation, the latest
+  /// check, velocity sampling and AI sync. Each caller keeps its own write
+  /// policy (`updateListCache`, generation guard) on the shared response.
+  final SingleFlight<String, ThreadListPage> _threadListFlights =
+      SingleFlight<String, ThreadListPage>();
+
+  final SingleFlight<String, UserThreadsPage> _memberTopicFlights =
+      SingleFlight<String, UserThreadsPage>();
+
+  static String _threadListKey(String boardId, ThreadListMode mode, int page) =>
+      'list:$boardId:${mode.name}:$page';
+
+  /// Raises a queued board list request (typically speculative pagination)
+  /// to user priority once the reader is visibly waiting for it. Sends
+  /// nothing new and adds no write. Returns whether a request was found.
+  bool promoteThreadListRequest(
+    String boardId, {
+    required int page,
+    ThreadListMode mode = ThreadListMode.latest,
+  }) => _threadListFlights.promote(_threadListKey(boardId, mode, page));
+
+  /// Remote search is flood-controlled by the forum. Identical queries within
+  /// the TTL reuse the last successful page.
+  late final ExpiringMemoryCache<String, ForumSearchPage> _remoteSearchCache =
+      ExpiringMemoryCache<String, ForumSearchPage>(
+        ttl: const Duration(minutes: 3),
+        clock: _clock,
+        maxEntries: 32,
+      );
+  final SingleFlight<String, ForumSearchPage> _remoteSearchFlights =
+      SingleFlight<String, ForumSearchPage>();
+
+  /// A post never moves to another thread, so a resolved location is kept.
+  late final ExpiringMemoryCache<String, ({String threadId, int? page})?>
+  _postLocationCache =
+      ExpiringMemoryCache<String, ({String threadId, int? page})?>(
+        ttl: const Duration(hours: 6),
+        clock: _clock,
+        maxEntries: 256,
+      );
+  final SingleFlight<String, ({String threadId, int? page})?>
+  _postLocationFlights =
+      SingleFlight<String, ({String threadId, int? page})?>();
+
+  /// Runs one scheduled network call per [key] through [flights].
+  ///
+  /// The scheduled task carries the flight's shared cancellation and priority
+  /// promotion; [scope] only releases this caller while the task is queued.
+  Future<V> _coalesce<V>(
+    SingleFlight<String, V> flights,
+    String key,
+    Future<V> Function(ForumCancellation cancellation) fetch, {
+    RequestPriority priority = RequestPriority.user,
+    String? scope,
+    ForumCancellation? cancellation,
+    bool joinDispatched = true,
+    Future<V> Function(Future<V> response, FlightContext flight)? within,
+  }) => flights.run(
+    key,
+    (flight) {
+      final response = scheduler.schedule(
+        () {
+          flight.markDispatched();
+          return fetch(flight.cancellation);
+        },
+        // Scope only retires callers. The shared task outlives one scope.
+        priority: priority,
+        cancellation: flight.cancellation,
+        promotion: flight.promotion,
+      );
+      return within == null ? response : within(response, flight);
+    },
+    priority: priority,
+    cancellation: cancellation,
+    queuedCancellation: scope == null ? null : scheduler.scopeSignal(scope),
+    joinDispatched: joinDispatched,
+  );
+
+  /// Whether a network request for this page is queued or running.
+  bool isThreadPageInFlight(String threadId, PageLocator locator) =>
+      _threadPageFlights.isInFlight(_threadPageKey(threadId, locator));
+
   String get siteId => adapter.siteId;
 
   /// Current UTC timestamp according to the repository's configured clock.
@@ -358,14 +474,15 @@ class ForumRepository {
         ? (_listWriteGeneration[key] ?? 0) + 1
         : _listWriteGeneration[key] ?? 0;
     if (page == 1) _listWriteGeneration[key] = generation;
-    final result = await scheduler.schedule(
-      () => source.fetchUserThreads(
-        userId,
-        pagePath: path,
-        cancellation: cancellation,
-      ),
+    // The feed's member view and AI tools can ask for the same result page.
+    final result = await _coalesce(
+      _memberTopicFlights,
+      'member:$userId:$page:${path ?? ''}',
+      (shared) =>
+          source.fetchUserThreads(userId, pagePath: path, cancellation: shared),
       cancellation: cancellation,
       scope: scope,
+      joinDispatched: !restart,
     );
     await db.transaction(() async {
       if ((_listWriteGeneration[key] ?? 0) != generation) return;
@@ -473,6 +590,7 @@ class ForumRepository {
         scope: scope,
         onProgress: onProgress,
         updateListCache: updateListCache,
+        joinDispatched: !force,
       ),
       revalidation: isRevalidation,
     );
@@ -558,6 +676,7 @@ class ForumRepository {
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
     bool updateListCache = true,
+    bool joinDispatched = true,
   }) async {
     final genKey = '$boardId:$page';
     int? generation;
@@ -566,17 +685,21 @@ class ForumRepository {
       _listWriteGeneration[genKey] = generation;
     }
 
-    final fresh = await scheduler.schedule(
-      () => adapter.fetchThreadList(
+    // Only the leader's onProgress observes transfer progress.
+    final fresh = await _coalesce(
+      _threadListFlights,
+      _threadListKey(boardId, mode, page),
+      (shared) => adapter.fetchThreadList(
         boardId,
         page: page,
         mode: mode,
-        cancellation: cancellation,
+        cancellation: shared,
         onProgress: onProgress,
       ),
       priority: priority,
       scope: scope,
       cancellation: cancellation,
+      joinDispatched: joinDispatched,
     );
 
     await _registerBoards(fresh);
@@ -601,10 +724,12 @@ class ForumRepository {
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
   }) async {
-    final result = await scheduler.schedule(
-      () => adapter.fetchThreadList(
+    final result = await _coalesce(
+      _threadListFlights,
+      'window:$boardId:$filterSeconds:${sort.name}:$page',
+      (shared) => adapter.fetchThreadList(
         boardId,
-        cancellation: cancellation,
+        cancellation: shared,
         timeQuery: ThreadListTimeQuery(
           filterSeconds: filterSeconds,
           sort: sort,
@@ -677,6 +802,7 @@ class ForumRepository {
     }
 
     final meta = await _readThreadMeta(threadId);
+    _rememberTotalPages(threadId, meta?.totalPages);
     final isLastPage =
         locator is LastPage ||
         (cached != null &&
@@ -713,6 +839,7 @@ class ForumRepository {
           scope: scope,
           priority: priority,
           cancellation: cancellation,
+          joinDispatched: !force,
         ),
         revalidation: cached != null,
       );
@@ -724,24 +851,156 @@ class ForumRepository {
     }
   }
 
+  /// Network-only fetch of one thread page, persisted before it resolves.
+  ///
+  /// Concurrent callers for the same locator share a single flight: a user
+  /// caller promotes a queued prefetch, each caller can leave through its own
+  /// [cancellation], and the request is aborted only when nobody waits.
+  /// [scope] cancellation releases a caller only while the request is queued.
+  /// With [joinDispatched] false (forced refresh) the caller never receives a
+  /// response to a request sent before it asked.
+  ///
+  /// UI code should normally use [watchThreadPage] (local-first SWR) instead.
   Future<ThreadPage> refreshThreadPage(
     String threadId,
     PageLocator locator, {
     RequestPriority priority = RequestPriority.user,
     String? scope,
     ForumCancellation? cancellation,
-  }) async {
-    final fresh = await scheduler.schedule(
-      () => adapter.fetchThreadPage(
+    bool joinDispatched = true,
+  }) =>
+      _joinEquivalentThreadPage(
         threadId,
         locator,
+        priority: priority,
+        scope: scope,
         cancellation: cancellation,
-      ),
+        joinDispatched: joinDispatched,
+      ) ??
+      _refreshThreadPageFlight(
+        threadId,
+        locator,
+        priority: priority,
+        scope: scope,
+        cancellation: cancellation,
+        joinDispatched: joinDispatched,
+      );
+
+  /// `LastPage` and `PageNumber(lastKnownTotal)` usually name the same page.
+  /// Join the other form's in-flight request instead of downloading twice.
+  ///
+  /// The request is not rewritten: `LastPage` still means "the last page
+  /// now". If the shared response turns out to be another page (the thread
+  /// grew or shrank), this caller falls back to its own request.
+  Future<ThreadPage>? _joinEquivalentThreadPage(
+    String threadId,
+    PageLocator locator, {
+    required RequestPriority priority,
+    required String? scope,
+    required ForumCancellation? cancellation,
+    required bool joinDispatched,
+  }) {
+    final total = _knownTotalPages[threadId];
+    if (total == null) return null;
+    final PageLocator alias;
+    final bool Function(ThreadPage page) fits;
+    switch (locator) {
+      case PageNumber(:final page) when page == total:
+        alias = const LastPage();
+        fits = (shared) => shared.page == page;
+      case LastPage():
+        alias = PageNumber(total);
+        fits = (shared) => shared.page >= shared.totalPages;
+      default:
+        return null;
+    }
+    final joined = _threadPageFlights.tryJoin(
+      _threadPageKey(threadId, alias),
+      priority: priority,
+      cancellation: cancellation,
+      queuedCancellation: scope == null ? null : scheduler.scopeSignal(scope),
+      joinDispatched: joinDispatched,
+    );
+    return joined?.then(
+      (shared) => fits(shared)
+          ? shared
+          : _refreshThreadPageFlight(
+              threadId,
+              locator,
+              priority: priority,
+              scope: scope,
+              cancellation: cancellation,
+              joinDispatched: joinDispatched,
+            ),
+    );
+  }
+
+  Future<ThreadPage> _refreshThreadPageFlight(
+    String threadId,
+    PageLocator locator, {
+    required RequestPriority priority,
+    required String? scope,
+    required ForumCancellation? cancellation,
+    required bool joinDispatched,
+  }) {
+    var seq = 0;
+    return _coalesce(
+      _threadPageFlights,
+      _threadPageKey(threadId, locator),
+      (shared) {
+        seq = ++_threadPageDispatchSeq;
+        return adapter.fetchThreadPage(threadId, locator, cancellation: shared);
+      },
       priority: priority,
       scope: scope,
       cancellation: cancellation,
+      joinDispatched: joinDispatched,
+      // One write per flight. Overlapping flights commit in dispatch order.
+      within: (response, _) => _commitThreadPage(threadId, response, () => seq),
     );
-    return _saveThreadPage(fresh);
+  }
+
+  static String _threadPageKey(String threadId, PageLocator locator) =>
+      switch (locator) {
+        PageNumber(:final page) => '$threadId:p:$page',
+        LastPage() => '$threadId:last',
+        ContainingPost(:final postId) => '$threadId:post:$postId',
+      };
+
+  Future<ThreadPage> _commitThreadPage(
+    String threadId,
+    Future<ThreadPage> response,
+    int Function() dispatchSeq,
+  ) async {
+    _threadPageActiveFlights[threadId] =
+        (_threadPageActiveFlights[threadId] ?? 0) + 1;
+    try {
+      final fresh = await response;
+      final seq = dispatchSeq();
+      final committed = _threadPageCommittedSeq.putIfAbsent(
+        threadId,
+        () => <int, int>{},
+      );
+      if ((committed[fresh.page] ?? 0) > seq) {
+        // A later request already committed this page. Serve the newer copy.
+        final newer = await _readCachedThreadPage(
+          threadId,
+          PageNumber(fresh.page),
+        );
+        return newer?.page ?? fresh;
+      }
+      committed[fresh.page] = seq;
+      _rememberTotalPages(threadId, fresh.totalPages);
+      return await _saveThreadPage(fresh);
+    } finally {
+      final active = (_threadPageActiveFlights[threadId] ?? 1) - 1;
+      if (active <= 0) {
+        _threadPageActiveFlights.remove(threadId);
+        _threadPageCommittedSeq.remove(threadId);
+      } else {
+        _threadPageActiveFlights[threadId] = active;
+      }
+    }
   }
 
   /// Only reads or reconciles body pages. Never commits a board list snapshot.
@@ -1797,8 +2056,9 @@ class ForumRepository {
       );
     }
 
-    final remotePage = await scheduler.schedule(
-      () => source.searchThreads(query, cancellation: cancellation),
+    final remotePage = await _searchRemote(
+      source,
+      query,
       cancellation: cancellation,
     );
     final local = query.keyword.trim().isEmpty
@@ -1832,15 +2092,50 @@ class ForumRepository {
   Future<ForumSearchPage> searchForumRemoteOnly(
     ForumSearchQuery query, {
     ForumCancellation? cancellation,
+    bool force = false,
   }) async {
     final source = adapter;
     if (source is! SearchForumAdapter) {
       throw const ParseException('当前论坛适配器暂不支持远端搜索');
     }
-    return scheduler.schedule(
-      () => source.searchThreads(query, cancellation: cancellation),
+    return _searchRemote(
+      source,
+      query,
       cancellation: cancellation,
+      force: force,
     );
+  }
+
+  /// Identical queries share one request and reuse a recent success, which
+  /// also keeps repeated searches clear of the forum's flood control.
+  /// [force] (an explicit search) skips the memo and in-flight responses.
+  Future<ForumSearchPage> _searchRemote(
+    SearchForumAdapter source,
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+    bool force = false,
+  }) async {
+    final key = [
+      query.keyword.trim(),
+      query.boardId,
+      query.days,
+      query.sort.name,
+      query.searchType.name,
+      query.filter.name,
+      query.authorName,
+      query.pagePath,
+    ].join('\u0001');
+    final cached = force ? null : _remoteSearchCache.get(key);
+    if (cached != null) return cached;
+    final page = await _coalesce(
+      _remoteSearchFlights,
+      key,
+      (shared) => source.searchThreads(query, cancellation: shared),
+      cancellation: cancellation,
+      joinDispatched: !force,
+    );
+    _remoteSearchCache.put(key, page);
+    return page;
   }
 
   /// Resolves a remote post ID (`gotopost.php?pid=...`) into `(threadId, page)`.
@@ -1858,10 +2153,16 @@ class ForumRepository {
     }
     final source = adapter;
     if (source is! SearchForumAdapter) return null;
-    return scheduler.schedule(
-      () => source.resolvePostLocation(postId, cancellation: cancellation),
+    final known = _postLocationCache.get(postId);
+    if (known != null) return known;
+    final resolved = await _coalesce(
+      _postLocationFlights,
+      postId,
+      (shared) => source.resolvePostLocation(postId, cancellation: shared),
       cancellation: cancellation,
     );
+    if (resolved != null) _postLocationCache.put(postId, resolved);
+    return resolved;
   }
 
   /// Batch-loads local-only metadata, OP excerpt, and reading breakpoint for

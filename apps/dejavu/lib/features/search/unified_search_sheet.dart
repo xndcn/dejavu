@@ -563,7 +563,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
   }
 
-  Future<void> _runRemoteSearch({bool loadMore = false}) async {
+  /// [force] is the explicit search button: always ask the forum. Mode and
+  /// filter changes may reuse a recent identical result.
+  Future<void> _runRemoteSearch({
+    bool loadMore = false,
+    bool force = false,
+  }) async {
     final keyword = _queryCtrl.text.trim();
     if (keyword.isEmpty) return;
     final nextPath = loadMore ? _remotePage?.nextPagePath : null;
@@ -600,6 +605,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           pagePath: nextPath,
         ),
         cancellation: cancel,
+        force: force,
       );
       if (!mounted || cancel.isCancelled) return;
       final allowed = _allowedBoardIdsForFilter(_boardFilter);
@@ -1485,7 +1491,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               variant: EditorialButtonVariant.primary,
               onPressed: _remoteLoading || _queryCtrl.text.trim().isEmpty
                   ? null
-                  : () => unawaited(_runRemoteSearch()),
+                  : () => unawaited(_runRemoteSearch(force: true)),
             ),
           ],
           if (widget.isDialog) ...<Widget>[

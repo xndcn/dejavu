@@ -1002,6 +1002,91 @@ void main() {
     },
   );
 
+  group('boundary paging is local-first', () {
+    final now = DateTime.utc(2026, 12, 16);
+    Map<int, ThreadPage> twoTallPages() => {
+      1: _datedPage(1, [
+        for (var i = 1; i <= 3; i++) _datedFloor(i, now, tall: true),
+      ]),
+      2: _datedPage(2, [
+        for (var i = 4; i <= 6; i++) _datedFloor(i, now, tall: true),
+      ]),
+    };
+
+    Future<void> scrollToEnd(WidgetTester tester) async {
+      final controller = tester
+          .widget<CustomScrollView>(find.byType(CustomScrollView))
+          .controller!;
+      for (var i = 0; i < 6; i++) {
+        controller.jumpTo(controller.position.maxScrollExtent);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pumpAndSettle();
+        if (find
+            .byKey(const Key('floor_header_dated_4'))
+            .evaluate()
+            .isNotEmpty) {
+          return;
+        }
+      }
+    }
+
+    testWidgets('the next page reuses the read-ahead instead of refetching', (
+      tester,
+    ) async {
+      final reader = await _newRepliesTestReader(
+        tester,
+        twoTallPages(),
+        clock: () => now,
+      );
+      await reader.open(
+        const ThreadSelection(threadId: 'dated', locator: PageNumber(1)),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      expect(reader.adapter.requestedLocators, [
+        const PageNumber(1),
+        const PageNumber(2),
+      ]);
+      await scrollToEnd(tester);
+      expect(find.byKey(const Key('floor_header_dated_4')), findsOneWidget);
+      // Exactly one download of page 2: the prefetch.
+      expect(reader.adapter.requestedLocators, [
+        const PageNumber(1),
+        const PageNumber(2),
+      ]);
+      await reader.close();
+    });
+
+    testWidgets('an offline boundary still mounts the cached page', (
+      tester,
+    ) async {
+      final reader = await _newRepliesTestReader(
+        tester,
+        twoTallPages(),
+        clock: () => now,
+      );
+      await tester.runAsync(() async {
+        await reader.repository.refreshThreadPage('dated', const PageNumber(1));
+        await reader.repository.refreshThreadPage('dated', const PageNumber(2));
+      });
+      reader.adapter
+        ..requestedLocators.clear()
+        ..offline = true;
+      await reader.open(
+        const ThreadSelection(threadId: 'dated', locator: PageNumber(1)),
+      );
+      await scrollToEnd(tester);
+      expect(find.byKey(const Key('floor_header_dated_4')), findsOneWidget);
+      expect(reader.adapter.requestedLocators, isEmpty);
+      await reader.close();
+    });
+  });
+
   testWidgets(
     'reply entry preserves a scrolled cache preview until the reader accepts',
     (tester) async {

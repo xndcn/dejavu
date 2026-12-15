@@ -241,19 +241,29 @@ class _FakeWritableAdapter
     );
   }
 
+  int myThreadCalls = 0;
+  int myPostCalls = 0;
+
   @override
   Future<MyThreadsPage> fetchMyThreads({
     int page = 1,
     String? pagePath,
     ForumCancellation? cancellation,
-  }) async => MyThreadsPage(items: myThreads, page: page, totalPages: 1);
+  }) async {
+    myThreadCalls++;
+    return MyThreadsPage(items: myThreads, page: page, totalPages: 1);
+  }
 
   @override
   Future<MyPostsPage> fetchMyPosts({
     int page = 1,
     String? pagePath,
     ForumCancellation? cancellation,
-  }) async => MyPostsPage(items: myPosts, page: page, totalPages: 1);
+  }) async {
+    myPostCalls++;
+    return MyPostsPage(items: myPosts, page: page, totalPages: 1);
+  }
+
   @override
   Uri threadWebUri(String threadId, {String? postId}) =>
       Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=$threadId');
@@ -1384,6 +1394,46 @@ void main() {
         expect(adapter.submittedThreads, hasLength(1));
         expect(adapter.submittedThreads.single.typeId, '1');
         expect(adapter.submittedThreads.single.body, '成色极佳欢迎询问');
+      },
+    );
+
+    testWidgets(
+      'reopening My Activity within the mirror TTL reuses the local mirror',
+      (tester) async {
+        final adapter = _FakeWritableAdapter(
+          threadPages: <int, ThreadPage>{1: _sampleThreadPage()},
+        );
+        final deps = await _createDeps(adapter);
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 50));
+          deps.scheduler.close();
+          deps.disposeImages();
+          await tester.runAsync(deps.database.close);
+        });
+        Future<void> settle() async {
+          await tester.pump();
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 40)),
+          );
+          await tester.pump(const Duration(milliseconds: 200));
+        }
+
+        await tester.pumpWidget(_appShell(deps, const MyActivityPage()));
+        await settle();
+        expect((adapter.myThreadCalls, adapter.myPostCalls), (1, 1));
+
+        // Same session, same provider scope: leaving and coming back is free.
+        await tester.pumpWidget(_appShell(deps, const SizedBox()));
+        await tester.pumpWidget(_appShell(deps, const MyActivityPage()));
+        await settle();
+        expect((adapter.myThreadCalls, adapter.myPostCalls), (1, 1));
+
+        // The explicit sync button always asks the forum.
+        await tester.tap(find.byKey(const Key('activity_sync_btn')));
+        await settle();
+        expect(adapter.myThreadCalls, 2);
+        expect(tester.takeException(), isNull);
       },
     );
 

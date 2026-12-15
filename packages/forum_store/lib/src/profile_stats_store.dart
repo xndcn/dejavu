@@ -7,6 +7,7 @@ import 'package:forum_core/forum_core.dart';
 import 'collections_store.dart';
 import 'database.dart';
 import 'request_scheduler.dart';
+import 'single_flight.dart';
 
 /// Sort modes for local reading footprint history.
 enum FootprintSort {
@@ -369,6 +370,8 @@ class ProfileStatsStore {
   BoardCatalog _catalog(String siteId) =>
       catalog?.siteId == siteId ? catalog! : siteBoardCatalog(siteId);
   final DateTime Function() _clock;
+  final SingleFlight<String, UserProfile> _profileFlights =
+      SingleFlight<String, UserProfile>();
 
   Stream<void> get readingChanges => _db
       .tableUpdates(
@@ -943,12 +946,25 @@ class ProfileStatsStore {
         cached == null || _clock().toUtc().difference(cached.fetchedAt) >= ttl;
     if (!force && !isStale) return;
 
-    final fresh = await scheduler.schedule(
-      () => adapter.fetchUserProfile(userId),
-      priority: RequestPriority.user,
-      scope: scope,
+    // The dossier sheet, settings and hover cards share one request per member,
+    // and the response is written once.
+    final fresh = await _profileFlights.run(
+      '$siteId:$userId',
+      (flight) async {
+        final profile = await scheduler.schedule(
+          () {
+            flight.markDispatched();
+            return adapter.fetchUserProfile(userId);
+          },
+          cancellation: flight.cancellation,
+          promotion: flight.promotion,
+        );
+        await saveCachedProfile(siteId, profile);
+        return profile;
+      },
+      queuedCancellation: scope == null ? null : scheduler.scopeSignal(scope),
+      joinDispatched: !force,
     );
-    await saveCachedProfile(siteId, fresh);
     yield fresh;
   }
 

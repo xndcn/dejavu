@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
 > 状态：Schema v25（阅读记录保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v24 无损升级）
-> 核对日期：2026-12-15
+> 核对日期：2026-12-16
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
@@ -18,6 +18,7 @@
 | 本地阅读洞察、足迹、成员全量发言库/行为统计、成员本地交集与档案 SWR 缓存 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | `packages/forum_store/test/profile_stats_store_test.dart` |
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
 | 并发调度与统一预取 | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart)、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | `forum_store_test.dart` |
+| 请求合并、本地优先与缓存有效期（详见 [`cache.md`](cache.md)） | [`single_flight.dart`](../../packages/forum_store/lib/src/single_flight.dart)、[`memory_cache.dart`](../../packages/forum_store/lib/src/memory_cache.dart)、[`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `request_coalescing_test.dart` |
 | 容量淘汰与历史清理 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) | `forum_store_test.dart` |
 
 ## 关键契约
@@ -36,6 +37,10 @@
 
 - Schema v4 增加 `member_topic_page`。作者搜索按站点、作者和页号保存服务端实际返回的有序结果、总数和分页游标。重启可恢复连续的缓存页；新搜索失败保留旧结果，首页成员和顺序未变的后台刷新保留后续页，显式刷新成功或结果集变化后重新分页。[Repository](../../packages/forum_store/lib/src/forum_repository.dart)、[迁移及离线回归](../../packages/forum_store/test/profile_stats_store_test.dart)
 - 显式标记已读在单事务内补齐缺失的主题元数据并保存断点；版块列表归属和现有断点保留。旧版已有断点但缺少元数据时，足迹按帖子 ID 提供续读入口。
+
+## 取数、缓存与请求合并
+
+正文页单飞、列表与搜索合并、本地优先读取、各缓存有效期与新增取数入口检查清单统一见 [`cache.md`](cache.md)。本文件只描述表结构与落盘语义。
 
 ## Schema v5 与用户资产
 
@@ -148,7 +153,7 @@
 - [StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 将「列表微摘要缓存」列入 `kProtectedTables`。淘汰正文和清理历史均保留，禁止调试台清空及 [Agent 直接查物理表](../../packages/forum_store/lib/src/agent_sql_executor.dart)。见 [升级、订阅与保护回归](../../packages/forum_store/test/thread_gist_store_test.dart) 和 [检查器测试](../../packages/forum_store/test/storage_inspector_test.dart)。
 - [ForumRepository.loadThreadPostsForGist](../../packages/forum_store/lib/src/forum_repository.dart) 仅在缺首楼时取第 1 页，末页按 TTL、回复增量、末回时间或显式刷新决定是否请求 `LastPage`，新取的单页帖无需再请求。统一走 `refreshThreadPage` 的预取优先级，既不写阅读断点，也不调用列表刷新、提交或写入 `board_list_page_cache`。[冻结快照回归](../../packages/forum_store/test/forum_store_test.dart)
 
-- 列表悬停和触摸意图通过 [Prefetcher.prefetchThreadPage](../../packages/forum_store/lib/src/prefetcher.dart) 的 `reuseFresh` 选项复用正文 SWR 判断。右键菜单退场恢复悬停时，已有的首末页在有效期内不再重复抓取。需要更新时 [watchThreadPage](../../packages/forum_store/lib/src/forum_repository.dart) 保留预取优先级和取消作用域。阅读器预取沿用原有行为。[缓存复用测试](../../packages/forum_store/test/forum_store_test.dart)
+- 列表悬停、触摸意图、阅读器邻页预取与微图停留预窥统一经 [Prefetcher.prefetchThreadPage](../../packages/forum_store/lib/src/prefetcher.dart) 或 `watchThreadPage` 走正文 SWR 判断，有效期内的本地页零请求。右键菜单退场恢复悬停时，已有的首末页不再重复抓取。需要更新时 [watchThreadPage](../../packages/forum_store/lib/src/forum_repository.dart) 保留预取优先级和取消作用域。[缓存复用测试](../../packages/forum_store/test/forum_store_test.dart) · [请求合并测试](../../packages/forum_store/test/request_coalescing_test.dart)
 
 ## Schema v24 · AI 划线批注
 

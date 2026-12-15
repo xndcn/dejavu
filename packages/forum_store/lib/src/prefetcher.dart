@@ -20,28 +20,15 @@ class Prefetcher {
 
   List<String> get inFlightKeys => List.unmodifiable(_inFlight.keys);
 
-  Future<void> prefetchThreadListPage(
-    String boardId, {
-    required int page,
-    ThreadListMode mode = ThreadListMode.latest,
-    String? scope,
-  }) {
-    final key = 'list:$boardId:${mode.name}:$page';
-    return _dedupe(key, () async {
-      await _repository.refreshThreadList(
-        boardId,
-        page: page,
-        mode: mode,
-        priority: RequestPriority.prefetch,
-        scope: scope,
-      );
-    });
-  }
-
+  /// Warms one thread page through the same SWR policy as the reader.
+  ///
+  /// A fresh local page costs zero requests. A stale or missing page joins the
+  /// repository's single flight at prefetch priority, so a reader that asks
+  /// for the same page while it is queued promotes it instead of downloading
+  /// it twice.
   Future<void> prefetchThreadPage(
     String threadId,
     PageLocator locator, {
-    bool reuseFresh = false,
     String? scope,
   }) {
     final locatorKey = switch (locator) {
@@ -50,27 +37,17 @@ class Prefetcher {
       ContainingPost(:final postId) => 'post:$postId',
     };
     final key = 'thread:$threadId:$locatorKey';
-    return _dedupe(key, () async {
-      if (reuseFresh) {
-        // A dismissed feed menu can immediately restore mouse hover. Avoid
-        // downloading the page that its action just populated.
-        await _repository
-            .watchThreadPage(
-              threadId,
-              locator,
-              priority: RequestPriority.prefetch,
-              scope: scope,
-            )
-            .drain<void>();
-        return;
-      }
-      await _repository.refreshThreadPage(
-        threadId,
-        locator,
-        priority: RequestPriority.prefetch,
-        scope: scope,
-      );
-    });
+    return _dedupe(
+      key,
+      () => _repository
+          .watchThreadPage(
+            threadId,
+            locator,
+            priority: RequestPriority.prefetch,
+            scope: scope,
+          )
+          .drain<void>(),
+    );
   }
 
   /// Prefetches the user's landing page for [threadId] (last read floor if present, else page 1).

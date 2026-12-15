@@ -519,16 +519,8 @@ void main() {
           expect(result.totalReplyCount, 45);
           await repo.loadThreadPostsForGist('A');
           final prefetcher = Prefetcher(repo);
-          await prefetcher.prefetchThreadPage(
-            'A',
-            const PageNumber(1),
-            reuseFresh: true,
-          );
-          await prefetcher.prefetchThreadPage(
-            'A',
-            const LastPage(),
-            reuseFresh: true,
-          );
+          await prefetcher.prefetchThreadPage('A', const PageNumber(1));
+          await prefetcher.prefetchThreadPage('A', const LastPage());
           expect(requested, [const PageNumber(1), const LastPage()]);
           await repo.loadThreadPostsForGist('A', forceRefreshTail: true);
           expect(requested, [
@@ -1655,7 +1647,6 @@ void main() {
           await Future.wait(<Future<void>>[
             prefetcher.prefetchThreadIntent('777', scope: 's1'),
             prefetcher.prefetchThreadIntent('777', scope: 's1'),
-            prefetcher.prefetchThreadListPage('2', page: 2, scope: 's1'),
           ]);
           expect(adapter.pageCalls, 1); // deduplicated!
 

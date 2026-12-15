@@ -192,6 +192,7 @@ final class AppDependencies {
              catalog: repository.catalog,
              reparser: repository.reparser,
              tradeEnabled: () => tradeExtensionPreference(prefs),
+             scheduler: scheduler,
            ),
        composeDraftStore = composeDraftStore ?? ComposeDraftStore(database),
        myActivityStore = myActivityStore ?? MyActivityStore(database),

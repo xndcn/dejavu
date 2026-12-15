@@ -26,6 +26,23 @@ final class RequestCancelledException implements Exception {
       : 'RequestCancelledException(scope: $scope)';
 }
 
+/// Lets a coalesced request raise its queued prefetch task to user priority.
+///
+/// A running task is never pre-empted. Promotion only moves a task that is
+/// still waiting in the prefetch queue to the tail of the user queue.
+final class RequestPromotion {
+  void Function()? _apply;
+  bool _requested = false;
+
+  bool get isRequested => _requested;
+
+  void promote() {
+    if (_requested) return;
+    _requested = true;
+    _apply?.call();
+  }
+}
+
 /// Coordinates forum HTTP requests with concurrency limits, jitter, priority,
 /// scope cancellation, and exponential backoff on [RateLimitedException].
 class RequestScheduler {
@@ -74,26 +91,38 @@ class RequestScheduler {
     RequestPriority priority = RequestPriority.user,
     String? scope,
     ForumCancellation? cancellation,
+    RequestPromotion? promotion,
   }) {
     if (_closed) {
       return Future<T>.error(
         const RequestCancelledException('scheduler_closed'),
       );
     }
-    final task = _ScheduledTask<T>(
+    final effective = promotion?.isRequested == true
+        ? RequestPriority.user
+        : priority;
+    late final _ScheduledTask<T> task;
+    task = _ScheduledTask<T>(
       action: Zone.current.bindCallback(
-        () => ForumRequestContext.run(action, priority: priority.name),
+        () => ForumRequestContext.run(action, priority: task.priority.name),
       ),
       scope: scope,
+      priority: effective,
     );
     final detach = cancellation?.addListener(() {
       task.cancel();
       if (_userQueue.remove(task) || _prefetchQueue.remove(task)) _emit();
     });
-    if (priority == RequestPriority.user) {
+    if (effective == RequestPriority.user) {
       _userQueue.addLast(task);
     } else {
       _prefetchQueue.addLast(task);
+      promotion?._apply = () {
+        if (!_prefetchQueue.remove(task)) return;
+        task.priority = RequestPriority.user;
+        _userQueue.addLast(task);
+        _pump();
+      };
     }
     _pump();
     return detach == null
@@ -101,12 +130,27 @@ class RequestScheduler {
         : task.completer.future.whenComplete(detach);
   }
 
+  final Map<String, Set<void Function()>> _scopeListeners =
+      <String, Set<void Function()>>{};
+
   /// Cancels all queued tasks belonging to [scope].
+  ///
+  /// Coalesced callers that observe [scopeSignal] leave a shared request that
+  /// has not been dispatched yet. Running requests are never aborted by scope.
   void cancelScope(String scope) {
     _cancelFromQueue(_userQueue, scope);
     _cancelFromQueue(_prefetchQueue, scope);
+    final listeners = _scopeListeners.remove(scope);
+    if (listeners != null) {
+      for (final listener in List.of(listeners)) {
+        listener();
+      }
+    }
     _emit();
   }
+
+  /// Fires once on the next [cancelScope] for [scope].
+  ForumCancellation scopeSignal(String scope) => _ScopeSignal(this, scope);
 
   void _cancelFromQueue(Queue<_ScheduledTask<dynamic>> queue, String scope) {
     final retained = <_ScheduledTask<dynamic>>[];
@@ -215,11 +259,51 @@ class RequestScheduler {
   }
 }
 
+final class _ScopeSignal implements ForumCancellation {
+  _ScopeSignal(this._scheduler, this._scope);
+
+  final RequestScheduler _scheduler;
+  final String _scope;
+  bool _cancelled = false;
+
+  @override
+  bool get isCancelled => _cancelled;
+
+  @override
+  void Function() addListener(void Function() listener) {
+    if (_cancelled) {
+      scheduleMicrotask(listener);
+      return () {};
+    }
+    void fire() {
+      _cancelled = true;
+      listener();
+    }
+
+    final listeners = _scheduler._scopeListeners.putIfAbsent(
+      _scope,
+      () => <void Function()>{},
+    )..add(fire);
+    return () {
+      listeners.remove(fire);
+      if (listeners.isEmpty &&
+          identical(_scheduler._scopeListeners[_scope], listeners)) {
+        _scheduler._scopeListeners.remove(_scope);
+      }
+    };
+  }
+}
+
 final class _ScheduledTask<T> {
-  _ScheduledTask({required this.action, required this.scope});
+  _ScheduledTask({
+    required this.action,
+    required this.scope,
+    required this.priority,
+  });
 
   final Future<T> Function() action;
   final String? scope;
+  RequestPriority priority;
   final Completer<T> completer = Completer<T>();
   bool cancelled = false;
 

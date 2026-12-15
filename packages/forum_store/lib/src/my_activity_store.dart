@@ -174,6 +174,32 @@ class MyActivityStore {
     });
   }
 
+  /// How long an on-open sync may trust the local mirror.
+  static const Duration mirrorTtl = Duration(minutes: 5);
+
+  /// Whether a mirror synced at [syncedAt] can still be shown without asking
+  /// the forum: within [ttl] and no post written from this device since.
+  /// Explicit syncs ignore this.
+  Future<bool> isMirrorFresh(
+    String siteId, {
+    required DateTime syncedAt,
+    Duration ttl = mirrorTtl,
+  }) async {
+    if (_clock().toUtc().difference(syncedAt.toUtc()) > ttl) return false;
+    final since = syncedAt.toUtc().millisecondsSinceEpoch;
+    final authored =
+        await (_db.selectOnly(_db.authoredPostSourceTable)
+              ..addColumns([_db.authoredPostSourceTable.postId])
+              ..where(
+                _db.authoredPostSourceTable.siteId.equals(siteId) &
+                    _db.authoredPostSourceTable.updatedAtMs
+                        .isBiggerOrEqualValue(since),
+              )
+              ..limit(1))
+            .getSingleOrNull();
+    return authored == null;
+  }
+
   Future<void> replaceMyThreads(
     String siteId,
     List<MyThreadEntry> items, {

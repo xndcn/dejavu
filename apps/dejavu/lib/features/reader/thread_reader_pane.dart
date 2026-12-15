@@ -862,26 +862,35 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     final threadId = widget.selection.threadId;
     final gen = _generation;
     _minimapPrefetchCancel?.cancel();
+    _minimapPrefetchCancel = null;
+    // The mounted page already feeds the minimap.
+    if (_loadedPages.containsKey(page)) return;
     _minimapPrefetchCancel = cancelToken;
     try {
-      final fetched = await _readingRepository.refreshThreadPage(
+      // Local-first: a cached page paints at once and only a stale page
+      // revalidates, sharing the request with a scroll that reaches it.
+      final pages = _readingRepository.watchThreadPage(
         threadId,
         PageNumber(page),
         priority: RequestPriority.prefetch,
         scope: '$_scopeKey:minimap_peek',
         cancellation: cancelToken,
       );
-      if (cancelToken.isCancelled ||
-          !mounted ||
-          gen != _generation ||
-          widget.selection.threadId != threadId) {
-        return;
+      await for (final fetched in pages) {
+        if (cancelToken.isCancelled ||
+            !mounted ||
+            gen != _generation ||
+            widget.selection.threadId != threadId) {
+          return;
+        }
+        setState(() {
+          _minimapCachedPages[fetched.page] = fetched.posts;
+          if (fetched.totalPages > _totalPages) {
+            _totalPages = fetched.totalPages;
+          }
+          _minimapRevision++;
+        });
       }
-      setState(() {
-        _minimapCachedPages[fetched.page] = fetched.posts;
-        if (fetched.totalPages > _totalPages) _totalPages = fetched.totalPages;
-        _minimapRevision++;
-      });
     } catch (_) {
       // Cancelled or transient network error during speculative dwell peek.
     } finally {
@@ -3247,76 +3256,127 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   }
 
   /// Appends `maxLoadedPage + 1` smoothly to the bottom of the list.
-  Future<void> _loadNextPage() async {
-    final nextPage = _maxLoadedPage + 1;
-    if (nextPage > _totalPages || _loadingPages.contains(nextPage)) return;
-    final gen = _generation;
-    setState(() => _loadingPages.add(nextPage));
-
-    try {
-      final repo = ref.read(forumRepositoryProvider);
-      final page = await repo.refreshThreadPage(
-        widget.selection.threadId,
-        PageNumber(nextPage),
-        scope: _scopeKey,
-      );
-      if (!mounted || gen != _generation) return;
-      setState(() {
-        _loadingPages.remove(nextPage);
-        _storePage(page);
-      });
-    } catch (_) {
-      if (!mounted || gen != _generation) return;
-      setState(() => _loadingPages.remove(nextPage));
-    }
-  }
+  Future<void> _loadNextPage() =>
+      _loadAdjacentPage(_maxLoadedPage + 1, prepend: false);
 
   /// Prepends `minLoadedPage - 1` above the current viewport with strict
   /// pixel-compensated anchor locking (`<= 0.5px` drift, max 20 frames).
-  Future<void> _loadPreviousPage() async {
-    final prevPage = _minLoadedPage - 1;
-    if (prevPage < 1 || _loadingPages.contains(prevPage)) return;
+  Future<void> _loadPreviousPage() =>
+      _loadAdjacentPage(_minLoadedPage - 1, prepend: true);
+
+  /// Local-first boundary paging.
+  ///
+  /// The first SWR emission mounts the cached or prefetched page without a
+  /// network round trip. A stale or missing page joins the repository's
+  /// single flight, promoting a queued prefetch of the same page instead of
+  /// downloading it again. A background revalidation is merged with the
+  /// viewport anchored, and its failure keeps the local page on screen.
+  Future<void> _loadAdjacentPage(
+    int pageNumber, {
+    required bool prepend,
+  }) async {
+    if (pageNumber < 1 ||
+        pageNumber > _totalPages ||
+        _loadingPages.contains(pageNumber)) {
+      return;
+    }
     final gen = _generation;
-    setState(() => _loadingPages.add(prevPage));
-
+    final threadId = widget.selection.threadId;
+    setState(() => _loadingPages.add(pageNumber));
+    var shown = false;
+    bool retired() => !mounted || gen != _generation;
     try {
-      final repo = ref.read(forumRepositoryProvider);
-      final page = await repo.refreshThreadPage(
-        widget.selection.threadId,
-        PageNumber(prevPage),
+      final pages = _readingRepository.watchThreadPage(
+        threadId,
+        PageNumber(pageNumber),
         scope: _scopeKey,
+        cancellation: _anchorCancel,
       );
-      if (!mounted || gen != _generation) return;
-
-      // A cache hit can complete between a scroll notification and layout.
-      // Sample the floor for the new scroll offset before inserting the page.
-      await WidgetsBinding.instance.endOfFrame;
-      if (!mounted || gen != _generation) return;
-      final anchor = _captureTopVisibleAnchor();
-      final oldMaxExtent = _scrollController.hasClients
-          ? _scrollController.position.maxScrollExtent
-          : 0.0;
-      final oldPixels = _scrollController.hasClients
-          ? _scrollController.position.pixels
-          : 0.0;
-
-      setState(() {
-        _loadingPages.remove(prevPage);
-        _storePage(page);
-      });
-
-      if (anchor != null && _scrollController.hasClients) {
-        _stabilizePrependAnchor(
-          postId: anchor.postId,
-          targetViewportTop: anchor.viewportTop,
-          oldMaxExtent: oldMaxExtent,
-          oldPixels: oldPixels,
+      await for (final page in pages) {
+        if (retired()) return;
+        // Appends grow below the reader and never move the viewport. Only a
+        // page that sits wholly above the top floor needs anchor correction;
+        // correcting an append would also stop an active fling.
+        await _mountAdjacentPage(
+          page,
+          requested: pageNumber,
+          keepViewport: prepend || (shown && _isAboveViewport(page)),
+          generation: gen,
         );
+        if (retired()) return;
+        if (!shown && !prepend) _prefetchFollowingPage(page);
+        shown = true;
       }
     } catch (_) {
-      if (!mounted || gen != _generation) return;
-      setState(() => _loadingPages.remove(prevPage));
+      // A failed revalidation keeps the local page; a miss leaves the pager.
+    } finally {
+      if (!retired() && _loadingPages.contains(pageNumber)) {
+        setState(() => _loadingPages.remove(pageNumber));
+      }
     }
+  }
+
+  Future<void> _mountAdjacentPage(
+    ThreadPage page, {
+    required int requested,
+    required bool keepViewport,
+    required int generation,
+  }) async {
+    if (!keepViewport) {
+      setState(() {
+        _loadingPages.remove(requested);
+        _storePage(page);
+      });
+      return;
+    }
+    // A cache hit can complete between a scroll notification and layout.
+    // Sample the floor for the new scroll offset before inserting the page.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || generation != _generation) return;
+    final anchor = _captureTopVisibleAnchor();
+    final oldMaxExtent = _scrollController.hasClients
+        ? _scrollController.position.maxScrollExtent
+        : 0.0;
+    final oldPixels = _scrollController.hasClients
+        ? _scrollController.position.pixels
+        : 0.0;
+
+    setState(() {
+      _loadingPages.remove(requested);
+      _storePage(page);
+    });
+
+    if (anchor != null && _scrollController.hasClients) {
+      _stabilizePrependAnchor(
+        postId: anchor.postId,
+        targetViewportTop: anchor.viewportTop,
+        oldMaxExtent: oldMaxExtent,
+        oldPixels: oldPixels,
+      );
+    }
+  }
+
+  bool _isAboveViewport(ThreadPage page) {
+    final last = page.posts.lastOrNull;
+    final index = _listController.isAttached
+        ? _listController.visibleRange?.$1
+        : null;
+    final posts = _visiblePosts;
+    if (last == null || index == null || index >= posts.length) return false;
+    return posts[index].sortKey > last.sortKey;
+  }
+
+  /// Keeps one page of read-ahead while the reader scrolls forward.
+  void _prefetchFollowingPage(ThreadPage page) {
+    final next = page.page + 1;
+    if (next > _totalPages || _loadedPages.containsKey(next)) return;
+    unawaited(
+      _prefetcher.prefetchThreadPage(
+        widget.selection.threadId,
+        PageNumber(next),
+        scope: _scopeKey,
+      ),
+    );
   }
 
   ({String postId, double viewportTop})? _captureTopVisibleAnchor() {
