@@ -147,6 +147,24 @@ final class LlmChunk {
 
 /// Cooperative cancellation token enabling instant stream & request abort.
 class LlmCancelToken implements ForumCancellation {
+  final _forumCalls = <LlmCancelToken>{};
+
+  /// Skip in-flight forum tools without cancelling synthesis or later turns.
+  void skipForumSync() {
+    for (final child in _forumCalls.toList()) {
+      child.cancel();
+    }
+  }
+
+  void Function() attachForumCall(LlmCancelToken child) {
+    _forumCalls.add(child);
+    final detach = addListener(child.cancel);
+    return () {
+      detach();
+      _forumCalls.remove(child);
+    };
+  }
+
   final _visualCalls = <LlmCancelToken>{};
   void skipImages() {
     for (final token in _visualCalls.toList()) {

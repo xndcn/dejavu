@@ -245,3 +245,9 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 [SQL 工具](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 将 scopedBoardIds 或 visibleBoardIds 经 [AgentForumContext.expandedBoards](../../packages/ai_core/lib/src/agent_tools.dart) 展开到自身及后代，交给 [执行器](../../packages/forum_store/lib/src/agent_sql_executor.dart)。null 不限，空集合与未知 ID 不放行。帖子相关视图按版块或可见 tid 过滤。受限时聚合档案只显示明确匹配的单版记录。两个 MATCH 索引均从可见行重建 TEMP 表，禁止指定 main。[ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 优先资料昵称，其后用最新非空缓存发言或发帖昵称，再退 UID。同步全部失败不得宣称可读，部分成功明示两种计数。[零 Token 回归和真实工作流评测](ai-evals.md)。
 
 [原始工具编码](../../apps/dejavu/tool/simulated_forum/capture.dart) 与[解码](../../apps/dejavu/tool/simulated_forum/snapshot.dart) 重导出应用层共用的 snapshot-v1 实现。独立 CLI 的参数与默认数据保持不变。[调试台回流契约](ai-evals.md#调试台回流)。
+
+## 书写坞站内判重
+
+[站内判重](../../packages/ai_core/lib/src/forum_research_agent.dart) 的工具集合为 `sql`、`sh` 和可关闭的 `forum_sync`，沿用 VFS 的搜索去重、六次会话额度与论坛冷却策略。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留本轮站内搜索是否实际到达远端及返回的主题元数据。[取消令牌](../../packages/ai_core/lib/src/llm_provider.dart) 为每个同步调用派生子令牌，停止整轮时同步取消，跳过时只结束当前在途同步并将跳过回执交给模型。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 在判重启用 `prePostCheck`，按需补齐首页，多页时检查末页。其他场景沿用原有预窥策略。[工具回归](../../packages/ai_core/test/forum_research_agent_test.dart) 和[真实 Drift 首末页回归](../../apps/dejavu/test/forum_agent_context_test.dart)
+
+[判重专用上下文](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 将虚拟 Shell 中的版块目录和作者主题限制在本机缓存。显式 forum_sync 可用同一子令牌补查作者，回放适配器同样[响应取消](../../apps/dejavu/tool/simulated_forum/remote.dart)。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留搜索列表给出的回复数，预窥新帖时不让只有正文的临时零回复数覆盖已知值。[判重回归](../../packages/ai_core/test/forum_research_agent_test.dart)

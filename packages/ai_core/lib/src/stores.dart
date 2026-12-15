@@ -29,6 +29,8 @@ enum AiFeature {
   memberProfile,
   debugProbe,
   imageReading,
+  composerAssist,
+  prePostDuplicateCheck,
 }
 
 final class AiBudgetConfig {

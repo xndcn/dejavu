@@ -88,6 +88,7 @@ class _FeedStubAdapter implements UserProfileAdapter {
   Future<UserThreadsPage> fetchUserThreads(
     String userId, {
     String? pagePath,
+    ForumCancellation? cancellation,
   }) async => UserThreadsPage(
     userId: userId,
     page: 1,

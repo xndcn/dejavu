@@ -264,9 +264,10 @@ final class SimulatedRemote
   Future<UserThreadsPage> fetchUserThreads(
     String userId, {
     String? pagePath,
+    ForumCancellation? cancellation,
   }) async {
     final page = _page(pagePath);
-    await _request(RemoteOperation.author, userId, 'page=$page');
+    await _request(RemoteOperation.author, userId, 'page=$page', cancellation);
     final rows = _list()..removeWhere((t) => t.authorId != userId);
     return UserThreadsPage(
       userId: userId,

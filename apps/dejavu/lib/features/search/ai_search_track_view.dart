@@ -183,18 +183,29 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         res.status == AiTaskStartStatus.unconfigured) {
       setState(() => _localNotice = res.message ?? '无法启动 AI 搜索任务');
     } else {
+      // On a compact handoff the keyboard can occupy nearly the whole
+      // answer area. Keep the input open on failure so it can be corrected.
+      if (!widget.isDialog &&
+          (widget.activeSession?.id.startsWith(
+                PrePostDuplicateCheckResult.artifactIdPrefix,
+              ) ??
+              false)) {
+        widget.draftFocus.unfocus();
+      }
       widget.draftController.clear();
       widget.onDismissExternalNotice?.call();
       setState(() => _localNotice = null);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_scrollCtrl.hasClients) {
-          final reduceMotion = MediaQuery.disableAnimationsOf(context);
+          final end = _scrollCtrl.position.maxScrollExtent;
+          if (MediaQuery.disableAnimationsOf(context)) {
+            _scrollCtrl.jumpTo(end);
+            return;
+          }
           unawaited(
             _scrollCtrl.animateTo(
-              _scrollCtrl.position.maxScrollExtent,
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 220),
+              end,
+              duration: const Duration(milliseconds: 220),
               curve: Curves.easeOutCubic,
             ),
           );

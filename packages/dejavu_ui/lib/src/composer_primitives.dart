@@ -331,6 +331,9 @@ class EditorialComposerToolbar extends StatelessWidget {
     this.allowSplit = false,
     this.canAttach = true,
     this.attachmentCount = 0,
+    this.aiActive = false,
+    this.aiAvailable = true,
+    this.onToggleAi,
     this.trailingActions = const <Widget>[],
   });
 
@@ -344,6 +347,8 @@ class EditorialComposerToolbar extends StatelessWidget {
   final bool allowSplit;
   final bool canAttach;
   final int attachmentCount;
+  final bool aiActive, aiAvailable;
+  final VoidCallback? onToggleAi;
   final List<Widget> trailingActions;
 
   @override
@@ -405,105 +410,186 @@ class EditorialComposerToolbar extends StatelessWidget {
       ),
     ];
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final small = compact || constraints.maxWidth < 520;
+        final tight = constraints.maxWidth < 410;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    if (compact && onToggleFormatting != null)
-                      _ToolbarTextIconButton(
-                        label: 'Aa',
-                        active: showFormatting,
-                        tooltip: showFormatting ? '收起格式条' : '展开格式条',
-                        onTap: onToggleFormatting!,
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (compact && onToggleFormatting != null)
+                                _ToolbarTextIconButton(
+                                  label: 'Aa',
+                                  active: showFormatting,
+                                  tooltip: showFormatting ? '收起格式条' : '展开格式条',
+                                  onTap: onToggleFormatting!,
+                                ),
+                              if (!compact) ...formatButtons,
+                            ],
+                          ),
+                        ),
                       ),
-                    if (!compact) ...formatButtons,
-                    if (canAttach) ...<Widget>[
-                      if (!compact)
+                      if (canAttach)
+                        _ToolbarIconButton(
+                          icon: FLucideIcons.imagePlus,
+                          tooltip: '添加配图',
+                          badge: attachmentCount > 0 && !tight
+                              ? '$attachmentCount'
+                              : null,
+                          onTap: onPickImage,
+                        ),
+                      if (onToggleAi != null) ...[
                         Container(
                           width: 1,
                           height: 16,
-                          margin: const EdgeInsets.symmetric(horizontal: 6),
                           color: tokens.borderSubtle,
+                          margin: EdgeInsets.symmetric(
+                            horizontal: tight ? 3 : 6,
+                          ),
                         ),
-                      _ToolbarIconButton(
-                        icon: FLucideIcons.imagePlus,
-                        tooltip: '添加配图',
-                        badge: attachmentCount > 0 ? '$attachmentCount' : null,
-                        onTap: onPickImage,
-                      ),
+                        Tooltip(
+                          message: '书写坞 AI 助手 (Ctrl+J)',
+                          child: Semantics(
+                            button: true,
+                            selected: aiActive,
+                            child: InkWell(
+                              key: const Key('composer_toolbar_ai_btn'),
+                              onTap: aiAvailable ? onToggleAi : null,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                              child: Container(
+                                height: 28,
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: small ? 6 : 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.accentAiSoft,
+                                  borderRadius: BorderRadius.circular(
+                                    DejavuThemeTokens.rPill,
+                                  ),
+                                  border: Border.all(
+                                    color: aiActive
+                                        ? tokens.accentAi
+                                        : tokens.accentAiBorder,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      FLucideIcons.sparkles,
+                                      size: 14,
+                                      color: tokens.accentAi,
+                                    ),
+                                    if (!small) ...[
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        'AI',
+                                        style: type.uiLabel.copyWith(
+                                          fontSize: 12,
+                                          color: tokens.accentAi,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            // Write | Preview (| Split) segmented toggle
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.bgSubtle,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  _ViewModeButton(
-                    label: '撰写',
-                    selected: viewMode == ComposerViewMode.write,
-                    onTap: () => onViewModeChanged(ComposerViewMode.write),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: constraints.maxWidth * (tight ? .32 : .41),
                   ),
-                  _ViewModeButton(
-                    label: '预览',
-                    selected: viewMode == ComposerViewMode.preview,
-                    onTap: () => onViewModeChanged(ComposerViewMode.preview),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child:
+                        // Write | Preview (| Split) segmented toggle
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: tokens.bgSubtle,
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rXs,
+                            ),
+                            border: Border.all(color: tokens.borderSubtle),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              _ViewModeButton(
+                                label: '撰写',
+                                selected: viewMode == ComposerViewMode.write,
+                                onTap: () =>
+                                    onViewModeChanged(ComposerViewMode.write),
+                              ),
+                              _ViewModeButton(
+                                label: '预览',
+                                selected: viewMode == ComposerViewMode.preview,
+                                onTap: () =>
+                                    onViewModeChanged(ComposerViewMode.preview),
+                              ),
+                              if (allowSplit)
+                                _ViewModeButton(
+                                  label: '分栏',
+                                  selected: viewMode == ComposerViewMode.split,
+                                  onTap: () =>
+                                      onViewModeChanged(ComposerViewMode.split),
+                                ),
+                            ],
+                          ),
+                        ),
                   ),
-                  if (allowSplit)
-                    _ViewModeButton(
-                      label: '分栏',
-                      selected: viewMode == ComposerViewMode.split,
-                      onTap: () => onViewModeChanged(ComposerViewMode.split),
-                    ),
+                ),
+                if (trailingActions.isNotEmpty) ...<Widget>[
+                  const SizedBox(width: 4),
+                  ...trailingActions,
                 ],
-              ),
+              ],
             ),
-            if (trailingActions.isNotEmpty) ...<Widget>[
-              const SizedBox(width: 4),
-              ...trailingActions,
-            ],
-          ],
-        ),
-        if (compact && showFullStrip)
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    ...formatButtons,
-                    const SizedBox(width: 4),
-                    Text(
-                      'Markdown',
-                      style: type.microCaps.copyWith(
-                        color: tokens.inkMuted,
-                        fontSize: 9.5,
-                      ),
+            if (compact && showFullStrip)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        ...formatButtons,
+                        const SizedBox(width: 4),
+                        Text(
+                          'Markdown',
+                          style: type.microCaps.copyWith(
+                            color: tokens.inkMuted,
+                            fontSize: 9.5,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
-      ],
+          ],
+        );
+      },
     );
   }
 }

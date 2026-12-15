@@ -1684,6 +1684,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   }
 
   bool _handleComposerEscape() {
+    if (_composerKey.currentState?.handleAiEscape() ?? false) return true;
     if (_replyDockMode == ReplyDockMode.expanded) {
       setState(() => _replyDockMode = ReplyDockMode.compact);
       return true;
@@ -6234,11 +6235,18 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                 children: <Widget>[
                   Expanded(child: canvasStack),
                   if (showDock)
-                    _buildDockedReplyComposer(
-                      canvasCtx,
-                      tokens,
-                      type,
-                      availableBodyHeight: bodyConstraints.maxHeight,
+                    // Keyboard insets can shrink the canvas faster than the
+                    // animated height of the dock. Bound every frame.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxHeight: bodyConstraints.maxHeight,
+                      ),
+                      child: _buildDockedReplyComposer(
+                        canvasCtx,
+                        tokens,
+                        type,
+                        availableBodyHeight: bodyConstraints.maxHeight,
+                      ),
                     ),
                 ],
               );
@@ -6296,7 +6304,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
           availableBodyHeight * (profile.isShortViewport ? 0.92 : 0.62),
         ),
       );
-      final targetHeight = isExpanded ? maxAvail : compactCap;
+      // The compact column hugs its content. With the IME hidden, leave
+      // enough headroom for two proof lines plus the command and action rows.
+      final reviewCap = media.viewInsets.bottom == 0
+          ? math.max(compactCap, math.min(maxAvail * .84, 460.0))
+          : compactCap;
+      final targetHeight = isExpanded ? maxAvail : reviewCap;
       return AnimatedContainer(
         key: const Key('mobile_reply_dock'),
         duration: reduce ? Duration.zero : DejavuMotion.standard(context),
@@ -6405,6 +6418,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     return Container(
       key: const Key('desktop_reply_dock'),
       height: dockHeight,
+      constraints: BoxConstraints(
+        maxHeight: math.min(availableBodyHeight, maxH),
+      ),
       decoration: BoxDecoration(
         color: tokens.bgSurface,
         border: Border(

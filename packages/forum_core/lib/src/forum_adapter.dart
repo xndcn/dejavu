@@ -237,7 +237,11 @@ abstract interface class MyActivityForumAdapter implements ForumAdapter {
 abstract interface class UserProfileAdapter implements ForumAdapter {
   Future<UserProfile> fetchUserProfile(String userId);
 
-  Future<UserThreadsPage> fetchUserThreads(String userId, {String? pagePath});
+  Future<UserThreadsPage> fetchUserThreads(
+    String userId, {
+    String? pagePath,
+    ForumCancellation? cancellation,
+  });
 
   Uri userProfileWebUri(String userId);
 }

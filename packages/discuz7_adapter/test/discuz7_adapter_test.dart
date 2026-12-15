@@ -983,6 +983,13 @@ void main() {
 
         expect(() => adapter.fetchUserProfile('0'), throwsArgumentError);
         expect(() => adapter.fetchUserThreads('abc'), throwsArgumentError);
+        await expectLater(
+          adapter.fetchUserThreads(
+            '141634',
+            cancellation: _TestCancellation()..cancel(),
+          ),
+          throwsA(isA<NetworkException>()),
+        );
 
         await adapter.close();
       },

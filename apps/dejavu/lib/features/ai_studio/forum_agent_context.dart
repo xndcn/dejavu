@@ -13,11 +13,13 @@ class ForumAgentContext extends AgentForumContext {
     this.profileStatsStore,
     this.visibleBoardIds,
     this.currentThreadId,
+    this.prePostCheck = false,
     this.currentThreadPosts = const <Post>[],
     this.currentPostIdsBySequence = const <int, String>{},
   });
 
   final ForumRepository repository;
+  final bool prePostCheck;
   final ForumIntelligenceSource intelligenceSource;
   final ProfileStatsStore? profileStatsStore;
   @override
@@ -44,6 +46,41 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     cancelToken?.check();
     final meta = await repository.cachedThread(threadId);
+    if (includeTail && prePostCheck) {
+      // Sparse cached pages may be neither the opening nor the latest page.
+      final cachedFirst = await repository.cachedFirstPage(threadId);
+      cancelToken?.check();
+      final first =
+          cachedFirst ??
+          await repository.refreshThreadPage(
+            threadId,
+            const PageNumber(1),
+            priority: RequestPriority.prefetch,
+            cancellation: cancelToken,
+          );
+      cancelToken?.check();
+      final live = first.posts.where((post) => !post.isDeleted).toList();
+      final more =
+          first.totalPages > 1 ||
+          (meta != null && meta.replyCount + 1 > first.posts.length);
+      if (more) {
+        final last = await repository.refreshThreadPage(
+          threadId,
+          const LastPage(),
+          priority: RequestPriority.prefetch,
+          cancellation: cancelToken,
+        );
+        cancelToken?.check();
+        if (last.page != first.page) {
+          live.addAll(last.posts.where((post) => !post.isDeleted));
+        }
+      }
+      return (
+        meta: meta ?? await repository.cachedThread(threadId),
+        posts: live,
+        fromCache: cachedFirst != null && !more,
+      );
+    }
     final cachedPosts = await repository.loadCachedThreadPosts(threadId);
     if (cachedPosts.isNotEmpty) {
       if (!includeTail || cachedPosts.length <= 4) {
@@ -126,7 +163,10 @@ class ForumAgentContext extends AgentForumContext {
       limit: 60,
     );
     var items = List<ThreadSummary>.from(cached);
-    if (items.isEmpty && targetBoards.isNotEmpty) {
+    // Shell projections do not carry the explicit forum_sync token.
+    if (items.isEmpty &&
+        targetBoards.isNotEmpty &&
+        (!prePostCheck || cancelToken != null)) {
       try {
         final fetched = await repository.fetchThreadsInTimeWindow(
           targetBoards.first,
@@ -477,6 +517,7 @@ class ForumAgentContext extends AgentForumContext {
         note: res.fallbackNote,
       );
     } on RateLimitedException catch (e) {
+      cancelToken?.check();
       final local = await repository.searchCachedThreads(
         query: query,
         boardId: resolvedBoard,
@@ -491,6 +532,7 @@ class ForumAgentContext extends AgentForumContext {
         note: '触发论坛搜索冷却（需等待 $secs 秒），已自动回退并返回本地缓存匹配结果。',
       );
     } on ForumException catch (e) {
+      cancelToken?.check();
       final local = await repository.searchCachedThreads(
         query: query,
         boardId: resolvedBoard,
@@ -539,13 +581,21 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     cancelToken?.check();
     final cached = await repository.cachedMemberTopics(userId);
-    if (cached.pages.isNotEmpty && cached.fresh) {
+    cancelToken?.check();
+    if ((prePostCheck && cancelToken == null) ||
+        (cached.pages.isNotEmpty && cached.fresh)) {
       return cached.pages.expand((p) => p.items).take(limit).toList();
     }
     try {
-      final page = await repository.refreshMemberTopics(userId, page: 1);
+      final page = await repository.refreshMemberTopics(
+        userId,
+        page: 1,
+        cancellation: cancelToken,
+      );
+      cancelToken?.check();
       return page.items.take(limit).toList();
     } catch (e) {
+      cancelToken?.check();
       if (e is LlmCancelledException) rethrow;
       if (cached.pages.isNotEmpty) {
         return cached.pages.expand((p) => p.items).take(limit).toList();

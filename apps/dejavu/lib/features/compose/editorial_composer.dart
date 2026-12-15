@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:file_selector/file_selector.dart';
@@ -15,6 +16,10 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/compose_image_processor.dart';
 import '../../core/providers.dart';
 import '../reader/content_view.dart';
+import 'composer_ai_controls.dart';
+import 'composer_ai_drawer.dart';
+import 'composer_ai_proof.dart';
+import 'composer_duplicate_strip.dart';
 
 /// Dock presentation state for Scheme A reply composer.
 enum ReplyDockMode {
@@ -135,6 +140,11 @@ class EditorialComposerWorkspaceState
   final UndoHistoryController _undoController = UndoHistoryController();
   final FocusNode _bodyFocus = FocusNode();
   final FocusNode _subjectFocus = FocusNode();
+  // IME insets can move these fields into the short viewport scroll view.
+  // Preserve the input connection, composing region and undo history.
+  final _bodyFieldKey = GlobalKey();
+  final _subjectRowKey = GlobalKey();
+  final _reviewFocus = FocusNode(skipTraversal: true);
   int _formSpecRequestGen = 0;
   _ComposeCancellation? _formSpecCancel;
 
@@ -172,6 +182,254 @@ class EditorialComposerWorkspaceState
   int _cooldownSeconds = 0;
   Timer? _cooldownTimer;
 
+  ComposerProof? _proof;
+  bool _cleanProof = false;
+  LlmReasoningEffort _writingEffort = LlmReasoningEffort.none;
+  final _drawerKey = GlobalKey<ComposerAiDrawerState>();
+  final _duplicateKey = GlobalKey<ComposerDuplicateStripState>();
+  bool _aiOpen = false, _checking = false;
+  Timer? _undoTimer;
+  ({TextEditingController controller, TextEditingValue before, String after})?
+  _undoAi;
+  bool _peeledAi = false;
+
+  String? get _typeName => _formSpec?.availableTypes
+      .where((t) => t.id == _selectedTypeId)
+      .firstOrNull
+      ?.name;
+
+  ComposerAiInput _aiInput() {
+    final selection = _bodyController.selection;
+    return ComposerAiInput(
+      siteId: _siteId,
+      boardName: widget.boardName,
+      typeName: _typeName,
+      body: _bodyController.text,
+      threadTitle: showsSubjectRow
+          ? _subjectController.text
+          : widget.threadTitle,
+      replyExcerpt: _target?.excerpt,
+      selectionStart: selection.start,
+      selectionEnd: selection.end,
+    );
+  }
+
+  void _setProof(ComposerProof? proof, {bool clean = false}) {
+    setState(() {
+      _proof = proof;
+      _cleanProof = clean;
+    });
+  }
+
+  void _cancelAi() {
+    _proof = null;
+    _drawerKey.currentState?.cancel();
+    _duplicateKey.currentState?.cancel();
+    _checking = false;
+  }
+
+  void _showDrawerInShortViewport() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final drawer = _drawerKey.currentContext;
+      if (drawer != null && mounted && _aiOpen) {
+        Scrollable.ensureVisible(
+          drawer,
+          alignment: 1,
+          alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        );
+      }
+    });
+  }
+
+  void _toggleAi() {
+    if (_submitting) return;
+    if (_aiOpen) _drawerKey.currentState?.cancel();
+    setState(() {
+      _aiOpen = !_aiOpen;
+      _proof = null;
+      if (_aiOpen && _viewMode == ComposerViewMode.preview) {
+        _viewMode = ComposerViewMode.write;
+      }
+    });
+    if (!_aiOpen) {
+      // During review the editor is still excluded from focus until the next
+      // layout. Requesting focus before that frame drops the first input.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_aiOpen && !_submitting) _bodyFocus.requestFocus();
+      });
+    } else if (widget.isMobile) {
+      // Leave the selection in the controller, but give its keyboard space
+      // back to the draft and the proof. Custom instructions opt back in.
+      _reviewFocus.requestFocus();
+      _showDrawerInShortViewport();
+    }
+  }
+
+  // Focus shortcuts and the desktop shell both receive the same Escape.
+  bool handleAiEscape() {
+    if (_peeledAi) return true;
+    if (!_aiOpen && !_checking) return false;
+    _peeledAi = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _peeledAi = false;
+    });
+    if (_checking) _duplicateKey.currentState?.stop();
+    if (_aiOpen) _toggleAi();
+    return true;
+  }
+
+  Future<bool> _saveBeforeNavigation() async {
+    if (_submitting || _submittedOrDiscarded) return false;
+    final draft = _buildDraftSnapshot();
+    if (!_hasPersistableContent(draft)) return false;
+    // Attachments are replaced as a list whenever staging changes. A
+    // completed write only acknowledges exactly the state it captured.
+    final attachments = _attachments;
+    await _draftStore.upsertDraft(draft);
+    if (!mounted ||
+        _submitting ||
+        _submittedOrDiscarded ||
+        draft.id != _draftId) {
+      return false;
+    }
+    _persistedInStore = true;
+    if (attachments != _attachments ||
+        draft.options != _options ||
+        draft.typeId != _selectedTypeId ||
+        draft.subject != _subjectController.text ||
+        draft.markdownBody != _bodyController.text) {
+      return false;
+    }
+    _lastSavedAt = draft.updatedAt;
+    _hasUnsavedChanges = false;
+    widget.onDraftSaved?.call(draft);
+    return true;
+  }
+
+  bool _closeSavedDraft() {
+    if (_hasUnsavedChanges ||
+        _submitting ||
+        _submittedOrDiscarded ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return false;
+    }
+    _cancelAi();
+    widget.onClose?.call();
+    return true;
+  }
+
+  void _applyAi(TextEditingController controller, String text, int caret) {
+    if (_submitting) return;
+    final before = controller.value;
+    controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: caret),
+    );
+    _undoTimer?.cancel();
+    _undoAi = (controller: controller, before: before, after: text);
+    _undoTimer = Timer(const Duration(seconds: 8), () {
+      if (mounted) setState(() => _undoAi = null);
+    });
+    _toggleAi();
+  }
+
+  bool _acceptRevision(ComposerRevision revision, bool append) {
+    final original = revision.input.body;
+    if (_submitting || _bodyController.text != original) return false;
+    final candidate = append
+        ? [if (original.isNotEmpty) original, revision.revised].join('\n')
+        : revision.replacement;
+    final before = MarkdownComposeCompiler.extractReferencedAttachmentIds(
+      original,
+    );
+    final after = MarkdownComposeCompiler.extractReferencedAttachmentIds(
+      candidate,
+    );
+    if (!preservesComposerAttachments(original, candidate) ||
+        before.length != after.length ||
+        !before.containsAll(after)) {
+      return false;
+    }
+    _applyAi(
+      _bodyController,
+      candidate,
+      append
+          ? candidate.length
+          : revision.input.start + revision.revised.length,
+    );
+    return true;
+  }
+
+  Widget _aiArea(double maxHeight) {
+    final t = DejavuThemeTokens.of(context);
+    final undo = _undoAi;
+    final child = Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: DejavuThemeTokens.maxReadingWidth,
+          // At keyboard heights the surrounding scroll view takes over.
+          maxHeight: math.max(280, maxHeight),
+        ),
+        child: _aiOpen
+            ? ComposerAiDrawer(
+                key: _drawerKey,
+                input: _aiInput,
+                proof: _proof,
+                clean: _cleanProof,
+                onProof: _setProof,
+                effort: _writingEffort,
+                onEffort: (effort) => setState(() => _writingEffort = effort),
+                body: _bodyController,
+                desktop: !widget.isMobile,
+                offline: _isOffline,
+                showTitles: showsSubjectRow,
+                onClose: _toggleAi,
+                onResult: _showDrawerInShortViewport,
+                onAccept: _acceptRevision,
+                onTitle: (title) =>
+                    _applyAi(_subjectController, title, title.length),
+              )
+            : undo != null
+            ? Row(
+                children: [
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '已采纳',
+                      style: DejavuTypography.of(
+                        context,
+                      ).uiLabel.copyWith(color: t.semanticPositive),
+                    ),
+                  ),
+                  ComposerAiAction('撤回原文', () {
+                    if (undo.controller.text == undo.after) {
+                      undo.controller.value = undo.before.copyWith(
+                        composing: TextRange.empty,
+                      );
+                    }
+                    setState(() => _undoAi = null);
+                    if (undo.controller == _bodyController) {
+                      _bodyFocus.requestFocus();
+                    } else {
+                      _subjectFocus.requestFocus();
+                    }
+                  }, icon: FLucideIcons.rotateCcw),
+                  const SizedBox(width: 8),
+                ],
+              )
+            : const SizedBox.shrink(),
+      ),
+    );
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return AnimatedSize(
+      duration: DejavuMotion.standard(context),
+      curve: DejavuMotion.standardCurve,
+      alignment: Alignment.bottomCenter,
+      onEnd: _showDrawerInShortViewport,
+      child: child,
+    );
+  }
+
   bool get isNewThread => widget.kind == ComposeDraftKind.newThread;
   bool get isEditPost => widget.kind == ComposeDraftKind.editPost;
   bool get isEditingFirstPost =>
@@ -183,6 +441,8 @@ class EditorialComposerWorkspaceState
   /// Updates the reply/quote target in-place without disturbing the user's
   /// already-typed Markdown body.
   void setReplyTarget(ComposeTarget? target, {ReplyTargetMode? mode}) {
+    _cancelAi();
+    _aiOpen = false;
     setState(() {
       _target = target;
       if (mode != null) {
@@ -212,6 +472,10 @@ class EditorialComposerWorkspaceState
   /// closing, leaving, or handing off to full modal mode).
   Future<ComposeDraft?> flushDraftNow() async {
     if (_submitting || _submittedOrDiscarded) return null;
+    if (_aiOpen || _checking) {
+      _cancelAi();
+      _aiOpen = false;
+    }
     if (!_hasUnsavedChanges) {
       final snap = _buildDraftSnapshot();
       return _persistedInStore && _hasPersistableContent(snap) ? snap : null;
@@ -237,15 +501,20 @@ class EditorialComposerWorkspaceState
     _subjectController.addListener(_onTextChanged);
     _bodyController.addListener(_onTextChanged);
     _lifecycleListener = AppLifecycleListener(
-      onPause: _persistOnLeave,
-      onHide: _persistOnLeave,
-      onDetach: _persistOnLeave,
+      onPause: _pauseWorkspace,
+      onHide: _pauseWorkspace,
+      onDetach: _pauseWorkspace,
     );
 
     unawaited(_loadFormSpec());
   }
 
   void _loadInitialState() {
+    _cancelAi();
+    _aiOpen = false;
+    _writingEffort = LlmReasoningEffort.none;
+    _undoAi = null;
+    _undoTimer?.cancel();
     final draft = widget.initialDraft;
     _draftId =
         draft?.id ??
@@ -325,6 +594,8 @@ class EditorialComposerWorkspaceState
 
   @override
   void dispose() {
+    _cancelAi();
+    _undoTimer?.cancel();
     _lifecycleListener.dispose();
     _cooldownTimer?.cancel();
     _formSpecCancel?.cancel();
@@ -336,6 +607,7 @@ class EditorialComposerWorkspaceState
     _undoController.dispose();
     _bodyFocus.dispose();
     _subjectFocus.dispose();
+    _reviewFocus.dispose();
     super.dispose();
   }
 
@@ -344,7 +616,17 @@ class EditorialComposerWorkspaceState
       draft.markdownBody.trim().isNotEmpty ||
       draft.attachments.isNotEmpty;
 
+  void _pauseWorkspace() {
+    final refresh = _aiOpen || _checking;
+    _persistOnLeave();
+    if (mounted && refresh) setState(() {});
+  }
+
   void _persistOnLeave() {
+    if (_aiOpen || _checking) {
+      _cancelAi();
+      _aiOpen = false;
+    }
     if (_submitting || _submittedOrDiscarded || !_hasUnsavedChanges) return;
     final snapshot = _buildDraftSnapshot();
     _hasUnsavedChanges = false;
@@ -367,6 +649,9 @@ class EditorialComposerWorkspaceState
     final subjectChanged = _subjectController.text != _lastSubjectText;
     final bodyChanged = _bodyController.text != _lastBodyText;
     if (!subjectChanged && !bodyChanged) return;
+    if (_undoAi case final undo?) {
+      if (undo.controller.text != undo.after) _undoAi = null;
+    }
     _lastSubjectText = _subjectController.text;
     _lastBodyText = _bodyController.text;
     setState(() {
@@ -986,9 +1271,12 @@ class EditorialComposerWorkspaceState
       return;
     }
 
+    _cancelAi();
     final cancel = _ComposeCancellation();
     _activeCancellation = cancel;
     setState(() {
+      _aiOpen = false;
+      _undoAi = null;
       _submitting = true;
       _submitError = null;
     });
@@ -1561,7 +1849,18 @@ class EditorialComposerWorkspaceState
         : (_target != null
               ? '回复 ${_target!.authorName}…（支持 Markdown）'
               : '写下你的回复…（支持 Markdown，Ctrl+Enter 发送）');
+    final style = type.readingBody.copyWith(
+      color: tokens.inkPrimary,
+      height: 1.72,
+    );
+    const padding = EdgeInsets.symmetric(horizontal: 14, vertical: 10);
+    final proof = _proof;
+    final reviewing =
+        _aiOpen &&
+        proof != null &&
+        proof.revision.input.body == _bodyController.text;
     final field = Focus(
+      key: _bodyFieldKey,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent &&
             event.logicalKey == LogicalKeyboardKey.enter &&
@@ -1617,42 +1916,57 @@ class EditorialComposerWorkspaceState
             autofocus: widget.autofocus && !isNewThread,
             maxLines: null,
             expands: !widget.compact,
-            minLines: widget.compact ? 3 : null,
+            minLines: widget.compact ? (_aiOpen ? 1 : 3) : null,
             keyboardType: TextInputType.multiline,
             textAlignVertical: TextAlignVertical.top,
-            style: type.readingBody.copyWith(
-              color: tokens.inkPrimary,
-              height: 1.68,
-            ),
+            style: style,
             decoration: InputDecoration(
               hintText: hint,
               hintStyle: type.readingBody.copyWith(
                 color: tokens.inkMuted,
-                height: 1.68,
+                height: 1.72,
               ),
               border: InputBorder.none,
               isCollapsed: false,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 14,
-                vertical: 10,
-              ),
+              contentPadding: padding,
             ),
           ),
         ),
       ),
     );
 
-    if (widget.isFullModal && _viewMode == ComposerViewMode.write) {
+    final editor = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        ExcludeFocus(
+          excluding: reviewing,
+          child: IgnorePointer(
+            ignoring: reviewing,
+            child: Opacity(opacity: reviewing ? 0 : 1, child: field),
+          ),
+        ),
+        if (reviewing)
+          ComposerProofView(
+            proof: proof,
+            clean: _cleanProof,
+            style: style,
+            padding: padding,
+          ),
+      ],
+    );
+    if ((widget.isFullModal || widget.compact) &&
+        _viewMode == ComposerViewMode.write) {
       return Center(
+        heightFactor: widget.compact ? 1 : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             maxWidth: DejavuThemeTokens.maxReadingWidth,
           ),
-          child: field,
+          child: editor,
         ),
       );
     }
-    return field;
+    return editor;
   }
 
   Widget _buildTypeSelector(DejavuThemeTokens tokens, DejavuTypography type) {
@@ -1741,6 +2055,29 @@ class EditorialComposerWorkspaceState
 
   @override
   Widget build(BuildContext context) {
+    return PopScope<Object?>(
+      canPop: !_aiOpen && !_checking,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) {
+          _cancelAi();
+        } else {
+          handleAiEscape();
+        }
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          if (!widget.isMobile)
+            const SingleActivator(LogicalKeyboardKey.keyJ, control: true):
+                _toggleAi,
+          if (_aiOpen || _checking)
+            const SingleActivator(LogicalKeyboardKey.escape): handleAiEscape,
+        },
+        child: Focus(focusNode: _reviewFocus, child: _buildWorkspace(context)),
+      ),
+    );
+  }
+
+  Widget _buildWorkspace(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final gbkReport = inspectGbkCompatibility(
@@ -1828,7 +2165,10 @@ class EditorialComposerWorkspaceState
     return LayoutBuilder(
       builder: (context, boxConstraints) {
         final ultraShort =
-            boxConstraints.maxHeight.isFinite && boxConstraints.maxHeight < 220;
+            boxConstraints.maxHeight.isFinite && boxConstraints.maxHeight < 310;
+        final height = boxConstraints.hasBoundedHeight
+            ? boxConstraints.maxHeight
+            : 540.0;
         final topSections = <Widget>[
           // Top toolbar (T1 single-row adaptive)
           Padding(
@@ -1845,12 +2185,18 @@ class EditorialComposerWorkspaceState
               allowSplit: widget.allowSplit,
               canAttach: _formSpec?.allowAttach ?? true,
               attachmentCount: _attachments.length,
-              onViewModeChanged: (m) => setState(() => _viewMode = m),
+              onViewModeChanged: (m) {
+                if (_aiOpen && m == ComposerViewMode.preview) _toggleAi();
+                setState(() => _viewMode = m);
+              },
               onFormatAction: (a) {
                 _bodyController.applyFormat(a);
                 _bodyFocus.requestFocus();
               },
               onPickImage: _submitting ? null : _pickImages,
+              aiActive: _aiOpen,
+              aiAvailable: !_submitting,
+              onToggleAi: _toggleAi,
               trailingActions: trailingToolbar,
             ),
           ),
@@ -1863,6 +2209,7 @@ class EditorialComposerWorkspaceState
           // New-thread or first-post-edit subject + category row
           if (showsSubjectRow) ...<Widget>[
             Builder(
+              key: _subjectRowKey,
               builder: (subjectCtx) {
                 final shortSubject = DejavuLayoutProfile.of(
                   subjectCtx,
@@ -1912,6 +2259,35 @@ class EditorialComposerWorkspaceState
             ),
             Divider(height: 1, color: tokens.borderSubtle),
           ],
+
+          if (isNewThread)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: DejavuThemeTokens.maxReadingWidth,
+                    maxHeight: math.min(228, math.max(96, height * .37)),
+                  ),
+                  child: ComposerDuplicateStrip(
+                    key: _duplicateKey,
+                    draftId: _draftId,
+                    createdAt: _createdAt,
+                    boardId: widget.boardId,
+                    subject: _subjectController.text,
+                    body: _bodyController.text,
+                    typeName: _typeName,
+                    offline: _isOffline,
+                    onSave: _saveBeforeNavigation,
+                    closeSavedDraft: _closeSavedDraft,
+                    onRunning: (running) {
+                      if (running) _reviewFocus.requestFocus();
+                      setState(() => _checking = running);
+                    },
+                  ),
+                ),
+              ),
+            ),
 
           // Structured Reply ↔ Quote target bar
           if (!isNewThread && !isEditPost && _target != null)
@@ -2051,7 +2427,22 @@ class EditorialComposerWorkspaceState
             ],
           ),
         };
+        final available = height - 69;
+        final hasAttachments =
+            _attachments.isNotEmpty ||
+            (isEditPost && _existingAttachments.isNotEmpty);
+        // Reserve room for two-line title candidates on scaled phones.
+        // The remaining space always belongs to the original draft.
+        final (topShare, bottomShare) = switch ((_aiOpen, hasAttachments)) {
+          (true, true) => (.29, .56),
+          (true, false) when widget.compact => (.32, .54),
+          (true, false) when showsSubjectRow && height >= 520 => (.35, .58),
+          (true, false) => (.39, .47),
+          (false, true) => (.44, .32),
+          (false, false) => (.74, .14),
+        };
         final attachmentSections = <Widget>[
+          _aiArea(available * bottomShare),
           // Existing server attachments bar (edit-post mode: mark/undo delete or insert tag)
           if (isEditPost && _existingAttachments.isNotEmpty) ...<Widget>[
             Divider(height: 1, color: tokens.borderSubtle),
@@ -2241,29 +2632,40 @@ class EditorialComposerWorkspaceState
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisSize: widget.compact ? MainAxisSize.min : MainAxisSize.max,
           children: <Widget>[
-            ...topSections,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: available * topShare),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: topSections,
+                ),
+              ),
+            ),
             if (widget.compact)
               Flexible(
-                child: Builder(
-                  builder: (compactCtx) {
-                    final shortCompact = DejavuLayoutProfile.of(
-                      compactCtx,
-                    ).isShortViewport;
-                    return ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: shortCompact ? 0 : 76,
-                        maxHeight: shortCompact ? 110 : 152,
-                      ),
-                      child: _viewMode == ComposerViewMode.preview
-                          ? _buildPreviewCanvas(tokens, type)
-                          : _buildEditorField(tokens, type),
-                    );
-                  },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: 60,
+                    maxHeight: 152,
+                  ),
+                  child: editorWidget,
                 ),
               )
             else
               Expanded(child: editorWidget),
-            ...attachmentSections,
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: available * bottomShare),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: attachmentSections,
+                ),
+              ),
+            ),
             ...footerWidgets,
           ],
         );

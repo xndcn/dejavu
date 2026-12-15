@@ -1043,7 +1043,7 @@ final hudHandlesBackProvider = Provider<bool>(
       ref.watch(appSettingsProvider.select((s) => s.debugHudEnabled)),
 );
 
-/// Short local-context calls share the same settings, budget and prompt store.
+/// Short local-context calls and composer research share the same settings, budget and prompt store.
 final quickEditorialRequestProvider =
     Provider.family<EditorialRequest?, AiFeature>((ref, feature) {
       // Appearance changes, including the inline toggle, should not close a live client.
@@ -1055,6 +1055,9 @@ final quickEditorialRequestProvider =
             s.llmBaseUrl,
             s.llmApiMode,
             s.llmModel,
+            researchEffort: feature == AiFeature.prePostDuplicateCheck
+                ? s.llmReasoningEffort
+                : null,
             s.apiKey,
             s.contextWindow,
             s.maxOutputTokens,
@@ -1072,7 +1075,12 @@ final quickEditorialRequestProvider =
           .createLlmProvider(
             settings,
             featureTag: feature.name,
-            reasoningEffortOverride: LlmReasoningEffort.none,
+            reasoningEffortOverride: feature == AiFeature.prePostDuplicateCheck
+                ? null
+                : LlmReasoningEffort.none,
+            webSearchConfigOverride: const AiWebSearchConfig(
+              mode: AiWebSearchMode.off,
+            ),
           );
       if (provider == null) return null;
       ref.onDispose(provider.close);

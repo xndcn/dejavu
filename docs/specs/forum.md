@@ -93,3 +93,5 @@
 ## 划线来源
 
 [LocalPostHighlight](../../packages/forum_core/lib/src/highlights.dart) 增加 `HighlightOrigin`（user / ai）和 `aiMode`，旧值与未知来源回退为手写。复制、相等性和散列包含两字段。[Markdown 导出](../../packages/forum_core/lib/src/notes_markdown_exporter.dart) 对 AI 原句使用 ✦，缩进项以 [AI 解读] 开头，手写保留原色点。[测试](../../packages/forum_core/test/highlights_test.dart)
+
+[UserProfileAdapter.fetchUserThreads](../../packages/forum_core/lib/src/forum_adapter.dart) 接受可选的 ForumCancellation。[Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 将它传入按作者查询的 search.php 请求，支持取消判重过程中的作者主题查询。[传输层回归](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)

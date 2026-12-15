@@ -108,7 +108,7 @@ void main() {
     'daily catchup prompts register keys, omit empty memory noise, and tail-mount scenario-sliced <reader_memory>',
     () async {
       const registry = PromptRegistry();
-      expect(registry.definitions.length, 33);
+      expect(registry.definitions.length, 37);
       expect(registry.forKey(AiPromptKey.dailyCatchupBrief), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupCard), isNotNull);

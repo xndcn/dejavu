@@ -362,6 +362,84 @@ void main() {
   }
 
   testWidgets(
+    'Composer handoff keeps forum scope local to the opened QA session',
+    (tester) async {
+      final h = await createHarness();
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: h.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(h.deps.database.close);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+      const id = '${PrePostDuplicateCheckResult.artifactIdPrefix}42';
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await DriftLivingArtifactStore(h.deps.database).save(
+        LivingArtifact(
+          siteId: '4d4y',
+          id: id,
+          kind: LivingArtifactKind.adHocQa,
+          title: '判重',
+          brief: '夜拍问题',
+          watermarkMs: now,
+          payload: const LivingArtifactPayload(summaryMd: '已有解法'),
+          createdAtMs: now,
+          updatedAtMs: now,
+        ),
+      );
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: UnifiedSearchSurface(
+                launchArgs: const UnifiedSearchLaunchArgs(
+                  initialTrack: UnifiedSearchTrack.ai,
+                  initialAiArtifactId: id,
+                  initialIncludeRemote: true,
+                ),
+                onOpenThread: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AiSearchTrackView track() =>
+          tester.widget<AiSearchTrackView>(find.byType(AiSearchTrackView));
+      expect(track().draftFocus.hasFocus, isFalse);
+      expect(
+        track().scopedBoardIds,
+        container.read(visibleRootBoardIdsProvider),
+      );
+      expect(track().includeRemote, isTrue);
+      expect(
+        container.read(appSettingsProvider).aiSearchIncludeRemote,
+        isFalse,
+      );
+      await tester.tap(find.byKey(const Key('ai_search_header_new_btn')));
+      await tester.pumpAndSettle();
+      expect(track().includeRemote, isFalse);
+      expect(track().draftFocus.hasFocus, isTrue);
+      expect(h.prefs.getBool('aiSearchIncludeRemote'), isNot(isTrue));
+    },
+  );
+
+  testWidgets(
     'Plan A1 UnifiedSearchSurface: local 6-source FTS5 -> remote title/fulltext -> cooldown fallback -> gotopost pid resolution',
     (tester) async {
       final h = await createHarness();

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:ai_core/ai_core.dart' show LlmCancelToken;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
@@ -11,6 +12,7 @@ class _StubProfileAdapter implements UserProfileAdapter {
 
   UserProfile profile;
   int fetchCount = 0;
+  ForumCancellation? authorCancellation;
   Future<UserThreadsPage> Function(String, String?)? search;
 
   @override
@@ -58,8 +60,15 @@ class _StubProfileAdapter implements UserProfileAdapter {
   }
 
   @override
-  Future<UserThreadsPage> fetchUserThreads(String userId, {String? pagePath}) =>
-      search!(userId, pagePath);
+  Future<UserThreadsPage> fetchUserThreads(
+    String userId, {
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) {
+    authorCancellation = cancellation;
+    return search!(userId, pagePath);
+  }
+
   @override
   Uri userProfileWebUri(String userId) =>
       Uri.parse('https://www.4d4y.com/forum/space.php?uid=$userId');
@@ -134,7 +143,13 @@ void main() {
         scheduler: scheduler,
         clock: () => now,
       );
-      final first = await repo.refreshMemberTopics('9', page: 1);
+      final cancel = LlmCancelToken();
+      final first = await repo.refreshMemberTopics(
+        '9',
+        page: 1,
+        cancellation: cancel,
+      );
+      expect(adapter.authorCancellation, same(cancel));
       await repo.refreshMemberTopics('9', page: 2, path: first.nextPagePath);
       await repo.refreshMemberTopics('9', page: 1);
       await repo.markThreadRead(

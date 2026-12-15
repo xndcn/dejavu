@@ -251,6 +251,12 @@ class DejavuVfsToolset {
   int _sqlSeq = 0;
   int _webSearchCalls = 0;
   int _webSearchesInFlight = 0;
+  // Search rows need not have been materialized in the repository yet.
+  final _threadSummaries = <String, ThreadSummary>{};
+  ThreadSummary? retrievedThread(String tid) => _threadSummaries[tid];
+  bool _searchedRemote = false;
+  bool get searchedRemote => _searchedRemote;
+
   int _remoteSearchCalls = 0;
   final _remoteSearchCache =
       <String, Future<gk.ToolResult<Map<String, dynamic>>>>{};
@@ -546,22 +552,33 @@ class DejavuVfsToolset {
       inputSchema: _schemaFromMap(spec.schema),
       fn: (input, ctx) async {
         _checkCancel();
-        final action = input['action']?.toString().trim() ?? '';
-        switch (action) {
-          case 'fetch_thread':
-            return _handleFetchThread(input);
-          case 'search_remote':
-            return _handleSearchRemote(input);
-          case 'fetch_author':
-            return _handleFetchAuthor(input);
-          case 'board_delta':
-            return _handleBoardDelta(input);
-          default:
-            return gk.ToolResult.response(<String, dynamic>{
-              'ok': false,
-              'error':
-                  '未知 action「$action」。可选：fetch_thread、search_remote、fetch_author、board_delta。',
-            });
+        final child = LlmCancelToken();
+        final detach = cancelToken.attachForumCall(child);
+        try {
+          final result = await switch (input['action']?.toString().trim()) {
+            'fetch_thread' => _handleFetchThread(input, child),
+            'search_remote' => _handleSearchRemote(input, child),
+            'fetch_author' => _handleFetchAuthor(input, child),
+            'board_delta' => _handleBoardDelta(input, child),
+            _ => Future.value(
+              gk.ToolResult.response(<String, dynamic>{
+                'ok': false,
+                'error':
+                    '未知 action。可选：fetch_thread、search_remote、fetch_author、board_delta。',
+              }),
+            ),
+          };
+          child.check();
+          return result;
+        } catch (_) {
+          cancelToken.check();
+          if (!child.isCancelled) rethrow;
+          return gk.ToolResult.response(<String, dynamic>{
+            'skipped': true,
+            'reason': '已跳过本次同步，请使用其他证据继续。',
+          });
+        } finally {
+          detach();
         }
       },
     );
@@ -569,6 +586,7 @@ class DejavuVfsToolset {
 
   Future<gk.ToolResult<Map<String, dynamic>>> _handleFetchThread(
     Map<String, dynamic> input,
+    LlmCancelToken token,
   ) async {
     final rawIds = <String>[];
     if (input['thread_ids'] is List) {
@@ -614,11 +632,11 @@ class DejavuVfsToolset {
     final results = <Map<String, dynamic>>[];
     final artifacts = <String>[];
     for (var i = 0; i < ids.length; i += _maxConcurrentFetches) {
-      _checkCancel();
+      token.check();
       final batch = ids.skip(i).take(_maxConcurrentFetches).toList();
       final batchOut = await Future.wait<Map<String, dynamic>>([
         for (final tid in batch)
-          _fetchOneThread(tid, mode: mode, page: pageNum),
+          _fetchOneThread(tid, token, mode: mode, page: pageNum),
       ]);
       for (final item in batchOut) {
         results.add(item);
@@ -647,7 +665,8 @@ class DejavuVfsToolset {
   }
 
   Future<Map<String, dynamic>> _fetchOneThread(
-    String tid, {
+    String tid,
+    LlmCancelToken token, {
     required String mode,
     required int page,
   }) async {
@@ -656,38 +675,36 @@ class DejavuVfsToolset {
       ThreadSummary? meta;
       switch (mode) {
         case 'page':
-          posts = await forum.readThreadPage(
-            tid,
-            page,
-            cancelToken: cancelToken,
-          );
+          posts = await forum.readThreadPage(tid, page, cancelToken: token);
           meta = await forum.loadCachedThreadMeta(tid);
         case 'tail':
-          final tail = await forum.readThreadLastPage(
-            tid,
-            cancelToken: cancelToken,
-          );
+          final tail = await forum.readThreadLastPage(tid, cancelToken: token);
           posts = tail.posts;
           meta = await forum.loadCachedThreadMeta(tid);
         case 'delta':
-          final delta = await forum.readThreadDelta(
-            tid,
-            cancelToken: cancelToken,
-          );
+          final delta = await forum.readThreadDelta(tid, cancelToken: token);
           posts = delta.posts;
           meta = delta.meta;
         default:
           final peek = await forum.peekThread(
             tid,
             includeTail: true,
-            cancelToken: cancelToken,
+            cancelToken: token,
           );
           posts = peek.posts;
           meta = peek.meta;
       }
+      token.check();
       if (posts.isEmpty ||
           vfs.allowedBoardIds?.contains(meta?.boardId) == false) {
         return {'ok': false, 'tid': tid, 'error': '该页无可读取的楼层或超出本次范围'};
+      }
+      // A page-only cache may have a provisional count of zero. Keep
+      // metadata from the search listing when it has a better count.
+      final listed = _threadSummaries[tid];
+      if (meta != null &&
+          (listed == null || meta.replyCount >= listed.replyCount)) {
+        _threadSummaries[tid] = meta;
       }
       final cite = citations.registerThread(
         threadId: tid,
@@ -720,6 +737,7 @@ class DejavuVfsToolset {
 
   Future<gk.ToolResult<Map<String, dynamic>>> _handleSearchRemote(
     Map<String, dynamic> input,
+    LlmCancelToken token,
   ) async {
     final query = input['query']?.toString().trim() ?? '';
     if (query.isEmpty) {
@@ -744,7 +762,7 @@ class DejavuVfsToolset {
       });
     }
     try {
-      final pending = _searchRemote(query, boardId);
+      final pending = _searchRemote(query, boardId, token);
       _remoteSearchCache[key] = pending;
       return await pending;
     } catch (_) {
@@ -756,13 +774,15 @@ class DejavuVfsToolset {
   Future<gk.ToolResult<Map<String, dynamic>>> _searchRemote(
     String query,
     String? boardId,
+    LlmCancelToken token,
   ) async {
     final res = await forum.searchForumRemote(
       query: query,
       boardId: boardId,
-      cancelToken: cancelToken,
+      cancelToken: token,
     );
-    _checkCancel();
+    token.check();
+    _searchedRemote |= res.remoteUsed;
     final searchId = ++_remoteSearchCalls;
     final visible = res.items
         .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
@@ -770,6 +790,7 @@ class DejavuVfsToolset {
     final buf = StringBuffer()
       ..writeln('cite\ttid\tfid\tdate\treplies\tauthor\ttitle');
     for (final t in visible) {
+      _threadSummaries[t.id] = t;
       final cite = citations.registerThread(
         threadId: t.id,
         title: t.title,
@@ -807,6 +828,7 @@ class DejavuVfsToolset {
 
   Future<gk.ToolResult<Map<String, dynamic>>> _handleFetchAuthor(
     Map<String, dynamic> input,
+    LlmCancelToken token,
   ) async {
     final uid = input['user_id']?.toString().trim() ?? '';
     if (uid.isEmpty || !RegExp(r'^\d+$').hasMatch(uid)) {
@@ -818,8 +840,9 @@ class DejavuVfsToolset {
     final allItems = await forum.getAuthorThreads(
       uid,
       limit: 25,
-      cancelToken: cancelToken,
+      cancelToken: token,
     );
+    token.check();
     final items = allItems
         .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
         .toList();
@@ -846,6 +869,7 @@ class DejavuVfsToolset {
 
   Future<gk.ToolResult<Map<String, dynamic>>> _handleBoardDelta(
     Map<String, dynamic> input,
+    LlmCancelToken token,
   ) async {
     final hours = ((input['hours'] as num?)?.toInt() ?? 24).clamp(1, 168);
     final rawBoard = input['board_id']?.toString().trim();
@@ -870,14 +894,16 @@ class DejavuVfsToolset {
     final delta = await forum.getBoardDelta(
       boardId: boardId,
       since: since,
-      cancelToken: cancelToken,
+      cancelToken: token,
     );
 
+    token.check();
     final buf = StringBuffer()
       ..writeln('bucket\tcite\ttid\tfid\treplies\tauthor\ttitle');
     void appendBucket(String bucket, Iterable<ThreadSummary> threads) {
       for (final t in threads) {
         if (vfs.allowedBoardIds?.contains(t.boardId) == false) continue;
+        _threadSummaries[t.id] = t;
         final cite = citations.registerThread(
           threadId: t.id,
           title: t.title,

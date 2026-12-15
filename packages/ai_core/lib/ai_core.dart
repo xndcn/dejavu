@@ -5,6 +5,7 @@ export 'src/agent_tools.dart';
 export 'src/image_reading_service.dart';
 export 'src/board_intelligence.dart';
 export 'src/citations.dart';
+export 'src/composer_ai_service.dart';
 export 'src/genkit_agent.dart';
 export 'src/step_ledger.dart';
 export 'src/trade_intelligence.dart';

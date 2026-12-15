@@ -1,4 +1,9 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/features/compose/composer_duplicate_strip.dart';
+import 'package:flutter/services.dart';
 import 'package:dejavu/core/app.dart';
 
 import 'package:dejavu/core/avatar_cache.dart';
@@ -286,6 +291,125 @@ Future<AppDependencies> _createDeps(_FakeWritableAdapter adapter) async {
   );
 }
 
+class _WritingModel implements LlmProvider {
+  String output = '再';
+  LlmOptions? options;
+  bool wait = false;
+  int calls = 0;
+  LlmCancelToken? token;
+  @override
+  String get id => 'composer-fixture';
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    calls++;
+    options = opts;
+    token = cancelToken;
+    if (wait) {
+      final done = Completer<void>();
+      token!.addListener(done.complete);
+      await done.future;
+      token!.check();
+    }
+    yield LlmChunk(text: output);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _SearchAgent implements ForumResearchAgent {
+  int calls = 0;
+  LlmCancelToken? token;
+  var done = Completer<void>();
+  @override
+  Future<PrePostDuplicateCheckResult> checkDuplicateBeforePost({
+    required String boardId,
+    required String subject,
+    String body = '',
+    String? typeName,
+    bool includeRemoteForum = true,
+    LlmCancelToken? cancelToken,
+    StepLedgerCallback? onLedger,
+    ProgressCallback? onProgress,
+    bool Function(String toolName)? onToolSkipRequested,
+  }) async {
+    calls++;
+    token = cancelToken;
+    done = Completer<void>();
+    cancelToken!.addListener(() {
+      if (!done.isCompleted) done.complete();
+    });
+    onLedger!(
+      const AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        elapsedMs: 900,
+        headline: '检索相关讨论',
+        steps: [
+          AiStepEntry(
+            id: '1',
+            phase: AiRunPhase.tooling,
+            toolName: 'forum_sync',
+            title: '预窥原帖',
+            status: AiStepStatus.running,
+            canSkip: true,
+          ),
+        ],
+      ),
+    );
+    await done.future;
+    cancelToken.check();
+    return PrePostDuplicateCheckResult(
+      searchedRemote: true,
+      verdict: '已有实测',
+      artifact: const LivingArtifact(
+        siteId: '4d4y',
+        id: 'qa:test',
+        kind: LivingArtifactKind.adHocQa,
+        title: '判重测试',
+        createdAtMs: 123,
+        updatedAtMs: 123,
+        payload: LivingArtifactPayload(
+          summaryMd: '实测 [T1#2]',
+          sources: [
+            ArtifactSourceEntry(
+              key: 'T1',
+              threadId: '3479930',
+              title: '旧讨论',
+              origin: ArtifactSourceOrigin.agentDiscovered,
+            ),
+          ],
+        ),
+      ),
+      matches: [
+        PrePostDuplicateMatch(
+          ref: 'T1',
+          reason: '原帖有实测',
+          jumpFloor: 2,
+          thread: ThreadSummary(
+            id: '3479930',
+            boardId: '2',
+            title: '旧讨论',
+            authorName: '甲',
+            authorId: '1',
+            createdDate: DateTime.utc(2026, 12, 1),
+            replyCount: 1,
+            viewCount: 22,
+            lastPostAt: DateTime.utc(2026, 12, 2),
+            lastPosterName: '乙',
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Widget _appShell(
   AppDependencies deps,
   Widget child, {
@@ -296,6 +420,8 @@ Widget _appShell(
   EdgeInsets padding = EdgeInsets.zero,
   EdgeInsets viewPadding = EdgeInsets.zero,
   EdgeInsets viewInsets = EdgeInsets.zero,
+  _WritingModel? writingModel,
+  _SearchAgent? agent,
 }) {
   final effectiveTokens = tokens ?? DejavuThemeTokens.xuanPaper;
   final media = MediaQueryData(
@@ -309,6 +435,18 @@ Widget _appShell(
   return ProviderScope(
     overrides: [
       appDependenciesProvider.overrideWithValue(deps),
+      if (writingModel != null)
+        quickEditorialRequestProvider(
+          AiFeature.composerAssist,
+        ).overrideWithValue(
+          EditorialRequest(
+            provider: writingModel,
+            usageLedger: deps.usageLedger,
+            model: 'fixture',
+          ),
+        ),
+      if (agent != null)
+        composerDuplicateAgentProvider.overrideWithValue(agent),
       appSettingsProvider.overrideWith(
         () => AppSettingsController(
           prefs: deps.prefs,
@@ -365,6 +503,629 @@ ThreadPage _sampleThreadPage() => ThreadPage(
 );
 
 void main() {
+  group('Composer AI', () {
+    final ai = find.byKey(const Key('composer_toolbar_ai_btn'));
+    final body = find.byKey(const Key('composer_markdown_input'));
+    final title = find.byKey(const Key('composer_subject_input'));
+    final strip = find.byKey(const Key('composer_duplicate_strip'));
+    final instruction = find.byKey(const Key('composer_ai_instruction'));
+    final submit = find.byKey(const Key('composer_submit_button'));
+    late _WritingModel model;
+    late _SearchAgent agent;
+    late _FakeWritableAdapter adapter;
+    late AppDependencies deps;
+
+    Future<void> setup(
+      WidgetTester tester, {
+      bool compact = false,
+      ValueNotifier<double>? dockHeight,
+      bool narrow = false,
+      bool configured = true,
+      String? editPostId,
+      String board = '2',
+      bool offline = false,
+      DejavuThemeTokens? tokens,
+    }) async {
+      model = _WritingModel();
+      agent = _SearchAgent();
+      adapter = _FakeWritableAdapter(
+        threadPages: {1: _sampleThreadPage()},
+        offlineMode: offline,
+      );
+      deps = await _createDeps(adapter);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 100));
+        deps.scheduler.close();
+        deps.disposeImages();
+        await tester.runAsync(deps.database.close);
+      });
+      final size = narrow ? const Size(320, 620) : const Size(960, 780);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final editor = EditorialComposerWorkspace(
+        kind: editPostId != null
+            ? ComposeDraftKind.editPost
+            : compact
+            ? ComposeDraftKind.reply
+            : ComposeDraftKind.newThread,
+        postId: editPostId,
+        boardId: board,
+        boardName: board == '6' ? 'Buy & Sell' : 'Discovery',
+        threadId: compact || editPostId != null ? '3479930' : null,
+        threadTitle: '讨论标题',
+        isMobile: narrow,
+        compact: compact,
+        isFullModal: !compact,
+        allowSplit: !narrow && !compact,
+        onClose: () {},
+      );
+      await tester.pumpWidget(
+        _appShell(
+          deps,
+          compact
+              ? Align(
+                  alignment: Alignment.bottomCenter,
+                  child: dockHeight == null
+                      ? SizedBox(height: 255, child: editor)
+                      : ValueListenableBuilder<double>(
+                          valueListenable: dockHeight,
+                          child: editor,
+                          builder: (_, height, child) =>
+                              SizedBox(height: height, child: child),
+                        ),
+                )
+              : editor,
+          tokens: tokens,
+          size: size,
+          textScale: narrow ? 1.5 : 1,
+          disableAnimations: narrow,
+          writingModel: configured ? model : null,
+          agent: configured ? agent : null,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> tap(WidgetTester tester, Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets(
+      'keyboard resize keeps the reply input connection and selection',
+      (tester) async {
+        final height = ValueNotifier(390.0);
+        addTearDown(height.dispose);
+        await setup(tester, compact: true, narrow: true, dockHeight: height);
+        await tester.enterText(body, '老哥，我在试试。');
+        final input = find.descendant(
+          of: body,
+          matching: find.byType(EditableText),
+        );
+        final original = tester.state<EditableTextState>(input);
+        original.widget.controller.selection = const TextSelection(
+          baseOffset: 4,
+          extentOffset: 6,
+        );
+        for (final next in [250.0, 390.0]) {
+          height.value = next;
+          await tester.pumpAndSettle();
+          expect(tester.state<EditableTextState>(input), same(original));
+          expect(original.widget.focusNode.hasFocus, isTrue);
+          expect(
+            original.widget.controller.selection.textInside(
+              original.widget.controller.text,
+            ),
+            '在试',
+          );
+        }
+      },
+    );
+
+    Future<void> ctrlJ(WidgetTester tester) async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyJ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+    }
+
+    String value(WidgetTester tester, Finder finder) =>
+        tester.widget<TextField>(finder).controller!.text;
+
+    testWidgets(
+      'Ctrl+J, local selection, diff, clean copy, Enter adoption, undo and no errors',
+      (tester) async {
+        await setup(tester);
+        await tester.enterText(body, '老哥我在试试');
+        tester.widget<TextField>(body).controller!.selection =
+            const TextSelection(baseOffset: 4, extentOffset: 3);
+        await ctrlJ(tester);
+        expect(
+          tester.widget<TextField>(instruction).focusNode!.hasFocus,
+          isTrue,
+        );
+        expect(find.text('局部选区 · 1 字'), findsOneWidget);
+        expect(find.text('帮拟标题'), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(const Key('composer_ai_drawer'))).width,
+          680,
+        );
+        await tap(tester, find.text('纠错'));
+        expect(find.byKey(const Key('composer_ai_diff')), findsOneWidget);
+        await tester.tap(find.text('净稿'), kind: PointerDeviceKind.mouse);
+        await tester.pumpAndSettle();
+        expect(
+          tester.widget<TextField>(instruction).focusNode!.hasFocus,
+          isTrue,
+        );
+        expect(find.byKey(const Key('composer_ai_clean')), findsOneWidget);
+        await tap(tester, find.text('校样'));
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(value(tester, body), '老哥我再试试');
+        await tap(tester, find.text('撤回原文'));
+        expect(value(tester, body), '老哥我在试试');
+        model.output = '在';
+        await tap(tester, ai);
+        await tap(tester, find.text('纠错'));
+        expect(find.textContaining('通读完毕'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(instruction, findsNothing);
+        expect(body, findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'titles, custom instruction, append, stale revisions and cancellation',
+      (tester) async {
+        await setup(tester);
+        await tester.enterText(body, '原文保留测试');
+        await tap(tester, ai);
+        model.output =
+            '{"titles":[{"style":"直述","title":"标题甲一"},{"style":"提问","title":"标题乙二"},{"style":"求助","title":"标题丙三"}]}';
+        await tap(tester, find.text('帮拟标题'));
+        expect(find.text('4/80'), findsNWidgets(3));
+        await tap(tester, find.text('标题乙二'));
+        expect(value(tester, title), '标题乙二');
+        await tap(tester, ai);
+        model.output = '补充内容';
+        await tester.enterText(instruction, '补充一段');
+        await tester.testTextInput.receiveAction(TextInputAction.send);
+        await tester.pumpAndSettle();
+        await tap(tester, find.text('插在末尾'));
+        expect(value(tester, body), '原文保留测试\n补充内容');
+        model.output = '原文保留测试\n补充资料';
+        await tap(tester, ai);
+        await tap(tester, find.text('纠错'));
+        tester.widget<TextField>(body).controller!.text = '采纳前我自己改了';
+        await tester.pumpAndSettle();
+        expect(find.text('采纳纠错'), findsNothing);
+        expect(find.byKey(const Key('composer_ai_diff')), findsNothing);
+        expect(value(tester, body), '采纳前我自己改了');
+        expect(find.textContaining('已变化'), findsOneWidget);
+        model.wait = true;
+        await tester.tap(find.text('纠错'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 260));
+        expect(find.byType(EditorialAiHairline), findsOneWidget);
+        await ctrlJ(tester);
+        expect(model.token!.isCancelled, isTrue);
+        expect(instruction, findsNothing);
+      },
+    );
+
+    testWidgets(
+      'title selection rejects a stale draft and retries without overriding edits',
+      (tester) async {
+        await setup(tester);
+        await tester.enterText(title, '原来的标题');
+        await tester.enterText(body, '原文保留测试');
+        await tap(tester, ai);
+        model.output =
+            '{"titles":[{"style":"直述","title":"标题甲一"},{"style":"提问","title":"标题乙二"},{"style":"求助","title":"标题丙三"}]}';
+        await tap(tester, find.text('帮拟标题'));
+        await tester.enterText(title, '我刚写好的新标题');
+        await tap(tester, find.text('标题甲一'));
+        expect(value(tester, title), '我刚写好的新标题');
+        expect(find.textContaining('草稿已变化'), findsOneWidget);
+        await tap(tester, find.text('重试'));
+        await tap(tester, find.text('标题乙二'));
+        expect(value(tester, title), '标题乙二');
+        await tap(tester, find.text('撤回原文'));
+        expect(value(tester, title), '我刚写好的新标题');
+      },
+    );
+
+    testWidgets(
+      'compact reply has no title action or strip even at 320 and 1.5x',
+      (tester) async {
+        await setup(
+          tester,
+          compact: true,
+          narrow: true,
+          tokens: DejavuThemeTokens.songYan,
+        );
+        await tester.enterText(body, '回复内容测试');
+        await tap(tester, ai);
+        expect(strip, findsNothing);
+        expect(find.text('帮拟标题'), findsNothing);
+        expect(instruction, findsOneWidget);
+        await tap(tester, find.text('纠错'));
+        expect(find.text('采纳纠错').hitTestable(), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('采纳纠错')).dy,
+          lessThan(tester.getTopLeft(submit).dy),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'trade strip threshold, no background requests, dismiss and narrow drawer',
+      (tester) async {
+        await setup(
+          tester,
+          narrow: true,
+          board: '6',
+          tokens: DejavuThemeTokens.xuanQi,
+        );
+        await tester.enterText(title, '  三个字 ');
+        await tester.pump();
+        expect(strip, findsNothing);
+        await tester.enterText(title, '挂盘四字');
+        await tester.pump();
+        expect(tester.getSize(strip).height, 28);
+        expect(find.textContaining('同款近期行情'), findsOneWidget);
+        await tester.enterText(title, '');
+        await tester.pump();
+        expect(strip, findsNothing);
+        await tester.enterText(title, '二手设备');
+        await tester.enterText(body, '这是一段正文');
+        await tester.pump();
+        await tap(tester, ai);
+        expect(find.text('帮拟标题'), findsOneWidget);
+        expect(tester.widget<TextField>(body).focusNode!.hasFocus, isFalse);
+        expect(agent.calls, 0);
+        expect(model.calls, 0);
+        await tap(tester, find.byTooltip('本次草稿忽略判重'));
+        await tester.enterText(title, '二手设备更新');
+        await tester.pump();
+        expect(strip, findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('duplicate search can stop, peek and hand off only on demand', (
+      tester,
+    ) async {
+      await setup(tester);
+      await tester.enterText(title, '设备选购');
+      await tester.enterText(body, '保留我的正文');
+      await tester.pump();
+      final container = ProviderScope.containerOf(
+        tester.element(body),
+        listen: false,
+      );
+      String? opened;
+      container.read(globalSearchLauncherProvider).openSearch =
+          ({
+            String initialQuery = '',
+            bool startInRemote = false,
+            bool startInAi = false,
+            bool? initialIncludeRemote,
+            String? initialAiArtifactId,
+            LocalSearchCategory initialCategory = LocalSearchCategory.all,
+            String? boardId,
+          }) {
+            if (startInAi) opened = initialAiArtifactId;
+          };
+      final store = container.read(livingArtifactStoreProvider);
+      await tester.tap(find.text('搜论坛判重'));
+      await tester.pump();
+      expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
+      expect(tester.widget<EditorialButton>(submit).onPressed, isNotNull);
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_stop')));
+      await tester.pumpAndSettle();
+      expect(agent.token!.isCancelled, isTrue);
+      await tester.tap(find.text('搜论坛判重'));
+      await tester.pump();
+      agent.done.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('原帖有实测'), findsOneWidget);
+      expect(tester.widget<EditorialButton>(submit).onPressed, isNotNull);
+      await tap(tester, find.text('收起'));
+      expect(tester.getSize(strip).height, 28);
+      await tap(tester, find.text('展开'));
+      await tap(tester, find.text('旧讨论'));
+      expect(find.text('保存草稿并跳转原帖'), findsOneWidget);
+      await tap(tester, find.byKey(const Key('thread_peek_close_btn')));
+      expect(value(tester, body), '保留我的正文');
+      expect(await store.load('4d4y', 'qa:test'), isNull);
+      await tap(tester, find.text('在 AI 搜索中继续追问 →'));
+      expect(opened, 'qa:test');
+      expect(
+        (await store.load('4d4y', 'qa:test'))!.payload.sources.single.key,
+        'T1',
+      );
+      expect(
+        (await deps.database.select(deps.database.composeDraftTable).get())
+            .single
+            .markdownBody,
+        '保留我的正文',
+      );
+    });
+    testWidgets(
+      'narrow running and expanded results keep publishing available',
+      (tester) async {
+        await setup(tester, narrow: true, tokens: DejavuThemeTokens.songYan);
+        await tester.enterText(title, '四字主题');
+        await tester.enterText(body, '保留我的正文');
+        await tester.pump();
+        await tester.tap(find.text('搜论坛判重'));
+        await tester.pump();
+        expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        agent.done.complete();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        await tap(tester, find.byTooltip('收起'));
+        expect(tester.getSize(strip).height, 28);
+        await tester.tap(find.byTooltip('重查'));
+        await tester.pump();
+        await tester.tap(submit);
+        await tester.pumpAndSettle();
+        expect(agent.token!.isCancelled, isTrue);
+        expect(adapter.submittedThreads, hasLength(1));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'two-row dock, envelope protection, in-body preview and local effort',
+      (tester) async {
+        await setup(tester);
+        const original = '我给大家接受一个新客户端';
+        const fixed = '我给大家介绍一个新客户端';
+        final effort = find.byKey(const Key('composer_ai_effort'));
+        final send = find.byKey(const Key('composer_ai_send'));
+        final diff = find.byKey(const Key('composer_ai_diff'));
+        final clean = find.byKey(const Key('composer_ai_clean'));
+        final container = ProviderScope.containerOf(
+          tester.element(body),
+          listen: false,
+        );
+        final global = container.read(appSettingsProvider).llmReasoningEffort;
+        await tester.enterText(body, original);
+        await tap(tester, ai);
+        expect(
+          tester.getBottomLeft(instruction).dy,
+          lessThan(tester.getTopLeft(effort).dy),
+        );
+        expect(
+          tester.getCenter(find.text('纠错')).dx,
+          lessThan(tester.getCenter(effort).dx),
+        );
+        expect(
+          tester.getCenter(find.text('帮拟标题')).dy,
+          closeTo(tester.getCenter(effort).dy, 2),
+        );
+        expect(tester.widget<TextField>(instruction).maxLines, 4);
+        expect(find.text('极速'), findsOneWidget);
+        await tap(tester, effort);
+        await tap(tester, find.text('深度'));
+        await tap(tester, send);
+        expect(model.calls, 0);
+        expect(container.read(appSettingsProvider).llmReasoningEffort, global);
+        model.output = '{"board":"Discovery","text":"我给大家介绍一个新客户端"}';
+        await tap(tester, find.text('纠错'));
+        expect(model.options!.reasoningEffort, LlmReasoningEffort.high);
+        expect(diff, findsOneWidget);
+        expect(tester.getTopLeft(diff), tester.getTopLeft(body));
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('composer_ai_drawer')),
+            matching: diff,
+          ),
+          findsNothing,
+        );
+        expect(find.textContaining('board', findRichText: true), findsNothing);
+        expect(value(tester, body), original);
+        expect(find.text('1 处修改'), findsOneWidget);
+        await tap(tester, find.text('净稿'));
+        expect(
+          find.descendant(
+            of: clean,
+            matching: find.text(fixed, findRichText: true),
+          ),
+          findsOneWidget,
+        );
+        expect(value(tester, body), original);
+        await tap(tester, find.text('放弃'));
+        expect(clean, findsNothing);
+        expect(value(tester, body), original);
+        model.output = '{"board":"Discovery","bad":"broken"}';
+        await tap(tester, find.text('纠错'));
+        expect(find.textContaining('返回格式异常'), findsOneWidget);
+        expect(find.text('采纳纠错'), findsNothing);
+        expect(value(tester, body), original);
+        model.output = '{"text":"我给大家介绍一个新客户端"}';
+        await tap(tester, find.text('重试'));
+        await tap(tester, find.text('采纳纠错'));
+        expect(value(tester, body), fixed);
+        expect(tester.widget<TextField>(body).focusNode!.hasFocus, isTrue);
+        await tap(tester, find.text('撤回原文'));
+        expect(value(tester, body), original);
+        expect(tester.widget<TextField>(body).focusNode!.hasFocus, isTrue);
+        await tap(tester, ai);
+        expect(find.text('深度'), findsOneWidget);
+        model.output = '翻译后的草稿';
+        await tester.enterText(instruction, '翻译成英文');
+        await tester.pumpAndSettle();
+        await tap(tester, send);
+        expect(model.options!.reasoningEffort, LlmReasoningEffort.high);
+        expect(diff, findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(diff, findsNothing);
+        expect(value(tester, body), original);
+      },
+    );
+
+    testWidgets(
+      'long selection stays in context and original survives submission before adoption',
+      (tester) async {
+        await setup(tester);
+        final prefix = '老哥我又来了。\n' * 40;
+        final source = '$prefix我给大家接受一个新客户端。\n后面这行保留。';
+        await tester.enterText(title, '测试原稿');
+        await tester.enterText(body, source);
+        final start = source.indexOf('接受');
+        final controller = tester.widget<TextField>(body).controller!;
+        controller.selection = TextSelection(
+          baseOffset: start,
+          extentOffset: start + 2,
+        );
+        final before = controller.value;
+        model.output = '介绍';
+        await tap(tester, ai);
+        await tap(tester, find.text('纠错'));
+        final preview = find.byKey(const Key('composer_ai_proof_viewport'));
+        final scroll = find.descendant(
+          of: preview,
+          matching: find.byType(Scrollable),
+        );
+        final offset = tester.state<ScrollableState>(scroll).position.pixels;
+        expect(offset, greaterThan(0));
+        expect(controller.value, before);
+        await tap(tester, find.text('净稿'));
+        expect(
+          tester.state<ScrollableState>(scroll).position.pixels,
+          closeTo(offset, 1),
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('composer_ai_clean')),
+            matching: find.text(
+              source.replaceFirst('接受', '介绍'),
+              findRichText: true,
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(controller.value, before);
+        await tap(tester, submit);
+        expect(adapter.submittedThreads.single.body, contains('接受'));
+        expect(adapter.submittedThreads.single.body, isNot(contains('介绍')));
+      },
+    );
+
+    testWidgets('Esc cancels in-flight calls before the composer closes', (
+      tester,
+    ) async {
+      await setup(tester);
+      await tester.enterText(title, '四字主题');
+      await tester.enterText(body, '正文测试无误');
+      await tester.pump();
+      await tap(tester, ai);
+      model.wait = true;
+      await tester.tap(find.text('纠错'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.text('搜论坛判重'));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(model.token!.isCancelled, isTrue);
+      expect(agent.token!.isCancelled, isTrue);
+      expect(value(tester, body), '正文测试无误');
+      expect(instruction, findsNothing);
+    });
+
+    testWidgets('offline writing keeps draft and does not invoke models', (
+      tester,
+    ) async {
+      await setup(tester, offline: true);
+      await tester.enterText(title, '四字主题');
+      await tester.enterText(body, '暂存我的正文');
+      await tester.pump();
+      await tap(tester, find.text('搜论坛判重'));
+      await tap(tester, ai);
+      await tap(tester, find.text('纠错'));
+      expect(find.textContaining('当前离线'), findsNWidgets(2));
+      expect(agent.calls, 0);
+      expect(model.calls, 0);
+      expect(value(tester, body), '暂存我的正文');
+    });
+
+    for (final first in [true, false]) {
+      testWidgets(
+        'editing first=$first offers appropriate title tools and never searches',
+        (tester) async {
+          await setup(tester, editPostId: first ? '75008004' : '75008005');
+          await tap(tester, ai);
+          expect(find.text('帮拟标题'), first ? findsOneWidget : findsNothing);
+          expect(strip, findsNothing);
+        },
+      );
+    }
+
+    testWidgets(
+      'enter from peek saves only the draft and navigates to the cited thread',
+      (tester) async {
+        await setup(tester);
+        final container = ProviderScope.containerOf(
+          tester.element(body),
+          listen: false,
+        );
+        ThreadSelection? opened;
+        container
+            .read(forumLinkNavigationHandleProvider)
+            .openThread = (selection, {pushOrigin}) {
+          opened = selection;
+        };
+        await tester.enterText(title, '保存我的主题');
+        await tester.enterText(body, '我的原始正文');
+        await tester.pump();
+        await tester.tap(find.text('搜论坛判重'));
+        await tester.pump();
+        agent.done.complete();
+        await tester.pumpAndSettle();
+        await tap(tester, find.byType(AiCitationChip));
+        await tap(tester, find.text('保存草稿并跳转原帖'));
+        expect(opened?.threadId, '3479930');
+        expect(
+          (await deps.database.select(deps.database.composeDraftTable).get())
+              .single
+              .markdownBody,
+          '我的原始正文',
+        );
+        expect(
+          await container
+              .read(livingArtifactStoreProvider)
+              .load('4d4y', 'qa:test'),
+          isNull,
+        );
+      },
+    );
+
+    testWidgets('missing key does not silently fail', (tester) async {
+      await setup(tester, configured: false);
+      await tester.enterText(title, '测试讨论');
+      await tester.enterText(body, '有正文的主题');
+      await tester.pump();
+      await tap(tester, find.text('搜论坛判重'));
+      expect(find.textContaining('API Key'), findsOneWidget);
+      await tap(tester, ai);
+      await tap(tester, find.text('纠错'));
+      expect(find.textContaining('API Key'), findsNWidgets(2));
+      expect(tester.widget<EditorialButton>(submit).onPressed, isNotNull);
+    });
+  });
+
   group('ComposeImageProcessor', () {
     test(
       'optimizes PNG/JPEG with EXIF strip, keeps GIF, rejects raw oversized/bad ext',
@@ -1039,6 +1800,65 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('mobile dock never exceeds the viewport during IME animation', (
+      tester,
+    ) async {
+      final adapter = _FakeWritableAdapter(
+        threadPages: {1: _sampleThreadPage()},
+      );
+      final deps = await _createDeps(adapter);
+      final height = ValueNotifier(700.0);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        height.dispose();
+        deps.scheduler.close();
+        deps.disposeImages();
+        await tester.runAsync(deps.database.close);
+      });
+      const size = Size(320, 711);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _appShell(
+          deps,
+          ValueListenableBuilder<double>(
+            valueListenable: height,
+            child: const ThreadReaderPane(
+              selection: ThreadSelection(
+                threadId: '3479930',
+                locator: PageNumber(1),
+                boardId: '2',
+                initialTitle: '硬件开箱与长期体验',
+                openComposerOnEnter: true,
+              ),
+              isWide: false,
+            ),
+            builder: (_, h, pane) => Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(height: h, child: pane),
+            ),
+          ),
+          size: size,
+          textScale: 1.5,
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('展开书写坞'));
+      await tester.pumpAndSettle();
+      // The keyboard can shrink the viewport faster than the dock animates.
+      for (final next in [540.0, 430.0, 470.0, 700.0]) {
+        height.value = next;
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(tester.takeException(), isNull);
+        expect(
+          tester.getBottomLeft(find.byKey(const Key('mobile_reply_dock'))).dy,
+          lessThanOrEqualTo(next + .5),
+        );
+      }
+      await tester.pumpAndSettle();
+    });
 
     testWidgets(
       'mobile expanded reply dock respects status bar + IME without overflow',

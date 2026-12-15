@@ -26,6 +26,46 @@ Widget _wrap(
 }
 
 void main() {
+  testWidgets('AI trigger stays visible beside images in all three themes', (
+    tester,
+  ) async {
+    var taps = 0;
+    for (final theme in [
+      DejavuThemeTokens.xuanPaper,
+      DejavuThemeTokens.songYan,
+      DejavuThemeTokens.xuanQi,
+    ]) {
+      for (final width in [320.0, 720.0]) {
+        await tester.pumpWidget(
+          _wrap(
+            EditorialComposerToolbar(
+              viewMode: ComposerViewMode.write,
+              onViewModeChanged: (_) {},
+              compact: width == 320,
+              onFormatAction: (_) {},
+              onPickImage: () {},
+              onToggleFormatting: () {},
+              onToggleAi: () => taps++,
+              aiActive: true,
+              trailingActions: List.filled(3, const SizedBox(width: 28)),
+            ),
+            tokens: theme,
+            width: width,
+            textScale: 1.5,
+          ),
+        );
+        final button = find.byKey(const Key('composer_toolbar_ai_btn'));
+        expect(
+          tester.getCenter(button).dx,
+          greaterThan(tester.getCenter(find.byTooltip('添加配图')).dx),
+        );
+        expect(find.text('AI'), width == 320 ? findsNothing : findsOneWidget);
+        await tester.tap(button);
+        expect(tester.takeException(), isNull);
+      }
+    }
+    expect(taps, 6);
+  });
   group('MarkdownHighlightController', () {
     test(
       'formats bold, italic, code, link, list continuation and attachment tokens',

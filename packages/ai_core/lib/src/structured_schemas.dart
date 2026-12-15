@@ -59,6 +59,26 @@ Map<String, Object?> _rows(Map<String, Object?> properties) => {
   'items': {'type': 'object', 'properties': properties},
 };
 
+final kComposerTitlesJsonSchema = _object({
+  'titles': {
+    ..._rows({'style': _string, 'title': _string}),
+    'minItems': 3,
+    'maxItems': 3,
+  },
+});
+
+final kComposerDuplicateJsonSchema = _object({
+  'has_duplicates': _bool,
+  'verdict': _string,
+  'matches': _rows({
+    'ref': _string,
+    'thread_id': _string,
+    'title': _string,
+    'reason': _string,
+    'jump_floor': _int,
+  }),
+});
+
 // Order follows PromptRegistry and the reading order of the live edition.
 final kDailyBriefJsonSchema = _object({
   'pulse': _string,

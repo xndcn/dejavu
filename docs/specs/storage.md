@@ -155,3 +155,5 @@
 [CollectionsStore](../../packages/forum_store/lib/src/collections_store.dart) 在正文与快照 upsert、读取、删除撤销中保留这两列。`updateHighlightAiContent` 按站点与 ID 单次更新非空解读、来源、模式、颜色与修改时间，保留锚点和创建时间。解读提交时用生成前的修改时间、正文、模式、来源与颜色做条件更新。目标已删改、同选区被抢先写入或快照已移除时抛出 `HighlightConflictException` 并回滚，避免覆盖新笔记或留下孤立划线。`highlightAt` 按当前正文重锚比较区间。来源与颜色组合筛选作用于同一行，楼层仍携带全部划线用于整楼撤销。[迁移、回读、撤销、来源与 Agent 投影测试](../../packages/forum_store/test/collections_store_test.dart)
 
 [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 额外接收可选 allowedBoardIds。受限时无关联版块的楼层、历史统计、读图、阅读记录和摘要不可读。帖子与读图 FTS 以可见语义行原 rowid 建临时索引。[隔离回归](ai-evals.md)。
+
+[ForumRepository.refreshMemberTopics](../../packages/forum_store/lib/src/forum_repository.dart) 将调用方的 ForumCancellation 同时传给调度器与适配器。判重中止会撤销排队和在途的作者主题查询。没有表结构变化。[传递与缓存回归](../../packages/forum_store/test/profile_stats_store_test.dart)

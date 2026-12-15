@@ -178,7 +178,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   bool _aiSourcesDrawerOpen = false;
   String? _aiStartNotice;
   bool _aiRemoteOverrideApplied = false;
-  late bool _aiIncludeRemote;
+  late bool _includeRemoteDefault;
+  String? _composerOverrideId;
+  bool get _aiIncludeRemote =>
+      _composerOverrideId != null && _aiActiveSession?.id == _composerOverrideId
+      ? widget.launchArgs.initialIncludeRemote ?? _includeRemoteDefault
+      : _includeRemoteDefault;
   UnifiedSearchKeyboardHandle? _searchKeyHandle;
   late UnifiedSearchTrack _track;
   late LocalSearchCategory _localCategory;
@@ -229,6 +234,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _searchKeyHandle = handle;
     handle.handleEscape = _handleGlobalEscape;
     final args = widget.launchArgs;
+    // A duplicate check starts with forum-wide evidence. Keep the override
+    // local to this sheet and leave the user's saved search settings alone.
+    final fromComposer =
+        args.initialAiArtifactId?.startsWith(
+          PrePostDuplicateCheckResult.artifactIdPrefix,
+        ) ??
+        false;
     _queryCtrl = TextEditingController(text: args.initialQuery);
     _aiDraftCtrl = TextEditingController(
       text: args.initialTrack == UnifiedSearchTrack.ai ? args.initialQuery : '',
@@ -253,7 +265,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       _boardFilter = args.initialBoardId;
     } else if (visibleIds.length == 1) {
       _boardFilter = visibleIds.first;
-    } else if (visibleIds.length >= 2) {
+    } else if (visibleIds.length >= 2 && !fromComposer) {
       final activeTab = ref.read(activeNavTabProvider);
       final activeParent = ref.read(activeParentBoardProvider);
       if (activeTab == 0 && visibleIds.contains(activeParent)) {
@@ -268,8 +280,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final savedIncludeRemote = ref
         .read(appSettingsProvider)
         .aiSearchIncludeRemote;
-    _aiIncludeRemote = args.initialIncludeRemote ?? savedIncludeRemote;
-    if (args.initialIncludeRemote != null &&
+    if (fromComposer) _composerOverrideId = args.initialAiArtifactId;
+    _includeRemoteDefault = fromComposer
+        ? savedIncludeRemote
+        : args.initialIncludeRemote ?? savedIncludeRemote;
+    if (!fromComposer &&
+        args.initialIncludeRemote != null &&
         args.initialIncludeRemote != savedIncludeRemote) {
       _aiRemoteOverrideApplied = true;
     }
@@ -307,7 +323,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       }
       _syncAiSearchSheetVisibility();
       if (_track == UnifiedSearchTrack.ai) {
-        _aiDraftFocus.requestFocus();
+        if (fromComposer && !widget.isDialog) {
+          _surfaceFocus.requestFocus();
+        } else {
+          _aiDraftFocus.requestFocus();
+        }
       } else {
         _inputFocus.requestFocus();
       }
@@ -776,7 +796,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _setAiIncludeRemote(bool enabled) {
-    setState(() => _aiIncludeRemote = enabled);
+    setState(() {
+      _composerOverrideId = null;
+      _includeRemoteDefault = enabled;
+    });
     unawaited(
       ref.read(appSettingsProvider.notifier).setAiSearchIncludeRemote(enabled),
     );

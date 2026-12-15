@@ -33,7 +33,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 33 项，关闭时 32 项）呈现全部生产提示词、内部控制语与全部 6 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 37 项，关闭时 36 项）呈现全部生产提示词、内部控制语与全部 6 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 在同一次打开提示词工坊期间，重选场景保留当前输入和光标，切换场景再返回会恢复该场景的草稿。只有点击「保存」才写入自定义提示词并更新计数，确认恢复默认只清理当前场景。[工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) · [草稿切换回归](../../apps/dejavu/test/settings_test.dart)
 - 追问编辑栏的替换说明和账本的预算、费用数字在窄屏按可用宽度换行。[追问编辑栏](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)
@@ -96,7 +96,7 @@
 
 ## Agent VFS 提示词工坊与开发者沙盒集成（Phase 2 全面切流）
 
-- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与退役旧日报/专题/关注雷达模板，统一纳管三项新日报提示词（`dailyCatchupTriage` / `dailyCatchupCard` / `dailyDayRecap`）、`agentVfsToolGuide` 与 6 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl` / `toolViewImage`，开启交易扩展总计 `31` 项，关闭 `30` 项），「全量系统提示词总览」弹层直接按生产态架构实时拼装与对比。
+- [提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart)已移除旧 15 项遗留工具 Schema、`agentEditionToolGuide` 与退役旧日报/专题/关注雷达模板，统一纳管三项新日报提示词（`dailyCatchupTriage` / `dailyCatchupCard` / `dailyDayRecap`）、`agentVfsToolGuide` 与 6 个正交工具 Schema（`toolSql` / `toolSh` / `toolForumSync` / `toolWebSearch` / `toolFetchUrl` / `toolViewImage`，开启交易扩展总计 `37` 项，关闭 `36` 项），「全量系统提示词总览」弹层直接按生产态架构实时拼装与对比。
 - 开发者调试工作台 [DebugAiLabTab](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 嵌入零 Token 的 [DebugVfsSandboxCard](../../apps/dejavu/lib/features/debug/debug_vfs_sandbox_card.dart)，支持在本机 Drift 数据库上直接预览 `/VFS.md`、执行只读 `sql` 语义视图查询与纯 Dart `sh` 命令，实时检验目录投影、安全护栏与自动引用芯片登记；[DebugAiRunInspector](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 为 `sql`（`row_count`）、`sh`（`exit_code` 与溢写标记）与 `forum_sync`（`synced_count`）提供紧凑工具结果徽标。[调试工作台回归](../../apps/dejavu/test/debug_workbench_test.dart) · [详细规格](agent-vfs.md)
 
 ## Android 端 AI 日报与单帖工作台交互精修
@@ -118,7 +118,7 @@
   - 顶部渲染「✦ 昨日手账」（显示深读帖数与已滤 `<15s` 秒关数、手账标题与行内带 `R#楼 · 短标题` `AiCitationChip` 的手账短文 + 24h 节律图），下方依次呈现「你走后的真正结局」（带 `badge` 徽标）、「安静的足迹」、「值得补看」（标注 `精准延伸` / `破茧惊喜`）及「✦ 做梦记忆提议」（支持一键「记住」写入 `ReaderMemoryProfile` 或「忽略」）。
   - **方案 A+B 融合触达（[intelligence_hub_page.dart](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[daily_today_view.dart](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart)、[keyboard_shortcuts.dart](../../apps/dejavu/lib/core/keyboard_shortcuts.dart)）**：日期导航由 14 日横滑尺收拢为出版级无框下划线双主篇眉带（`今日追平` | `昨日回顾` 含运行呼吸点 / 已封卷 `accentAi` 点 / 待复盘朱砂点与帖数）+ 右侧「`往期 ▾`」自适应选择器（桌面 `268px` 锚定 `showEditorialAnchoredPopover` 并纳入全局 `Esc` 逐层关闭与单键快捷键屏蔽、移动端 `showEditorialAdaptiveSheet` 单层滚屏展示近 14 日往期档案与状态）；停留在「今日追平」且昨日当前版块存在阅读足迹、尚未封卷且未暂收时，追平条下方条件呈现 `2.5px` 朱砂竖线「昨日手账待封卷」夹页条，支持原地后台触发 `daily:<yesterday>:b:<fid>`（采用 `accentAiSoft`/`accentAiBorder` 双声道柔和按钮区分 AI 动作；运行中原地切换为 `EditorialLiveStepLedger`；成稿后按版块独立追踪并呈 `accentAi` 单行书签 + 实心 `展读 →`）以及点击 `×` 按 `(siteId, todayDateKey, boardId)` 写入 `SharedPreferences` 当天记住不再打扰（次日自动过期并清理旧日键）。
 - **单帖有效阅读时长上报与阅读记忆档案抽屉（[thread_reader_pane.dart](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)、[forum_agent_context.dart](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart)、[reader_memory_sheet.dart](../../apps/dejavu/lib/features/ai_studio/reader_memory_sheet.dart)、[intelligence_hub_page.dart](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[settings_subpages.dart](../../apps/dejavu/lib/features/settings/settings_subpages.dart)）**：
-  - 阅读器 `_flushReadProgress` 将 `_consumeActiveReadingSeconds()` 同步传入 `saveReadProgress(activeSecondsDelta: ...)`，切后台/退出自动暂停计时段；日报报头与「设置 → AI 引擎 → 联网与提示词」统一提供「阅读记忆档案」入口，弹出 `showReaderMemorySheet` 顶部提供「置顶偏好（做梦不覆盖）」手动增删区（首次自动迁移旧 `aiUserInterests`）并透明展示 4 类做梦沉淀记忆，支持逐条移除及手动触发近 14 天记忆整理（采用 `EditorialAiHairline` + `EditorialLiveStepLedger`）；提示词工坊同步纳管 `dailyCatchupBrief` 与 `readerMemoryDream`（开启交易扩展共 **33 项**，关闭 **32 项**）并在「全量系统提示词总览」真实呈现各场景尾挂载 `<reader_memory>` 切片。[日报工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [设置与工坊回归](../../apps/dejavu/test/settings_test.dart)
+  - 阅读器 `_flushReadProgress` 将 `_consumeActiveReadingSeconds()` 同步传入 `saveReadProgress(activeSecondsDelta: ...)`，切后台/退出自动暂停计时段；日报报头与「设置 → AI 引擎 → 联网与提示词」统一提供「阅读记忆档案」入口，弹出 `showReaderMemorySheet` 顶部提供「置顶偏好（做梦不覆盖）」手动增删区（首次自动迁移旧 `aiUserInterests`）并透明展示 4 类做梦沉淀记忆，支持逐条移除及手动触发近 14 天记忆整理（采用 `EditorialAiHairline` + `EditorialLiveStepLedger`）；提示词工坊同步纳管 `dailyCatchupBrief` 与 `readerMemoryDream`（开启交易扩展共 **37 项**，关闭 **36 项**）并在「全量系统提示词总览」真实呈现各场景尾挂载 `<reader_memory>` 切片。[日报工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [设置与工坊回归](../../apps/dejavu/test/settings_test.dart)
 
 ## 手机横屏 AI 对照抽屉、日报融合报头与左右分栏排印设置
 
@@ -158,3 +158,11 @@
 ## 导出评测用例
 
 [AI 运行检视器](../../apps/dejavu/lib/features/debug/debug_ai_run_inspector.dart) 的共用时间线提供「导出评测用例」。[自适应弹窗](../../apps/dejavu/lib/features/debug/debug_regression_sheet.dart) 允许输入批注、补充帖号并选择隐去正文和身份信息，默认开启。运行中禁用，导出不联网。完成后显示私有路径，取消不落盘。详见[数据契约](ai-evals.md#调试台回流)与[测试](../../apps/dejavu/test/regression_export_test.dart)。
+
+## 书写坞与 AI 搜索交接
+
+[书写助手](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 复用单帖追问的双行布局和 [AiEffortSplitSendButton](../../apps/dejavu/lib/features/ai_studio/ai_studio_ui_bridge.dart)。首行为 1–4 行自由指令，底行左侧直接纠错、帮拟标题，右侧为五档深度与发送/停止。空指令也可切档和使用快捷动作。书写坞初始为极速，档位由当前草稿的工作区持有，收起助手不丢失，切换草稿重置。切档不发请求，不改全局偏好。判重走独立工作流。
+
+[工坊与预览](../../packages/ai_core/lib/src/prompt_registry.dart) 登记书写坞严格纠错、帮拟标题、自由指令和发帖前搜论坛判重。[用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 分列书写坞与判重。[判重条](../../apps/dejavu/lib/features/compose/composer_duplicate_strip.dart) 仅在用户点击继续追问时保存 `LivingArtifactKind.adHocQa`，通过 `initialAiArtifactId` 打开原会话，保留 `[T1#2]` 形式的楼层证据和来源。未提交正文不作为问答轮次保存。[设置回归](../../apps/dejavu/test/settings_test.dart) 和[交接回归](../../apps/dejavu/test/compose_test.dart)
+
+[统一搜索](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) 打开判重档案时沿用可见版块范围。站内远端搜索只在该会话临时启用，用户手动切换才写入偏好。新建搜索恢复原有设置。移动端先展示结论与引用，点击输入框后再唤起键盘。[追问](../../apps/dejavu/lib/features/search/ai_search_track_view.dart) 成功发起后收起键盘给答案留出空间，启动失败则保留输入。关闭动效时直接定位到末尾。桌面仍聚焦追问框。[搜索范围和偏好回归](../../apps/dejavu/test/unified_search_test.dart)

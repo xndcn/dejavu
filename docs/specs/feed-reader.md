@@ -200,3 +200,12 @@
 - 编辑复用软键盘避让及 Ctrl+Enter。Esc 先退出编辑，再收起抽屉并取消流，之后依次关闭 AI 侧栏、退回列表。阅读器和快照都在剪贴板写入原句与解读成功后提示已复制，平台报错则提示重试。移除可撤销。3A 仅提供「深挖 → AI 工作室」继续追问。[收藏页](../../apps/dejavu/lib/features/collections/collections_page.dart)支持全部、手写与 AI 来源筛选，AI 子行显示眉标和 2px 虚线。[窄屏、交互和归档回归](../../apps/dejavu/test/highlights_and_export_test.dart)
 
 [Linux 与 Android 原位解读走查](../../apps/dejavu/integration_test/selection_explain_walkthrough_test.dart) 从完整应用入口执行鼠标拖选、右键与长按。使用临时数据库和本机 SSE 服务验证无密钥及超预算拦截、传输层断连、停止留稿、同 ID 换模式、编辑复制与撤销。工作室预填阶段无额外模型请求，主动发送后核验持久追问的问题、答案和楼层。定义 `SELECTION_CAPTURE=true` 可保留画面，Linux 用 `SELECTION_OUT` 指定目录，Android 输出到本次走查独立的 Download 子目录。
+
+## 书写坞 AI 校样与发帖前查重
+
+- [EditorialComposerWorkspace](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 的弹窗、桌面快回和移动抽屉共用顶部 AI 入口。正文下、附件和原有发布栏上方展开[底部校样抽屉](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart)。画布和抽屉最大宽度 680px。工具区参考单帖追问的双行输入坞，状态和审阅行位于指令框上方。遵循减少动效与短屏滚动约束。桌面快回同样受阅读区剩余高度限制。
+- 仅提供一键纠错、帮拟标题和自增长自由指令。只有新主题和编辑首楼可以拟标题。候选区独立滚动，保留指令框和审阅栏。采纳标题前复核标题、正文与分类，避免覆盖等待期间的编辑。自由指令另检查回复目标语境。非空选区只替换发起时的范围，零改动给出通读回执。[正文原位校样](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart) 用同字号、行高和内边距在编辑器上显示只读校样，完整保留选区前后文。底层输入控件保持挂载，待采纳的内容不进入原稿、自动保存或发布。初次预览定位到第一处改动。校样切换净稿保持滚动位置，放弃即回到原文，及时拒绝过期结果。采纳或撤回后恢复编辑焦点。自由指令还可追加。采纳前复核原文、Markdown 解析结构和编译器识别的附件引用。修改一次编辑器值，保留编辑器撤销能力，8 秒内可撤回原文，在同一字段继续输入后收起提示。
+- [ComposerDuplicateStrip](../../apps/dejavu/lib/features/compose/composer_duplicate_strip.dart) 仅挂在新帖标题与分类分隔线下方。标题去两端空白后满四个码点展示 28px 触发条。按交易扩展切换文案，忽略仅限当前应用会话中的该草稿。输入不触发索引或模型。手动点击后原位展示真实阶段、步骤、跳过、停止及 2px 发丝线。结果默认展开一次，可收起、重查或忽略。撤回提示与校样抽屉分别预算高度，以便查看运行步骤、命中楼层与原因。改稿后标明上次结果，判重不参与发布校验。
+- 标题和楼层芯片都打开[站内速览](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart)，关闭速览后继续原稿。选择「保存草稿并跳转原帖」先保存再导航。选择「在 AI 搜索中继续追问」先保存草稿，再保存带来源与轨迹的首轮问答并按 ID 打开统一搜索。写入失败或保存期间更改了草稿内容、分类、选项或附件时留在书写坞。[交互与窄屏测试](../../apps/dejavu/test/compose_test.dart)
+- [阅读器快回坞](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 在移动键盘收起时允许底坞按内容增高，额外放宽的高度上限取可用高度的 84% 与 460px 中的较小值。键盘过渡期间逐帧使用画布剩余高度约束底坞。键盘改变可用高度时，标题与正文保持同一输入连接、选区和撤销栈。
+- [双端走查](../../apps/dejavu/integration_test/composer_ai_walkthrough_test.dart) 在 `apps/dejavu` 运行 `flutter test -d <设备> integration_test/composer_ai_walkthrough_test.dart`。使用隔离数据库、回环 HTTP 网关和模拟论坛，验证分块 JSON 回显、截断拦截、深度参数、流式断连、慢检索停止与跳过、两次检索、首末页预窥、引用过滤、草稿跳转及同一会话追问。可选 `--dart-define=COMPOSER_CAPTURE=true` 保存各步骤应用画面到日志所示目录。Android 可另传 `--dart-define=COMPOSER_NATIVE_INPUT=true`，在 `COMPOSER_IME_READY` 时向测试设备输入 `camera-51`，验证系统输入连接。

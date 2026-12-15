@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:ai_core/ai_core.dart';
 import 'package:ai_core/src/llm_trace.dart' show LlmTraceRecorder;
 import 'package:forum_core/forum_core.dart';
@@ -141,6 +143,16 @@ class _StubLlmProvider implements LlmProvider {
 class _RichAgentForumContext extends AgentForumContext {
   _RichAgentForumContext();
 
+  Completer<LlmCancelToken>? pendingSearch;
+  int peeks = 0;
+  int peekReplies = 25;
+  @override
+  Future<AgentSqlResult> executeReadOnlySql(
+    String sql, {
+    Set<String>? allowedBoardIds,
+    int maxRows = 500,
+    LlmCancelToken? cancelToken,
+  }) async => const AgentSqlResult(columns: ['tid', 'title'], rows: []);
   bool hasFootprint = true;
   int remoteSearchCalls = 0;
   bool failSearch = false;
@@ -204,11 +216,14 @@ class _RichAgentForumContext extends AgentForumContext {
     String threadId, {
     bool includeTail = false,
     LlmCancelToken? cancelToken,
-  }) async => (
-    meta: _sampleThread(threadId, 'Mac Mini M4 深度评测'),
-    posts: _samplePosts(threadId),
-    fromCache: true,
-  );
+  }) async {
+    if (includeTail) peeks++;
+    return (
+      meta: _sampleThread(threadId, 'Mac Mini M4 深度评测', replies: peekReplies),
+      posts: _samplePosts(threadId),
+      fromCache: true,
+    );
+  }
 
   @override
   Future<List<Post>> readThreadPage(
@@ -289,6 +304,14 @@ class _RichAgentForumContext extends AgentForumContext {
     LlmCancelToken? cancelToken,
   }) async {
     remoteSearchCalls++;
+    if (pendingSearch case final pending?) {
+      pendingSearch = null;
+      final stopped = Completer<void>();
+      cancelToken!.addListener(stopped.complete);
+      pending.complete(cancelToken);
+      await stopped.future;
+      cancelToken.check();
+    }
     if (failSearch) throw const LlmNetworkException('TLS');
     if (simulatedCooldown != null) {
       return AgentRemoteSearchResult(
@@ -434,6 +457,167 @@ final class _FakeAdapter implements ForumAdapter {
 }
 
 void main() {
+  group('pre-post duplicate check', () {
+    late _RichAgentForumContext forum;
+    late _InMemoryUsageLedger usage;
+    late _InMemoryLivingStore store;
+    late ForumResearchAgent agent;
+    late List<String> tools;
+    var turn = 0;
+    var local = false;
+    var output = '';
+    setUp(() {
+      turn = 0;
+      local = false;
+      output =
+          '{"has_duplicates":true,"verdict":"找到讨论","matches":[{"ref":"T1","thread_id":"t_remote","title":"假标题","reason":"实测可用","jump_floor":2},{"ref":"T1","thread_id":"bogus","title":"编造","reason":"假","jump_floor":1},{"ref":"T9","thread_id":"bogus","title":"假","reason":"假","jump_floor":1}]}';
+      forum = _RichAgentForumContext();
+      usage = _InMemoryUsageLedger();
+      store = _InMemoryLivingStore();
+      final provider = _ToolCapturingGenkitProvider(
+        onTools: (names) => tools = names,
+        script: () {
+          turn++;
+          gk.Part tool(String name, Map<String, dynamic> input) =>
+              gk.ToolRequestPart(
+                toolRequest: gk.ToolRequest(
+                  name: name,
+                  ref: 'call_$turn',
+                  input: input,
+                ),
+              );
+          if (turn == 1) {
+            return tool('sql', {'query': 'select tid, title from v_threads'});
+          }
+          if (!local && turn <= 3) {
+            return tool('forum_sync', {
+              'action': 'search_remote',
+              'query': turn == 2 ? 'Mac' : 'Mini',
+            });
+          }
+          if (!local && turn == 4) {
+            return tool('forum_sync', {
+              'action': 'fetch_thread',
+              'thread_id': 'T1',
+              'mode': 'peek',
+            });
+          }
+          return gk.TextPart(text: output);
+        },
+      );
+      agent = ForumResearchAgent(
+        request: EditorialRequest(
+          provider: provider,
+          usageLedger: usage,
+          model: 'test',
+        ),
+        forum: forum,
+        store: store,
+      );
+    });
+
+    test(
+      'local SQL, repeated remote searches, peek, grounded handoff without save',
+      () async {
+        final snapshots = <AiStepLedgerSnapshot>[];
+        final stages = <AiStageProgress>[];
+        final r = await agent.checkDuplicateBeforePost(
+          boardId: '2',
+          subject: 'Mac Mini',
+          body: '实测',
+          onLedger: snapshots.add,
+          onProgress: stages.add,
+        );
+        expect(tools, unorderedEquals(['sql', 'sh', 'forum_sync']));
+        expect(forum.remoteSearchCalls, 2);
+        expect(forum.peeks, 1);
+        expect(r.matches.single.threadId, 't_remote');
+        expect(r.matches.single.title, 'Mac Mini M4 深度评测');
+        expect(r.sources.single.replyCount, 25);
+        expect(r.artifact.qaTurns.single.answerMd, contains('[T1#2]'));
+        expect(r.artifact.kind, LivingArtifactKind.adHocQa);
+        expect(store.items, isEmpty);
+        expect(usage.records.last.feature, AiFeature.prePostDuplicateCheck);
+        expect(
+          snapshots
+              .expand((s) => s.steps)
+              .any((s) => s.canSkip && s.toolName == 'forum_sync'),
+          isTrue,
+        );
+        expect(stages.map((s) => s.stepIndex), [1, 2, 3]);
+      },
+    );
+    test(
+      'all invented ids or malformed envelopes cannot produce a clean bill',
+      () async {
+        for (final bad in [
+          'not JSON',
+          '{"has_duplicates":true,"verdict":"重复","matches":[]}',
+          '{"has_duplicates":true,"verdict":"重复","matches":[{"ref":"T1","thread_id":"unknown","title":"臆造","reason":"无依据","jump_floor":1}]}',
+        ]) {
+          turn = 0;
+          output = bad;
+          await expectLater(
+            agent.checkDuplicateBeforePost(boardId: '2', subject: 'Mac Mini'),
+            throwsA(isA<LlmOtherException>()),
+          );
+          expect(store.items, isEmpty);
+        }
+      },
+    );
+
+    test('a page without list metadata preserves remote reply count', () async {
+      forum.peekReplies = 0;
+      final result = await agent.checkDuplicateBeforePost(
+        boardId: '2',
+        subject: 'Mac Mini',
+      );
+      expect(result.matches.single.thread.replyCount, 25);
+      expect(result.sources.single.replyCount, 25);
+    });
+
+    test('local-only is explicit, empty result is honest', () async {
+      local = true;
+      output = '{"has_duplicates":false,"verdict":"未发现重合","matches":[]}';
+      final r = await agent.checkDuplicateBeforePost(
+        boardId: '2',
+        subject: 'Mac Mini',
+        includeRemoteForum: false,
+      );
+      expect(tools, unorderedEquals(['sql', 'sh']));
+      expect(r.hasDuplicates, isFalse);
+      expect(r.verdict, contains('仅查本地缓存'));
+      expect(forum.remoteSearchCalls, 0);
+    });
+    for (final skip in [true, false]) {
+      test('in-flight remote tool skip=$skip', () async {
+        final parent = LlmCancelToken();
+        final pending = forum.pendingSearch = Completer<LlmCancelToken>();
+        final result = agent.checkDuplicateBeforePost(
+          boardId: '2',
+          subject: 'Mac Mini',
+          cancelToken: parent,
+        );
+        final child = await pending.future;
+        if (skip) {
+          parent.skipForumSync();
+          expect(child.isCancelled, isTrue);
+          expect(
+            (await result).artifact.payload.steps.any(
+              (s) => s.status == AiStepStatus.skipped,
+            ),
+            isTrue,
+          );
+          expect(parent.isCancelled, isFalse);
+        } else {
+          parent.cancel();
+          expect(child.isCancelled, isTrue);
+          await expectLater(result, throwsA(isA<LlmCancelledException>()));
+        }
+        expect(store.items, isEmpty);
+      });
+    }
+  });
   group('Unified 5-tool DejavuVfsToolset & PromptRegistry cutover', () {
     test(
       'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), caches searches and allows six successful remote calls, and resolves VFS paths',
@@ -1190,7 +1374,8 @@ class _MemberProfileForumContext extends _RichAgentForumContext {
 }
 
 class _ToolCapturingGenkitProvider implements GenkitCapableProvider {
-  _ToolCapturingGenkitProvider({required this.onTools});
+  _ToolCapturingGenkitProvider({required this.onTools, this.script});
+  final gk.Part Function()? script;
 
   final void Function(List<String> toolNames) onTools;
 
@@ -1240,7 +1425,9 @@ class _ToolCapturingGenkitProvider implements GenkitCapableProvider {
           usage: gk.GenerationUsage(inputTokens: 30, outputTokens: 15),
           message: gk.Message(
             role: gk.Role.model,
-            content: <gk.Part>[gk.TextPart(text: '已核验回答 [T1]')],
+            content: <gk.Part>[
+              script?.call() ?? gk.TextPart(text: '已核验回答 [T1]'),
+            ],
           ),
         );
       },

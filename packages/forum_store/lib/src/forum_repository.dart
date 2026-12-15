@@ -310,6 +310,7 @@ class ForumRepository {
     String? path,
     bool restart = false,
     String? scope,
+    ForumCancellation? cancellation,
   }) async {
     final source = adapter;
     if (source is! UserProfileAdapter) {
@@ -321,7 +322,12 @@ class ForumRepository {
         : _listWriteGeneration[key] ?? 0;
     if (page == 1) _listWriteGeneration[key] = generation;
     final result = await scheduler.schedule(
-      () => source.fetchUserThreads(userId, pagePath: path),
+      () => source.fetchUserThreads(
+        userId,
+        pagePath: path,
+        cancellation: cancellation,
+      ),
+      cancellation: cancellation,
       scope: scope,
     );
     await db.transaction(() async {

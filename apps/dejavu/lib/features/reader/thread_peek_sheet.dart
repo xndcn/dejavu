@@ -39,6 +39,7 @@ Future<void> showThreadPeekSheet(
   required ValueChanged<ThreadSelection> onEnterFullThread,
   int? targetFloor,
   String? sourceLabel,
+  String? enterLabel,
   CachedThreadLinkMeta? cachedMeta,
   ContentImageWidgetBuilder? imageWidgetBuilder,
   GalleryImageWidgetBuilder? galleryImageBuilder,
@@ -112,6 +113,7 @@ Future<void> showThreadPeekSheet(
                         target: target,
                         targetFloor: targetFloor,
                         sourceLabel: sourceLabel,
+                        enterLabel: enterLabel,
                         cachedMeta: cachedMeta,
                         scrollController: scrollController,
                         isWide: false,
@@ -147,6 +149,7 @@ Future<void> showThreadPeekSheet(
           target: target,
           targetFloor: targetFloor,
           sourceLabel: sourceLabel,
+          enterLabel: enterLabel,
           cachedMeta: cachedMeta,
           imageWidgetBuilder: imageWidgetBuilder,
           galleryImageBuilder: galleryImageBuilder,
@@ -181,6 +184,7 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
     required this.onClose,
     this.targetFloor,
     this.sourceLabel,
+    this.enterLabel,
     this.cachedMeta,
     this.imageWidgetBuilder,
     this.galleryImageBuilder,
@@ -190,7 +194,7 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
   final int sessionId;
   final ThreadLinkTarget target;
   final int? targetFloor;
-  final String? sourceLabel;
+  final String? sourceLabel, enterLabel;
   final CachedThreadLinkMeta? cachedMeta;
   final ValueChanged<ThreadSelection> onEnterFullThread;
   final VoidCallback onClose;
@@ -270,6 +274,7 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
                       target: widget.target,
                       targetFloor: widget.targetFloor,
                       sourceLabel: widget.sourceLabel,
+                      enterLabel: widget.enterLabel,
                       cachedMeta: widget.cachedMeta,
                       isWide: true,
                       isExpandedWidth: _expanded,
@@ -301,6 +306,7 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
     required this.onClose,
     this.targetFloor,
     this.sourceLabel,
+    this.enterLabel,
     this.cachedMeta,
     this.scrollController,
     this.isExpandedWidth = false,
@@ -313,7 +319,7 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
   final int sessionId;
   final ThreadLinkTarget target;
   final int? targetFloor;
-  final String? sourceLabel;
+  final String? sourceLabel, enterLabel;
   final CachedThreadLinkMeta? cachedMeta;
   final bool isWide;
   final bool isExpandedWidth;
@@ -704,6 +710,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   }
 
   String _primaryCtaLabel(bool resumeEnabled, {bool compact = false}) {
+    if (widget.enterLabel case final label?) return label;
     final t = _activeTarget;
     final explicitPid = _resolveExplicitFocusPostId(_page);
     if (_activeTargetFloor != null && explicitPid == null) return '完整阅读 →';

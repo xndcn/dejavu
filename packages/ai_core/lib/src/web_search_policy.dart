@@ -405,6 +405,9 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   // with buildAgentToolSystemPrompt.
   if (scenarioKey == AiPromptKey.imageReadingPrompt ||
       scenarioKey == AiPromptKey.threadQaFollowups ||
+      scenarioKey == AiPromptKey.composerProofread ||
+      scenarioKey == AiPromptKey.composerSuggestTitles ||
+      scenarioKey == AiPromptKey.composerCustomAssist ||
       scenarioKey == AiPromptKey.selectionExplain ||
       scenarioKey == AiPromptKey.floorExplainQuestion ||
       scenarioKey == AiPromptKey.dailyCatchupTriage ||
@@ -428,7 +431,9 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
       scenarioKey == AiPromptKey.dailyDayRecap;
   final isThreadScope = !def.isEdition;
   final webEnabled =
-      !isDailyHybridAgent && webMode != FullPromptPreviewWebMode.offline;
+      !isDailyHybridAgent &&
+      scenarioKey != AiPromptKey.composerDuplicateCheck &&
+      webMode != FullPromptPreviewWebMode.offline;
   final useNative = webEnabled && webMode == FullPromptPreviewWebMode.nativeWeb;
 
   included.add(AiPromptKey.agentVfsToolGuide);

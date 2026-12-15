@@ -344,6 +344,7 @@ class Discuz7Adapter
   Future<UserThreadsPage> fetchUserThreads(
     String userId, {
     String? pagePath,
+    ForumCancellation? cancellation,
   }) async {
     final numeric = int.tryParse(userId);
     if (numeric == null || numeric <= 0) {
@@ -352,7 +353,7 @@ class Discuz7Adapter
     final path = (pagePath != null && pagePath.isNotEmpty)
         ? pagePath
         : 'search.php?srchuid=$userId&srchfid=all&srchfrom=0&searchsubmit=yes';
-    final response = await _sendRequest(path);
+    final response = await _sendRequest(path, cancellation: cancellation);
     final buySellIds = {
       for (final b in catalog.boards)
         if (_trade.applies(b.id)) b.id,

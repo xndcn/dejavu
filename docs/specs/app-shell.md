@@ -127,3 +127,9 @@
 [全局 AI 任务编排](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在日报任务运行期持有简报或回顾的结构化快照及活跃板块。切换页面继续运行，终止时统一清空，不将预览写入中断恢复草稿。交互见 [日报渐进排版](ai-studio.md#日报渐进排版与停止恢复) 和 [工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)。
 
 [日报任务](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 停止后可用同一日期及版块立即重试。只有当前运行实例可更新日报阶段、步骤、内存快照与完成结果。旧实例晚到的异常或取消信号不能结束替代任务。[快速重试回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 在第一稿出字时立即停止并启动第二稿，核对预览和最终保存的内容。
+
+## 书写坞快捷键与会话生命周期
+
+[组合根](../../apps/dejavu/lib/core/providers.dart) 按功能提供带预算和提示词工坊的请求，判重继承全局推理深度，书写助手默认极速，按当前书写坞选择的档位发送请求。[书写坞](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 在桌面用 Ctrl+J 切换并聚焦校样，Esc 先收起校样并停止在途判重，再交给[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 或弹窗处理。关闭、最小化、切换草稿、提交或卸载取消当前请求。两项即时辅助都不进入后台任务队列。[快捷键、取消及草稿回归](../../apps/dejavu/test/compose_test.dart)
+
+桌面点击「净稿」或「校样」后焦点回到指令框。Enter 发送有内容的指令，Shift+Enter 换行，输入法组字时不抢 Enter。空指令时 Enter 可采纳已核验的纠错。移动端打开校样或运行判重时焦点移到书写坞内的非输入区域，释放键盘占用的空间并保留正文选区。

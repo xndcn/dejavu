@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:forum_core/forum_core.dart';
 
 import 'agent_tools.dart';
+import 'genkit_agent.dart' show kAgentSafetyMaxTurns;
 import 'image_reading_service.dart';
 import 'citations.dart';
 import 'daily_catchup.dart';
@@ -19,10 +21,44 @@ import 'progress.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
+import 'structured_schemas.dart';
 import 'web_search_policy.dart';
 import 'vfs/forum_vfs.dart';
 import 'vfs/vfs_toolset.dart';
 import 'web_tools.dart';
+
+final class PrePostDuplicateMatch {
+  const PrePostDuplicateMatch({
+    required this.ref,
+    required this.thread,
+    required this.jumpFloor,
+    required this.reason,
+  });
+  final String ref, reason;
+  final ThreadSummary thread;
+  final int jumpFloor;
+  String get threadId => thread.id;
+  String get title => thread.title;
+}
+
+final class PrePostDuplicateCheckResult {
+  static const artifactIdPrefix = 'qa:duplicate:';
+  static String matchCountText(int count) => '发现 $count 篇高重合讨论';
+
+  const PrePostDuplicateCheckResult({
+    required this.matches,
+    required this.verdict,
+    required this.searchedRemote,
+    required this.artifact,
+  });
+  final List<PrePostDuplicateMatch> matches;
+  final String verdict;
+  final bool searchedRemote;
+  final LivingArtifact artifact;
+  bool get hasDuplicates => matches.isNotEmpty;
+  List<ArtifactSourceEntry> get sources => artifact.payload.sources;
+  String get summaryMd => artifact.payload.summaryMd;
+}
 
 /// Unified AI-Native Forum Research Agent powering:
 /// - Today's Catchup Cards + Topic Folding (`runDailyCatchup` / `regenerateCatchupCard` / `discardCatchupEdition`)
@@ -532,6 +568,238 @@ class ForumResearchAgent {
     );
     await store.save(qaArtifact);
     return qaArtifact;
+  }
+
+  /// Ephemeral until the reader explicitly hands the result to AI Search.
+  Future<PrePostDuplicateCheckResult> checkDuplicateBeforePost({
+    required String boardId,
+    required String subject,
+    String body = '',
+    String? typeName,
+    bool includeRemoteForum = true,
+    LlmCancelToken? cancelToken,
+    StepLedgerCallback? onLedger,
+    ProgressCallback? onProgress,
+    bool Function(String toolName)? onToolSkipRequested,
+  }) async {
+    cancelToken?.check();
+    if (subject.trim().runes.length < 4) {
+      throw const LlmOtherException('请先输入至少四个字的标题');
+    }
+    onProgress?.call(
+      const AiStageProgress(
+        stepIndex: 1,
+        totalSteps: 3,
+        fraction: 0,
+        title: '整理发帖线索',
+      ),
+    );
+    final now = clock();
+    final date = localDateKey(now.toLocal());
+    final resolved = await prompts.resolve(
+      AiPromptKey.composerDuplicateCheck,
+      variables: {'date': date},
+    );
+    final collector = AiCitationCollector();
+    cancelToken?.check();
+    final scope = includeRemoteForum
+        ? '本轮开放 4D4Y 站内搜索。'
+        : '本轮仅查本地缓存，未开放 forum_sync。';
+    onProgress?.call(
+      const AiStageProgress(
+        stepIndex: 2,
+        totalSteps: 3,
+        fraction: 1 / 3,
+        title: '检索相关讨论',
+      ),
+    );
+    final run = await _executeAgentMessages(
+      feature: AiFeature.prePostDuplicateCheck,
+      basePrompt: '${resolved.text}\n$scope',
+      messages: [
+        LlmMessage.user(
+          jsonEncode({
+            'board_id': boardId,
+            'board': forum.catalog.label(boardId),
+            'type': ?typeName,
+            'subject': subject.trim(),
+            'body': body,
+            'date': date,
+          }),
+        ),
+      ],
+      initialCollector: collector,
+      webSearchEnabled: false,
+      remoteForumEnabled: includeRemoteForum,
+      maxTurns: 5,
+      responseFormat: LlmResponseFormat.jsonSchema(
+        name: 'composer_duplicate_check',
+        schema: kComposerDuplicateJsonSchema,
+      ),
+      cancelToken: cancelToken,
+      onLedger: onLedger,
+      onToolSkipRequested: onToolSkipRequested,
+      runTitle: '发帖前搜论坛判重',
+      focus: ForumVfsFocus(
+        taskTitle: '发帖前搜论坛判重',
+        dateKey: date,
+        scopedBoardIds: forum.visibleBoardIds,
+      ),
+    );
+    cancelToken?.check();
+    onProgress?.call(
+      const AiStageProgress(
+        stepIndex: 3,
+        totalSteps: 3,
+        fraction: 2 / 3,
+        title: '核对原帖与楼层',
+      ),
+    );
+    cancelToken?.check();
+    if (!run.ledger.steps.any(
+      (e) =>
+          e.status == AiStepStatus.done &&
+          const {'forum_sync', 'sql', 'sh'}.contains(e.toolName),
+    )) {
+      throw const LlmOtherException('未完成有效检索，请检查网络和模型工具支持后重试');
+    }
+    const invalid = LlmOtherException('判重结果无法核实，请重查');
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(run.body);
+    } on FormatException {
+      throw invalid;
+    }
+    if (decoded case {
+      'has_duplicates': final bool hasDuplicates,
+      'verdict': final String verdict,
+      'matches': final List<Object?> rows,
+    }) {
+      if (verdict.trim().isEmpty || hasDuplicates != rows.isNotEmpty) {
+        throw invalid;
+      }
+      final byKey = collector.byKey;
+      final matches = <PrePostDuplicateMatch>[];
+      final verified = <String, ThreadSummary>{};
+      for (final row in rows) {
+        if (row case {
+          'ref': final String ref,
+          'thread_id': final String tid,
+          'title': String(),
+          'reason': final String reason,
+          'jump_floor': final int floor,
+        }) {
+          final src = byKey[ref];
+          if (src == null ||
+              src.kind != AiCitationKind.thread ||
+              src.threadId != tid ||
+              verified.containsKey(tid) ||
+              reason.trim().isEmpty) {
+            continue;
+          }
+          // SQL aliases alone are insufficient evidence. Require an actual
+          // forum result or a matching cached thread, and use its real title.
+          final thread =
+              run.tools.retrievedThread(tid) ??
+              await forum.loadCachedThreadMeta(tid);
+          cancelToken?.check();
+          if (thread == null ||
+              thread.id != tid ||
+              run.tools.vfs.allowedBoardIds?.contains(thread.boardId) ==
+                  false) {
+            continue;
+          }
+          var jumpFloor = 1;
+          if (floor > 1) {
+            final posts = await forum.loadCachedThreadPosts(tid);
+            cancelToken?.check();
+            if (posts.any((p) => !p.isDeleted && p.floor == floor)) {
+              jumpFloor = floor;
+            }
+          }
+          verified[tid] = thread;
+          matches.add(
+            PrePostDuplicateMatch(
+              ref: ref,
+              thread: thread,
+              jumpFloor: jumpFloor,
+              reason: _plainLine(reason, 55),
+            ),
+          );
+        }
+      }
+      if (hasDuplicates && matches.isEmpty) throw invalid;
+      final remote = run.tools.searchedRemote;
+      final summary = matches.length != rows.length
+          ? PrePostDuplicateCheckResult.matchCountText(matches.length)
+          : _plainLine(verdict, 40);
+      final conclusion = remote
+          ? summary
+          : '仅查本地缓存 · ${matches.isEmpty ? "未发现明显重复讨论" : summary}';
+      final markdown = [
+        conclusion,
+        for (final m in matches)
+          '- ${_plainLine(m.title, 100)} [${m.ref}#${m.jumpFloor}] · ${m.reason}',
+      ].join('\n\n');
+      final sources = _mergeArtifactSources(
+        const [],
+        collector.sources,
+        userReadThreadIds: const {},
+        replyCountByThreadId: verified.map((k, v) => MapEntry(k, v.replyCount)),
+        boardIdByThreadId: verified.map((k, v) => MapEntry(k, v.boardId)),
+      );
+      final ms = now.millisecondsSinceEpoch;
+      final question = '发帖前查重 · ${subject.trim()}';
+      final ledger = run.ledger;
+      final artifact = LivingArtifact(
+        siteId: forum.siteId,
+        id: '${PrePostDuplicateCheckResult.artifactIdPrefix}${now.microsecondsSinceEpoch}',
+        kind: LivingArtifactKind.adHocQa,
+        title: _clip(question, 28),
+        brief: question,
+        watermarkMs: ms,
+        payload: LivingArtifactPayload(
+          summaryMd: markdown,
+          sources: sources,
+          steps: ledger.steps,
+          elapsedMs: ledger.elapsedMs,
+          auditSummary: ledger.buildReceiptSummary(),
+          model: request.model,
+        ),
+        qaTurns: [
+          ArtifactQaTurn(
+            id: 'gqa_$ms',
+            question: question,
+            answerMd: markdown,
+            citations: collector.sources,
+            steps: ledger.steps,
+            elapsedMs: ledger.elapsedMs,
+            auditSummary: ledger.buildReceiptSummary(),
+            model: request.model,
+            createdAtMs: ms,
+            isGlobalAsk: remote,
+          ),
+        ],
+        promptHash: resolved.promptHash,
+        createdAtMs: ms,
+        updatedAtMs: ms,
+      );
+      return PrePostDuplicateCheckResult(
+        matches: List.unmodifiable(matches),
+        verdict: conclusion,
+        searchedRemote: remote,
+        artifact: artifact,
+      );
+    }
+    throw invalid;
+  }
+
+  static String _plainLine(String text, int limit) {
+    final plain = text
+        .replaceAll(RegExp(r'[\[\]<>]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return String.fromCharCodes(plain.runes.take(limit));
   }
 
   /// Generates or refreshes a Member Dossier AI Profile (`member:<userId>`)
@@ -1128,6 +1396,7 @@ class ForumResearchAgent {
       List<AiCitationSource> citations,
       AiStepLedgerSnapshot ledger,
       String? runId,
+      DejavuVfsToolset tools,
     })
   >
   _executeAgentMessages({
@@ -1135,6 +1404,8 @@ class ForumResearchAgent {
     required String basePrompt,
     required List<LlmMessage> messages,
     required bool webSearchEnabled,
+    int maxTurns = kAgentSafetyMaxTurns,
+    LlmResponseFormat? responseFormat,
     bool enableImages = false,
     bool remoteForumEnabled = true,
     ReaderMemorySlice readerMemorySlice = ReaderMemorySlice.none,
@@ -1205,6 +1476,11 @@ class ForumResearchAgent {
     final result = await request.runAgent(
       forum.siteId,
       feature,
+      maxTurns: maxTurns,
+      responseFormat: responseFormat,
+      maxTurnsSynthesisPrompt: responseFormat == null
+          ? null
+          : '停止调用工具。只根据已返回的材料，严格按约定 JSON 格式输出判重结果，注明检索范围。',
       systemPrompt: systemPrompt,
       messages: messages,
       tools: toolset.buildTools(
@@ -1230,7 +1506,8 @@ class ForumResearchAgent {
 
     final split = parseAnswerAndFollowups(result.text);
     return (
-      body: split.answer.trim(),
+      tools: toolset,
+      body: responseFormat == null ? split.answer.trim() : result.text,
       followups: split.followups,
       citations: result.citations,
       ledger: result.ledger,

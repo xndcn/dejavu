@@ -164,6 +164,53 @@ void main() {
     });
 
     test(
+      'composer peek verifies actual first and last page under one cancellation',
+      () async {
+        final context = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+          prePostCheck: true,
+        );
+        final token = LlmCancelToken();
+        adapter.onPage = (tid, at) async {
+          final first = at is PageNumber;
+          return ThreadPage(
+            threadId: tid,
+            title: '实测',
+            page: first ? 1 : 3,
+            totalPages: 3,
+            boardId: '2',
+            posts: [_post(first ? 1 : 101, first ? '问题' : '解决方法')],
+          );
+        };
+        expect(
+          await context.listBoardThreads(
+            boardId: '2',
+            sort: ThreadListSort.lastPost,
+            hours: 24,
+          ),
+          isEmpty,
+        );
+        expect(adapter.listCalls, 0);
+        expect(await context.getAuthorThreads('1'), isEmpty);
+        final result = await context.peekThread(
+          '124',
+          includeTail: true,
+          cancelToken: token,
+        );
+        expect(adapter.pageCalls, 2);
+        expect(result.posts.map((p) => p.floor), [1, 101]);
+        expect(result.fromCache, isFalse);
+        token.cancel();
+        await expectLater(
+          context.peekThread('124', includeTail: true, cancelToken: token),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(adapter.pageCalls, 2);
+      },
+    );
+
+    test(
       'search_forum_cache, peek_thread, read_thread_floors, list_board_threads, and get_reading_footprint run end-to-end against real Drift storage',
       () async {
         // Seed board 6 (Buy & Sell) and board 2 (Discovery) via real repository writes.
