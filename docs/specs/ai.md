@@ -93,8 +93,8 @@
 
 日报、回顾、单帖总结、追问、全站研究与 [VFS 基准运行器](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) 共享 `kAgentSafetyMaxTurns = 30`，业务不设独立轮次上限。Genkit 1.0.3 在参数为 null 时回退到 5 轮，因此工具循环显式传入这个防止递归过深或长时间空转的保险丝。调用方仍可显式指定较小值用于测试。
 
-1. **上下文水位线**。每轮入口以 `TokenEstimator.availableInputBudget` 预留窗口的 10% 和本次最大输出，再用校准系数估算全部消息，包含工具请求、返回值与消息开销。`lastPromptTokens` 取上一轮实际输入量，缺失时用估算值。历史各轮实际输入超出本地估算的最大正差额作为额外开销，避免忽略工具定义或新证据。达到可用输入的 75% 时仅在工具响应 Map 副本附加 `_guardrail_hint`，不增加消息角色。首轮一定放行，后续达到 88% 转入收尾。阈值向下取整。
-2. **Doom-Loop**。在最近 8 次调用中按工具名和参数 JSON 比对，递归排序对象键、折叠字符串空白、保留数组顺序。成功过的调用再次出现即拦截，失败的调用允许重试一次。拦截返回 `loop_detected: true`，步骤和追踪都记为 `skipped`。会话累计两次拦截，或连续三轮全部失败、跳过或被拦截，均在下一轮入口收尾。同轮任一有效成功会清零连续无进展轮数。
+1. **上下文水位线**。每轮入口以 `TokenEstimator.availableInputBudget` 预留窗口的 10% 和本次最大输出，再用校准系数估算全部消息，包含工具请求、返回值与消息开销。`lastPromptTokens` 取上一轮实际输入量，缺失时用估算值。历史各轮实际输入超出本地估算的最大正差额作为额外开销，避免忽略工具定义或新证据。每次工具返回后立即将本轮累计工具输出估算并入当前水位，达到可用输入的 75% 时即在该工具响应 Map 副本附加 `_guardrail_hint`（零滞后、不增加消息角色）。首轮一定放行，后续在轮次入口达到 88% 转入收尾。阈值向下取整。
+2. **Doom-Loop**。在最近 8 次调用中按工具名和参数 JSON 比对，递归排序对象键（兼容 `Map<Object?, Object?>`）、折叠字符串空白、保留数组顺序。成功过的调用再次出现即拦截；瞬时网络/限流失败（`IOException`、`TimeoutException`、`LlmNetworkException`、`NetworkException`、`RateLimitedException`、`http.ClientException`）转为可恢复工具错误并允许重试一次，鉴权/校验/取消/预算异常继续上抛。拦截返回 `loop_detected: true`，步骤和追踪都记为 `skipped`。会话累计两次拦截，或连续三轮全部失败、跳过或被拦截，均在下一轮入口收尾。同轮任一有效成功会清零连续无进展轮数。
 3. **外部 I/O**。[VFS 工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 的站内搜索、端侧联网搜索与读图各有 6 次会话额度，失败、跳过和缓存命中不扣次。读图每次最多 4 张，日报同样允许 `high`。站内抓帖每批最多 6 帖，维持双并发。详见 [VFS 契约](agent-vfs.md)。
 
 `AgentRunResult.guardrailStopReason` 在正常结束时为 null，收尾时分别为 `contextWatermark`、`doomLoop`、`safetyMaxTurns`。取消优先，禁止进入收尾。收尾保留历史中的系统指令和工具证据，优先采用调用方 `maxTurnsSynthesisPrompt`，否则解析 [agentMaxTurnsSynthesis](../../packages/ai_core/lib/src/prompt_registry.dart)。仅运行一次无工具模型调用，沿用预算、计量、取消和结构化输出配置，关闭原生联网。日报与回顾仍须通过终稿 JSON 校验。水位线按估算触发，首轮或单批工具结果过大时仍可能超过端点窗口。

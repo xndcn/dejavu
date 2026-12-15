@@ -319,7 +319,7 @@ class _GuardrailScript implements GenkitCapableProvider {
                         if (turn.isEven)
                           {'q': query, 'limit': 1}
                         else
-                          {'limit': 1, 'q': query},
+                          <Object?, Object?>{'limit': 1, 'q': query},
                       ],
                     },
                   ),
@@ -395,16 +395,16 @@ void _guardrailTests() {
     'exact 75% hints only on a copy of tool output, no extra roles',
     () async {
       const original = <String, dynamic>{'ok': true};
-      for (final length in [1187, 1188]) {
+      for (final length in [1184, 1185]) {
         final script = _GuardrailScript([
           ['a'],
         ], onTool: (_, _) => original);
-        // 1600 usable, 1200 soft. System text and framing cost 12 tokens.
+        // 1600 usable, 1200 soft. System + framing = 12, {"ok":true} = 3 tokens.
         final result = await script.run(prompt: '查' * length, budget: small);
         expect(result.guardrailStopReason, isNull);
         expect(
           script.outputs.single['_guardrail_hint'],
-          length == 1188 ? contains('75%') : isNull,
+          length == 1185 ? contains('75%') : isNull,
         );
         expect(script.requests.last.messages.map((m) => m.role), [
           gk.Role.system,
@@ -414,6 +414,21 @@ void _guardrailTests() {
         ]);
       }
       expect(original, isNot(contains('_guardrail_hint')));
+    },
+  );
+
+  test(
+    'mid-turn tool output crossing 75% hints immediately without one-turn lag',
+    () async {
+      final script = _GuardrailScript([
+        ['big'],
+      ], onTool: (_, _) => {'text': '文' * 450});
+      // Initial prompt (~812 / 1600 = 51%) is well below 75%; tool payload pushes
+      // projected input to ~1266 / 1600 (~79%) so the very next model turn sees the hint.
+      final result = await script.run(prompt: '查' * 800, budget: small);
+      expect(result.guardrailStopReason, isNull);
+      expect(script.requests, hasLength(2));
+      expect(script.outputs.single['_guardrail_hint'], contains('79%'));
     },
   );
 
@@ -587,6 +602,39 @@ void _guardrailTests() {
     expect(script.requests, hasLength(3));
     expect(script.requests.every((r) => r.tools?.isNotEmpty == true), true);
   });
+
+  test(
+    'forum NetworkException, RateLimitedException and http ClientException recover while AuthRequiredException rethrows',
+    () async {
+      for (final (err, expectedMsg) in [
+        (const NetworkException('4d4y reset'), '网络请求失败'),
+        (const RateLimitedException(), '请求过于频繁'),
+        (http.ClientException('connection closed'), '网络请求失败'),
+      ]) {
+        final script = _GuardrailScript(
+          [
+            ['retry_me'],
+            ['retry_me'],
+          ],
+          onTool: (_, attempt) {
+            if (attempt == 1) throw err;
+            return {'ok': true};
+          },
+        );
+        final result = await script.run();
+        expect(script.calls, ['retry_me', 'retry_me']);
+        expect(script.outputs.first['ok'], isFalse);
+        expect(script.outputs.first['error'], contains(expectedMsg));
+        expect(script.outputs[1]['ok'], isTrue);
+        expect(result.guardrailStopReason, isNull);
+      }
+
+      final authScript = _GuardrailScript([
+        ['need_auth'],
+      ], onTool: (_, _) => throw const AuthRequiredException());
+      await expectLater(authScript.run(), throwsA(isA<LlmOtherException>()));
+    },
+  );
 }
 
 void main() {

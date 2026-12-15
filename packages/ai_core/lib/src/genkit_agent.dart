@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:io' show IOException;
 import 'dart:math' as math;
 
+import 'package:forum_core/forum_core.dart'
+    show NetworkException, RateLimitedException;
 import 'package:genkit/genkit.dart'
     as gk_core
     show ActionFnArg, GenerateMiddleware, GenerateTurnState;
 import 'package:genkit/lite.dart' as gk;
+import 'package:http/http.dart' as http show ClientException;
 
 import 'citations.dart';
 import 'image_reading_service.dart';
@@ -188,12 +191,31 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     }
     return total;
   }
+
+  int _estimateToolOutput(Object? output) {
+    if (output == null) return 0;
+    final estimator = TokenEstimator(calibrationFactor: calibrationFactor);
+    String encoded;
+    if (output is String) {
+      encoded = output;
+    } else {
+      try {
+        encoded = jsonEncode(output);
+      } catch (_) {
+        encoded = output.toString();
+      }
+    }
+    return estimator.estimateText(encoded);
+  }
 }
 
 String _canonicalToolSignature(String toolName, Object? input) {
   Object? normalize(Object? value) => switch (value) {
-    Map<String, dynamic> map => {
-      for (final key in map.keys.toList()..sort()) key: normalize(map[key]),
+    Map<Object?, Object?> map => {
+      for (final entry
+          in map.entries.toList()
+            ..sort((a, b) => a.key.toString().compareTo(b.key.toString())))
+        entry.key.toString(): normalize(entry.value),
     },
     List<Object?> list => list.map(normalize).toList(),
     String text => text.trim().replaceAll(RegExp(r'\s+'), ' '),
@@ -234,7 +256,8 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
   bool _hadTools = false;
   bool _madeProgress = false;
   int _providerOverhead = 0;
-  int? _warningPercent;
+  int _turnEstimatedPrompt = 0;
+  int _turnToolTokens = 0;
   AgentGuardrailStopReason? _pendingStopReason;
   AgentGuardrailStopReason? _stopReason;
   AgentGuardrailStopReason? get stopReason => _stopReason;
@@ -263,6 +286,7 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
     }
     _hadTools = false;
     _madeProgress = false;
+    _turnToolTokens = 0;
     if (envelope.currentTurn > 0 && _pendingStopReason != null) {
       return _abort(request, _pendingStopReason!);
     }
@@ -279,9 +303,7 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
         estimatedPrompt >= (_availableInput * hardContextRatio).floor()) {
       return _abort(request, AgentGuardrailStopReason.contextWatermark);
     }
-    if (estimatedPrompt >= (_availableInput * softContextRatio).floor()) {
-      _warningPercent = (estimatedPrompt * 100 / _availableInput).round();
-    }
+    _turnEstimatedPrompt = estimatedPrompt;
     return next(envelope, ctx);
   }
 
@@ -355,17 +377,24 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
       try {
         result = await next(request, ctx);
       } on Exception catch (e) {
-        // Unhandled tool throws terminate Genkit's loop. Only convert transient
-        // I/O failures, never cancellation, budget errors or programming faults.
+        // Unhandled tool throws terminate Genkit's loop. Convert transient
+        // network/rate-limit failures to recoverable tool responses, never
+        // auth/challenge/cancellation/budget/programming faults.
         if (e is! IOException &&
             e is! TimeoutException &&
-            e is! LlmNetworkException) {
+            e is! LlmNetworkException &&
+            e is! NetworkException &&
+            e is! RateLimitedException &&
+            e is! http.ClientException) {
           rethrow;
         }
         ctx.cancel?.throwIfCancelled();
+        final message = e is RateLimitedException
+            ? '站点请求过于频繁，请稍后重试或改用已有本地缓存。'
+            : '网络请求失败，可重试一次或使用已有证据。';
         result = gk.ToolResult.response(<String, dynamic>{
           'ok': false,
-          'error': '网络请求失败，可重试一次或使用已有证据。',
+          'error': message,
         });
       }
     }
@@ -379,8 +408,13 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
     if (succeeded) _madeProgress = true;
     _recent.add((signature: signature, succeeded: succeeded));
     if (_recent.length > windowSize) _recent.removeAt(0);
-    final pct = _warningPercent;
-    if (pct != null && output is Map) {
+    _turnToolTokens += budgetMw._estimateToolOutput(output);
+    final projectedPrompt =
+        math.max(_turnEstimatedPrompt, budgetMw.lastPromptTokens) +
+        _turnToolTokens;
+    if (output is Map &&
+        projectedPrompt >= (_availableInput * softContextRatio).floor()) {
+      final pct = (projectedPrompt * 100 / _availableInput).round();
       return gk.ToolResult.response(
         <String, dynamic>{
           ...output.cast<String, dynamic>(),
