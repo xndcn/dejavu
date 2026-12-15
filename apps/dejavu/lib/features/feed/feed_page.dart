@@ -31,25 +31,25 @@ part 'feed_gist_strip.dart';
 class BoardLatestFeedSnapshot {
   BoardLatestFeedSnapshot({
     required this.pages,
-    required this.requestedPages,
     required this.totalPages,
     required this.subforums,
     required this.stickyThreads,
     required this.pinnedExpanded,
     required this.scrollOffset,
     required this.highlightedIndex,
+    this.lastCheckedAt,
     this.pendingFreshPage,
     this.pendingNewCount = 0,
   });
 
   final Map<int, List<ThreadSummary>> pages;
-  final Set<int> requestedPages;
   final int totalPages;
   final List<Board> subforums;
   final List<ThreadSummary> stickyThreads;
   final bool pinnedExpanded;
   final double scrollOffset;
   final int highlightedIndex;
+  final DateTime? lastCheckedAt;
   final ThreadListPage? pendingFreshPage;
   final int pendingNewCount;
 }
@@ -167,6 +167,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   // Non-disruptive SWR update buffer (replaces PoC jump + backtrack band-aid).
   int _firstLoadEmissions = 0;
+  DateTime? _lastLatestCheckAt;
+  LlmCancelToken? _latestCheck;
+  LlmCancelToken? _pagination;
+  AppLifecycleListener? _lifecycle;
+  bool _boardVisible = false;
   ThreadListPage? _pendingFreshPage;
   int _pendingNewCount = 0;
   UserThreadsPage? _pendingMemberPage;
@@ -224,6 +229,9 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         });
     _loadedBoardId = _effectiveBoardId;
     _loadedMode = ref.read(activeFeedModeProvider);
+    if (widget.memberTopics == null) {
+      _lifecycle = AppLifecycleListener(onResume: _checkLatestIfDue);
+    }
     if (widget.memberTopics == null &&
         _loadedMode == FeedSortMode.latest &&
         _restoreLatestSnapshot(_loadedBoardId, notify: false)) {
@@ -237,6 +245,14 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // An opaque reader route can cover the entire nested feed navigator.
+    if (widget.memberTopics == null) {
+      final visible = TickerMode.valuesOf(context).enabled;
+      if (_boardVisible != visible) {
+        _boardVisible = visible;
+        if (visible) _checkLatestIfDue();
+      }
+    }
     // A desktop board feed stays mounted underneath an author feed. Only the
     // current feed route owns the workspace's list shortcuts.
     if (widget.memberTopics == null) _keyboard.showBoard = _showBoard;
@@ -293,13 +309,13 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           for (final entry in _pages.entries)
             entry.key: List<ThreadSummary>.of(entry.value),
         },
-        requestedPages: Set<int>.of(_requestedPages),
         totalPages: _totalPages,
         subforums: List<Board>.of(_subforums),
         stickyThreads: List<ThreadSummary>.of(_stickyThreads),
         pinnedExpanded: _pinnedExpanded,
         scrollOffset: offset,
         highlightedIndex: _highlightedIndex,
+        lastCheckedAt: _lastLatestCheckAt,
         pendingFreshPage: _pendingFreshPage,
         pendingNewCount: _pendingNewCount,
       ),
@@ -311,6 +327,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final snapshot = _latestSnapshots.get(boardId);
     if (snapshot == null || snapshot.pages.isEmpty) return false;
 
+    _cancelBackgroundRequests();
     _generation++;
     _progressOp++;
     unawaited(_firstPageSub?.cancel());
@@ -328,15 +345,18 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
           for (final entry in snapshot.pages.entries)
             entry.key: List<ThreadSummary>.of(entry.value),
         });
+      // A pagination request from the previous visit may still be in flight.
+      // Only pages that actually arrived can be restored.
       _requestedPages
         ..clear()
-        ..addAll(snapshot.requestedPages);
+        ..addAll(snapshot.pages.keys);
       _rowKeys.clear();
       _totalPages = snapshot.totalPages;
       _subforums = List<Board>.of(snapshot.subforums);
       _stickyThreads = List<ThreadSummary>.of(snapshot.stickyThreads);
       _pinnedExpanded = snapshot.pinnedExpanded;
       _highlightedIndex = snapshot.highlightedIndex;
+      _lastLatestCheckAt = snapshot.lastCheckedAt;
       _pendingMemberPage = null;
       _pendingFreshPage = snapshot.pendingFreshPage;
       _pendingNewCount = snapshot.pendingNewCount;
@@ -361,7 +381,73 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
     _rewatchMetadataStreams();
     _scheduleScrollRestore(snapshot.scrollOffset);
+    if (notify) _checkLatestIfDue();
     return true;
+  }
+
+  void _cancelBackgroundRequests() {
+    _latestCheck?.cancel();
+    _latestCheck = null;
+    _pagination?.cancel();
+    _pagination = null;
+  }
+
+  void _checkLatestIfDue() {
+    if (!_boardVisible ||
+        _loadedMode != FeedSortMode.latest ||
+        _latestCheck != null ||
+        (_networkBusy && !_loadingMore) ||
+        !_pages.containsKey(1) ||
+        ref.read(activeNavTabProvider) != 0 ||
+        _effectiveBoardId != _loadedBoardId) {
+      return;
+    }
+    final repo = ref.read(forumRepositoryProvider);
+    final checked = _lastLatestCheckAt;
+    if (checked != null &&
+        repo.now.difference(checked) <= repo.policy.listFirstPageTtl) {
+      return;
+    }
+    final token = _latestCheck = LlmCancelToken();
+    unawaited(_checkLatest(repo, _loadedBoardId, token));
+  }
+
+  Future<void> _checkLatest(
+    ForumRepository repo,
+    String boardId,
+    LlmCancelToken token,
+  ) async {
+    try {
+      // Compare against the displayed page, never reload the frozen list.
+      final page = await ForumRequestContext.run(
+        () => repo.refreshThreadList(
+          boardId,
+          priority: RequestPriority.prefetch,
+          scope: _scopeKey,
+          cancellation: token,
+          updateListCache: false,
+        ),
+        revalidation: true,
+      );
+      if (!mounted || token.isCancelled || boardId != _effectiveBoardId) return;
+      final count = _countFreshChanges(_pages[1]!, page.threads);
+      _lastLatestCheckAt = repo.now;
+      setState(() {
+        _pendingFreshPage = count == 0 ? null : page;
+        _pendingNewCount = count;
+        if (!_nextPageFailed) {
+          _errorMessage = null;
+          _isOffline = false;
+        }
+      });
+      _saveLatestSnapshot();
+    } on RequestCancelledException {
+      // A switch or explicit refresh superseded this check.
+    } on Exception {
+      // Keep the previous pill and retry on the next return.
+    } finally {
+      if (_latestCheck == token) _latestCheck = null;
+    }
   }
 
   bool _restoringScroll = false;
@@ -439,6 +525,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
+    _cancelBackgroundRequests();
     _saveLatestSnapshot();
     unawaited(_firstPageSub?.cancel());
     unawaited(_readSub?.cancel());
@@ -522,7 +610,11 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     for (final t in incoming) {
       if (t.isSticky) continue;
       final existing = currentMap[t.id];
-      if (existing == null || t.lastPostAt.isAfter(existing.lastPostAt)) {
+      // Discuz may report the same minute for multiple successive replies.
+      if (existing == null ||
+          t.lastPostAt.isAfter(existing.lastPostAt) ||
+          (t.lastPostAt.isAtSameMomentAs(existing.lastPostAt) &&
+              t.replyCount > existing.replyCount)) {
         count++;
       }
     }
@@ -607,6 +699,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   ];
 
   Future<void> _reload({required bool force, required bool isStartup}) async {
+    _cancelBackgroundRequests();
+    if (!force) _lastLatestCheckAt = null;
     _peekId = null;
     final gen = ++_generation;
     final op = ++_progressOp;
@@ -748,6 +842,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       },
     );
 
+    var failed = false;
     _firstPageSub = stream.listen(
       (page) {
         if (!mounted || gen != _generation) return;
@@ -793,6 +888,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       },
       onError: (Object error) {
         if (!mounted || gen != _generation) return;
+        failed = true;
         setState(() {
           _initialLoading = false;
           _networkBusy = false;
@@ -805,6 +901,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       },
       onDone: () {
         if (!mounted || gen != _generation) return;
+        // The first emission may just be the disk cache. Only a successful
+        // page-one fetch starts the per-board return interval.
+        if (!failed && remoteMode == ThreadListMode.latest) {
+          _lastLatestCheckAt = repo.now;
+          _saveLatestSnapshot();
+        }
         setState(() {
           _initialLoading = false;
           _networkBusy = false;
@@ -1037,6 +1139,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _nextPageFailed = false;
       _applyMemberPageOne(member);
     } else if (fresh != null) {
+      _cancelBackgroundRequests();
       // Cancel any in-flight pagination for the superseded page 1 snapshot.
       _generation++;
       unawaited(_firstPageSub?.cancel());
@@ -1068,6 +1171,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _dismissPendingFreshPage() {
+    // A check started before dismissal must not immediately reopen the pill.
+    _latestCheck?.cancel();
     setState(() {
       _pendingMemberPage = null;
       _pendingFreshPage = null;
@@ -1147,8 +1252,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         rows = _memberRows(result);
       } else {
         final repo = ref.read(forumRepositoryProvider);
+        final token = _pagination = LlmCancelToken();
         final page = await repo.refreshThreadList(
           _effectiveBoardId,
+          cancellation: token,
           page: nextPage,
           mode:
               ref.read(activeFeedModeProvider).remoteMode ??
@@ -1189,6 +1296,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         _isOffline = error is NetworkException;
         _errorMessage = error is ForumException ? error.message : '加载下一页失败';
       });
+    } finally {
+      if (gen == _generation) _pagination = null;
     }
   }
 

@@ -1774,6 +1774,177 @@ void main() {
   );
 
   testWidgets(
+    'Resume checks only a visible stale latest page and never commits it',
+    (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final start = DateTime.utc(2026, 12, 15);
+      var now = start;
+      final requests = <bool>[];
+      final firstCheck = Completer<void>();
+      final lateCheck = Completer<void>();
+      final dismissedCheck = Completer<void>();
+      final adapter = _FeedStubAdapter((board, page, mode) async {
+        requests.add(ForumRequestContext.isRevalidation);
+        final call = requests.length;
+        if (call == 2) await firstCheck.future;
+        if (call == 3) throw const NetworkException();
+        if (call == 4) await lateCheck.future;
+        if (call == 6) await dismissedCheck.future;
+        return ThreadListPage(
+          boardId: board,
+          page: page,
+          totalPages: 1,
+          threads: [
+            if (call > 1) _datedThread('new$call', now),
+            _datedThread('old', start),
+          ],
+        );
+      });
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        reparser: const DiscuzIsolateReparser(useIsolate: false),
+        clock: () => now,
+      );
+      final deps = AppDependencies(
+        adapter: adapter,
+        database: db,
+        scheduler: scheduler,
+        repository: repo,
+        prefetcher: Prefetcher(repo),
+        summaryStore: DriftSummaryStore(db),
+        hotRadarStore: DriftHotRadarStore(db),
+        dailyDigestStore: DriftDailyDigestStore(db),
+        usageLedger: DriftUsageLedger(db),
+        cacheEvictor: CacheEvictor(db),
+        historyPruner: HistoryPruner(db),
+        avatarCache: AvatarDiskCache(Directory.systemTemp),
+        prefs: prefs,
+        secretStore: MemorySecretStore(),
+      );
+      Future<void> resume() async {
+        for (final state in [
+          AppLifecycleState.inactive,
+          AppLifecycleState.hidden,
+          AppLifecycleState.paused,
+          AppLifecycleState.hidden,
+          AppLifecycleState.inactive,
+          AppLifecycleState.resumed,
+        ]) {
+          tester.binding.handleAppLifecycleStateChanged(state);
+        }
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appDependenciesProvider.overrideWithValue(deps),
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: deps.secretStore,
+              ),
+            ),
+          ],
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: EditorialFeedPane(isWide: false, onOpenThread: (_) {}),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('主题 old'), findsOneWidget);
+      now = start.add(const Duration(seconds: 60));
+      await resume();
+      now = now.add(const Duration(milliseconds: 1));
+      await tester.pump(const Duration(minutes: 2));
+      expect(requests, [false]);
+      await resume();
+      await resume();
+      expect(requests, [false, true]);
+      firstCheck.complete();
+      await tester.pumpAndSettle();
+      final pill = find.byKey(const Key('feed_new_posts_pill'));
+      expect(pill, findsOneWidget);
+      expect(find.text('主题 new2'), findsNothing);
+      expect(
+        (await tester.runAsync(
+          () => repo.watchThreadList('2').first,
+        ))!.threads.single.id,
+        'old',
+      );
+      await resume();
+      expect(requests, hasLength(2));
+
+      // While the reader covers the board, resume must wait for the return.
+      final nav = tester.state<NavigatorState>(find.byType(Navigator));
+      unawaited(
+        nav.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('reader')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      now = now.add(const Duration(seconds: 61));
+      await resume();
+      expect(requests, hasLength(2));
+      nav.pop();
+      await tester.pumpAndSettle();
+      expect(requests, hasLength(3));
+      expect(pill, findsOneWidget, reason: 'Offline check must keep the pill');
+
+      // Retry on return. Accepting the buffered result supersedes this request.
+      await resume();
+      expect(requests, hasLength(4));
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      lateCheck.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('主题 new2'), findsOneWidget);
+      expect(pill, findsNothing);
+      expect(
+        (await tester.runAsync(
+          () => repo.watchThreadList('2').first,
+        ))!.threads.first.id,
+        'new2',
+      );
+
+      // Closing a previous pill while a new check is in flight wins as well.
+      await resume();
+      expect(requests, hasLength(5));
+      expect(pill, findsOneWidget);
+      now = now.add(const Duration(seconds: 61));
+      await resume();
+      expect(requests, hasLength(6));
+      await tester.tap(
+        find.descendant(of: pill, matching: find.byIcon(Icons.close)),
+      );
+      await tester.pumpAndSettle();
+      dismissedCheck.complete();
+      await tester.pumpAndSettle();
+      expect(pill, findsNothing);
+      expect(find.text('主题 new2'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(() => db.close());
+    },
+  );
+
+  testWidgets(
     'Non-disruptive SWR buffers fresh threads behind top pill instead of yanking cached list',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
@@ -2682,7 +2853,7 @@ void main() {
   );
 
   testWidgets(
-    'Switching to 增速/热门/精华, velocity sampling, board switches, and remounting from other tabs never refresh or reset 最新 tab state',
+    'Returning to 最新 checks stale boards without resetting loaded pages or scroll position',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 860));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -2821,7 +2992,6 @@ void main() {
         db: db,
         scheduler: scheduler,
         reparser: const DiscuzIsolateReparser(useIsolate: false),
-        policy: const RevalidationPolicy(listFirstPageTtl: Duration.zero),
         clock: () => fakeClock,
       );
       final deps = AppDependencies(
@@ -2908,11 +3078,13 @@ void main() {
       expect(fetchLog, <String>['2:p1:latest']);
       expect(find.text('增速采样拉到的新帖'), findsOneWidget);
 
-      // 3) Return to 最新 -> MUST NOT refresh or lose page 2 or scroll offset!
+      // 3) Sampling did not reset the latest check time. Only buffer the new page.
       fetchLog.clear();
       await tester.tap(find.text('最新'));
       await drain();
-      expect(fetchLog, isEmpty);
+      expect(fetchLog, ['2:p1:latest']);
+      fetchLog.clear();
+      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
       expect(find.text('增速采样拉到的新帖'), findsNothing);
       final restoredCtrl = tester
           .widget<ListView>(find.byType(ListView))
@@ -2942,27 +3114,29 @@ void main() {
 
       // 5) Switch to Buy & Sell and back to Discovery -> Discovery 最新 preserved!
       fetchLog.clear();
+      fakeClock = fakeClock.add(const Duration(seconds: 61));
       await tester.tap(find.text('Buy & Sell'));
       await drain();
       expect(find.text('交易区原帖'), findsOneWidget);
       fetchLog.clear();
       await tester.tap(find.text('Discovery'));
       await drain();
-      expect(fetchLog, isEmpty);
+      expect(fetchLog, ['2:p1:latest']);
       expect(
         tester.widget<ListView>(find.byType(ListView)).controller!.offset,
         closeTo(savedOffset, 1.0),
       );
 
       // 6) Unmount feed (simulating switching to 情报 / 我的 tab) and remount ->
-      // 最新 state (pages + scroll offset) is STILL preserved without refreshing!
+      // Check again only after the interval, keeping the same scroll offset.
       fetchLog.clear();
       await tester.pumpWidget(buildHost(showFeed: false));
       await tester.pumpAndSettle();
       expect(find.text('OTHER_TAB'), findsOneWidget);
+      fakeClock = fakeClock.add(const Duration(seconds: 61));
       await tester.pumpWidget(buildHost(showFeed: true));
       await drain();
-      expect(fetchLog, isEmpty);
+      expect(fetchLog, ['2:p1:latest']);
       expect(find.text('增速采样拉到的新帖'), findsNothing);
       expect(
         tester.widget<ListView>(find.byType(ListView)).controller!.offset,
@@ -3244,7 +3418,7 @@ void main() {
       fetchLog.clear();
       await tester.tap(find.text('最新'));
       await drain();
-      expect(fetchLog, isEmpty);
+      expect(fetchLog, ['2:p1:latest']);
       expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
       expect(find.text('SWR 缓冲的新动态帖'), findsNothing);
       expect(
@@ -3554,6 +3728,7 @@ void main() {
       var fakeClock = DateTime.utc(2026, 12, 14, 10, 0);
       var serverPhase = 1;
       final page2Gate = Completer<void>();
+      var page2Calls = 0;
 
       ThreadSummary makeRow(
         String id,
@@ -3593,6 +3768,7 @@ void main() {
           );
         }
         if (page == 2) {
+          page2Calls++;
           await page2Gate.future;
           return ThreadListPage(
             boardId: '2',
@@ -3746,12 +3922,28 @@ void main() {
       final ctrl2 = tester.widget<ListView>(find.byType(ListView)).controller!;
       ctrl2.jumpTo(ctrl2.position.maxScrollExtent);
       await tester.pump(const Duration(milliseconds: 30));
+      expect(page2Calls, 1);
+      // A page still in flight when leaving must remain requestable on return.
+      container.read(activeParentBoardProvider.notifier).set('6');
+      await drain();
+      container.read(activeParentBoardProvider.notifier).set('2');
+      await drain();
+      ctrl2.jumpTo(180);
+      ctrl2.jumpTo(ctrl2.position.maxScrollExtent);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(page2Calls, 2);
       await tester.tap(find.byKey(const Key('feed_new_posts_pill')));
       await tester.pump(const Duration(milliseconds: 30));
       page2Gate.complete();
       await drain();
       expect(find.text('桌面确认合入新帖'), findsOneWidget);
       expect(find.text('过期第二页不应混入'), findsNothing);
+      final saved = await tester.runAsync(
+        () => db.select(db.boardListPageTable).get(),
+      );
+      expect(saved!.where((row) => row.boardId == '2').map((row) => row.page), [
+        1,
+      ]);
 
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
