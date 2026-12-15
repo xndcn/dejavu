@@ -99,6 +99,12 @@ final kDailyBriefJsonSchema = _object({
     'sides': _rows({'label': _string, 'view': _string}),
     'picks': _rows({'ref': _string, 'label': _string, 'jump_floor': _int}),
   }),
+  'fresh_threads': _rows({
+    'ref': _string,
+    'tag': _string,
+    'gist': _string,
+    'jump_floor': _int,
+  }),
   'quick_scan': _rows({
     'ref': _string,
     'tag': _string,

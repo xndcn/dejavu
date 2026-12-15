@@ -21,6 +21,7 @@
 | 容量淘汰与历史清理 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) | `forum_store_test.dart` |
 
 ## 关键契约
+- [ForumRepository.countLocalWindowActivityBreakdown](../../packages/forum_store/lib/src/forum_repository.dart) 在当前站点和目标版块内筛选 `(fromMs,toMs]` 非置顶主题，与日报共用 `loadCatchupCacheStats`，每批最多 400 个 tid，分批检查取消。在站点内按 tid 分组，仅对未删除楼层计算最早时间、有效主楼时间与窗内楼数，复用 [isNewCatchupThread](../../packages/ai_core/lib/src/daily_catchup.dart) 和当日水位。仅返回新发和续议两个计数，零网络、无正文反序列化、无写入。日报首发摘要随原 JSON 存取，[SQL 投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 也保留摘要文本。见[边界回归](../../packages/forum_store/test/forum_store_test.dart)。
 - 单事务内执行旧快照读取、`PageReconciler` 校正与落盘，消除并发写竞态。
 - 删除校正仅针对严格落在 `(lo, hi)` 区间内且本次未出现的楼层；页边界与区间外楼层永不误标删除。
 - `loadCachedPostsByIds` 按站点、主题和楼层 ID 读取 `post_cache`，返回以楼层 ID 为键的命中项，并保留删除标记。查询零网络，和普通缓存页共享 `_rowToPost`。旧版正文按对应适配器的解析器版本从 `raw_html` 重建，写回时核对原 HTML 和旧版本，保护并发更新的缓存。预取先于本地读取时也按同一解析器版本比较内容指纹，避免把解析升级计为楼层编辑。

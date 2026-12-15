@@ -46,6 +46,7 @@ bool _invalidDailyCopy(Map<String, dynamic> input) {
 const _dailyRows = {
   'follow_updates',
   'lead_stories',
+  'fresh_threads',
   'quick_scan',
   'serendipity',
   'sides',
@@ -130,6 +131,9 @@ CatchupBriefEdition? previewDailyBriefPartial({
     isDelta,
     preview: true,
     imageRefs: imageRefs,
+    openFreshIndex: partial.activeTopLevelKey == 'fresh_threads'
+        ? partial.closedArrayCounts['fresh_threads'] ?? 0
+        : null,
     openLeadIndex: partial.activeTopLevelKey == 'lead_stories'
         ? partial.closedArrayCounts['lead_stories']
         : null,
@@ -1116,7 +1120,12 @@ final class BriefThreadInputMeta {
     required this.title,
     required this.following,
     this.readCursorFloor,
-    this.windowReplies = 0,
+    this.windowReplies,
+    this.isNewInWindow = false,
+    this.createdDateKey,
+    this.authorName,
+    this.totalReplies,
+    this.lastPostAtMs,
     this.coveredMaxFloor,
     this.previouslyCoveredToday = false,
     this.validFloors = const <int>{},
@@ -1130,7 +1139,29 @@ final class BriefThreadInputMeta {
   final String title;
   final bool following;
   final int? readCursorFloor;
-  final int windowReplies;
+  final int? windowReplies;
+  final bool isNewInWindow;
+  final String? createdDateKey;
+  final String? authorName;
+  final int? totalReplies;
+  final int? lastPostAtMs;
+
+  BriefThreadRef toThreadRef() => BriefThreadRef(
+    ref: ref,
+    threadId: threadId,
+    boardId: boardId,
+    title: title,
+    following: following,
+    readCursorFloor: readCursorFloor,
+    windowReplies: windowReplies,
+    coveredMaxFloor: coveredMaxFloor,
+    postIdByFloor: postIdByFloor,
+    isNewInWindow: isNewInWindow,
+    createdDateKey: createdDateKey,
+    authorName: authorName,
+    totalReplies: totalReplies,
+    lastPostAtMs: lastPostAtMs,
+  );
   final int? coveredMaxFloor;
   final bool previouslyCoveredToday;
   final Set<int> validFloors;
@@ -1174,7 +1205,9 @@ ValidatedBriefResult validateDailyBriefOutput({
       error: DiagnosticText.redact(parsed.error ?? 'JSON 解析失败'),
     );
   }
-  if (_invalidDailyCopy(parsed.map!)) {
+  if (_invalidDailyCopy(parsed.map!) ||
+      (parsed.map!.containsKey('fresh_threads') &&
+          parsed.map!['fresh_threads'] is! List)) {
     return const ValidatedBriefResult(ok: false, error: '追平简报字段格式错误');
   }
   return _mapBrief(
@@ -1192,6 +1225,7 @@ ValidatedBriefResult _mapBrief(
   bool isDelta, {
   required bool preview,
   Map<String, AiCitationSource> imageRefs = const <String, AiCitationSource>{},
+  int? openFreshIndex,
   int? openLeadIndex,
 }) {
   var dropped = 0;
@@ -1309,7 +1343,7 @@ ValidatedBriefResult _mapBrief(
           jumpFloor: jf,
           jumpPostId: meta.postIdByFloor[jf],
           readCursorFloor: meta.readCursorFloor,
-          windowReplies: meta.windowReplies,
+          windowReplies: meta.windowReplies ?? 0,
         ),
       );
     }
@@ -1323,17 +1357,7 @@ ValidatedBriefResult _mapBrief(
       final ref = _normalizeTag(item?.toString() ?? '');
       final meta = threadsByRef[ref];
       if (meta != null && seenQuiet.add(ref)) {
-        quietFollowRefs.add(
-          BriefThreadRef(
-            ref: ref,
-            threadId: meta.threadId,
-            boardId: meta.boardId,
-            title: meta.title,
-            windowReplies: meta.windowReplies,
-            coveredMaxFloor: meta.coveredMaxFloor,
-            postIdByFloor: meta.postIdByFloor,
-          ),
-        );
+        quietFollowRefs.add(meta.toThreadRef());
       }
     }
   }
@@ -1490,7 +1514,73 @@ ValidatedBriefResult _mapBrief(
     }
   }
 
-  // 3. quick_scan
+  // OP summaries share the same evidence table in previews and final copy.
+  final featured = <String>{
+    for (final f in followUpdates) f.threadId,
+    for (final f in quietFollowRefs) f.threadId,
+    for (final story in leadStories) ...story.threadIds,
+  };
+  final freshThreads = <BriefFreshThreadItem>[];
+  if (map['fresh_threads'] case final List<dynamic> rows) {
+    for (final (index, item) in rows.indexed) {
+      if (item is! Map<String, dynamic>) continue;
+      final ref = _normalizeTag(item['ref']?.toString() ?? '');
+      final meta = threadsByRef[ref];
+      if (meta == null ||
+          !meta.isNewInWindow ||
+          meta.previouslyCoveredToday ||
+          !meta.validFloors.contains(1)) {
+        dropped++;
+        reasons.add('fresh_threads 缺少本窗新发主楼 $ref');
+        continue;
+      }
+      if (featured.contains(meta.threadId)) continue;
+      final gist = cleanRefs(
+        item['gist'] is String ? item['gist'] as String : '',
+        'fresh_threads[$ref]',
+      );
+      if (gist.isEmpty) continue;
+      final cited = _briefRefRegex
+          .allMatches(gist)
+          .any((m) => m[1] == ref && m[2] != null);
+      final inProgress = preview && openFreshIndex == index;
+      if (gist.runes.length > 45 ||
+          (!inProgress &&
+              (!cited ||
+                  gist
+                      .replaceAll(_briefRefRegex, '')
+                      .replaceAll(_briefImageRegex, '')
+                      .trim()
+                      .isEmpty))) {
+        dropped++;
+        reasons.add('fresh_threads[$ref] 超长或缺少本帖引楼');
+        continue;
+      }
+      final jump = item['jump_floor'];
+      final jf = jump is int && meta.validFloors.contains(jump) ? jump : 1;
+      if (jump != null && jump != jf) {
+        dropped++;
+        reasons.add('fresh_threads[$ref] jump_floor 已回退主楼');
+      }
+      featured.add(meta.threadId);
+      freshThreads.add(
+        BriefFreshThreadItem(
+          ref: ref,
+          threadId: meta.threadId,
+          boardId: meta.boardId,
+          title: meta.title,
+          tag: item['tag']?.toString().trim() ?? '分享',
+          gist: gist,
+          jumpFloor: jf,
+          jumpPostId: meta.postIdByFloor[jf],
+          replyCount: meta.totalReplies ?? meta.windowReplies ?? 0,
+        ),
+      );
+      if (freshThreads.length >= kBriefMaxFreshThreads) break;
+    }
+  }
+
+  // quick_scan
   final quickScan = <BriefQuickScanItem>[];
   final seenQuick = <String>{};
   if (map['quick_scan'] is List) {
@@ -1503,6 +1593,10 @@ ValidatedBriefResult _mapBrief(
           dropped++;
           reasons.add('quick_scan 含未知编号 $ref');
         }
+        continue;
+      }
+      if (map.containsKey('fresh_threads') &&
+          (meta.isNewInWindow || featured.contains(meta.threadId))) {
         continue;
       }
       final oneLiner = cleanRefs(
@@ -1571,6 +1665,7 @@ ValidatedBriefResult _mapBrief(
       followUpdates.isEmpty &&
       quietFollowRefs.isEmpty &&
       leadStories.isEmpty &&
+      freshThreads.isEmpty &&
       quickScan.isEmpty &&
       serendipity.isEmpty) {
     return ValidatedBriefResult(
@@ -1585,6 +1680,7 @@ ValidatedBriefResult _mapBrief(
       followUpdates.isEmpty &&
       quietFollowRefs.isEmpty &&
       leadStories.isEmpty &&
+      freshThreads.isEmpty &&
       quickScan.isEmpty &&
       serendipity.isEmpty) {
     return ValidatedBriefResult(
@@ -1596,16 +1692,7 @@ ValidatedBriefResult _mapBrief(
   }
 
   final resolvedThreadRefs = <String, BriefThreadRef>{
-    for (final e in threadsByRef.entries)
-      e.key: BriefThreadRef(
-        ref: e.key,
-        threadId: e.value.threadId,
-        boardId: e.value.boardId,
-        title: e.value.title,
-        windowReplies: e.value.windowReplies,
-        coveredMaxFloor: e.value.coveredMaxFloor,
-        postIdByFloor: e.value.postIdByFloor,
-      ),
+    for (final e in threadsByRef.entries) e.key: e.value.toThreadRef(),
   };
 
   return ValidatedBriefResult(
@@ -1618,6 +1705,7 @@ ValidatedBriefResult _mapBrief(
       followUpdates: followUpdates,
       quietFollowRefs: quietFollowRefs,
       leadStories: leadStories,
+      freshThreads: freshThreads,
       quickScan: quickScan,
       serendipity: serendipity,
       threadRefs: resolvedThreadRefs,

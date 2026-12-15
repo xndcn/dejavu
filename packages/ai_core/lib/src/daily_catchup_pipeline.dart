@@ -22,6 +22,7 @@ import 'reader_memory.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'structured_schemas.dart';
+import 'token_estimator.dart';
 import 'vfs/forum_vfs.dart';
 import 'vfs/vfs_toolset.dart';
 import 'web_search_policy.dart';
@@ -260,11 +261,16 @@ final class DailyCatchupPipeline {
           ? const <String, ThreadReadCursor>{}
           : await forum.loadThreadReadCursors(ids);
 
+      final cacheStats = await forum.loadCatchupCacheStats(
+        ids.where((id) => !readCursorsByTid.containsKey(id)).toList(),
+        window: finalWindow,
+        cancelToken: token,
+      );
+      token.check();
       final priorContext = _buildSameDayPriorContext(prevCatchup.editions);
       final isDeltaEdition = priorContext.hasPriorBriefOrCards;
-      final priorSyncedBoards = {
-        for (final ed in prevCatchup.editions) ...ed.syncedBoardIds,
-      };
+      final prevMaxTid = prevCatchup.maxObservedTid;
+      var maxObservedTid = prevMaxTid;
       final candidates = <_CatchupCandidate>[];
       for (final thread in activeThreads) {
         token.check();
@@ -272,36 +278,29 @@ final class DailyCatchupPipeline {
         final covered = priorContext.coveredByTid.containsKey(thread.id);
         final snaps =
             snapshotsByTid[thread.id] ?? const <ThreadReplySnapshot>[];
-        // Do not infer novelty from an empty list until the local cache has
-        // actually been checked. Older editions lacked syncedBoardIds.
-        final created = thread.createdDate.toUtc();
-        final createdKey = catchupCreatedDateKey(created);
-        final today =
-            createdKey == finalWindow.dateKey ||
-            (created.millisecondsSinceEpoch > finalWindow.fromMs &&
-                created.millisecondsSinceEpoch <= finalWindow.toMs);
-        var est = estimateWindowReplies(
+        final tid = int.tryParse(thread.id);
+        if (tid != null && tid > (maxObservedTid ?? 0)) maxObservedTid = tid;
+        // Only cursor resolution needs post identities and floor order.
+        final cachedPosts = cursor == null
+            ? const <Post>[]
+            : await forum.loadCachedThreadPosts(thread.id);
+        final stats = cursor == null
+            ? cacheStats[thread.id]
+            : CatchupCacheStats.fromPosts(cachedPosts, finalWindow);
+        final fresh = isNewCatchupThread(
           thread: thread,
           window: finalWindow,
-          snapshots: snaps,
+          hasPriorPost: stats?.hasPriorPost ?? false,
+          opMs: stats?.opMs,
+          prevMaxTid: prevMaxTid,
+          previouslyCovered: covered,
         );
-        final checkCache =
-            est == null ||
-            cursor != null ||
-            (today && !finalWindow.startsAtMidnight);
-        final cachedPosts = checkCache
-            ? await forum.loadCachedThreadPosts(thread.id)
-            : const <Post>[];
-        est ??= estimateWindowReplies(
+        final est = estimateWindowReplies(
           thread: thread,
           window: finalWindow,
           snapshots: snaps,
-          cachedPosts: cachedPosts,
-          assumeNewTodayWhenUnseen:
-              isDeltaEdition &&
-              !covered &&
-              (priorSyncedBoards.isEmpty ||
-                  priorSyncedBoards.contains(thread.boardId)),
+          cachedWindowPostCount: stats?.windowPostCount ?? 0,
+          isNewInWindow: fresh,
         );
         final following = isFollowingCandidate(
           thread: thread,
@@ -322,13 +321,19 @@ final class DailyCatchupPipeline {
                 !cursor.isBounce &&
                 !following &&
                 cursor.hasNoUnreadTail(thread, cachedPosts),
-            isTodayCreated: today && !finalWindow.hasPriorPost(cachedPosts),
-            hasLocalCache: checkCache ? cachedPosts.isNotEmpty : null,
+            isTodayCreated:
+                catchupCreatedDateKey(thread.createdDate) ==
+                finalWindow.dateKey,
+            isNewInWindow: fresh,
+            hasLocalCache: stats != null,
           ),
         );
       }
 
       candidates.sort(_CatchupCandidate.compare);
+      final newCount = candidates.where((c) => c.isNewInWindow).length;
+      final repliedCount = candidates.length - newCount;
+      final activity = '新发表 $newCount 篇 · 新回复 $repliedCount 帖';
       final hasFollowing = candidates.any((c) => c.following);
       final hasHighActivity = candidates.any(
         (c) => (c.windowReplies ?? 0) >= kHighActivityRepliesThreshold,
@@ -336,7 +341,7 @@ final class DailyCatchupPipeline {
 
       stage0Watch.stop();
       final stage0Summary =
-          '候选 ${candidates.length} 帖（追更 ${candidates.where((c) => c.following).length}）';
+          '$activity（追更 ${candidates.where((c) => c.following).length}）';
       ledger.updateStep(
         syncStepId,
         status: AiStepStatus.done,
@@ -351,6 +356,8 @@ final class DailyCatchupPipeline {
         summary: stage0Summary,
         metrics: <String, Object?>{
           'candidateCount': candidates.length,
+          'newThreadCount': newCount,
+          'repliedThreadCount': repliedCount,
           'followingCount': candidates.where((c) => c.following).length,
           'syncedBoards': syncedBoards.length,
         },
@@ -366,8 +373,8 @@ final class DailyCatchupPipeline {
         ).toLocal();
         final boardScopeLabel = singleBoardLabel ?? '情报版块';
         final statusLine = candidates.isEmpty
-            ? '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel无新回复'
-            : '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel仅 ${candidates.length} 帖有少量新回复，未达追平门槛';
+            ? '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel无新动态'
+            : '${_hm(fromLocal)}–${_hm(toLocal)} · $boardScopeLabel · $activity，未达追平门槛';
         ledger.complete(receiptSummary: statusLine);
         final quietSnap = ledger.snapshot;
         final quietEdition = CatchupEdition(
@@ -382,6 +389,9 @@ final class DailyCatchupPipeline {
           model: request.model,
           syncedBoardIds: syncedBoards.isEmpty ? boards : syncedBoards,
           candidateCount: candidates.length,
+          maxObservedTid: maxObservedTid,
+          newThreadCount: newCount,
+          repliedThreadCount: repliedCount,
           steps: quietSnap.steps,
           elapsedMs: quietSnap.elapsedMs,
           auditSummary: quietSnap.buildReceiptSummary(),
@@ -409,28 +419,17 @@ final class DailyCatchupPipeline {
       // ── Stage 1 · Same-Day Story Ledger, Incremental Hydrate & Brief ─────
       final hydratedWatch = Stopwatch()..start();
       final hydratedStarted = DateTime.now().toUtc();
-      final followingAll = candidates.where((c) => c.following).toList();
-      final followingSelected = followingAll.take(kMaxFollowCards).toList();
-      final selectedIds = <String>{
-        for (final c in followingSelected) c.thread.id,
-      };
-
-      final nonFollowing = candidates.where((c) => !c.following);
-
-      // Build full ordered catalog of window candidates (up to 120) so every
-      // thread has a stable [T#] ref in `/current/candidates.tsv` for VFS
-      // on-demand progressive disclosure, while pre-hydrating only the core
-      // top subset (`kBriefMaxHydratedThreads = 12`).
-      final orderedCandidates = <_CatchupCandidate>[...followingSelected];
-      for (final c in nonFollowing) {
-        if (orderedCandidates.length >= kBriefMaxCatalogCandidates) break;
-        if (selectedIds.add(c.thread.id)) {
-          orderedCandidates.add(c);
-        }
-      }
+      final orderedCandidates = _CatchupCandidate.layeredCatalog(candidates);
       final briefTargets = orderedCandidates
           .take(kBriefMaxHydratedThreads)
-          .toList(growable: false);
+          .toList();
+      final followCount = briefTargets.where((c) => c.following).length;
+      final newTargets = briefTargets.where((c) => c.isNewInWindow).length;
+      final freshBucket = briefTargets
+          .where((c) => !c.following && c.isNewInWindow)
+          .length;
+      final split =
+          '分层预抓 ${briefTargets.length} 帖（追更 $followCount · 新发 $freshBucket · 续议 ${briefTargets.length - followCount - freshBucket}）';
       final catalogOnlyCandidates = orderedCandidates
           .skip(briefTargets.length)
           .toList(growable: false);
@@ -438,8 +437,7 @@ final class DailyCatchupPipeline {
       final hydrateStepId = ledger.startStep(
         phase: AiRunPhase.tooling,
         title: '预抓核心活跃帖正文',
-        detail:
-            '预注入 ${briefTargets.length} 帖 · VFS 目录待命 ${catalogOnlyCandidates.length} 帖',
+        detail: '$split · VFS 目录待命 ${catalogOnlyCandidates.length} 帖',
         toolName: 'forum_sync',
       );
       onProgress?.call(
@@ -522,9 +520,10 @@ final class DailyCatchupPipeline {
           const <String, StoredImageReading>{};
       final imageLines = <String, String>{};
       final imageSequences = <String, Map<int, String>>{};
-      final hydratedBlocks = <String>[];
+      final hydratedBlocks =
+          <({String header, List<String> lines, String? images})>[];
       final unreadCount = candidates.where((c) => c.isUnreadUnreported).length;
-      final freshTargetCount = briefTargets
+      final unreadTargetCount = briefTargets
           .where((c) => c.isUnreadUnreported)
           .length;
       final deltaTargetCount = briefTargets
@@ -580,9 +579,9 @@ final class DailyCatchupPipeline {
 
         final sampled = selectCardFloors(
           candPosts,
-          maxFloors: 10,
-          headCount: 3,
-          tailCount: 4,
+          maxFloors: i < kBriefCoreHydratedThreads ? 10 : 5,
+          headCount: i < kBriefCoreHydratedThreads ? 3 : 2,
+          tailCount: i < kBriefCoreHydratedThreads ? 4 : 3,
         );
         final maxObservedFloor = resolved.isNotEmpty
             ? resolved.last.floor
@@ -608,6 +607,17 @@ final class DailyCatchupPipeline {
             ? sampled.first.floor
             : (priorCoveredFloor ?? quietFloor ?? (opEntry?.floor ?? 1));
 
+        // The first peek can supply the only timed replies for an old thread.
+        final timedReplies = resolved
+            .where(
+              (e) =>
+                  e.floor > 1 &&
+                  e.post.postedAt.millisecondsSinceEpoch > finalWindow.fromMs &&
+                  e.post.postedAt.millisecondsSinceEpoch <= finalWindow.toMs,
+            )
+            .length;
+        final delta =
+            cand.windowReplies ?? (timedReplies > 0 ? timedReplies : null);
         threadsByRef[ref] = BriefThreadInputMeta(
           ref: ref,
           threadId: cand.thread.id,
@@ -615,7 +625,12 @@ final class DailyCatchupPipeline {
           title: cand.thread.title,
           following: cand.following,
           readCursorFloor: readCursorFloor,
-          windowReplies: cand.windowReplies ?? candPosts.length,
+          windowReplies: delta,
+          isNewInWindow: cand.isNewInWindow,
+          createdDateKey: catchupCreatedDateKey(cand.thread.createdDate),
+          authorName: cand.thread.authorName,
+          totalReplies: cand.thread.replyCount,
+          lastPostAtMs: cand.thread.lastPostAt.millisecondsSinceEpoch,
           coveredMaxFloor: coveredMaxFloor > 0 ? coveredMaxFloor : null,
           previouslyCoveredToday: priorRec != null,
           validFloors: validFloors,
@@ -628,13 +643,15 @@ final class DailyCatchupPipeline {
             : _bucketLabelFor(cand, readCursorFloor);
         final priorTag = priorRec != null
             ? ' | 今日已报过（至 #${priorCoveredFloor ?? '?'}）'
-            : (isDeltaEdition && cand.isUnreadUnreported ? ' | 本窗新冒头' : '');
-        final deltaStr = cand.windowReplies != null && cand.windowReplies! > 0
-            ? ' · 窗内+${cand.windowReplies}回'
-            : '';
+            : (isDeltaEdition && cand.isNewInWindow && cand.isUnreadUnreported
+                  ? ' | 本窗新冒头'
+                  : '');
+        final origin = cand.isNewInWindow
+            ? '【本窗新发 · 首发 ${cand.thread.replyCount}回】'
+            : '【既有帖 · 本窗${delta == null ? '增量未知' : '+$delta回'}（共${cand.thread.replyCount}回）】';
         final buf = StringBuffer()
           ..writeln(
-            '[$ref] tid=${cand.thread.id} | $statusLabel$priorTag | ${forum.catalog.label(cand.thread.boardId)} | 共${cand.thread.replyCount}回$deltaStr | ${cand.thread.title}',
+            '[$ref] tid=${cand.thread.id} | $statusLabel$priorTag | ${forum.catalog.label(cand.thread.boardId)} | $origin | ${cand.thread.title}',
           );
         if (priorRec != null) {
           // Compact anchor instead of re-feeding full OP text on already-covered threads.
@@ -655,11 +672,15 @@ final class DailyCatchupPipeline {
             '  #1【楼主】：${formatCatchupPostBody(opEntry.post, floorByPostId: floorByPostId, headRunes: 180, tailRunes: 60)}',
           );
         }
-        for (final e in sampled) {
-          buf.writeln(
-            '  ${formatCatchupFloorLine(floor: e.floor, post: e.post, opAuthorId: opAuthorId, floorByPostId: floorByPostId)}',
-          );
-        }
+        final replies = [
+          for (final e in sampled)
+            formatCatchupFloorLine(
+              floor: e.floor,
+              post: e.post,
+              opAuthorId: opAuthorId,
+              floorByPostId: floorByPostId,
+            ),
+        ];
         if (imageService != null) {
           final shown = [?opEntry, ...sampled];
           imageSequences[cand.thread.id] = {
@@ -675,29 +696,19 @@ final class DailyCatchupPipeline {
             }
           }
           if (lines.isNotEmpty) {
-            buf.writeln(imageLines[cand.thread.id] = lines.take(8).join(' '));
+            imageLines[cand.thread.id] = lines.take(8).join(' ');
           }
         }
-        hydratedBlocks.add(buf.toString().trimRight());
+        hydratedBlocks.add((
+          header: buf.toString().trimRight(),
+          lines: replies,
+          images: imageLines[cand.thread.id],
+        ));
       }
 
       final useVfsAgent = request.provider is GenkitCapableProvider;
-      // Only probe remaining catalog entries. Reuse Stage 0 hits and misses
-      // and the actual post-hydration result for the first twelve.
-      final cachedByTid = <String, bool>{
-        for (final e in postsByTid.entries) e.key: e.value.isNotEmpty,
-      };
-      if (useVfsAgent) {
-        for (final c in catalogOnlyCandidates) {
-          token.check();
-          cachedByTid[c.thread.id] =
-              c.hasLocalCache ??
-              (await forum.loadCachedThreadPosts(c.thread.id)).isNotEmpty;
-        }
-      }
       hydratedWatch.stop();
-      final hydrateSummary =
-          '已预抓 ${briefTargets.length} 帖（追更 ${followingSelected.length} · 未读未报 $freshTargetCount · 续看 $deltaTargetCount）· 目录挂载 ${orderedCandidates.length} 帖';
+      final hydrateSummary = '$split · 目录挂载 ${orderedCandidates.length} 帖';
       ledger.updateStep(
         hydrateStepId,
         status: AiStepStatus.done,
@@ -717,8 +728,9 @@ final class DailyCatchupPipeline {
         metrics: <String, Object?>{
           'hydratedCount': briefTargets.length,
           'catalogCount': orderedCandidates.length,
-          'followingCount': followingSelected.length,
-          'freshCount': freshTargetCount,
+          'followingCount': followCount,
+          'freshCount': newTargets,
+          'unreadCount': unreadTargetCount,
           'deltaCount': deltaTargetCount,
           'isDeltaEdition': isDeltaEdition,
         },
@@ -745,10 +757,13 @@ final class DailyCatchupPipeline {
           _ when priorRec != null =>
             'COVERED#${priorRec.coveredMaxFloor ?? '?'}',
           _ when c.isAlreadyReadUpToDate => 'READ#${c.readCursorFloor ?? '?'}',
-          _ when c.isTodayCreated => 'NEW',
-          _ => 'UNREAD',
+          _ when c.isNewInWindow => 'NEW_IN_WIN',
+          _ when c.isTodayCreated => 'NEW_TODAY',
+          _ => 'ACTIVE_OLD',
         };
-        final cached = cachedByTid[c.thread.id] == true ? 'yes' : 'no';
+        final cached = (postsByTid[c.thread.id]?.isNotEmpty ?? c.hasLocalCache)
+            ? 'yes'
+            : 'no';
         final isHydrated = i < briefTargets.length ? 'yes' : 'no';
         final cleanTitle = c.thread.title
             .replaceAll(RegExp(r'[\t\r\n]+'), ' ')
@@ -759,7 +774,7 @@ final class DailyCatchupPipeline {
           '$ref\t${c.thread.id}\t$status\t$isHydrated\t$cached\t'
           '${catchupCreatedDateKey(c.thread.createdDate)}\t'
           '${forum.catalog.label(c.thread.boardId)}\t'
-          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle\t$images',
+          '${threadsByRef[ref]?.windowReplies ?? c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle\t$images',
         );
       }
 
@@ -772,7 +787,7 @@ final class DailyCatchupPipeline {
           fraction: 0.65,
           title: isDeltaEdition ? '对比今日已报台账并编排增量简报' : '总编通览编排简报',
           detail: isDeltaEdition
-              ? '未读未报 $freshTargetCount · 续看 $deltaTargetCount · 目录 ${orderedCandidates.length} 帖'
+              ? '未读未报 $unreadTargetCount · 续看 $deltaTargetCount · 目录 ${orderedCandidates.length} 帖'
               : '聚合 ${briefTargets.length} 帖正文 · VFS 挂载 ${orderedCandidates.length} 帖待查',
         ),
       );
@@ -794,11 +809,12 @@ final class DailyCatchupPipeline {
                 '有 ${catalogOnlyCandidates.length} 篇未预抓，其中未读未报 $unreadInCatalog 篇。'
                 '首轮先用 sh 浏览目录，找高价值未读新帖和同题姊妹帖，按 cached 列补读正文后再选稿。'
           : '';
-      final userMsg = <String>[
+      final introduction = <String>[
         '刊期：$targetDate　时间窗：${_hm(fromLocal)} → ${_hm(nowLocal)}　版块：$boardHeader',
         modeHeader,
-        '本窗活跃 ${candidates.length} 帖，已预抓核心 ${briefTargets.length} 帖正文（其中追更 ${followingSelected.length} 帖，今日已报续看 $deltaTargetCount 帖）。'
-            '本窗未读未报共 $unreadCount 帖，已预抓 $freshTargetCount 帖。',
+        '本窗活跃 ${candidates.length} 帖，已预抓核心 ${briefTargets.length} 帖正文（其中追更 $followCount 帖，今日已报续看 $deltaTargetCount 帖）。'
+            '本窗未读未报共 $unreadCount 帖，已预抓 $unreadTargetCount 帖。',
+        '本窗新发表 $newCount 篇，已预抓新发 $newTargets 篇，目录另有 ${catalogOnlyCandidates.where((c) => c.isNewInWindow).length} 篇新发未预抓。既有帖新回复 $repliedCount 帖。',
         if (catalogHint.isNotEmpty) catalogHint,
         if (priorContext.ledgerBlock.isNotEmpty) ...<String>[
           '',
@@ -807,8 +823,45 @@ final class DailyCatchupPipeline {
         ],
         '',
         '=== 已预抓正文的核心活跃帖 ===',
-        hydratedBlocks.join('\n\n'),
       ].join('\n');
+
+      // Keep every sampled floor number and OP excerpt. Only shorten long
+      // replies when the first turn exceeds the estimated input target.
+      String composeBrief(String system) {
+        const estimator = TokenEstimator();
+        final available =
+            math.min(
+              16000,
+              TokenEstimator.availableInputBudget(
+                contextWindow: request.budget.contextWindow,
+                maxOutputTokens: request.budget.maxOutputTokens,
+              ),
+            ) -
+            estimator.estimateText(system) -
+            16;
+        String render(int limit) => [
+          introduction,
+          for (final block in hydratedBlocks)
+            [
+              block.header,
+              for (final line in block.lines)
+                '  ${limit == 0 ? line : clipCatchupText(line, headRunes: limit - limit ~/ 4, tailRunes: limit ~/ 4)}',
+              ?block.images,
+            ].join('\n'),
+        ].join('\n\n');
+        final text = render(0);
+        if (estimator.estimateText(text) <= available) return text;
+        var low = 24, high = kCardHeadRunes + kCardTailRunes + 24;
+        while (low < high) {
+          final mid = (low + high + 1) ~/ 2;
+          if (estimator.estimateText(render(mid)) <= available) {
+            low = mid;
+          } else {
+            high = mid - 1;
+          }
+        }
+        return render(low);
+      }
 
       final format = LlmResponseFormat.jsonSchema(
         name: 'daily_brief',
@@ -846,7 +899,11 @@ final class DailyCatchupPipeline {
             partial: true,
             brief: brief,
             streamingActiveSection: section,
+            hydratedCount: briefTargets.length,
             candidateCount: candidates.length,
+            maxObservedTid: maxObservedTid,
+            newThreadCount: newCount,
+            repliedThreadCount: repliedCount,
             model: request.model,
           ),
         ),
@@ -903,6 +960,7 @@ final class DailyCatchupPipeline {
           vfsGuideManifest: toolset.vfs.renderVfsGuide(),
           readerMemoryEnvelope: memoryEnvelope,
         );
+        final userMsg = composeBrief(systemPrompt);
         final agentRes = await decoder.track(
           request.runAgent(
             forum.siteId,
@@ -936,71 +994,60 @@ final class DailyCatchupPipeline {
         totalPromptTokens += agentRes.usage.promptTokens;
         totalCompletionTokens += agentRes.usage.completionTokens;
 
-        // Dynamically register/refresh any thread the Agent inspected via
-        // VFS (`sh`/`sql`/`forum_sync`) so cold/unhydrated threads and newly
-        // inspected floors validate cleanly and receive clickable [T#楼] chips.
-        final inspectedTids = <String>{
-          ...toolset.vfs.activeThreadIds,
-          for (final c in collector.sources)
-            if (c.threadId != null && c.threadId!.isNotEmpty) c.threadId!,
-        };
-        for (final tid in inspectedTids) {
+        // A fetch receipt, alias or metadata file alone never authorizes a
+        // floor. Intersect the rendered OP/page/posts with the live cache.
+        for (final tid in toolset.vfs.activeThreadIds) {
           token.check();
           final cand = candByTid[tid];
           final ref = refByTid[tid];
           if (cand == null || ref == null) continue;
-          final cachedPosts = await forum.loadCachedThreadPosts(tid);
-          if (cachedPosts.isEmpty) continue;
-          final resolved = resolvePostFloors(cachedPosts);
+          final seen = toolset.vfs.renderedPostIds(tid);
+          if (seen.isEmpty) continue;
+          final resolved = resolvePostFloors(
+            await forum.loadCachedThreadPosts(tid),
+          ).where((e) => seen.contains(e.post.id)).toList();
           if (resolved.isEmpty) continue;
-          final postIdByFloor = <int, String>{
-            for (final e in resolved) e.floor: e.post.id,
-          };
-          final allFloors = <int>{for (final e in resolved) e.floor};
-          final priorRec = priorContext.coveredByTid[tid];
-          final prevMeta = threadsByRef[ref];
-          if (prevMeta == null) {
-            vfsExpandedCount++;
-            final maxFloor = resolved.last.floor;
-            threadsByRef[ref] = BriefThreadInputMeta(
-              ref: ref,
-              threadId: tid,
-              boardId: cand.thread.boardId,
-              title: cand.thread.title,
-              following: cand.following,
-              readCursorFloor: cand.readCursorFloor,
-              windowReplies: cand.windowReplies ?? resolved.length,
-              coveredMaxFloor: maxFloor,
-              previouslyCoveredToday: priorRec != null,
-              validFloors: allFloors,
-              fallbackJumpFloor: resolved.first.floor,
-              postIdByFloor: postIdByFloor,
-            );
-          } else {
-            final mergedFloors = <int>{...prevMeta.validFloors, ...allFloors};
-            final mergedPostIds = <int, String>{
-              ...prevMeta.postIdByFloor,
-              ...postIdByFloor,
-            };
-            final mergedMax = math.max(
-              prevMeta.coveredMaxFloor ?? 0,
+          final prev = threadsByRef[ref];
+          if (prev == null) vfsExpandedCount++;
+          final prior = priorContext.coveredByTid[tid];
+          final known = prev?.windowReplies ?? cand.windowReplies;
+          final timed = resolved
+              .where(
+                (e) =>
+                    e.floor > 1 &&
+                    e.post.postedAt.millisecondsSinceEpoch >
+                        finalWindow.fromMs &&
+                    e.post.postedAt.millisecondsSinceEpoch <= finalWindow.toMs,
+              )
+              .length;
+          threadsByRef[ref] = BriefThreadInputMeta(
+            ref: ref,
+            threadId: tid,
+            boardId: cand.thread.boardId,
+            title: cand.thread.title,
+            following: cand.following,
+            readCursorFloor: prev?.readCursorFloor ?? cand.readCursorFloor,
+            windowReplies: known ?? (timed > 0 ? timed : null),
+            isNewInWindow: cand.isNewInWindow,
+            createdDateKey: catchupCreatedDateKey(cand.thread.createdDate),
+            authorName: cand.thread.authorName,
+            totalReplies: cand.thread.replyCount,
+            lastPostAtMs: cand.thread.lastPostAt.millisecondsSinceEpoch,
+            coveredMaxFloor: math.max(
+              prev?.coveredMaxFloor ?? prior?.coveredMaxFloor ?? 0,
               resolved.last.floor,
-            );
-            threadsByRef[ref] = BriefThreadInputMeta(
-              ref: prevMeta.ref,
-              threadId: prevMeta.threadId,
-              boardId: prevMeta.boardId,
-              title: prevMeta.title,
-              following: prevMeta.following,
-              readCursorFloor: prevMeta.readCursorFloor,
-              windowReplies: prevMeta.windowReplies,
-              coveredMaxFloor: mergedMax > 0 ? mergedMax : null,
-              previouslyCoveredToday: prevMeta.previouslyCoveredToday,
-              validFloors: mergedFloors,
-              fallbackJumpFloor: prevMeta.fallbackJumpFloor,
-              postIdByFloor: mergedPostIds,
-            );
-          }
+            ),
+            previouslyCoveredToday: prior != null,
+            validFloors: {
+              ...?prev?.validFloors,
+              for (final e in resolved) e.floor,
+            },
+            fallbackJumpFloor: prev?.fallbackJumpFloor ?? resolved.first.floor,
+            postIdByFloor: {
+              ...?prev?.postIdByFloor,
+              for (final e in resolved) e.floor: e.post.id,
+            },
+          );
         }
       } else {
         final synthStepId = ledger.startStep(
@@ -1013,6 +1060,7 @@ final class DailyCatchupPipeline {
           slice: ReaderMemorySlice.full,
           nowMs: briefMemoryNowMs,
         );
+        final userMsg = composeBrief(directBriefSystem);
         final res = await decoder.track(
           recovery.run(
             () => request.stream(
@@ -1052,20 +1100,16 @@ final class DailyCatchupPipeline {
       final brief = validated.brief!;
       totalDroppedClaims += validated.droppedClaims;
 
-      final featuredTids = <String>{
-        for (final f in brief.followUpdates) f.threadId,
-        for (final q in brief.quietFollowRefs) q.threadId,
-        for (final s in brief.leadStories) ...s.threadIds,
-        for (final q in brief.quickScan) q.threadId,
-        for (final sr in brief.serendipity) sr.threadId,
-      };
+      final registeredTids = brief.threadRefs.values
+          .map((r) => r.threadId)
+          .toSet();
       final restRows = <CatchupRestRow>[
         for (final c in candidates)
-          if (!featuredTids.contains(c.thread.id)) c.toRestRow(),
+          if (!registeredTids.contains(c.thread.id)) c.toRestRow(),
       ];
 
       final briefReceipt =
-          '${brief.leadStories.length} 条头条 · ${brief.quickScan.length} 条速览';
+          '${brief.leadStories.length} 条头条 · ${brief.scanCount} 条速览';
       if (ledger.snapshot.phase != AiRunPhase.completed) {
         ledger.complete(receiptSummary: briefReceipt);
       }
@@ -1083,11 +1127,15 @@ final class DailyCatchupPipeline {
         partial: false,
         brief: brief,
         rest: restRows,
+        hydratedCount: briefTargets.length,
         triageFellBack: false,
         runId: runTrace.runId,
         model: request.model,
         syncedBoardIds: syncedBoards.isEmpty ? boards : syncedBoards,
         candidateCount: candidates.length,
+        maxObservedTid: maxObservedTid,
+        newThreadCount: newCount,
+        repliedThreadCount: repliedCount,
         cacheHits: cacheHits,
         promptTokens: totalPromptTokens,
         completionTokens: totalCompletionTokens,
@@ -1102,12 +1150,13 @@ final class DailyCatchupPipeline {
         durationMs: stage2Watch.elapsedMilliseconds,
         startedAt: stage2Started,
         summary:
-            '追更 ${brief.followUpdates.length} · 头条 ${brief.leadStories.length} · 速览 ${brief.quickScan.length} · 破茧 ${brief.serendipity.length}'
+            '追更 ${brief.followUpdates.length} · 头条 ${brief.leadStories.length} · 速览 ${brief.scanCount} · 破茧 ${brief.serendipity.length}'
             '${vfsExpandedCount > 0 ? ' · VFS深挖 $vfsExpandedCount 帖' : ''} · 丢弃 $totalDroppedClaims',
         metrics: <String, Object?>{
           'candidateCount': candidates.length,
           'leadCount': brief.leadStories.length,
           'quickScanCount': brief.quickScan.length,
+          'freshThreadCount': brief.freshThreads.length,
           'serendipityCount': brief.serendipity.length,
           'vfsAgentEnabled': useVfsAgent,
           'vfsExpandedCount': vfsExpandedCount,
@@ -1132,13 +1181,13 @@ final class DailyCatchupPipeline {
           fraction: 1.0,
           title: '追平完成',
           detail:
-              '${brief.leadStories.length} 条头条 · ${brief.quickScan.length} 条速览 · ${brief.serendipity.length} 条破茧',
+              '${brief.leadStories.length} 条头条 · ${brief.scanCount} 条速览 · ${brief.serendipity.length} 条破茧',
         ),
       );
       runTrace.finish(
         status: 'completed',
         finalOutputPreview:
-            '${brief.pulse}（头条 ${brief.leadStories.length} / 速览 ${brief.quickScan.length} / 破茧 ${brief.serendipity.length}）',
+            '${brief.pulse}（头条 ${brief.leadStories.length} / 速览 ${brief.scanCount} / 破茧 ${brief.serendipity.length}）',
       );
       return saved;
     } catch (e) {
@@ -2815,7 +2864,7 @@ final class DailyCatchupPipeline {
     if (c.isAlreadyReadUpToDate) {
       return floor == null ? '已读（无新回）' : '已读至 #$floor（无新回）';
     }
-    return c.isTodayCreated && !c.previouslyCovered ? '新帖' : '既有帖';
+    return c.isNewInWindow && !c.previouslyCovered ? '新帖' : '既有帖';
   }
 
   static String _hm(DateTime dt) =>
@@ -3010,6 +3059,14 @@ final class DailyCatchupPipeline {
             summary: '追更已报：${f.update}',
           );
         }
+        for (final f in br.freshThreads) {
+          block.add('  - 新帖首发 [${f.tag}] ${f.title} (${f.threadId})：${f.gist}');
+          recordTid(
+            f.threadId,
+            floor: _maxNullableInt(refFloorByTid[f.threadId], f.jumpFloor),
+            summary: '首发已报：${f.gist}',
+          );
+        }
         for (final q in br.quickScan) {
           block.add(
             '  - 速览 [${q.tag}] ${q.title} (${q.threadId})：${q.oneLiner}',
@@ -3095,7 +3152,8 @@ final class _CatchupCandidate {
     this.previouslyCovered = false,
     this.isAlreadyReadUpToDate = false,
     this.isTodayCreated = false,
-    this.hasLocalCache,
+    this.hasLocalCache = false,
+    this.isNewInWindow = false,
   });
 
   final ThreadSummary thread;
@@ -3108,8 +3166,8 @@ final class _CatchupCandidate {
   final bool isAlreadyReadUpToDate;
   final bool isTodayCreated;
 
-  /// Null when Stage 0 needed neither cached timestamps nor a read cursor.
-  final bool? hasLocalCache;
+  final bool hasLocalCache;
+  final bool isNewInWindow;
 
   bool get isUnreadUnreported =>
       !following && !previouslyCovered && !isAlreadyReadUpToDate;
@@ -3124,16 +3182,51 @@ final class _CatchupCandidate {
   static int compare(_CatchupCandidate a, _CatchupCandidate b) {
     final tier = a._tier.compareTo(b._tier);
     if (tier != 0) return tier;
-    // Fall back to total replies only for ranking, never as a window delta.
-    final aSignal = a.isTodayCreated || a.windowReplies != null;
-    final bSignal = b.isTodayCreated || b.windowReplies != null;
-    if (aSignal != bSignal) return aSignal ? -1 : 1;
-    final replies = (b.windowReplies ?? b.thread.replyCount).compareTo(
-      a.windowReplies ?? a.thread.replyCount,
-    );
+    final replies = (b.windowReplies ?? -1).compareTo(a.windowReplies ?? -1);
     if (replies != 0) return replies;
     final recency = b.thread.lastPostAt.compareTo(a.thread.lastPostAt);
     return recency != 0 ? recency : a.thread.id.compareTo(b.thread.id);
+  }
+
+  int get _freshScore =>
+      math.min(thread.replyCount, 8) +
+      (thread.hasImage ? 4 : 0) +
+      (thread.hasAttachment ? 5 : 0) +
+      (thread.isDigest ? 9 : 0);
+
+  static List<_CatchupCandidate> layeredCatalog(
+    List<_CatchupCandidate> sorted,
+  ) {
+    final follow = sorted.where((c) => c.following);
+    final fresh =
+        sorted.where((c) => c.isNewInWindow && c.isUnreadUnreported).toList()
+          ..sort((a, b) {
+            final score = b._freshScore.compareTo(a._freshScore);
+            if (score != 0) return score;
+            final tid = (int.tryParse(b.thread.id) ?? 0).compareTo(
+              int.tryParse(a.thread.id) ?? 0,
+            );
+            return tid == 0 ? compare(a, b) : tid;
+          });
+    final replies = sorted.where(
+      (c) => !c.following && !c.isNewInWindow && !c.isAlreadyReadUpToDate,
+    );
+    final selected = <String, _CatchupCandidate>{};
+    void add(Iterable<_CatchupCandidate> rows, int limit) {
+      for (final c in rows) {
+        if (selected.length >= limit) break;
+        selected[c.thread.id] = c;
+      }
+    }
+
+    add(follow.take(kBriefHydrateFollowCap), kBriefMaxHydratedThreads);
+    add(fresh.take(kBriefHydrateFreshQuota), kBriefMaxHydratedThreads);
+    add(replies.take(kBriefHydrateReplyQuota), kBriefMaxHydratedThreads);
+    add(fresh, kBriefMaxHydratedThreads);
+    add(replies.where((c) => c.isUnreadUnreported), kBriefMaxHydratedThreads);
+    add(follow, kBriefMaxHydratedThreads);
+    add(sorted, kBriefMaxCatalogCandidates);
+    return selected.values.toList();
   }
 
   CatchupRestRow toRestRow() => CatchupRestRow(
@@ -3142,6 +3235,10 @@ final class _CatchupCandidate {
     boardId: thread.boardId,
     windowReplies: windowReplies,
     lastPostAtMs: thread.lastPostAt.toUtc().millisecondsSinceEpoch,
+    isNewInWindow: isNewInWindow,
+    createdDateKey: catchupCreatedDateKey(thread.createdDate),
+    authorName: thread.authorName,
+    totalReplies: thread.replyCount,
     following: following,
     readCursorFloor: readCursorFloor,
   );
@@ -3205,6 +3302,8 @@ _dailyDecoder<T>({
       // finished story. Wait for the new row to become publishable.
       if (array is List) {
         final count = switch ((value, section)) {
+          (CatchupBriefEdition b, 'fresh_threads') => b.freshThreads.length,
+          (CatchupBriefEdition b, 'quick_scan') => b.quickScan.length,
           (CatchupBriefEdition b, 'lead_stories') => b.leadStories.length,
           (CatchupBriefEdition b, 'serendipity') => b.serendipity.length,
           (DayRecap r, 'read_updates' || 'closures') => r.readUpdates.length,
@@ -3225,6 +3324,7 @@ _dailyDecoder<T>({
         'pulse' => '正在撰写「今日气象」',
         'follow_updates' || 'quiet_follows' => '正在梳理追更',
         'lead_stories' => '正在编排头条深读',
+        'fresh_threads' => '正在整理本窗新帖首发',
         'quick_scan' => '正在整理单行速览',
         'serendipity' => '正在选编破茧一隅',
         'journal_title' ||

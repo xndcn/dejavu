@@ -1,7 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:ai_core/ai_core.dart' show ThreadGistInput;
+import 'package:ai_core/ai_core.dart'
+    show
+        ThreadGistInput,
+        CatchupWindow,
+        CatchupCacheStats,
+        dayWindowMsForDateKey,
+        isNewCatchupThread;
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
@@ -2019,6 +2025,85 @@ class ForumRepository {
               ..limit(limit))
             .get();
     return rows.map(_metaRowToSummary).toList();
+  }
+
+  /// Stage 0 and the local activity bar share the same window boundaries.
+  /// Project only timestamps and counts, never the post content or raw HTML.
+  Future<Map<String, CatchupCacheStats>> loadCatchupCacheStats(
+    List<String> threadIds, {
+    required CatchupWindow window,
+    void Function()? checkCancelled,
+  }) async {
+    final posts = db.postCacheTable;
+    final earliest = posts.postedAtMs.min();
+    final op = posts.postedAtMs.min(
+      filter: posts.floor.equals(1) & posts.postedAtMs.isBiggerThanValue(0),
+    );
+    final count = posts.postedAtMs.count(
+      filter:
+          posts.postedAtMs.isBiggerThanValue(window.fromMs) &
+          posts.postedAtMs.isSmallerOrEqualValue(window.toMs),
+    );
+    final result = <String, CatchupCacheStats>{};
+    for (var start = 0; start < threadIds.length; start += 400) {
+      checkCancelled?.call();
+      final query = db.selectOnly(posts)
+        ..addColumns([posts.threadId, earliest, op, count])
+        ..where(
+          posts.siteId.equals(siteId) &
+              posts.isDeleted.equals(false) &
+              posts.threadId.isIn(threadIds.skip(start).take(400)),
+        )
+        ..groupBy([posts.threadId]);
+      for (final row in await query.get()) {
+        result[row.read(posts.threadId)!] = CatchupCacheStats(
+          opMs: row.read(op),
+          hasPriorPost: row.read(earliest)! <= window.fromMs,
+          windowPostCount: row.read(count)!,
+        );
+      }
+    }
+    return result;
+  }
+
+  /// Read only local metadata and timestamp aggregates, never decode post IR.
+  Future<({int newCount, int repliedCount})> countLocalWindowActivityBreakdown({
+    required List<String> boardIds,
+    required int fromMs,
+    required int toMs,
+    required String todayDateKey,
+    int? prevMaxTid,
+    Set<String> previouslyCovered = const {},
+  }) async {
+    final window = CatchupWindow(
+      dateKey: todayDateKey,
+      fromMs: fromMs,
+      toMs: toMs,
+      todayStartMs: dayWindowMsForDateKey(todayDateKey).startMs,
+    );
+    final threads = await loadThreadsActiveInWindow(
+      boardIds: boardIds,
+      fromMs: fromMs,
+      toMs: toMs,
+      limit: -1,
+    );
+    final stats = await loadCatchupCacheStats(
+      threads.map((t) => t.id).toList(),
+      window: window,
+    );
+    final fresh = threads
+        .where(
+          (t) => isNewCatchupThread(
+            thread: t,
+            window: window,
+            hasPriorPost: stats[t.id]?.hasPriorPost ?? false,
+            opMs: stats[t.id]?.opMs,
+            prevMaxTid: prevMaxTid,
+            previouslyCovered: previouslyCovered.contains(t.id),
+          ),
+        )
+        .length;
+    return (newCount: fresh, repliedCount: threads.length - fresh);
   }
 
   /// Pure-local count of non-sticky threads with `lastPostAtMs ∈ (fromMs, toMs]`.

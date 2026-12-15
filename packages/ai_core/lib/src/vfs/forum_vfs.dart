@@ -197,6 +197,11 @@ class ForumVfs extends VfsBackend {
   final DateTime Function() _clock;
   final int _pageSize;
 
+  // A directory listing or a successful fetch does not expose post bodies.
+  final _renderedPosts = <String, Set<String>>{};
+  Set<String> renderedPostIds(String tid) =>
+      Set.unmodifiable(_renderedPosts[tid] ?? const <String>{});
+
   final Set<String> _activeThreadIds = <String>{};
   final Set<String> _activeMemberIds = <String>{};
   final Map<String, String> _threadAliases = <String, String>{};
@@ -1265,6 +1270,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       ..writeln();
     final isCurrent = tid == _effectiveCurrentThreadId;
     for (final u in compressed.units) {
+      (_renderedPosts[tid] ??= <String>{}).add(u.postId);
       // Strip only the compressor's header, never bracketed text in the post.
       final prefix = '[${u.sequence}] ';
       final body = !isCurrent && u.text.startsWith(prefix)

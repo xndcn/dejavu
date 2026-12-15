@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:ai_core/ai_core.dart' show LlmCancelToken;
+import 'package:ai_core/ai_core.dart' show CatchupWindow, LlmCancelToken;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -383,6 +383,107 @@ void main() {
         scheduler.close();
         await db.close();
       });
+
+      test(
+        'local counts use exclusive lower bound, OP time and tid watermark without requests',
+        () async {
+          final from = now.subtract(const Duration(hours: 1));
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: [
+              for (final id in ['99', '100', '101', '102']) _makeSummary(id),
+              _makeSummary('103', isSticky: true),
+              _makeSummary('104', lastPostAt: from),
+            ],
+          );
+          adapter.onPage = (id, at) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 1,
+            totalPages: 1,
+            posts: [
+              _makePost(
+                int.parse(id),
+                '楼主',
+                floor: 1,
+                postedAt: id == '99' ? now : from,
+              ),
+              _makePost(int.parse(id) + 1000, '回复', floor: 2, postedAt: now),
+            ],
+          );
+          for (final id in ['99', '102']) {
+            await repo.refreshThreadPage(id, const PageNumber(1));
+          }
+          await repo.refreshThreadList('2', page: 1);
+          final before = (adapter.listCalls, adapter.pageCalls);
+          final counts = await repo.countLocalWindowActivityBreakdown(
+            boardIds: ['2'],
+            fromMs: from.millisecondsSinceEpoch,
+            toMs: now.millisecondsSinceEpoch,
+            todayDateKey: '2026-11-26',
+            prevMaxTid: 100,
+          );
+          expect(counts, (newCount: 2, repliedCount: 2));
+          expect((adapter.listCalls, adapter.pageCalls), before);
+        },
+      );
+
+      test(
+        'catchup metadata batches exclude deleted, other sites and out-of-window floors',
+        () async {
+          final from = now.subtract(const Duration(hours: 1));
+          final window = CatchupWindow(
+            dateKey: '2026-11-26',
+            fromMs: from.millisecondsSinceEpoch,
+            toMs: now.millisecondsSinceEpoch,
+            todayStartMs: DateTime(2026, 11, 26).millisecondsSinceEpoch,
+          );
+          adapter.onPage = (id, at) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 1,
+            totalPages: 1,
+            posts: [
+              _makePost(1, 'OP', postedAt: from),
+              _makePost(2, 'last', postedAt: now),
+              _makePost(
+                3,
+                'future',
+                postedAt: now.add(const Duration(milliseconds: 1)),
+              ),
+              _makePost(4, 'other', postedAt: now),
+            ],
+          );
+          await repo.refreshThreadPage('t', const PageNumber(1));
+          await db.customStatement(
+            "UPDATE post_cache SET site_id = 'other' WHERE floor = 4",
+          );
+          final ids = [for (var i = 0; i < 400; i++) 'missing$i', 't'];
+          var batches = 0;
+          final stats = await repo.loadCatchupCacheStats(
+            ids,
+            window: window,
+            checkCancelled: () {
+              batches++;
+            },
+          );
+          expect(batches, 2);
+          expect(stats.keys, ['t']);
+          expect(stats['t']!.opMs, window.fromMs);
+          expect(stats['t']!.hasPriorPost, isTrue);
+          expect(stats['t']!.windowPostCount, 1);
+          await db.customStatement(
+            'UPDATE post_cache SET is_deleted = 1 WHERE floor IN (1, 2)',
+          );
+          final after = await repo.loadCatchupCacheStats(['t'], window: window);
+          expect(after['t']!.opMs, isNull);
+          expect(after['t']!.hasPriorPost, isFalse);
+          expect(after['t']!.windowPostCount, 0);
+          expect(adapter.pageCalls, 1);
+        },
+      );
 
       test(
         'gist reads only first and last page, reuses fresh cache and never changes frozen board',

@@ -59,6 +59,17 @@ extension _Workflows on _Trial {
           'completeEdition',
           !edition.partial && (brief != null || args['quiet'] == true),
         );
+        final activity = {
+          'new': edition.newThreadCount,
+          'replied': edition.repliedThreadCount,
+          'hydrated': edition.hydratedCount ?? 0,
+        };
+        for (final e in fields(args['expectedActivity']).entries) {
+          check(
+            'activity.${e.key}',
+            activity.containsKey(e.key) && activity[e.key] == e.value,
+          );
+        }
         check('noDroppedClaims', (brief?.droppedClaims ?? 0) == 0);
         if (brief != null) {
           for (final e in brief.threadRefs.entries) {

@@ -172,6 +172,21 @@ ThreadSummary _thread(
   );
 }
 
+class _CountingContext extends ForumAgentContext {
+  _CountingContext({
+    required super.repository,
+    required super.intelligenceSource,
+  });
+  int reads = 0, rows = 0;
+  @override
+  Future<List<Post>> loadCachedThreadPosts(String threadId) async {
+    final posts = await super.loadCachedThreadPosts(threadId);
+    reads++;
+    rows += posts.length;
+    return posts;
+  }
+}
+
 void main() {
   group('ForumAgentContext & DejavuVfsToolset real Drift integration', () {
     late DejavuDatabase db;
@@ -243,6 +258,65 @@ void main() {
       ],
     );
 
+    for (final snap in [true, false]) {
+      test(
+        'Stage 0 skips cached bodies for 1000 posts, prior snapshot=$snap',
+        () async {
+          now = DateTime(2026, 11, 25, 18).toUtc();
+          if (snap) await seedListing(49999);
+          adapter.onPage = (_, loc) async =>
+              part((loc as PageNumber).page, 1000);
+          for (var n = 1; n <= 20; n++) {
+            await repo.refreshThreadPage('long', PageNumber(n));
+          }
+          final cached = await db
+              .customSelect(
+                "SELECT COUNT(*) AS n FROM post_cache WHERE thread_id = 'long'",
+              )
+              .getSingle();
+          expect(cached.read<int>('n'), 1000);
+          now = DateTime(2026, 11, 26, 14).toUtc();
+          await seedListing(50000);
+          final ctx = _CountingContext(
+            repository: repo,
+            intelligenceSource: source,
+          );
+          final baseline = await ctx.loadThreadReplySnapshots([
+            'long',
+          ], beforeOrAtMs: DateTime(2026, 11, 26).millisecondsSinceEpoch);
+          final earlier = (baseline['long'] ?? [])
+              .where(
+                (s) => s.tsMs <= DateTime(2026, 11, 26).millisecondsSinceEpoch,
+              )
+              .map((s) => s.replyCount)
+              .toList();
+          final before = adapter.pageCalls;
+          final provider = _BriefProvider();
+          final art = await ForumResearchAgent(
+            request: EditorialRequest(
+              provider: provider,
+              usageLedger: DriftUsageLedger(db),
+              model: 'test',
+              clock: () => now,
+            ),
+            store: DriftLivingArtifactStore(db),
+            forum: ctx,
+            clock: () => now,
+          ).runDailyCatchup(boardIds: ['2']);
+          final e = art.payload.catchup!.editions.single;
+          expect(e.candidateCount, 1);
+          expect(e.kind, 'quiet');
+          expect(earlier.isNotEmpty, snap);
+          expect(e.newThreadCount, 0);
+          expect(e.repliedThreadCount, 1);
+          expect(e.rest.single.windowReplies, snap ? 1 : null);
+          expect(ctx.rows, 0);
+          expect(ctx.reads, 0);
+          expect(adapter.pageCalls, before);
+          expect(provider.input, isEmpty);
+        },
+      );
+    }
     test(
       'daily catchup receives both ends of a sparse update without consuming the bookmark',
       () async {

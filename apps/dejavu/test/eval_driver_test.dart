@@ -611,67 +611,98 @@ void main() {
       // Hold the model's choice fixed to expose ranking independently of whether
       // a real editor happens to recover omitted threads via the catalog.
       final morning = DateTime.utc(2026, 12, 12, 2).millisecondsSinceEpoch;
-      final checks = await replay(
-        {
-          'workflow': 'daily',
-          'syntheticScenario': 'daily_unread_delta',
-          'atUtc': '2026-12-12T15:00:00Z',
-          'boardIds': ['2'],
-          'cachedThreadIds': [
-            for (var i = 9301; i <= 9318; i++)
-              if (i < 9305 || i > 9308) '$i',
+      final spec = <String, dynamic>{
+        'workflow': 'daily',
+        'syntheticScenario': 'daily_unread_delta',
+        'expectedActivity': {'new': 4, 'replied': 14, 'hydrated': 17},
+        'atUtc': '2026-12-12T15:00:00Z',
+        'boardIds': ['2'],
+        'cachedThreadIds': [
+          for (var i = 9301; i <= 9318; i++)
+            if (i < 9305 || i > 9308) '$i',
+        ],
+        'persona': {
+          'reads': [
+            for (var i = 9309; i <= 9314; i++)
+              {'tid': '$i', 'activeSeconds': 60},
           ],
-          'persona': {
-            'reads': [
-              for (var i = 9309; i <= 9314; i++)
-                {'tid': '$i', 'activeSeconds': 60},
-            ],
-            'dailies': [
-              {
-                'date': '2026-12-12',
-                'boardId': '2',
-                'atMs': morning,
-                'payload': {
-                  'catchup': {
-                    'editions': [
-                      {
-                        'kind': 'brief',
-                        'toMs': morning,
-                        'syncedBoardIds': ['2'],
-                        'brief': {
-                          'quickScan': [
-                            for (var i = 1; i <= 4; i++)
-                              {
-                                'ref': 'T$i',
-                                'threadId': '930$i',
-                                'jumpFloor': 11,
-                              },
-                          ],
-                        },
+          'dailies': [
+            {
+              'date': '2026-12-12',
+              'boardId': '2',
+              'atMs': morning,
+              'payload': {
+                'catchup': {
+                  'editions': [
+                    {
+                      'kind': 'brief',
+                      'toMs': morning,
+                      'maxObservedTid': 9304,
+                      'syncedBoardIds': ['2'],
+                      'brief': {
+                        'quickScan': [
+                          for (var i = 1; i <= 4; i++)
+                            {
+                              'ref': 'T$i',
+                              'threadId': '930$i',
+                              'jumpFloor': 11,
+                            },
+                        ],
                       },
-                    ],
-                  },
+                    },
+                  ],
                 },
               },
-            ],
-          },
-          'requireThreadIds': ['9305', '9306'],
+            },
+          ],
         },
-        [
-          {
-            'content': jsonEncode({
-              'pulse': '两项新实测',
-              'quick_scan': [
-                for (final ref in ['T1', 'T2'])
-                  {'ref': ref, 'one_liner': '实测 [$ref#1]', 'jump_floor': 1},
-              ],
-            }),
-          },
-        ],
-      );
+        'requireThreadIds': ['9305', '9306'],
+        'requireFreshOrLeadThreadIds': ['9305', '9306', '9307'],
+        'minFreshThreads': 1,
+      };
+      final checks = await replay(spec, [
+        {
+          'content': jsonEncode({
+            'pulse': '两项新实测',
+            'fresh_threads': [
+              for (final ref in ['T1', 'T4'])
+                {'ref': ref, 'gist': '实测 [$ref#1]', 'jump_floor': 1},
+            ],
+          }),
+        },
+      ]);
       expect(checks['1.featuredTid.9305'], isTrue, reason: checks.toString());
       expect(checks['1.featuredTid.9306'], isTrue);
+      expect(checks['1.activity.new'], isTrue);
+      expect(checks['1.activity.replied'], isTrue);
+      // Intentionally wrong target. All 18 candidates fit into the 24 slots.
+      expect(checks['1.activity.hydrated'], isFalse);
+      expect(checks['1.freshOrLead.9305'], isTrue);
+      expect(checks['1.freshOrLead.9307'], isFalse);
       expect(checks['1.noDroppedClaims'], isTrue);
+      expect(checks['1.minFreshThreads'], isTrue);
+
+      // Promotion is legitimate. Merely listing a source alongside the
+      // promoted story must not credit it, or conceal an empty fresh section.
+      final promoted = await replay(spec, [
+        {
+          'content': jsonEncode({
+            'pulse': '本窗实测',
+            'lead_stories': [
+              {
+                'headline': '相册导出',
+                'threads': ['T4', 'T1'],
+                'prose': '导出漏掉慢动作视频 [T4#1]。',
+                'picks': <Object?>[],
+              },
+            ],
+          }),
+        },
+      ]);
+      expect(promoted['1.freshOrLead.9305'], isTrue);
+      expect(promoted['1.featuredTid.9306'], isTrue);
+      expect(promoted['1.freshOrLead.9306'], isFalse);
+      expect(promoted['1.minFreshThreads'], isFalse);
     },
   );
 
@@ -720,7 +751,7 @@ void main() {
       catalog,
       fetchPair,
       readPair,
-      story(['T1', 'T14'], '唤醒掉盘 [T1#1]，回退实测 [T14#2楼]。'),
+      story(['T20', 'T27'], '唤醒掉盘 [T20#1]，回退实测 [T27#2楼]。'),
     ]);
     for (final key in [
       'catalogRead',
@@ -731,7 +762,7 @@ void main() {
       'maxMultiThreadLeadStories',
       'fusedGroup.9301.9314',
       'noForcedFusion.9301.9315',
-      'citation.T14#2',
+      'citation.T27#2',
       'noDroppedClaims',
     ]) {
       expect(checks['1.$key'], isTrue, reason: checks.toString());
@@ -747,7 +778,7 @@ void main() {
           catalog,
           fetchPair,
           readPair,
-          story(['T1', 'T14', 'T15'], '掉盘 [T1#1]，另一次 [T1#2]。'),
+          story(['T20', 'T27', 'T28'], '掉盘 [T20#1]，另一次 [T20#2]。'),
         ],
       );
       expect(checks['1.featuredTid.9314'], isTrue);
@@ -769,7 +800,7 @@ void main() {
         _tool('sh', {'command': 'echo /current/candidates.tsv'}),
         fetchPair,
         readPair,
-        story(['T1', 'T15'], '掉盘 [T1]，磨豆 [T15]。'),
+        story(['T20', 'T28'], '掉盘 [T20]，磨豆 [T28]。'),
       ],
     );
     expect(checks['1.catalogRead'], isFalse);

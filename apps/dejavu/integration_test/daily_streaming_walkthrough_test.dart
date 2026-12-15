@@ -72,15 +72,15 @@ class _Forum implements ForumAdapter {
       mode: mode,
       threads: [
         if (boardId == '2')
-          for (var i = 0; i < 3; i++)
+          for (var i = 0; i < 4; i++)
             ThreadSummary(
               id: '${100 + i}',
               boardId: boardId,
-              title: [_title, '街拍怎么给人物补光？', '夜间街头摄影的构图'][i],
+              title: [_title, '街拍怎么给人物补光？', '夜间街头摄影的构图', '零回复的测光笔记'][i],
               authorName: '山川',
               authorId: '4',
-              createdDate: now.subtract(const Duration(days: 1)),
-              replyCount: 6 - i,
+              createdDate: i == 1 ? now.subtract(const Duration(days: 1)) : now,
+              replyCount: i == 3 ? 0 : 6 - i,
               viewCount: 200,
               lastPostAt: now.subtract(Duration(seconds: i)),
               lastPosterName: '云深',
@@ -103,14 +103,27 @@ class _Forum implements ForumAdapter {
       totalPages: 1,
       boardId: '2',
       posts: [
-        for (var i = 1; i <= 7; i++)
+        for (
+          var i = 1;
+          i <=
+              (threadId == '103'
+                  ? 1
+                  : threadId == '102'
+                  ? 5
+                  : threadId == '101'
+                  ? 6
+                  : 7);
+          i++
+        )
           Post(
             id: '${threadId}_$i',
             sortKey: i,
             floor: i,
             authorName: i == 1 ? '山川' : '南窗',
             authorId: i == 1 ? '4' : '5',
-            postedAt: threadId == '90'
+            postedAt: threadId == '101' && i == 1
+                ? now.subtract(const Duration(days: 1))
+                : threadId == '90'
                 ? yesterday.add(Duration(minutes: i)).toUtc()
                 : now,
             rawHtml: '',
@@ -119,7 +132,11 @@ class _Forum implements ForumAdapter {
               TextBlock([
                 TextRun(
                   i == 1
-                      ? _body
+                      ? switch (threadId) {
+                          '102' => '夜间街拍构图时，可以借路灯把人物轮廓从暗背景中分离出来。',
+                          '103' => '用点测光保留招牌高光，人物则留作剪影。',
+                          _ => _body,
+                        }
                       : i == 2
                       ? '试试把快门提高到 1/250 秒，再适当调高感光度。'
                       : '夜景人像可以考虑补光。',
@@ -224,7 +241,7 @@ void main() {
           );
           await finishBrief.future;
           await send(
-            '2]。","takeaway":"先固定快门速度，再调整感光度。","sides":[],"picks":[{"ref":"T1","label":"快门实测","jump_floor":2}]}],"quick_scan":[{"ref":"T2","tag":"讨论","one_liner":"街头夜景补光的分寸。[T2#1]","jump_floor":1}],"serendipity":[]}',
+            '2]。","takeaway":"先固定快门速度，再调整感光度。","sides":[],"picks":[{"ref":"T1","label":"快门实测","jump_floor":2}]}],"fresh_threads":[{"ref":"T2","tag":"分享","gist":"借路灯勾出行人轮廓，让人物从暗背景中分离。[T2#1]","jump_floor":1}],"quick_scan":[{"ref":"T4","tag":"讨论","one_liner":"夜景人像可以考虑补光。[T4#3]","jump_floor":3}],"serendipity":[]}',
           );
         } else {
           recaps++;
@@ -458,8 +475,48 @@ void main() {
       isFalse,
     );
     expect(task(today)!.streamingCatchupEdition, isNull);
+    await snap('04-cover');
     await tester.ensureVisible(key('daily_brief_quick_scan'));
     await snap('04-finished');
+    final pagesBefore = forum.pages.length;
+    Future<String> readingState() async => [
+      ...await db.select(db.readStateTable).get(),
+      ...await db.select(db.dailyReadLogTable).get(),
+    ].join();
+    final readsBefore = await readingState();
+    final edition = (await load(today))!.payload.catchup!.editions.last;
+    expect(edition.newThreadCount, 3);
+    expect(edition.repliedThreadCount, 1);
+    expect(edition.brief!.threadRefs['T4']!.windowReplies, 5);
+    expect(edition.brief!.freshThreads.single.threadId, '102');
+    final go = find.text('切至「窗内全貌」查看 →');
+    await tester.ensureVisible(go);
+    await settle();
+    await tester.tap(go);
+    await snap('04a-fresh');
+    expect(key('window_thread_103'), findsOneWidget);
+    expect(key('window_thread_101'), findsNothing);
+    await tester.tap(find.text('隐藏已入选简报'));
+    await snap('04b-hidden');
+    expect(key('window_thread_102'), findsNothing);
+    await tester.tap(find.text('全部 (4)'));
+    await tester.tap(find.text('隐藏已入选简报'));
+    await snap('04c-all');
+    await settings.updateAppearance(
+      themePreference: DejavuThemePreference.xuanQi,
+    );
+    await snap('04c-lacquer');
+    expect(key('window_thread_101'), findsOneWidget);
+    await tap('daily_editor_${edition.id}');
+    if (Platform.isLinux) {
+      await tester.tap(find.text('展开全貌 →'));
+      await snap('04d-rail');
+      expect(key('window_thread_101'), findsNothing);
+      await tap('daily_editor_${edition.id}');
+    }
+    expect(forum.pages, hasLength(pagesBefore));
+    expect(await readingState(), readsBefore);
+    expect(briefs, 2);
     if (Platform.isAndroid) {
       // The compact date ruler folds on downward scroll.
       await tester.dragFrom(
@@ -471,6 +528,7 @@ void main() {
     await settings.updateAppearance(
       themePreference: DejavuThemePreference.songYan,
     );
+    await snap('04e-ink');
     await tap('date_ruler_$yesterday');
     await tap('daily_recap_generate_btn');
     await waitFor(() => find.text('昨夜的街头').evaluate().isNotEmpty, 'journal');

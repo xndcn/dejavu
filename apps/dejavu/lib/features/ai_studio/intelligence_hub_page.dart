@@ -85,6 +85,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   bool _showingLegacyCompat = false;
   int _preOpenSeenUpToMs = 0;
   int _localActiveCount = 0;
+  int _localNewCount = 0;
+  int _showFreshRequest = 0;
   PastDayLocalStats _pastDayLocalStats = const PastDayLocalStats(
     footprints: <AgentDailyFootprintDetail>[],
     afterActivityCount: 0,
@@ -448,13 +450,16 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         : _preOpenSeenUpToMs;
 
     // Zero-network local count for today's catchup bar scoped strictly to this board.
-    var localCount = 0;
+    var localCount = (newCount: 0, repliedCount: 0);
     if (isToday) {
       final win = computeCatchupWindow(
         nowLocal: widget.clock().toLocal(),
         lastEditionToMs: catchup?.lastEditionToMs,
       );
-      localCount = await repo.countLocalActiveThreadsInWindow(
+      localCount = await repo.countLocalWindowActivityBreakdown(
+        todayDateKey: win.dateKey,
+        prevMaxTid: catchup?.maxObservedTid,
+        previouslyCovered: catchup?.cardSeenThreadIds ?? const {},
         boardIds: _boardSubtreeIds(activeBoardId, catalog),
         fromMs: win.fromMs,
         toMs: win.toMs,
@@ -585,7 +590,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       _loadedDateKey = dateKey;
       _loadedBoardId = activeBoardId;
       _preOpenSeenUpToMs = preOpenSeen;
-      _localActiveCount = localCount;
+      _localActiveCount = localCount.newCount + localCount.repliedCount;
+      _localNewCount = localCount.newCount;
       _pastDayLocalStats = pastStats;
       _todayHasUnseen = todayUnseen;
       _boardHasUnseenToday
@@ -1471,6 +1477,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                             const <String>{},
                                         preOpenSeenUpToMs: _preOpenSeenUpToMs,
                                         localActiveCount: _localActiveCount,
+                                        localNewCount: _localNewCount,
+                                        nowMs: widget
+                                            .clock()
+                                            .millisecondsSinceEpoch,
+                                        showFreshRequest: _showFreshRequest,
                                         lastEditionToMs:
                                             effectiveLastEditionToMs,
                                         showCatchupBar: true,
@@ -1587,6 +1598,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                         right: !profile.isDesktopPlatform,
                         bottom: !profile.isDesktopPlatform,
                         child: DailyRailPanel(
+                          onShowFresh: () =>
+                              setState(() => _showFreshRequest++),
+                          onOpenFresh: (r) => _peekDailyThread(
+                            r.threadId,
+                            title: r.title,
+                            boardId: r.boardId,
+                            floor: 1,
+                          ),
                           streaming: livePage,
                           latestEdition: livePage
                               ? dailyTask?.streamingCatchupEdition
@@ -1619,11 +1638,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required int? lastEditionToMs,
     required String dailyTaskId,
   }) {
-    String hm(int ms) {
-      final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
-      return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
-    }
-
     final stageProgress = dailyTask?.stageProgress;
     final snap = dailyTask?.ledger;
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -1668,58 +1682,44 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   .read(aiTaskOrchestratorProvider.notifier)
                   .cancel(dailyTaskId),
             )
-          : Row(
+          : LayoutBuilder(
               key: const Key('daily_catchup_bar'),
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    _formatCatchupBarSubtitle(
-                      lastEditionToMs: lastEditionToMs,
-                      localActiveCount: _localActiveCount,
-                      hm: hm,
-                    ),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      color: tokens.inkSecondary,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                EditorialButton(
+              builder: (context, box) {
+                final subtitle = DailyActivityText(
+                  lastEditionToMs: lastEditionToMs,
+                  nowMs: widget.clock().millisecondsSinceEpoch,
+                  newCount: _localNewCount,
+                  repliedCount: _localActiveCount - _localNewCount,
+                );
+                final button = EditorialButton(
                   key: const Key('daily_catchup_trigger_btn'),
                   label: '追平',
                   icon: FLucideIcons.sparkles,
                   variant: EditorialButtonVariant.ai,
                   compact: true,
                   onPressed: _triggerDailyRun,
-                ),
-              ],
+                );
+                if (_localNewCount > 0 &&
+                    _localActiveCount > _localNewCount &&
+                    box.maxWidth <
+                        90 +
+                            MediaQuery.textScalerOf(context).scale(12.5) * 16) {
+                  return Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    runSpacing: 4,
+                    children: [subtitle, button],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: subtitle),
+                    const SizedBox(width: 8),
+                    button,
+                  ],
+                );
+              },
             ),
     );
-  }
-
-  String _formatCatchupBarSubtitle({
-    required int? lastEditionToMs,
-    required int localActiveCount,
-    required String Function(int ms) hm,
-  }) {
-    if (lastEditionToMs == null) {
-      return localActiveCount > 0
-          ? '自今天 00:00 · 本地已知 $localActiveCount 帖有新回复'
-          : '自今天 00:00 · 点击同步最新回复';
-    }
-    final nowMs = widget.clock().toUtc().millisecondsSinceEpoch;
-    final justCaughtUp =
-        nowMs >= lastEditionToMs && nowMs - lastEditionToMs < 60000;
-    if (localActiveCount > 0) {
-      return '自 ${hm(lastEditionToMs)} 上次追平 · 本地已知 $localActiveCount 帖有新回复';
-    }
-    if (justCaughtUp) {
-      return '已是最新（${hm(lastEditionToMs)}）';
-    }
-    return '自 ${hm(lastEditionToMs)} 上次追平 · 点击同步最新回复';
   }
 
   Widget _buildMasthead(
@@ -1733,11 +1733,27 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required CatchupEdition? latestEdition,
     required DayRecap? recap,
   }) {
+    final title = Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '✦ ',
+            style: TextStyle(color: tokens.accentAi),
+          ),
+          const TextSpan(text: 'AI 日报'),
+        ],
+      ),
+      key: const Key('hub_masthead_title'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: type.threadHeroTitle.copyWith(fontSize: isCompact ? 17 : 19),
+    );
     return SafeArea(
       bottom: false,
       child: Stack(
         children: <Widget>[
           Container(
+            width: double.infinity,
             padding: EdgeInsets.symmetric(
               horizontal: isCompact ? 12 : 16,
               vertical: isCompact ? 8 : 10,
@@ -1749,32 +1765,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             child: isCompact
                 ? Row(
                     children: <Widget>[
-                      Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          color: tokens.accentAiSoft,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rSm,
-                          ),
-                          border: Border.all(color: tokens.accentAiBorder),
-                        ),
-                        child: Icon(
-                          FLucideIcons.sparkles,
-                          size: 12,
-                          color: tokens.accentAi,
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          '✦ AI 日报',
-                          key: const Key('hub_masthead_title'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: type.sectionHeading.copyWith(fontSize: 15),
-                        ),
-                      ),
+                      Expanded(child: title),
                       Tooltip(
                         message: '阅读记忆档案',
                         child: Material(
@@ -1909,33 +1900,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                     alignment: WrapAlignment.spaceBetween,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: <Widget>[
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Container(
-                            width: 24,
-                            height: 24,
-                            decoration: BoxDecoration(
-                              color: tokens.accentAiSoft,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rSm,
-                              ),
-                              border: Border.all(color: tokens.accentAiBorder),
-                            ),
-                            child: Icon(
-                              FLucideIcons.sparkles,
-                              size: 13,
-                              color: tokens.accentAi,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            '✦ AI 日报',
-                            key: const Key('hub_masthead_title'),
-                            style: type.sectionHeading.copyWith(fontSize: 15.5),
-                          ),
-                        ],
-                      ),
+                      title,
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
@@ -3055,121 +3020,108 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       );
     }
 
-    // Ungenerated state: yesterday has footprints in this board and no frozen recap yet.
-    final summary = _yesterdayAfterActivityCount > 0
-        ? '昨天读了 $_yesterdayFootprintCount 帖，其中 $_yesterdayAfterActivityCount 帖在你走后有新回复'
-        : '昨天读了 $_yesterdayFootprintCount 帖，尚未整理昨日手账';
-    return Container(
-      key: const Key('daily_yesterday_slip'),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-      decoration: BoxDecoration(
-        color: tokens.bgSurface,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Container(
-        padding: const EdgeInsets.only(left: 11),
-        decoration: BoxDecoration(
-          border: Border(
-            left: BorderSide(color: tokens.accentPrimary, width: 2.5),
+    final action = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Material(
+          color: tokens.accentAiSoft,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+            side: BorderSide(color: tokens.accentAiBorder),
           ),
-        ),
-        child: Wrap(
-          spacing: 10,
-          runSpacing: 8,
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          child: InkWell(
+            key: const Key('daily_yesterday_slip_generate_btn'),
+            onTap: () => unawaited(_triggerYesterdayRecapFromToday()),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
+                  Icon(FLucideIcons.sparkles, size: 13, color: tokens.accentAi),
+                  const SizedBox(width: 5),
                   Text(
-                    '昨日手账待封卷 · ${_shortDateLabel(_yesterdayDateKey)}',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.accentPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    summary,
+                    '生成回顾',
                     style: type.uiLabel.copyWith(
-                      fontSize: 13,
-                      height: 1.4,
-                      color: tokens.inkPrimary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.accentAi,
                     ),
                   ),
                 ],
               ),
             ),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Material(
-                  color: tokens.accentAiSoft,
-                  clipBehavior: Clip.antiAlias,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                    side: BorderSide(color: tokens.accentAiBorder),
-                  ),
-                  child: InkWell(
-                    key: const Key('daily_yesterday_slip_generate_btn'),
-                    onTap: () => unawaited(_triggerYesterdayRecapFromToday()),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 6,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          Icon(
-                            FLucideIcons.sparkles,
-                            size: 13,
-                            color: tokens.accentAi,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            '生成回顾',
-                            style: type.uiLabel.copyWith(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.accentAi,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 2),
-                Tooltip(
-                  message: '今日不再提示',
-                  child: IconButton(
-                    key: const Key('daily_yesterday_slip_dismiss_btn'),
-                    visualDensity: VisualDensity.compact,
-                    constraints: const BoxConstraints(
-                      minWidth: 36,
-                      minHeight: 36,
-                    ),
-                    padding: EdgeInsets.zero,
-                    icon: Icon(
-                      FLucideIcons.x,
-                      size: 14,
-                      color: tokens.inkMuted,
-                    ),
-                    onPressed: () => unawaited(_dismissYesterdaySlipForToday()),
-                  ),
-                ),
-              ],
+          ),
+        ),
+        const SizedBox(width: 2),
+        Tooltip(
+          message: '今日不再提示',
+          child: IconButton(
+            key: const Key('daily_yesterday_slip_dismiss_btn'),
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            padding: EdgeInsets.zero,
+            icon: Icon(FLucideIcons.x, size: 14, color: tokens.inkMuted),
+            onPressed: () => unawaited(_dismissYesterdaySlipForToday()),
+          ),
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      key: const Key('daily_yesterday_slip'),
+      builder: (context, box) {
+        final compact = box.maxWidth < 500;
+        final summary = compact
+            ? '已读 $_yesterdayFootprintCount 帖${_yesterdayAfterActivityCount > 0 ? ' · $_yesterdayAfterActivityCount 帖有新回复' : ''}'
+            : _yesterdayAfterActivityCount > 0
+            ? '昨天读了 $_yesterdayFootprintCount 帖，其中 $_yesterdayAfterActivityCount 帖在你走后有新回复'
+            : '昨天读了 $_yesterdayFootprintCount 帖，尚未整理昨日手账';
+        final copy = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '昨日手账待封卷 · ${_shortDateLabel(_yesterdayDateKey)}',
+              style: type.metaMono.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.accentPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              summary,
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                color: tokens.inkSecondary,
+              ),
             ),
           ],
-        ),
-      ),
+        );
+        final stack =
+            box.maxWidth <
+            MediaQuery.textScalerOf(context).scale(12.5) * 23 + 44;
+        return Container(
+          padding: const EdgeInsets.only(left: 12, right: 4, top: 8, bottom: 8),
+          decoration: BoxDecoration(
+            color: tokens.bgSurface,
+            border: Border(
+              left: BorderSide(color: tokens.accentPrimary, width: 2.5),
+            ),
+          ),
+          child: stack
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [copy, const SizedBox(height: 8), action],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: copy),
+                    const SizedBox(width: 8),
+                    action,
+                  ],
+                ),
+        );
+      },
     );
   }
 
@@ -3288,6 +3240,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             const <String>{},
         preOpenSeenUpToMs: 0,
         localActiveCount: 0,
+        showFreshRequest: _showFreshRequest,
         lastEditionToMs: null,
         showCatchupBar: false,
         running: false,
@@ -3382,6 +3335,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 const <String>{},
             preOpenSeenUpToMs: 0,
             localActiveCount: 0,
+            showFreshRequest: _showFreshRequest,
             lastEditionToMs: null,
             showCatchupBar: false,
             running: false,

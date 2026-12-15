@@ -8,6 +8,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
+import 'package:dejavu/features/ai_studio/daily_today_view.dart';
 import 'package:dejavu/features/ai_studio/thread_summary_panel.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
@@ -182,6 +183,156 @@ Future<AppDependencies> _makeDeps(
 }
 
 void main() {
+  testWidgets(
+    'BA-3 paper switch, both counts and both tracks fit 320dp at 1.5x in every theme',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const edition = CatchupEdition(
+        id: 'ba3',
+        fromMs: 1,
+        toMs: 2,
+        createdAtMs: 3,
+        kind: 'brief',
+        newThreadCount: 1,
+        repliedThreadCount: 1,
+        runId: 'run',
+        brief: CatchupBriefEdition(
+          pulse: '午间',
+          isDelta: true,
+          freshThreads: [
+            BriefFreshThreadItem(
+              ref: 'T1',
+              threadId: '101',
+              boardId: '2',
+              title: '窄屏长标题阅读体验和工具使用心得',
+              tag: '工具',
+              gist: '主楼有工具的安装教程 [T1#1]',
+            ),
+          ],
+          quickScan: [
+            BriefQuickScanItem(
+              ref: 'T2',
+              threadId: '100',
+              boardId: '2',
+              title: '旧讨论',
+              tag: '讨论',
+              oneLiner: '版本更新了 [T2#3]',
+              jumpFloor: 3,
+            ),
+          ],
+          threadRefs: {
+            'T1': BriefThreadRef(
+              ref: 'T1',
+              threadId: '101',
+              boardId: '2',
+              title: '窄屏长标题阅读体验和工具使用心得',
+              isNewInWindow: true,
+              totalReplies: 0,
+            ),
+            'T2': BriefThreadRef(
+              ref: 'T2',
+              threadId: '100',
+              boardId: '2',
+              title: '旧讨论',
+              totalReplies: 2345,
+              windowReplies: 30,
+              readCursorFloor: 12,
+            ),
+          },
+        ),
+      );
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        int? floor;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(320, 720),
+                textScaler: TextScaler.linear(1.5),
+                disableAnimations: true,
+              ),
+              child: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: DailyTodayView(
+                    key: ValueKey(theme),
+                    editions: const [edition],
+                    dismissedCardIds: const {},
+                    preOpenSeenUpToMs: 1,
+                    localActiveCount: 18,
+                    localNewCount: 10,
+                    lastEditionToMs: 1,
+                    showCatchupBar: true,
+                    running: false,
+                    stageProgress: null,
+                    streamingEdition: null,
+                    legacyEntries: const [],
+                    focusedCardId: null,
+                    developerMode: true,
+                    onInspectRunId: (_) {},
+                    currentMaxFloorByTid: const {},
+                    invalidatedCardIds: const {},
+                    regeneratingCardIds: const {},
+                    boardLabel: (id) => id,
+                    onTriggerCatchup: () {},
+                    onStopCatchup: () {},
+                    onDiscardPartialEdition: (_) {},
+                    onJumpFloor: (_, _, _) {},
+                    onOpenThread: (_, _, _) {},
+                    onToggleDismiss: (_) {},
+                    onOpenThreadFloor: (_, _, _, n, _) => floor = n,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.textContaining('本地已知 10 篇新发表 · 8 帖有新回复', findRichText: true),
+          findsOneWidget,
+        );
+        expect(find.text('0 回'), findsOneWidget);
+        final left = tester.getRect(find.byKey(const Key('daily_editor_ba3')));
+        final right = tester.getRect(
+          find.byKey(const Key('daily_catalog_ba3')),
+        );
+        expect(left.width, right.width);
+        expect(left.height, right.height);
+        expect(right.height, greaterThanOrEqualTo(44));
+        await tester.tap(find.text('窗内全貌'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(find.text('+30 回'), findsOneWidget);
+        final fresh = find.byKey(const Key('window_thread_101'));
+        await tester.ensureVisible(fresh);
+        await tester.tap(fresh);
+        expect(floor, 1);
+        expect(find.text('共 0 回'), findsNothing);
+        expect(find.text('按发帖时间倒序'), findsOneWidget);
+        expect(find.text('按增量降序'), findsOneWidget);
+        Future<void> choose(String text) async {
+          final target = find.text(text);
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        await choose('隐藏已入选简报');
+        expect(fresh, findsNothing);
+        expect(find.text('此分类下的帖子都已入选简报'), findsOneWidget);
+        await choose('显示已入选');
+        expect(fresh, findsOneWidget);
+        await choose('✦ 总编简报');
+      }
+    },
+  );
+
   testWidgets(
     '320px + 1.5x text scale produces zero overflow across Reader, Intelligence Hub, and Settings',
     (tester) async {

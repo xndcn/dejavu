@@ -743,6 +743,25 @@ abstract class AgentForumContext {
     return sorted.take(limit).toList();
   }
 
+  /// Pure-local metadata for candidates without a read cursor. Storage-backed
+  /// contexts override this with a grouped query that never loads content.
+  Future<Map<String, CatchupCacheStats>> loadCatchupCacheStats(
+    List<String> threadIds, {
+    required CatchupWindow window,
+    required LlmCancelToken cancelToken,
+  }) async {
+    final result = <String, CatchupCacheStats>{};
+    for (final id in threadIds) {
+      if (cancelToken.isCancelled) throw const LlmCancelledException();
+      final stats = CatchupCacheStats.fromPosts(
+        await loadCachedThreadPosts(id),
+        window,
+      );
+      if (stats != null) result[id] = stats;
+    }
+    return result;
+  }
+
   /// Pure-local historical reply-count snapshots for [threadIds] used to estimate
   /// window reply deltas without fabricating counts.
   Future<Map<String, List<ThreadReplySnapshot>>> loadThreadReplySnapshots(

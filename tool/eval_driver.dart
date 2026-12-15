@@ -490,11 +490,13 @@ ForumSnapshot syntheticDailyForum(String scenario) {
     bool old = false,
     List<String> details = const [],
   }) {
-    final finish = end ?? 1160 + id % 100;
+    final finish = replies == 0 ? start : end ?? 1160 + id % 100;
     final posts = <Json>[];
     for (var i = 0; i <= replies; i++) {
       final minute = old && i == 0
           ? -60
+          : replies == 0
+          ? start
           : start + (finish - start) * i ~/ replies;
       final uid = i == 0 ? id + 1000 : 700 + (i + id) % 53;
       final text = i == 0
@@ -560,6 +562,27 @@ ForumSnapshot syntheticDailyForum(String scenario) {
     topic(id, count, title, op, old: old, start: start);
   }
 
+  // Keep both discovery targets beyond the 24 hydrated slots.
+  if (scenario == 'daily_discovery_fusion' || scenario == 'daily_no_fusion') {
+    const topics = [
+      '搬家纸箱怎么处理',
+      '周末公园散步',
+      '旧键盘清洁',
+      '办公室绿植',
+      '雨天晾衣',
+      '整理相册',
+      '电饭锅内胆',
+      '出门忘带伞',
+      '合租厨房收纳',
+      '旅游买纪念品',
+      '晚饭后散步',
+      '买菜的小推车',
+      '新鞋磨脚',
+    ];
+    for (final (i, title) in topics.indexed) {
+      topic(9280 + i, 10, title, '想听听大家最近在$title这件事上的经验。', old: i < 8);
+    }
+  }
   switch (scenario) {
     case 'daily_unread_delta':
       // Ten uncovered cached conversations compete with four new threads.
@@ -570,16 +593,14 @@ ForumSnapshot syntheticDailyForum(String scenario) {
       }
       topic(
         9305,
-        12,
+        0,
         '相册迁移避坑：导出成功却少了 83 段视频，附校验办法',
         '相册共 1200 项，旧版导出只落地 1117 项，漏掉的 83 段全是慢动作视频。改用原件导出后逐个比对哈希，1200 项全部一致。',
         start: 615,
-        end: 790,
-        details: ['我的测试库也缺慢动作，单看任务完成提示发现不了。'],
       );
       topic(
         9306,
-        11,
+        2,
         '扩展坞实测：千兆口只跑 94M 的原因找到了',
         '同一台笔记本同一根网线，开启双屏高刷时只协商到百兆，测速 94 Mbps。切到单屏重插后协商千兆，实测 936 Mbps。',
         start: 660,
@@ -588,7 +609,7 @@ ForumSnapshot syntheticDailyForum(String scenario) {
       );
       topic(
         9307,
-        9,
+        1,
         '保温杯密封圈尺寸别只看外径',
         '两个圈外径相同，厚度相差一毫米，薄的倒置后漏水。',
         start: 875,
@@ -596,7 +617,7 @@ ForumSnapshot syntheticDailyForum(String scenario) {
       );
       topic(
         9308,
-        8,
+        1,
         '郊区图书馆自习室周末开放时间变了',
         '今天到馆看到通知，周末改为九点开门，预约记录仍写八点半。',
         start: 965,

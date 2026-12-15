@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'daily_streaming.dart';
+import 'daily_window_catalog.dart';
 
 final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+|I\d+)(?:#(\d+)楼?)?\]');
 
@@ -16,6 +17,8 @@ final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+|I\d+)(?:#(\d+)楼?)?\]');
 class DailyBriefEditionView extends StatelessWidget {
   const DailyBriefEditionView({
     required this.brief,
+    this.unfeaturedFresh = 0,
+    this.onShowFresh,
     this.isStreaming = false,
     this.activeStreamingSection,
     required this.boardLabel,
@@ -24,6 +27,8 @@ class DailyBriefEditionView extends StatelessWidget {
   });
 
   final CatchupBriefEdition brief;
+  final int unfeaturedFresh;
+  final VoidCallback? onShowFresh;
   final bool isStreaming;
   final String? activeStreamingSection;
   bool _writing(String key) => isStreaming && activeStreamingSection == key;
@@ -49,6 +54,27 @@ class DailyBriefEditionView extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
+    Widget band(String text, bool fresh) => ColoredBox(
+      color: tokens.bgSubtle,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Row(
+          children: [
+            SizedBox(height: 14, child: DailySpine(fresh)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                text,
+                style: type.metaMono.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: fresh ? tokens.accentPrimary : tokens.inkSecondary,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Column(
       key: const Key('daily_brief_edition_view'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -71,20 +97,16 @@ class DailyBriefEditionView extends StatelessWidget {
                   Text(
                     brief.isDelta ? '✦ 本窗变化' : '✦ 今日气象',
                     style: type.metaMono.copyWith(
-                      fontSize: 10.5,
+                      fontSize: 12,
                       fontWeight: FontWeight.w700,
                       color: tokens.accentAi,
                     ),
                   ),
-                  const SizedBox(height: 3),
+                  const SizedBox(height: 6),
                   _BriefCitedText(
                     text: brief.pulse,
                     caret: _writing('pulse'),
-                    baseStyle: type.readingBody.copyWith(
-                      fontSize: 15,
-                      height: 1.55,
-                      color: tokens.inkPrimary,
-                    ),
+                    baseStyle: type.readingBody,
                     threadRefs: brief.threadRefs,
                     imageRefs: brief.imageRefs,
                     showThreadContext: brief.threadRefs.length > 1,
@@ -94,17 +116,16 @@ class DailyBriefEditionView extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 20),
         ],
 
         // 2. Follow strip (Plan B concise updates + quiet follows)
         if (brief.followUpdates.isNotEmpty ||
             brief.quietFollowRefs.isNotEmpty) ...<Widget>[
-          DailySectionRule(
-            label:
-                '你在追的 (${brief.followUpdates.length}${brief.quietFollowRefs.isNotEmpty ? ' · ${brief.quietFollowRefs.length}帖静默' : ''})',
+          _BriefHeading(
+            '你在追的',
+            count: brief.followUpdates.length + brief.quietFollowRefs.length,
           ),
-          const SizedBox(height: 8),
           DailyInk(
             active: _writing('follow_updates') || _writing('quiet_follows'),
             child: Material(
@@ -232,25 +253,23 @@ class DailyBriefEditionView extends StatelessWidget {
 
         // 3. Lead Stories (Plan A + C hybrid: cross-thread narrative + takeaway + sides + picks)
         if (brief.leadStories.isNotEmpty) ...<Widget>[
-          DailySectionRule(label: '头条深读 · 跨帖聚合 (${brief.leadStories.length})'),
-          const SizedBox(height: 8),
+          _BriefHeading('头条深读', count: brief.leadStories.length),
           for (var i = 0; i < brief.leadStories.length; i++) ...<Widget>[
-            if (i > 0) const SizedBox(height: 10),
+            if (i > 0) Divider(height: 32, color: tokens.borderSubtle),
             DailyInk(
               active:
                   _writing('lead_stories') && i == brief.leadStories.length - 1,
               child: _buildLeadStoryCard(tokens, type, brief.leadStories[i], i),
             ),
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
         ],
 
-        // 4. Quick Scan (Plan A single-line telegraph)
-        if (brief.quickScan.isNotEmpty) ...<Widget>[
-          DailySectionRule(label: '速览电报 · 一行省流 (${brief.quickScan.length})'),
-          const SizedBox(height: 8),
+        // 4. Both tracks share one section and a single card.
+        if (brief.scanCount > 0 || unfeaturedFresh > 0) ...<Widget>[
+          _BriefHeading('速览电报', count: brief.scanCount),
           DailyInk(
-            active: _writing('quick_scan'),
+            active: _writing('quick_scan') || _writing('fresh_threads'),
             child: Material(
               key: const Key('daily_brief_quick_scan'),
               color: tokens.bgSurface,
@@ -262,23 +281,79 @@ class DailyBriefEditionView extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: <Widget>[
-                  for (var i = 0; i < brief.quickScan.length; i++) ...<Widget>[
-                    if (i > 0) Divider(height: 1, color: tokens.borderSubtle),
-                    _buildQuickScanRow(tokens, type, brief.quickScan[i]),
+                  if (brief.freshThreads.isNotEmpty)
+                    band('本窗新帖首发 (${brief.freshThreads.length})', true),
+                  for (final item in brief.freshThreads) ...[
+                    if (item != brief.freshThreads.first)
+                      Divider(
+                        height: 1,
+                        indent: 31,
+                        endIndent: 16,
+                        color: tokens.borderSubtle,
+                      ),
+                    _buildFreshRow(type, item),
                   ],
+                  if (brief.quickScan.isNotEmpty)
+                    band('既有帖新回复 (${brief.quickScan.length})', false),
+                  for (var i = 0; i < brief.quickScan.length; i++) ...<Widget>[
+                    if (i > 0)
+                      Divider(
+                        height: 1,
+                        indent: 31,
+                        endIndent: 16,
+                        color: tokens.borderSubtle,
+                      ),
+                    _buildQuickScanRow(type, brief.quickScan[i]),
+                  ],
+                  if (unfeaturedFresh > 0 && onShowFresh != null)
+                    Ink(
+                      decoration: BoxDecoration(
+                        color: tokens.bgSubtle,
+                        border: Border(
+                          top: BorderSide(color: tokens.borderSubtle),
+                        ),
+                      ),
+                      child: InkWell(
+                        onTap: onShowFresh,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 5,
+                            alignment: WrapAlignment.spaceBetween,
+                            children: [
+                              Text(
+                                '还有 $unfeaturedFresh 篇本窗新发表未入选简报',
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 12,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                              Text(
+                                '切至「窗内全貌」查看 →',
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 12,
+                                  color: tokens.accentPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
         ],
 
         // 5. Serendipity ("破茧一隅", Plan A)
         if (brief.serendipity.isNotEmpty) ...<Widget>[
-          DailySectionRule(
-            label: '破茧一隅 · 跳出惯性视野 (${brief.serendipity.length})',
-          ),
-          const SizedBox(height: 8),
+          _BriefHeading('破茧一隅', count: brief.serendipity.length),
           for (var i = 0; i < brief.serendipity.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(height: 9),
             DailyInk(
@@ -295,7 +370,7 @@ class DailyBriefEditionView extends StatelessWidget {
             brief.followUpdates.isEmpty &&
             brief.quietFollowRefs.isEmpty &&
             brief.leadStories.isEmpty &&
-            brief.quickScan.isEmpty &&
+            brief.scanCount == 0 &&
             brief.serendipity.isEmpty) ...<Widget>[
           Container(
             key: const Key('daily_brief_delta_quiet_note'),
@@ -424,400 +499,446 @@ class DailyBriefEditionView extends StatelessWidget {
         for (final m in brief.threadRefs.values)
           if (m.threadId == tid && seenSourceIds.add(m.threadId)) m,
     ];
-    return Container(
+    return Column(
       key: Key('brief_lead_$index'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.bgSurface,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderSubtle),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              (index + 1).toString().padLeft(2, '0'),
+              style: type.masthead.copyWith(
+                fontSize: 22,
+                color: tokens.inkMuted,
+              ),
+            ),
+            if (story.kicker.isNotEmpty)
+              Text(
+                story.kicker,
+                style: type.metaMono.copyWith(
+                  fontWeight: FontWeight.w700,
+                  color: tokens.accentAi,
+                ),
+              ),
+            if (story.tag.isNotEmpty && story.tag != story.kicker)
+              Text(
+                story.threadIds.length > 1
+                    ? '${story.tag} · ${story.threadIds.length}帖'
+                    : story.tag,
+                style: type.metaMono.copyWith(color: tokens.inkSecondary),
+              ),
+            if (story.isUpdate)
+              DailyStamp(
+                '续报',
+                key: Key('brief_lead_update_badge_$index'),
+                emphasis: false,
+              ),
+            if (sourceRefs.any((r) => r.isNewInWindow))
+              const DailyStamp('本窗新发')
+            else if (!story.isUpdate &&
+                sourceRefs.isNotEmpty &&
+                sourceRefs.every((r) => r.createdDateKey != null))
+              const DailyStamp('旧帖续议', emphasis: false, muted: true),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _BriefCitedText(
+          text: story.headline,
+          threadRefs: brief.threadRefs,
+          imageRefs: brief.imageRefs,
+          onOpenThreadFloor: onOpenThreadFloor,
+          baseStyle: type.threadHeroTitle,
+        ),
+        if (sourceRefs.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
           Wrap(
             spacing: 6,
             runSpacing: 5,
-            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              if (story.kicker.isNotEmpty)
-                Text(
-                  story.kicker,
-                  style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.accentAi,
-                  ),
-                ),
-              if (story.isUpdate)
-                Container(
-                  key: Key('brief_lead_update_badge_$index'),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.accentPrimarySoft,
+              for (final src in sourceRefs)
+                Material(
+                  color: tokens.bgSurface,
+                  clipBehavior: Clip.antiAlias,
+                  shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                    border: Border.all(color: tokens.accentPrimaryBorder),
+                    side: BorderSide(color: tokens.borderSubtle),
                   ),
-                  child: Text(
-                    '续报',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.accentPrimary,
+                  child: InkWell(
+                    key: Key('brief_lead_source_${index}_${src.threadId}'),
+                    onTap: () => onOpenThreadFloor(
+                      src.threadId,
+                      src.title,
+                      src.boardId,
+                      null,
+                      null,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '¶ ${src.ref}',
+                              style: type.metaMono.copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.accentPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            if (src.isNewInWindow)
+                              const DailyStamp('新发')
+                            else if (src.windowReplies != null)
+                              Text(
+                                '+${src.windowReplies}回',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                src.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11.5,
+                                  color: tokens.inkSecondary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: tokens.accentAiSoft,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                  border: Border.all(color: tokens.accentAiBorder),
-                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 8),
+        _BriefCitedText(
+          text: story.prose,
+          caret:
+              _writing('lead_stories') &&
+              index == brief.leadStories.length - 1 &&
+              story.prose.isNotEmpty &&
+              story.takeaway.isEmpty &&
+              story.sides.isEmpty &&
+              story.picks.isEmpty,
+          baseStyle: type.readingBody,
+          threadRefs: brief.threadRefs,
+          imageRefs: brief.imageRefs,
+          showThreadContext: isMultiThread,
+          onOpenThreadFloor: onOpenThreadFloor,
+        ),
+        if (story.takeaway.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 3, right: 12),
                 child: Text(
-                  story.threadIds.length > 1
-                      ? '${story.tag} · ${story.threadIds.length}帖'
-                      : story.tag,
+                  '要点',
                   style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
                     color: tokens.accentAi,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Expanded(
+                child: _BriefCitedText(
+                  text: story.takeaway,
+                  threadRefs: brief.threadRefs,
+                  imageRefs: brief.imageRefs,
+                  onOpenThreadFloor: onOpenThreadFloor,
+                  baseStyle: type.uiLabel.copyWith(
+                    fontSize: 14,
+                    height: 1.58,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 5),
-          _BriefCitedText(
-            text: story.headline,
-            threadRefs: brief.threadRefs,
-            imageRefs: brief.imageRefs,
-            onOpenThreadFloor: onOpenThreadFloor,
-            baseStyle: type.feedTitle.copyWith(
-              fontSize: 16,
-              height: 1.35,
-              color: tokens.inkPrimary,
+        ],
+        if (story.sides.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+              border: Border.all(color: tokens.borderSubtle),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                for (var i = 0; i < story.sides.length; i++) ...<Widget>[
+                  if (i > 0) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Divider(height: 1, color: tokens.borderSubtle),
+                    const SizedBox(height: 6),
+                  ],
+                  Text(
+                    story.sides[i].label,
+                    style: type.metaMono.copyWith(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accentAi,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  _BriefCitedText(
+                    text: story.sides[i].view,
+                    baseStyle: type.uiLabel.copyWith(
+                      fontSize: 12.5,
+                      height: 1.45,
+                      color: tokens.inkSecondary,
+                    ),
+                    threadRefs: brief.threadRefs,
+                    imageRefs: brief.imageRefs,
+                    showThreadContext: isMultiThread,
+                    onOpenThreadFloor: onOpenThreadFloor,
+                  ),
+                ],
+              ],
             ),
           ),
-          if (sourceRefs.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 5,
-              children: <Widget>[
-                for (final src in sourceRefs)
-                  Material(
-                    color: tokens.bgSubtle,
+        ],
+        if (story.picks.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              for (var pi = 0; pi < story.picks.length; pi++) ...<Widget>[
+                if (pi > 0) const SizedBox(height: 6),
+                () {
+                  final pk = story.picks[pi];
+                  final showDistinctTitle =
+                      pk.title.trim().isNotEmpty &&
+                      pk.title.trim() != pk.label.trim();
+                  return Material(
+                    color: tokens.bgSurface,
                     clipBehavior: Clip.antiAlias,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rXs,
+                        DejavuThemeTokens.rSm,
                       ),
                       side: BorderSide(color: tokens.borderSubtle),
                     ),
                     child: InkWell(
-                      key: Key('brief_lead_source_${index}_${src.threadId}'),
-                      onTap: () => onOpenThreadFloor(
-                        src.threadId,
-                        src.title,
-                        src.boardId,
-                        null,
-                        null,
+                      key: Key(
+                        'brief_lead_pick_${pk.threadId}_${pk.jumpFloor}',
                       ),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 34),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 6,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              Text(
-                                '¶ ${src.ref}',
+                      onTap: () => onOpenThreadFloor(
+                        pk.threadId,
+                        pk.title,
+                        pk.boardId,
+                        pk.jumpFloor,
+                        pk.jumpPostId,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5.5,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.accentPrimarySoft,
+                                borderRadius: BorderRadius.circular(
+                                  DejavuThemeTokens.rXs,
+                                ),
+                              ),
+                              child: Text(
+                                '${pk.ref} #${pk.jumpFloor}',
                                 style: type.metaMono.copyWith(
                                   fontSize: 10.5,
                                   fontWeight: FontWeight.w700,
                                   color: tokens.accentPrimary,
                                 ),
                               ),
-                              const SizedBox(width: 5),
-                              Flexible(
-                                child: Text(
-                                  _shortTitle(src.title, maxRunes: 18),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type.uiLabel.copyWith(
-                                    fontSize: 11.5,
-                                    color: tokens.inkSecondary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    pk.title.trim().isNotEmpty
+                                        ? pk.title
+                                        : pk.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.inkPrimary,
+                                    ),
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 8),
-          _BriefCitedText(
-            text: story.prose,
-            caret:
-                _writing('lead_stories') &&
-                index == brief.leadStories.length - 1 &&
-                story.prose.isNotEmpty &&
-                story.takeaway.isEmpty &&
-                story.sides.isEmpty &&
-                story.picks.isEmpty,
-            baseStyle: type.readingBody.copyWith(
-              fontSize: 14.2,
-              height: 1.65,
-              color: tokens.inkPrimary,
-            ),
-            threadRefs: brief.threadRefs,
-            imageRefs: brief.imageRefs,
-            showThreadContext: isMultiThread,
-            onOpenThreadFloor: onOpenThreadFloor,
-          ),
-          if (story.takeaway.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: tokens.bgSubtle,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              ),
-              child: _BriefCitedText(
-                text: '要点：${story.takeaway}',
-                threadRefs: brief.threadRefs,
-                imageRefs: brief.imageRefs,
-                onOpenThreadFloor: onOpenThreadFloor,
-                baseStyle: type.uiLabel.copyWith(
-                  fontSize: 12.8,
-                  height: 1.48,
-                  fontWeight: FontWeight.w500,
-                  color: tokens.inkPrimary,
-                ),
-              ),
-            ),
-          ],
-          if (story.sides.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: tokens.bgSubtle,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  for (var i = 0; i < story.sides.length; i++) ...<Widget>[
-                    if (i > 0) ...<Widget>[
-                      const SizedBox(height: 6),
-                      Divider(height: 1, color: tokens.borderSubtle),
-                      const SizedBox(height: 6),
-                    ],
-                    Text(
-                      story.sides[i].label,
-                      style: type.metaMono.copyWith(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: tokens.accentAi,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    _BriefCitedText(
-                      text: story.sides[i].view,
-                      baseStyle: type.uiLabel.copyWith(
-                        fontSize: 12.5,
-                        height: 1.45,
-                        color: tokens.inkSecondary,
-                      ),
-                      threadRefs: brief.threadRefs,
-                      imageRefs: brief.imageRefs,
-                      showThreadContext: isMultiThread,
-                      onOpenThreadFloor: onOpenThreadFloor,
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-          if (story.picks.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                for (var pi = 0; pi < story.picks.length; pi++) ...<Widget>[
-                  if (pi > 0) const SizedBox(height: 6),
-                  () {
-                    final pk = story.picks[pi];
-                    final showDistinctTitle =
-                        pk.title.trim().isNotEmpty &&
-                        pk.title.trim() != pk.label.trim();
-                    return Material(
-                      color: tokens.bgSubtle,
-                      clipBehavior: Clip.antiAlias,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(
-                          DejavuThemeTokens.rSm,
-                        ),
-                        side: BorderSide(color: tokens.borderSubtle),
-                      ),
-                      child: InkWell(
-                        key: Key(
-                          'brief_lead_pick_${pk.threadId}_${pk.jumpFloor}',
-                        ),
-                        onTap: () => onOpenThreadFloor(
-                          pk.threadId,
-                          pk.title,
-                          pk.boardId,
-                          pk.jumpFloor,
-                          pk.jumpPostId,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 7,
-                          ),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: <Widget>[
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5.5,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.accentPrimarySoft,
-                                  borderRadius: BorderRadius.circular(
-                                    DejavuThemeTokens.rXs,
-                                  ),
-                                ),
-                                child: Text(
-                                  '${pk.ref} #${pk.jumpFloor}',
-                                  style: type.metaMono.copyWith(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w700,
-                                    color: tokens.accentPrimary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: <Widget>[
+                                  if (showDistinctTitle &&
+                                      pk.label.trim().isNotEmpty) ...<Widget>[
+                                    const SizedBox(height: 1),
                                     Text(
-                                      pk.title.trim().isNotEmpty
-                                          ? pk.title
-                                          : pk.label,
+                                      pk.label,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: type.uiLabel.copyWith(
-                                        fontSize: 12.2,
-                                        fontWeight: FontWeight.w600,
-                                        color: tokens.inkPrimary,
+                                      style: type.metaMono.copyWith(
+                                        fontSize: 10.5,
+                                        color: tokens.inkMuted,
                                       ),
                                     ),
-                                    if (showDistinctTitle &&
-                                        pk.label.trim().isNotEmpty) ...<Widget>[
-                                      const SizedBox(height: 1),
-                                      Text(
-                                        pk.label,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: type.metaMono.copyWith(
-                                          fontSize: 10.5,
-                                          color: tokens.inkMuted,
-                                        ),
-                                      ),
-                                    ],
                                   ],
-                                ),
+                                ],
                               ),
-                              const SizedBox(width: 6),
-                              Icon(
-                                FLucideIcons.eye,
-                                size: 13,
-                                color: tokens.accentPrimary,
-                              ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(width: 6),
+                            Icon(
+                              FLucideIcons.eye,
+                              size: 13,
+                              color: tokens.accentPrimary,
+                            ),
+                          ],
                         ),
                       ),
-                    );
-                  }(),
-                ],
+                    ),
+                  );
+                }(),
               ],
-            ),
-          ],
+            ],
+          ),
         ],
-      ),
+      ],
     );
   }
 
-  Widget _buildQuickScanRow(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-    BriefQuickScanItem item,
-  ) {
-    return InkWell(
-      key: Key('brief_quick_${item.threadId}'),
-      onTap: () => onOpenThreadFloor(
+  Widget _buildFreshRow(DejavuTypography type, BriefFreshThreadItem item) {
+    return _scanRow(
+      key: Key('brief_fresh_${item.threadId}'),
+      fresh: true,
+      open: () => onOpenThreadFloor(
         item.threadId,
         item.title,
         item.boardId,
         item.jumpFloor,
         item.jumpPostId,
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
+      children: [
+        Row(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              margin: const EdgeInsets.only(top: 2),
-              padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1),
-              decoration: BoxDecoration(
-                color: tokens.bgSubtle,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                border: Border.all(color: tokens.borderSubtle),
-              ),
-              child: Text(
-                item.tag,
-                style: type.metaMono.copyWith(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                  color: tokens.inkSecondary,
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    WidgetSpan(
+                      alignment: PlaceholderAlignment.middle,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: DailyStamp(item.tag),
+                      ),
+                    ),
+                    TextSpan(text: item.title),
+                  ],
                 ),
+                style: type.feedTitle,
               ),
             ),
             const SizedBox(width: 8),
+            DailyReplyBadge(item.replyCount),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _BriefCitedText(
+          text: item.gist,
+          caret: _writing('fresh_threads') && item == brief.freshThreads.last,
+          baseStyle: type.quoteBody,
+          threadRefs: brief.threadRefs,
+          imageRefs: brief.imageRefs,
+          onOpenThreadFloor: onOpenThreadFloor,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildQuickScanRow(DejavuTypography type, BriefQuickScanItem item) {
+    final source = brief.threadRefs[item.ref];
+    final info = [
+      if (source?.createdDateKey != null) source!.createdDateKey!,
+      if (source?.windowReplies != null) '本窗 +${source!.windowReplies} 回',
+    ].join(' · ');
+    return _scanRow(
+      key: Key('brief_quick_${item.threadId}'),
+      fresh: false,
+      open: () => onOpenThreadFloor(
+        item.threadId,
+        item.title,
+        item.boardId,
+        item.jumpFloor,
+        item.jumpPostId,
+      ),
+      children: [
+        _BriefCitedText(
+          text: item.oneLiner,
+          caret: _writing('quick_scan') && item == brief.quickScan.last,
+          baseStyle: type.readingBody.copyWith(fontSize: 14.5),
+          threadRefs: brief.threadRefs,
+          imageRefs: brief.imageRefs,
+          onOpenThreadFloor: onOpenThreadFloor,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (item.tag.isNotEmpty) DailyStamp(item.tag, emphasis: false),
+            if (info.isNotEmpty) Text(info, style: type.metaMono),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _scanRow({
+    required Key key,
+    required bool fresh,
+    required VoidCallback open,
+    required List<Widget> children,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: open,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DailySpine(fresh),
+            const SizedBox(width: 12),
             Expanded(
-              child: _BriefCitedText(
-                text: item.oneLiner,
-                baseStyle: type.uiLabel.copyWith(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: tokens.inkPrimary,
-                ),
-                threadRefs: brief.threadRefs,
-                imageRefs: brief.imageRefs,
-                onOpenThreadFloor: onOpenThreadFloor,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: children,
               ),
             ),
-            const SizedBox(width: 6),
-            Icon(FLucideIcons.chevronRight, size: 14, color: tokens.inkMuted),
           ],
         ),
       ),
@@ -850,6 +971,14 @@ class DailyBriefEditionView extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
+              if (brief.threadRefs[item.ref] case final source?
+                  when source.isNewInWindow)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: DailyStamp(
+                    '新发 · ${source.totalReplies ?? source.windowReplies ?? 0}回',
+                  ),
+                ),
               Row(
                 children: <Widget>[
                   Expanded(
@@ -914,6 +1043,10 @@ class DailyBriefEditionView extends StatelessWidget {
   }
 }
 
+// A WidgetSpan is an independent line-break opportunity. Keep closing
+// punctuation with the citation so it cannot start the following line.
+final _closingPunctuation = RegExp(r'[，。！？、；：）》」』】…,.!?]{1,2}');
+
 /// Renders thread, floor and inspected image references as clickable chips.
 class _BriefCitedText extends StatelessWidget {
   const _BriefCitedText({
@@ -959,18 +1092,28 @@ class _BriefCitedText extends StatelessWidget {
       final chip = ref.startsWith('I')
           ? _imageChip(ref)
           : _threadChip(ref, int.tryParse(m[2] ?? ''));
-      if (chip != null) {
-        spans.add(
-          WidgetSpan(
-            alignment: PlaceholderAlignment.middle,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: chip,
-            ),
-          ),
-        );
-      }
       cursor = m.end;
+      if (chip == null) continue;
+      final suffix = _closingPunctuation.matchAsPrefix(text, cursor);
+      if (suffix != null) cursor = suffix.end;
+      final padded = Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: chip,
+      );
+      spans.add(
+        WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          child: suffix == null
+              ? padded
+              : Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(child: padded),
+                    Text(suffix[0]!, style: baseStyle),
+                  ],
+                ),
+        ),
+      );
     }
     if (cursor < text.length) {
       spans.add(TextSpan(text: text.substring(cursor)));
@@ -1032,6 +1175,37 @@ class _BriefCitedText extends StatelessWidget {
         meta.boardId,
         floor,
         floor == null ? null : meta.postIdByFloor[floor],
+      ),
+    );
+  }
+}
+
+class _BriefHeading extends StatelessWidget {
+  const _BriefHeading(this.title, {required this.count});
+  final String title;
+  final int count;
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Semantics(
+      header: true,
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(
+          children: [
+            Text(title, style: type.sectionHeading),
+            if (count > 0) ...[
+              const SizedBox(width: 8),
+              Text(
+                '$count',
+                style: type.metaMono.copyWith(color: tokens.inkSecondary),
+              ),
+            ],
+            const SizedBox(width: 12),
+            Expanded(child: Divider(height: 1, color: tokens.borderStrong)),
+          ],
+        ),
       ),
     );
   }

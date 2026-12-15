@@ -491,6 +491,7 @@ List<Post> _makePosts(
   required DateTime baseTime,
   int startFloor = 1,
   ImageBlock? firstImage,
+  String? body,
 }) => <Post>[
   for (var i = 0; i < count; i++)
     Post(
@@ -501,7 +502,9 @@ List<Post> _makePosts(
       authorId: i == 0 ? 'u_op' : 'u$i',
       postedAt: baseTime.add(Duration(minutes: i + 1)),
       content: Content(<Block>[
-        TextBlock(<Inline>[TextRun('第${startFloor + i}楼实测续航表现非常稳定可以连续使用十小时')]),
+        TextBlock(<Inline>[
+          TextRun(body ?? '第${startFloor + i}楼实测续航表现非常稳定可以连续使用十小时'),
+        ]),
         if (i == 0 && firstImage != null) firstImage,
       ]),
       rawHtml: '第${startFloor + i}楼实测续航表现非常稳定可以连续使用十小时',
@@ -908,13 +911,13 @@ void main() {
         final forum = _FakeForum(
           activeThreads: <ThreadSummary>[
             _t(
-              't1',
+              '101',
               createdDate: DateTime(2026, 12, 11, 10, 0),
               lastPostAt: DateTime(2026, 12, 11, 14, 0),
               replyCount: 5,
             ),
             _t(
-              't2',
+              '102',
               createdDate: DateTime(2026, 12, 11, 11, 0),
               lastPostAt: DateTime(2026, 12, 11, 14, 30),
               replyCount: 4,
@@ -937,6 +940,8 @@ void main() {
         expect(provider.callCount, 0);
         expect(art.payload.catchup?.editions.length, 1);
         expect(art.payload.catchup?.editions.first.kind, 'quiet');
+        expect(art.payload.catchup!.editions.first.maxObservedTid, 102);
+        expect(art.payload.catchup!.editions.first.newThreadCount, 2);
         expect(
           art.payload.catchup?.editions.first.statusLine,
           contains('未达追平门槛'),
@@ -2039,6 +2044,17 @@ void main() {
             ],
             brief: CatchupBriefEdition(
               pulse: '简报',
+              freshThreads: [
+                for (final t in refs)
+                  BriefFreshThreadItem(
+                    ref: t.ref,
+                    threadId: t.threadId,
+                    boardId: t.boardId,
+                    title: t.title,
+                    tag: '实测',
+                    gist: '摘要',
+                  ),
+              ],
               quietFollowRefs: refs,
               threadRefs: {for (final t in refs) t.ref: t},
               imageRefs: collector.byKey,
@@ -2065,6 +2081,7 @@ void main() {
           .payload
           .catchup!
           .editions;
+      expect(editions.first.brief!.freshThreads.single.threadId, 'a');
       expect(editions.first.brief!.imageRefs.keys, ['I1']);
       // Only the rest row is visible. copyWith must not restore the hidden brief.
       expect(editions.last.brief, isNull);
@@ -2592,6 +2609,7 @@ void main() {
     Future<({String user, Map<String, List<String>> rows})> catalog(
       _FakeForum forum, {
       List<String>? syncedBoards,
+      int? prevTid,
     }) async {
       final store = _MemStore();
       if (syncedBoards != null) {
@@ -2611,6 +2629,7 @@ void main() {
                 editions: [
                   CatchupEdition(
                     id: 'morning',
+                    maxObservedTid: prevTid,
                     fromMs: DateTime(2026, 12, 11).millisecondsSinceEpoch,
                     toMs: ms,
                     createdAtMs: ms,
@@ -2618,6 +2637,16 @@ void main() {
                     syncedBoardIds: syncedBoards,
                     brief: CatchupBriefEdition(
                       pulse: '早报',
+                      freshThreads: const [
+                        BriefFreshThreadItem(
+                          ref: 'T3',
+                          threadId: '100',
+                          boardId: '2',
+                          title: '首发标题',
+                          tag: '实测',
+                          gist: '早报实测结果',
+                        ),
+                      ],
                       quickScan: [
                         for (final id in ['surge', 'covered'])
                           BriefQuickScanItem(
@@ -2691,6 +2720,93 @@ void main() {
     }
 
     test(
+      'OP overrides the prior tid, morning bumps do not become fresh and prior fresh stories are covered',
+      () async {
+        final forum = _FakeForum(
+          activeThreads: [
+            for (final tid in ['98', '99', '100', '101', '102']) topic(tid, 2),
+          ],
+          postsByTid: {
+            '98': _makePosts('98', count: 2, baseTime: afternoon),
+            '102': _makePosts(
+              '102',
+              count: 2,
+              baseTime: morning.subtract(const Duration(minutes: 1)),
+            ),
+          },
+        );
+        final (:rows, :user) = await catalog(
+          forum,
+          syncedBoards: ['2'],
+          prevTid: 100,
+        );
+        expect(rows['98']![2], 'NEW_IN_WIN');
+        expect(rows['99']![2], 'NEW_TODAY');
+        expect(rows['100']![2], 'COVERED#1');
+        expect(rows['101']![2], 'NEW_IN_WIN');
+        expect(rows['102']![2], 'NEW_TODAY');
+        expect(user, contains('早报实测结果'));
+        expect(user, contains('本窗新发表 2 篇'));
+        expect(user, contains('【本窗新发 · 首发 2回】'));
+      },
+    );
+    test(
+      '24 targets reserve 6 follows, 10 quiet new topics and 8 old revivals with adaptive sampling',
+      () async {
+        final forum = _FakeForum(
+          activeThreads: [
+            for (var i = 0; i < 8; i++) topic('f$i', 60, old: true),
+            for (var i = 0; i < 10; i++) topic('${100 + i}', i % 4),
+            for (var i = 0; i < 30; i++) topic('old$i', 1000 + i, old: true),
+          ],
+          readCursors: {
+            for (var i = 0; i < 8; i++)
+              'f$i': ThreadReadCursor(
+                lastOpenedAtMs: morning.millisecondsSinceEpoch,
+                lastReadReplyCount: 1,
+              ),
+          },
+        );
+        final (:rows, :user) = await catalog(forum);
+        final chosen = rows.values.where((r) => r[3] == 'yes');
+        expect(chosen.length, 24);
+        expect(chosen.where((r) => r[2].startsWith('FOLLOW')), hasLength(6));
+        expect(chosen.where((r) => r[2] == 'NEW_IN_WIN'), hasLength(10));
+        expect(chosen.where((r) => r[2] == 'ACTIVE_OLD'), hasLength(8));
+        expect(rows['100']![3], 'yes');
+        expect(user, contains('已预抓新发 10 篇'));
+        final dense = _FakeForum(
+          activeThreads: [for (var i = 1; i <= 26; i++) topic('$i', 15)],
+          postsByTid: {
+            for (var i = 1; i <= 26; i++)
+              '$i': _makePosts(
+                '$i',
+                count: 16,
+                baseTime: morning,
+                body: '中文实测' * 100,
+              ),
+          },
+        );
+        final result = await catalog(dense);
+        expect(dense.networkPostFetchCalls, 24);
+        expect(
+          const TokenEstimator().estimateText(result.user),
+          lessThan(16000),
+        );
+        expect(result.user, contains('${"中文实测" * 45}…${"中文实测" * 15}'));
+        expect(result.rows['26']!.first, 'T1');
+        final blocks = result.user.split(RegExp(r'\[T\d+\] tid='));
+        expect(blocks, hasLength(25));
+        for (var i = 1; i <= 24; i++) {
+          expect(
+            RegExp(r'^  #\d+ \d\d:', multiLine: true).allMatches(blocks[i]),
+            hasLength(i <= 12 ? 10 : 5),
+          );
+        }
+      },
+    );
+
+    test(
       'first edition keeps read threads behind unread, including bounces and old revivals',
       () async {
         final lastWeek = morning
@@ -2701,7 +2817,7 @@ void main() {
             topic('done', 60),
             topic('bounce', 8),
             topic('revived', 80, old: true),
-            for (var i = 0; i < 10; i++) topic('new$i', 10 + i),
+            for (var i = 0; i < 23; i++) topic('new$i', 10 + i),
             topic('cold', 2, old: true),
           ],
           readCursors: {
@@ -2723,14 +2839,14 @@ void main() {
           },
           postsByTid: {
             'done': _makePosts('done', count: 61, baseTime: morning),
-            for (var i = 0; i < 10; i++)
+            for (var i = 0; i < 23; i++)
               'new$i': _makePosts('new$i', count: 1, baseTime: morning),
           },
         );
         final (:rows, :user) = await catalog(forum);
-        expect(forum.networkPostFetchCalls, 12);
+        expect(forum.networkPostFetchCalls, 24);
         expect(rows['done']!.take(6), [
-          'T14',
+          'T27',
           'done',
           'READ#61',
           'no',
@@ -2740,22 +2856,28 @@ void main() {
         expect(rows['revived']!.take(6), [
           'T12',
           'revived',
-          'UNREAD',
+          'ACTIVE_OLD',
           'yes',
           'no',
           '2026-12-10',
         ]);
-        expect(rows['cold']!.take(5), ['T13', 'cold', 'UNREAD', 'no', 'no']);
-        expect(rows['bounce']![2], 'NEW');
+        expect(rows['cold']!.take(5), [
+          'T11',
+          'cold',
+          'ACTIVE_OLD',
+          'yes',
+          'no',
+        ]);
+        expect(rows['bounce']![2], 'NEW_IN_WIN');
         expect(rows['new1']![4], 'yes');
-        expect(user, contains('未读未报共 13 帖，已预抓 12 帖'));
-        expect(user, contains('其中未读未报 1 篇'));
+        expect(user, contains('未读未报共 26 帖，已预抓 24 帖'));
+        expect(user, contains('其中未读未报 2 篇'));
         expect(user, isNot(contains('tid=done')));
       },
     );
 
     test(
-      'delta scopes date-only estimates to prior sync and orders all five statuses',
+      'delta without numeric watermark falls back to date and prior posts',
       () async {
         final ms = morning.millisecondsSinceEpoch;
         for (final boards in [
@@ -2803,10 +2925,10 @@ void main() {
                 };
           final (:rows, :user) = await catalog(forum, syncedBoards: boards);
           expect(rows['follow']!.take(3), ['T1', 'follow', 'FOLLOW#2']);
-          expect(rows['unseen']!.take(3), ['T2', 'unseen', 'NEW']);
+          expect(rows['unseen']!.take(3), ['T2', 'unseen', 'NEW_IN_WIN']);
           expect(rows['unseen']![7], '12');
-          expect(rows['other']![7], boards.isEmpty ? '6' : '');
-          expect(rows['earlier']![2], 'UNREAD');
+          expect(rows['other']![7], '6');
+          expect(rows['earlier']![2], 'NEW_TODAY');
           expect(rows['earlier']![7], '1');
           expect(rows['surge']!.take(3), ['T5', 'surge', 'COVERED#3']);
           expect(rows['covered']!.take(3), ['T6', 'covered', 'COVERED#3']);
@@ -2827,13 +2949,13 @@ void main() {
         final ledger = _MemLedger();
         final base = DateTime(2026, 12, 11, 9);
         final threads = [
-          for (var i = 1; i <= 13; i++)
+          for (var i = 1; i <= 25; i++)
             _t(
               't$i',
               createdDate: base,
               lastPostAt: base.add(Duration(minutes: 100 - i)),
-              replyCount: 30 - i,
-              hasImage: i == 13,
+              replyCount: i == 25 ? 1 : 40 - i,
+              hasImage: i == 25,
             ),
         ];
         final forum = _FakeForum(
@@ -2870,8 +2992,8 @@ void main() {
                 req.messages.last.content.single.toolResponse!.output as Map;
             final row = (response['stdout'] as String)
                 .split('\n')
-                .singleWhere((s) => s.startsWith('T13\t'));
-            expect(row, startsWith('T13\tt13\tNEW\tno\t'));
+                .singleWhere((s) => s.startsWith('T25\t'));
+            expect(row, startsWith('T25\tt25\tNEW_IN_WIN\tno\t'));
             expect(row.split('\t')[4], 'yes');
             expect(row.split('\t').last, 'has_image');
           }
@@ -2884,16 +3006,16 @@ void main() {
                 switch (turn) {
                   0 => call('sh', {
                     'command':
-                        'cat /current/candidates.tsv && cat /threads/t13/op.md',
+                        'cat /current/candidates.tsv && cat /threads/t25/posts.md',
                   }),
                   1 => call('view_image', {
-                    'images': ['T13#1·1'],
+                    'images': ['T25#1·1'],
                     'question': '型号？',
                     'detail': 'high',
                   }),
                   _ => gk.TextPart(
                     text:
-                        '{"pulse":"实测","lead_stories":[{"threads":["T1","T13"],"headline":"续航对照","prose":"主帖 [T1#1]，补测 [T13#2]。","picks":[]}],"quick_scan":[{"ref":"T13","one_liner":"型号 X28 [I1][T13#1]","jump_floor":1}]}',
+                        '{"pulse":"实测","lead_stories":[{"threads":["T1","T25"],"headline":"续航对照","prose":"主帖 [T1#1]，补测 [T25#2]。","picks":[]}],"quick_scan":[{"ref":"T25","one_liner":"型号 X28 [I1][T25#1]","jump_floor":1}]}',
                   ),
                 },
               ],
@@ -2914,11 +3036,11 @@ void main() {
         expect(provider.details, [LlmImageDetail.high]);
         expect(brief.droppedClaims, 0);
         final lead = brief.leadStories.single;
-        expect(lead.threadIds, ['t1', 't13']);
-        expect(lead.picks.map((p) => p.jumpPostId), ['t1_p1', 't13_p2']);
+        expect(lead.threadIds, ['t1', 't25']);
+        expect(lead.picks.map((p) => p.jumpPostId), ['t1_p1', 't25_p2']);
         expect(brief.quickScan.single.oneLiner, contains('[I1]'));
         final img = brief.imageRefs['I1']!;
-        expect((img.threadId, img.postId, img.floor), ('t13', 't13_p1', 1));
+        expect((img.threadId, img.postId, img.floor), ('t25', 't25_p1', 1));
         expect(img.excerpt, contains('X28'));
       },
     );
@@ -2931,11 +3053,11 @@ void main() {
         final now = DateTime(2026, 12, 11, 14, 0);
         final base = DateTime(2026, 12, 11, 9, 0);
 
-        // Create 15 active threads: top 12 (T1..T12) are pre-hydrated, while
-        // T15 (`t_gem`) sits outside the top-12 hydration cap and is only in
+        // Create 27 active threads: top 24 (T1..T24) are pre-hydrated, while
+        // T27 (`t_gem`) sits outside the top-24 hydration cap and is only in
         // `/current/candidates.tsv` unless the VFS Agent digs into it!
         final threads = <ThreadSummary>[
-          for (var i = 1; i <= 14; i++)
+          for (var i = 1; i <= 26; i++)
             _t(
               't_$i',
               title: '热门讨论 #$i',
@@ -3033,11 +3155,11 @@ void main() {
                       },
                     ],
                     'quick_scan': <Object?>[],
-                    // Cite T15 (`t_gem`) which was NOT pre-hydrated in top 12!
+                    // Cite T27 (`t_gem`) which was NOT pre-hydrated in top 24!
                     'serendipity': <Object?>[
                       <String, Object?>{
-                        'ref': 'T15',
-                        'angle': '通过 VFS 深挖出的高密法理实录，详述远程清除边界 [T15#1]',
+                        'ref': 'T27',
+                        'angle': '通过 VFS 深挖出的高密法理实录，详述远程清除边界 [T27#1]',
                         'why_outside': '跳出高回复热帖看冷门硬核案例',
                         'jump_floor': 1,
                       },
@@ -3102,17 +3224,28 @@ void main() {
           firstRequest.messages.first.text,
           isNot(contains('最多 2 次，每次 2 张')),
         );
-        expect(candidatesTsvOutput, contains('T15\tt_gem\tNEW\tno\t'));
-        expect(gemOpOutput, contains('<!-- cite: [T15] tid=t_gem -->'));
+        expect(candidatesTsvOutput, contains('T27\tt_gem\tNEW_IN_WIN\tno\t'));
+        expect(gemOpOutput, contains('<!-- cite: [T27] tid=t_gem -->'));
         expect(gemOpOutput, contains('第1楼实测续航表现非常稳定'));
         final edition = art.payload.catchup!.editions.single;
         expect(edition.isBrief, isTrue);
-        // Cold thread T15 dynamically registered & validated cleanly!
+        // Cold thread T27 dynamically registered & validated cleanly!
         expect(edition.brief!.serendipity, hasLength(1));
         expect(edition.brief!.serendipity.single.threadId, 't_gem');
         expect(edition.brief!.serendipity.single.jumpFloor, 1);
         expect(edition.brief!.serendipity.single.jumpPostId, 't_gem_p1');
-        expect(edition.brief!.threadRefs['T15']?.threadId, 't_gem');
+        expect(edition.brief!.threadRefs['T27']?.threadId, 't_gem');
+        expect(edition.brief!.threadRefs['T27']!.postIdByFloor.keys, [1]);
+        expect(
+          edition.rest
+              .map((e) => e.threadId)
+              .toSet()
+              .intersection(
+                edition.brief!.threadRefs.values.map((e) => e.threadId).toSet(),
+              ),
+          isEmpty,
+        );
+        expect(edition.rest.length + edition.brief!.threadRefs.length, 27);
         // Live StepLedger received both Stage 0/1 harness steps and VFS `sh` step.
         expect(ledgerSnapshots, isNotEmpty);
         expect(
@@ -3288,7 +3421,7 @@ void main() {
         final base = DateTime(2026, 12, 11, 9, 0);
 
         final threads = <ThreadSummary>[
-          for (var i = 1; i <= 13; i++)
+          for (var i = 1; i <= 25; i++)
             _t(
               't_$i',
               title: '讨论 #$i',
@@ -3326,7 +3459,7 @@ void main() {
                       name: 'forum_sync',
                       input: <String, dynamic>{
                         'action': 'fetch_thread',
-                        'thread_id': 'T13',
+                        'thread_id': 'T25',
                         'mode': 'peek',
                       },
                     ),
@@ -3358,7 +3491,8 @@ void main() {
                       ref: 'c2',
                       name: 'sh',
                       input: <String, dynamic>{
-                        'command': 'cat /current/context.md',
+                        'command':
+                            'cat /current/context.md && cat /threads/t_25/op.md',
                       },
                     ),
                   ),
@@ -3418,7 +3552,7 @@ void main() {
               content: <gk.Part>[
                 gk.TextPart(
                   text: jsonEncode(<String, Object?>{
-                    'pulse': '多轮查阅后成稿，冷门帖 T13 通过 forum_sync 核实入选。',
+                    'pulse': '多轮查阅后成稿，冷门帖 T25 通过 forum_sync 核实入选。',
                     'follow_updates': <Object?>[],
                     'quiet_follows': <String>[],
                     'lead_stories': <Object?>[
@@ -3442,8 +3576,8 @@ void main() {
                     'quick_scan': <Object?>[],
                     'serendipity': <Object?>[
                       <String, Object?>{
-                        'ref': 'T13',
-                        'angle': '通过 forum_sync 拉取核实的冷门讨论 [T13#1]',
+                        'ref': 'T25',
+                        'angle': '通过 forum_sync 拉取核实的冷门讨论 [T25#1]',
                         'why_outside': '拓展常规热帖之外的视角',
                         'jump_floor': 1,
                       },
@@ -3468,7 +3602,7 @@ void main() {
         );
 
         final art = await agent.runDailyCatchup();
-        expect(fetchCiteKey, '[T13]');
+        expect(fetchCiteKey, '[T25]');
         expect(
           contextMdOut,
           isNot(contains('## Pre-registered Thread Citations')),
@@ -3492,7 +3626,7 @@ void main() {
               .serendipity
               .single
               .threadId,
-          't_13',
+          't_25',
         );
       }
     });

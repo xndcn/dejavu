@@ -833,6 +833,9 @@ final class LivingArtifact {
               ),
             );
           }
+          final fresh = b.freshThreads
+              .where((f) => matchesBoard(f.boardId))
+              .toList(growable: false);
           final quicks = b.quickScan
               .where((q) => matchesBoard(q.boardId))
               .toList(growable: false);
@@ -857,6 +860,7 @@ final class LivingArtifact {
           if (follows.isNotEmpty ||
               quietFollows.isNotEmpty ||
               leads.isNotEmpty ||
+              fresh.isNotEmpty ||
               quicks.isNotEmpty ||
               serens.isNotEmpty ||
               keepDeltaPulseOnly) {
@@ -866,6 +870,7 @@ final class LivingArtifact {
               followUpdates: follows,
               quietFollowRefs: quietFollows,
               leadStories: leads,
+              freshThreads: fresh,
               quickScan: quicks,
               serendipity: serens,
               threadRefs: keptThreadRefs,
@@ -880,6 +885,14 @@ final class LivingArtifact {
           for (final c in cards) c.threadId,
           for (final r in rest) r.threadId,
         };
+        final byTid = {
+          for (final t
+              in filteredBrief?.threadRefs.values ?? const <BriefThreadRef>[])
+            t.threadId: t.isNewInWindow,
+          for (final t in rest) t.threadId: t.isNewInWindow,
+          for (final t in cards) t.threadId: false,
+        };
+        final freshCount = byTid.values.where((v) => v).length;
         final topics = <CatchupTopic>[
           for (final tp in ed.topics)
             if (tp.threadIds.where(validTids.contains).length >= 2)
@@ -890,6 +903,12 @@ final class LivingArtifact {
         filteredEditions.add(
           ed.copyWith(
             brief: filteredBrief,
+            clearMaxObservedTid: true,
+            candidateCount: byTid.length,
+            newThreadCount: freshCount,
+            repliedThreadCount: ed.hasActivityBreakdown
+                ? byTid.length - freshCount
+                : 0,
             clearBrief: filteredBrief == null,
             cards: cards,
             rest: rest,

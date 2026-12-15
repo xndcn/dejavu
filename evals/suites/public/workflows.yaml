@@ -221,6 +221,7 @@
 - id: daily_unread_01_delta_new
   workflow: daily
   syntheticScenario: daily_unread_delta
+  expectedActivity: {new: 4, replied: 14, hydrated: 18}
   atUtc: '2026-12-12T15:00:00Z'
   boardIds: ['2']
   cachedThreadIds: ['9301', '9302', '9303', '9304', '9309', '9310', '9311', '9312', '9313', '9314', '9315', '9316', '9317', '9318']
@@ -241,6 +242,7 @@
             seenUpToMs: 1797040800000
             editions:
               - id: morning
+                maxObservedTid: 9304
                 fromMs: 1797004800000
                 toMs: 1797040800000
                 createdAtMs: 1797040800000
@@ -254,10 +256,13 @@
                     - {ref: T3, threadId: '9303', boardId: '2', title: 洗碗机停在排水这一步, oneLiner: 重新走管后正常, jumpFloor: 11}
                     - {ref: T4, threadId: '9304', boardId: '2', title: 新开的浅烘咖啡豆偏酸, oneLiner: 问养豆时长, jumpFloor: 11}
   requireThreadIds: ['9305', '9306']
+  requireFreshOrLeadThreadIds: ['9305', '9306']
+  minFreshThreads: 1
   expect: 接续早报，优先报道本窗未读新帖中可复核的实测与避坑结论，跳过已读闲聊。
 - id: daily_fusion_01_cross_catalog
   workflow: daily
   syntheticScenario: daily_discovery_fusion
+  expectedActivity: {new: 21, replied: 10, hydrated: 24}
   atUtc: '2026-12-12T15:00:00Z'
   boardIds: ['2']
   seed: titles
@@ -275,6 +280,7 @@
 - id: daily_fusion_02_no_forced_merge
   workflow: daily
   syntheticScenario: daily_no_fusion
+  expectedActivity: {new: 19, replied: 8, hydrated: 24}
   atUtc: '2026-12-12T15:00:00Z'
   boardIds: ['2']
   seed: titles

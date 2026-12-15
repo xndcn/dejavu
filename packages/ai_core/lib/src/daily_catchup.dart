@@ -25,7 +25,12 @@ const int kRecapMaxMissedToModel = 30;
 const int kRecapMaxMissedExcerpts = 10;
 const int kRecapMaxMissedExcerptFloors = 10;
 const int kRecapNetworkLookbackDays = 7;
-const int kBriefMaxHydratedThreads = 12;
+const int kBriefMaxHydratedThreads = 24;
+const int kBriefCoreHydratedThreads = 12;
+const int kBriefMaxFreshThreads = 5;
+const int kBriefHydrateFollowCap = 6;
+const int kBriefHydrateFreshQuota = 10;
+const int kBriefHydrateReplyQuota = 8;
 const int kBriefMaxCatalogCandidates = 120;
 const int kBriefMaxLeadStories = 4;
 const int kBriefMaxQuickScan = 6;
@@ -50,6 +55,48 @@ final class CatchupWindow {
   bool hasPriorPost(Iterable<Post> posts) => posts.any(
     (p) => !p.isDeleted && p.postedAt.millisecondsSinceEpoch <= fromMs,
   );
+}
+
+/// Metadata for classifying one candidate without materializing post bodies.
+/// A missing entry in a batch means no live cached posts.
+final class CatchupCacheStats {
+  const CatchupCacheStats({
+    this.opMs,
+    this.hasPriorPost = false,
+    this.windowPostCount = 0,
+  });
+
+  final int? opMs;
+  final bool hasPriorPost;
+  final int windowPostCount;
+
+  static CatchupCacheStats? fromPosts(
+    Iterable<Post> posts,
+    CatchupWindow window,
+  ) {
+    int? opMs;
+    var prior = false;
+    var count = 0;
+    var found = false;
+    for (final p in posts) {
+      if (p.isDeleted) continue;
+      found = true;
+      final ms = p.postedAt.millisecondsSinceEpoch;
+      if (p.floor == 1 && ms > 0 && (opMs == null || ms < opMs)) opMs = ms;
+      if (ms <= window.fromMs) {
+        prior = true;
+      } else if (ms <= window.toMs) {
+        count++;
+      }
+    }
+    return found
+        ? CatchupCacheStats(
+            opMs: opMs,
+            hasPriorPost: prior,
+            windowPostCount: count,
+          )
+        : null;
+  }
 }
 
 /// Computes today's catchup window in local timezone:
@@ -120,6 +167,25 @@ String catchupCreatedDateKey(DateTime createdDate) {
   return localDateKey(_isDateOnlyMidnight(utc) ? utc : utc.toLocal());
 }
 
+/// Shared by Stage 0 and the offline hub. Never infer OP time from a
+/// sparse cache whose first visible post has no explicit floor number.
+bool isNewCatchupThread({
+  required ThreadSummary thread,
+  required CatchupWindow window,
+  required bool hasPriorPost,
+  int? opMs,
+  int? prevMaxTid,
+  bool previouslyCovered = false,
+}) {
+  if (opMs != null && opMs > 0) {
+    return opMs > window.fromMs && opMs <= window.toMs;
+  }
+  final today = catchupCreatedDateKey(thread.createdDate) == window.dateKey;
+  if (window.startsAtMidnight) return today && !hasPriorPost;
+  if (prevMaxTid != null) return (int.tryParse(thread.id) ?? 0) > prevMaxTid;
+  return today && !previouslyCovered && !hasPriorPost;
+}
+
 /// Estimates new replies in `(window.fromMs, window.toMs]` using the priority chain (§3.1):
 /// 1. `replyCount` minus latest snapshot with `tsMs <= window.fromMs`
 /// 2. Thread created in window -> `replyCount`. For date-only incremental
@@ -133,6 +199,8 @@ int? estimateWindowReplies({
   List<Post> cachedPosts = const <Post>[],
   DateTime? opPostedAt,
   bool assumeNewTodayWhenUnseen = false,
+  bool? isNewInWindow,
+  int? cachedWindowPostCount,
 }) {
   // 1. Latest snapshot at or before window start
   ThreadReplySnapshot? baseline;
@@ -148,29 +216,34 @@ int? estimateWindowReplies({
     if (diff >= 0) return diff;
   }
 
-  // 2. Thread created inside window
-  final opMs = opPostedAt?.toUtc().millisecondsSinceEpoch;
-  if (opMs != null && opMs > window.fromMs && opMs <= window.toMs) {
-    return thread.replyCount;
-  }
-  final createdUtc = thread.createdDate.toUtc();
-  final createdMs = createdUtc.millisecondsSinceEpoch;
-  if (!_isDateOnlyMidnight(createdUtc)) {
-    if (createdMs > window.fromMs && createdMs <= window.toMs) {
+  if (isNewInWindow == true) return thread.replyCount;
+  if (isNewInWindow == null) {
+    // 2. Thread created inside window
+    final opMs = opPostedAt?.toUtc().millisecondsSinceEpoch;
+    if (opMs != null && opMs > window.fromMs && opMs <= window.toMs) {
       return thread.replyCount;
     }
-  } else if (localDateKey(createdUtc) == window.dateKey) {
-    // Discuz 7.2 date-only createdDate is UTC midnight of the forum calendar day.
-    if (window.startsAtMidnight ||
-        (assumeNewTodayWhenUnseen &&
-            baseline == null &&
-            opMs == null &&
-            !window.hasPriorPost(cachedPosts))) {
-      return thread.replyCount;
+    final createdUtc = thread.createdDate.toUtc();
+    final createdMs = createdUtc.millisecondsSinceEpoch;
+    if (!_isDateOnlyMidnight(createdUtc)) {
+      if (createdMs > window.fromMs && createdMs <= window.toMs) {
+        return thread.replyCount;
+      }
+    } else if (localDateKey(createdUtc) == window.dateKey) {
+      // Discuz 7.2 date-only createdDate is UTC midnight of the forum calendar day.
+      if (window.startsAtMidnight ||
+          (assumeNewTodayWhenUnseen &&
+              baseline == null &&
+              opMs == null &&
+              !window.hasPriorPost(cachedPosts))) {
+        return thread.replyCount;
+      }
     }
   }
-
   // 3. Cached posts with postedAt in window
+  if (cachedWindowPostCount != null) {
+    return cachedWindowPostCount > 0 ? cachedWindowPostCount : null;
+  }
   if (cachedPosts.isNotEmpty) {
     final inWindow = cachedPosts.where((p) {
       if (p.isDeleted) return false;
@@ -662,7 +735,17 @@ final class DailyCatchupPayload {
     return null;
   }
 
-  /// Set of all thread IDs that appeared as a card or brief lead/follow in any edition of this day.
+  /// A quiet window (or one containing only low tids) cannot lower the mark.
+  int? get maxObservedTid {
+    int? result;
+    for (final edition in editions) {
+      final tid = edition.maxObservedTid ?? edition.inferredMaxTid;
+      if (tid != null && (result == null || tid > result)) result = tid;
+    }
+    return result;
+  }
+
+  /// Generated stories across today's editions, independent of reader visits.
   Set<String> get cardSeenThreadIds => <String>{
     for (final ed in editions) ...<String>[
       for (final c in ed.cards)
@@ -670,6 +753,7 @@ final class DailyCatchupPayload {
       if (ed.brief != null) ...<String>[
         for (final f in ed.brief!.followUpdates) f.threadId,
         for (final s in ed.brief!.leadStories) ...s.threadIds,
+        for (final f in ed.brief!.freshThreads) f.threadId,
         for (final q in ed.brief!.quickScan) q.threadId,
         for (final sr in ed.brief!.serendipity) sr.threadId,
       ],
@@ -749,8 +833,16 @@ final class CatchupEdition {
     this.steps = const <AiStepEntry>[],
     this.elapsedMs = 0,
     this.auditSummary = '',
+    this.maxObservedTid,
+    this.newThreadCount = 0,
+    this.repliedThreadCount = 0,
+    this.hydratedCount,
   });
 
+  final int? hydratedCount;
+  final int repliedThreadCount;
+  final int newThreadCount;
+  final int? maxObservedTid;
   final String id;
   final int fromMs;
   final int toMs;
@@ -780,8 +872,28 @@ final class CatchupEdition {
   final String auditSummary;
   bool get isQuiet => kind == 'quiet';
   bool get isBrief => brief != null;
+  bool get hasActivityBreakdown => newThreadCount + repliedThreadCount > 0;
+
+  int? get inferredMaxTid {
+    int? result;
+    for (final id in [
+      for (final t in brief?.threadRefs.values ?? const <BriefThreadRef>[])
+        t.threadId,
+      for (final t in rest) t.threadId,
+      for (final t in cards) t.threadId,
+    ]) {
+      final tid = int.tryParse(id);
+      if (tid != null && tid > (result ?? 0)) result = tid;
+    }
+    return result;
+  }
 
   CatchupEdition copyWith({
+    bool clearMaxObservedTid = false,
+    int? hydratedCount,
+    int? repliedThreadCount,
+    int? newThreadCount,
+    int? maxObservedTid,
     String? id,
     int? fromMs,
     int? toMs,
@@ -807,6 +919,12 @@ final class CatchupEdition {
     int? elapsedMs,
     String? auditSummary,
   }) => CatchupEdition(
+    hydratedCount: hydratedCount ?? this.hydratedCount,
+    repliedThreadCount: repliedThreadCount ?? this.repliedThreadCount,
+    newThreadCount: newThreadCount ?? this.newThreadCount,
+    maxObservedTid: clearMaxObservedTid
+        ? null
+        : maxObservedTid ?? this.maxObservedTid,
     id: id ?? this.id,
     fromMs: fromMs ?? this.fromMs,
     toMs: toMs ?? this.toMs,
@@ -832,6 +950,10 @@ final class CatchupEdition {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (hydratedCount != null) 'hydratedCount': hydratedCount,
+    if (repliedThreadCount > 0) 'repliedThreadCount': repliedThreadCount,
+    if (newThreadCount > 0) 'newThreadCount': newThreadCount,
+    if (maxObservedTid != null) 'maxObservedTid': maxObservedTid,
     'id': id,
     'fromMs': fromMs,
     'toMs': toMs,
@@ -857,6 +979,11 @@ final class CatchupEdition {
   };
 
   factory CatchupEdition.fromJson(Map<String, dynamic> json) => CatchupEdition(
+    hydratedCount: int.tryParse(json['hydratedCount']?.toString() ?? ''),
+    repliedThreadCount:
+        int.tryParse(json['repliedThreadCount']?.toString() ?? '') ?? 0,
+    newThreadCount: int.tryParse(json['newThreadCount']?.toString() ?? '') ?? 0,
+    maxObservedTid: int.tryParse(json['maxObservedTid']?.toString() ?? ''),
     id: json['id']?.toString() ?? '',
     fromMs: (json['fromMs'] as num?)?.toInt() ?? 0,
     toMs: (json['toMs'] as num?)?.toInt() ?? 0,
@@ -916,16 +1043,30 @@ final class BriefThreadRef {
     required this.threadId,
     required this.boardId,
     required this.title,
-    this.windowReplies = 0,
+    this.windowReplies,
     this.coveredMaxFloor,
     this.postIdByFloor = const <int, String>{},
+    this.isNewInWindow = false,
+    this.createdDateKey,
+    this.totalReplies,
+    this.authorName,
+    this.lastPostAtMs,
+    this.readCursorFloor,
+    this.following = false,
   });
 
+  final bool following;
+  final int? readCursorFloor;
+  final int? lastPostAtMs;
+  final String? authorName;
+  final int? totalReplies;
+  final String? createdDateKey;
+  final bool isNewInWindow;
   final String ref;
   final String threadId;
   final String boardId;
   final String title;
-  final int windowReplies;
+  final int? windowReplies;
 
   /// Highest floor number covered by this edition for [threadId], used by
   /// subsequent same-day incremental catchup runs to avoid re-feeding old floors.
@@ -933,11 +1074,18 @@ final class BriefThreadRef {
   final Map<int, String> postIdByFloor;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (following) 'following': following,
+    if (readCursorFloor != null) 'readCursorFloor': readCursorFloor,
+    if (lastPostAtMs != null) 'lastPostAtMs': lastPostAtMs,
+    if (authorName != null) 'authorName': authorName,
+    if (totalReplies != null) 'totalReplies': totalReplies,
+    if (createdDateKey != null) 'createdDateKey': createdDateKey,
+    if (isNewInWindow) 'isNewInWindow': isNewInWindow,
     'ref': ref,
     'threadId': threadId,
     'boardId': boardId,
     'title': title,
-    if (windowReplies > 0) 'windowReplies': windowReplies,
+    if (windowReplies != null) 'windowReplies': windowReplies,
     if (coveredMaxFloor != null && coveredMaxFloor! > 0)
       'coveredMaxFloor': coveredMaxFloor,
     if (postIdByFloor.isNotEmpty)
@@ -947,11 +1095,18 @@ final class BriefThreadRef {
   };
 
   factory BriefThreadRef.fromJson(Map<String, dynamic> json) => BriefThreadRef(
+    following: json['following'] == true,
+    readCursorFloor: int.tryParse(json['readCursorFloor']?.toString() ?? ''),
+    lastPostAtMs: int.tryParse(json['lastPostAtMs']?.toString() ?? ''),
+    authorName: json['authorName']?.toString(),
+    totalReplies: int.tryParse(json['totalReplies']?.toString() ?? ''),
+    createdDateKey: json['createdDateKey']?.toString(),
+    isNewInWindow: json['isNewInWindow'] == true,
     ref: json['ref']?.toString() ?? '',
     threadId: json['threadId']?.toString() ?? '',
     boardId: json['boardId']?.toString() ?? '',
     title: json['title']?.toString() ?? '',
-    windowReplies: (json['windowReplies'] as num?)?.toInt() ?? 0,
+    windowReplies: (json['windowReplies'] as num?)?.toInt(),
     coveredMaxFloor: (json['coveredMaxFloor'] as num?)?.toInt(),
     postIdByFloor: _decodeIntStringMap(json['postIdByFloor']),
   );
@@ -1138,6 +1293,55 @@ final class BriefLeadStory {
   );
 }
 
+final class BriefFreshThreadItem {
+  const BriefFreshThreadItem({
+    required this.ref,
+    required this.threadId,
+    required this.boardId,
+    required this.title,
+    required this.tag,
+    required this.gist,
+    this.jumpFloor = 1,
+    this.replyCount = 0,
+    this.jumpPostId,
+  });
+
+  final String ref;
+  final String threadId;
+  final String boardId;
+  final String title;
+  final String tag;
+  final String gist;
+  final int jumpFloor;
+  final int replyCount;
+  final String? jumpPostId;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'ref': ref,
+    'threadId': threadId,
+    'boardId': boardId,
+    'title': title,
+    'tag': tag,
+    'gist': gist,
+    'jumpFloor': jumpFloor,
+    'replyCount': replyCount,
+    if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
+  };
+
+  factory BriefFreshThreadItem.fromJson(Map<String, dynamic> json) =>
+      BriefFreshThreadItem(
+        ref: json['ref']?.toString() ?? '',
+        threadId: json['threadId']?.toString() ?? '',
+        boardId: json['boardId']?.toString() ?? '',
+        title: json['title']?.toString() ?? '',
+        tag: json['tag']?.toString() ?? '讨论',
+        gist: json['gist']?.toString() ?? '',
+        jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
+        replyCount: (json['replyCount'] as num?)?.toInt() ?? 0,
+        jumpPostId: json['jumpPostId']?.toString(),
+      );
+}
+
 final class BriefQuickScanItem {
   const BriefQuickScanItem({
     required this.ref,
@@ -1238,6 +1442,7 @@ final class CatchupBriefEdition {
     this.followUpdates = const <BriefFollowUpdate>[],
     this.quietFollowRefs = const <BriefThreadRef>[],
     this.leadStories = const <BriefLeadStory>[],
+    this.freshThreads = const <BriefFreshThreadItem>[],
     this.quickScan = const <BriefQuickScanItem>[],
     this.serendipity = const <BriefSerendipityItem>[],
     this.threadRefs = const <String, BriefThreadRef>{},
@@ -1254,12 +1459,26 @@ final class CatchupBriefEdition {
   final List<BriefFollowUpdate> followUpdates;
   final List<BriefThreadRef> quietFollowRefs;
   final List<BriefLeadStory> leadStories;
+  final List<BriefFreshThreadItem> freshThreads;
   final List<BriefQuickScanItem> quickScan;
   final List<BriefSerendipityItem> serendipity;
   final Map<String, BriefThreadRef> threadRefs;
   final Map<String, AiCitationSource> imageRefs;
   final int droppedClaims;
   final List<String> droppedReasons;
+
+  int get scanCount => freshThreads.length + quickScan.length;
+
+  /// Source registration alone does not mean a thread was featured.
+  Map<String, String> get featuredByTid => {
+    for (final item in quietFollowRefs) item.threadId: '追更',
+    for (final item in serendipity) item.threadId: '破茧',
+    for (final item in quickScan) item.threadId: '速览',
+    for (final item in freshThreads) item.threadId: '新帖首发',
+    for (final item in followUpdates) item.threadId: '追更',
+    for (final story in leadStories)
+      for (final tid in story.threadIds) tid: '头条深读',
+  };
 
   Map<String, Object?> toJson() => <String, Object?>{
     'pulse': pulse,
@@ -1270,6 +1489,8 @@ final class CatchupBriefEdition {
       'quietFollowRefs': quietFollowRefs.map((e) => e.toJson()).toList(),
     if (leadStories.isNotEmpty)
       'leadStories': leadStories.map((e) => e.toJson()).toList(),
+    if (freshThreads.isNotEmpty)
+      'freshThreads': freshThreads.map((e) => e.toJson()).toList(),
     if (quickScan.isNotEmpty)
       'quickScan': quickScan.map((e) => e.toJson()).toList(),
     if (serendipity.isNotEmpty)
@@ -1320,6 +1541,15 @@ final class CatchupBriefEdition {
               .map((m) => BriefLeadStory.fromJson(m.cast<String, dynamic>()))
               .toList() ??
           const <BriefLeadStory>[],
+      freshThreads:
+          (json['freshThreads'] is List ? json['freshThreads'] as List : null)
+              ?.whereType<Map<dynamic, dynamic>>()
+              .map(
+                (m) => BriefFreshThreadItem.fromJson(m.cast<String, dynamic>()),
+              )
+              .take(kBriefMaxFreshThreads)
+              .toList() ??
+          const <BriefFreshThreadItem>[],
       quickScan:
           (json['quickScan'] as List?)
               ?.whereType<Map<dynamic, dynamic>>()
@@ -1679,8 +1909,16 @@ final class CatchupRestRow {
     required this.lastPostAtMs,
     this.following = false,
     this.readCursorFloor,
+    this.isNewInWindow = false,
+    this.createdDateKey,
+    this.totalReplies,
+    this.authorName,
   });
 
+  final String? authorName;
+  final int? totalReplies;
+  final String? createdDateKey;
+  final bool isNewInWindow;
   final String threadId;
   final String title;
   final String boardId;
@@ -1690,6 +1928,10 @@ final class CatchupRestRow {
   final int? readCursorFloor;
 
   CatchupRestRow copyWith({
+    String? authorName,
+    int? totalReplies,
+    String? createdDateKey,
+    bool? isNewInWindow,
     String? threadId,
     String? title,
     String? boardId,
@@ -1699,6 +1941,10 @@ final class CatchupRestRow {
     bool? following,
     int? readCursorFloor,
   }) => CatchupRestRow(
+    authorName: authorName ?? this.authorName,
+    totalReplies: totalReplies ?? this.totalReplies,
+    createdDateKey: createdDateKey ?? this.createdDateKey,
+    isNewInWindow: isNewInWindow ?? this.isNewInWindow,
     threadId: threadId ?? this.threadId,
     title: title ?? this.title,
     boardId: boardId ?? this.boardId,
@@ -1711,6 +1957,10 @@ final class CatchupRestRow {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (authorName != null) 'authorName': authorName,
+    if (totalReplies != null) 'totalReplies': totalReplies,
+    if (createdDateKey != null) 'createdDateKey': createdDateKey,
+    if (isNewInWindow) 'isNewInWindow': isNewInWindow,
     'threadId': threadId,
     'title': title,
     'boardId': boardId,
@@ -1721,6 +1971,10 @@ final class CatchupRestRow {
   };
 
   factory CatchupRestRow.fromJson(Map<String, dynamic> json) => CatchupRestRow(
+    authorName: json['authorName']?.toString(),
+    totalReplies: int.tryParse(json['totalReplies']?.toString() ?? ''),
+    createdDateKey: json['createdDateKey']?.toString(),
+    isNewInWindow: json['isNewInWindow'] == true,
     threadId: (json['threadId'] ?? json['tid'])?.toString() ?? '',
     title: json['title']?.toString() ?? '',
     boardId: json['boardId']?.toString() ?? '',

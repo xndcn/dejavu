@@ -216,9 +216,9 @@ dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
 ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	images
 ```
 
-- `status` 按优先级依次为追更 `FOLLOW#n`、今日已报 `COVERED#n`、读完无新回 `READ#n`、当日未读新帖 `NEW`、未读未报既有帖 `UNREAD`。已报或已读楼号未知写 `?`。`created` 为 YYYY-MM-DD，`win_replies` 未知留空，`images` 始终在末列。
-- `hydrated=yes` 为前 12 个预抓目标，`cached=yes` 仅表示存在正文，不承诺完整。预抓后按实际结果填写，目录其余行复用 Stage 0 查询，未查过时仅查本地缓存。两列均为本轮开始时的快照。
-- [总编提示词](../../packages/ai_core/lib/src/prompt_registry.dart)要求存在 `hydrated=no` 时首轮用 `sh` 浏览目录，可并行查验已知图号。挑选高信息密度的未读帖和同题补证，通常跳过已读无新回。对未缓存目标批量 `forum_sync(action="fetch_thread", thread_ids=[...], mode="peek")`，每批最多 6 帖。已缓存或同步成功后合并读取 `/threads/<tid>/op.md` 或 `posts.md`，仅凭标题不能推断事实。别名登记本身不授权引用楼层。[目录与冷帖回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
+- `status` 按优先级依次为追更 `FOLLOW#n`、今日已报 `COVERED#n`、读完无新回 `READ#n`、本窗新发表 `NEW_IN_WIN`、今日早发续议 `NEW_TODAY`、往日老帖续议 `ACTIVE_OLD`。已报或已读楼号未知写 `?`。`created` 为 YYYY-MM-DD，`win_replies` 未知留空，`images` 始终在末列。
+- `hydrated=yes` 为前 24 个分层预抓目标（追更 6、新发 10、续议 8，空位动态回补），`cached=yes` 仅表示存在正文，不承诺完整。预抓后按实际结果填写，目录其余行复用 Stage 0 的缓存存在性标记，无游标帖取批量时间聚合结果，不为目录逐帖解码正文。两列均为本轮开始时的快照。
+- [总编提示词](../../packages/ai_core/lib/src/prompt_registry.dart)要求存在 `hydrated=no` 时首轮用 `sh` 浏览目录，可并行查验已知图号。挑选高信息密度的未读帖和同题补证，通常跳过已读无新回。对未缓存目标批量 `forum_sync(action="fetch_thread", thread_ids=[...], mode="peek")`，每批最多 6 帖。已缓存或同步成功后合并读取 `/threads/<tid>/op.md` 或 `posts.md`，仅凭标题不能推断事实。[ForumVfs.renderedPostIds](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 记录正文文件输出的帖子 ID。总编终稿补充楼层时取其与缓存有效楼层的交集。仅登记别名、查看元信息或取得同步回执不授权引用全帖。首发摘要须读到主楼。[目录与冷帖回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
 
 ## 8. 授权配图、图证与读图限额
 

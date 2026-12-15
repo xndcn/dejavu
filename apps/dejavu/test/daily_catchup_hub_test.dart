@@ -584,7 +584,9 @@ void main() {
                 title: title,
                 authorName: 'alice',
                 authorId: 'u1',
-                createdDateMs: ed1ToMs,
+                createdDateMs: tid == 't_replied'
+                    ? yesterday.millisecondsSinceEpoch
+                    : ed1ToMs,
                 replyCount: Value<int>(replies),
                 viewCount: const Value<int>(200),
                 lastPostAtMs: lastPostMs,
@@ -593,6 +595,7 @@ void main() {
               ),
             );
 
+        await insertMeta('t_replied', '既有讨论', 20, now.millisecondsSinceEpoch);
         await insertMeta('t_follow', '我在追的实测帖', 15, ed2ToMs);
         await insertMeta('t_inv', '原楼已改的帖', 8, ed2ToMs);
         await insertMeta(
@@ -857,7 +860,10 @@ void main() {
       expect(find.byKey(const Key('daily_catchup_bar')), findsOneWidget);
       expect(find.byKey(const Key('daily_rail_panel')), findsOneWidget);
       expect(find.byKey(const Key('daily_last_visit_divider')), findsOneWidget);
-      expect(find.textContaining('本地已知 1 帖有新回复'), findsOneWidget);
+      expect(
+        find.textContaining('本地已知 1 篇新发表 · 1 帖有新回复', findRichText: true),
+        findsOneWidget,
+      );
 
       // seenUpToMs advanced to ed2ToMs ONLY after the page rendered it (D2)
       final afterView = await tester.runAsync(
@@ -1382,6 +1388,20 @@ void main() {
                   toMs: ed2ToMs,
                   createdAtMs: ed2ToMs,
                   kind: 'brief',
+                  newThreadCount: 2,
+                  repliedThreadCount: 4,
+                  hydratedCount: 5,
+                  candidateCount: 6,
+                  rest: const [
+                    CatchupRestRow(
+                      threadId: '103',
+                      title: '刚发表的遗珠',
+                      boardId: '2',
+                      lastPostAtMs: 123,
+                      isNewInWindow: true,
+                      totalReplies: 0,
+                    ),
+                  ],
                   brief: const CatchupBriefEdition(
                     pulse: '自动化玩法加速落地，数据边界引热议。',
                     isDelta: true,
@@ -1437,6 +1457,17 @@ void main() {
                         ],
                       ),
                     ],
+                    freshThreads: [
+                      BriefFreshThreadItem(
+                        ref: 'T7',
+                        threadId: '102',
+                        boardId: '2',
+                        title: '首楼测评',
+                        tag: '分享',
+                        gist: '延迟降低 [T7#1]',
+                        replyCount: 3,
+                      ),
+                    ],
                     quickScan: <BriefQuickScanItem>[
                       BriefQuickScanItem(
                         ref: 'T3',
@@ -1460,6 +1491,14 @@ void main() {
                       ),
                     ],
                     threadRefs: <String, BriefThreadRef>{
+                      'T7': BriefThreadRef(
+                        ref: 'T7',
+                        threadId: '102',
+                        boardId: '2',
+                        title: '首楼测评',
+                        isNewInWindow: true,
+                        totalReplies: 3,
+                      ),
                       'T1': BriefThreadRef(
                         ref: 'T1',
                         threadId: 't_follow_1',
@@ -1616,6 +1655,43 @@ void main() {
       );
       await _settle(tester);
 
+      expect(find.text('✦ 总编简报'), findsOneWidget);
+      expect(find.text('窗内全貌'), findsOneWidget);
+      expect(find.textContaining('本窗新帖首发 (1)'), findsOneWidget);
+      expect(find.textContaining('既有帖新回复 (1)'), findsOneWidget);
+      expect(find.text('本窗新发速览 (2)'), findsOneWidget);
+      expect(find.text('还有 1 篇本窗新发表未入选简报'), findsOneWidget);
+      final beforeCalls = env.adapter.networkCalls;
+      Future<void> choose(String label) async {
+        final f = find.text(label);
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await choose('切至「窗内全貌」查看 →');
+      expect(find.text('✦ 新帖首发'), findsOneWidget);
+      expect(find.byKey(const Key('window_thread_t_q3')), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('window_thread_103'))).dy,
+        lessThan(
+          tester.getTopLeft(find.byKey(const Key('window_thread_102'))).dy,
+        ),
+      );
+      await choose('隐藏已入选简报');
+      expect(find.byKey(const Key('window_thread_103')), findsOneWidget);
+      expect(find.byKey(const Key('window_thread_102')), findsNothing);
+      await choose('✦ 总编简报');
+      await choose('展开全貌 →');
+      expect(find.text('✦ 新帖首发'), findsOneWidget);
+      await choose('新回复 (4)');
+      expect(find.byKey(const Key('window_thread_t_q3')), findsOneWidget);
+      await choose('✦ 总编简报');
+      await choose('窗内全貌');
+      expect(find.text('✦ 速览'), findsOneWidget);
+      await choose('✦ 总编简报');
+      expect(env.adapter.networkCalls, beforeCalls);
       // Latest brief edition expanded on top (delta edition renders "✦ 本窗变化" + "续报" badge), older edition auto-collapsed to single row
       expect(find.byKey(const Key('daily_brief_pulse')), findsOneWidget);
       expect(find.text('✦ 本窗变化'), findsOneWidget);
@@ -2854,9 +2930,14 @@ void main() {
       expect(find.text('VFS 查阅核心楼层'), findsOneWidget);
 
       // 2. Clicking floor link opens ThreadPeekSheet and scrolls to focused #3 floor.
-      await tester.tap(
-        find.byKey(const Key('brief_lead_pick_t_scroll_floor_3')),
+      final desktopPick = find.byKey(
+        const Key('brief_lead_pick_t_scroll_floor_3'),
       );
+      // The expanded ledger can push the pick below a short desktop viewport.
+      await tester.ensureVisible(desktopPick);
+      await tester.pumpAndSettle();
+      expect(desktopPick.hitTestable(), findsOneWidget);
+      await tester.tap(desktopPick);
       await _settle(tester);
       expect(tester.takeException(), isNull);
       expect(

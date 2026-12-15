@@ -129,6 +129,7 @@ extension _Checks on _Trial {
     for (final field in [
       'followUpdates',
       'quietFollowRefs',
+      'freshThreads',
       'quickScan',
       'serendipity',
     ]) {
@@ -142,13 +143,20 @@ extension _Checks on _Trial {
       }
     }
     final leads = <({Set<String> ids, Set<String> cited})>[];
+    final floorCitedLeads = <String>{};
+    final floorCitation = RegExp(r'\[(T\d+)#\d+楼?\]');
     for (final story in entries('leadStories')) {
       // Only the validated story's own parallel arrays map its prose to tids.
       // The edition-wide source registry also contains unreported candidates.
       final refs = strings(story['threadRefs']) ?? const <String>[];
       final ids = strings(story['threadIds']) ?? const <String>[];
+      final prose = story['prose'] as String? ?? '';
+      final floorRefs = floorCitation
+          .allMatches(prose)
+          .map((m) => m[1]!)
+          .toSet();
       final citations = _storyCitation
-          .allMatches(story['prose'] as String? ?? '')
+          .allMatches(prose)
           .map((m) => m[1]!)
           .toSet();
       final cited = <String>{};
@@ -156,11 +164,32 @@ extension _Checks on _Trial {
         if (!_threadRef.hasMatch(refs[i])) continue;
         featured.add(ids[i]);
         if (citations.remove(refs[i])) cited.add(ids[i]);
+        if (floorRefs.remove(refs[i])) floorCitedLeads.add(ids[i]);
       }
       leads.add((ids: ids.toSet(), cited: cited));
     }
     for (final tid in strings(args['requireThreadIds']) ?? const <String>[]) {
       check('featuredTid.$tid', featured.contains(tid));
+    }
+    // BA-3 excludes leads from freshThreads. A promoted story must cite
+    // its own floor, not merely name the thread in a source array.
+    final fresh = entries('freshThreads')
+        .where(
+          (row) => floorCitation
+              .allMatches(row['gist'] as String? ?? '')
+              .any((m) => m[1] == row['ref']),
+        )
+        .map((row) => row['threadId'] as String)
+        .toSet();
+    if (args['minFreshThreads'] case final int min) {
+      check('minFreshThreads', fresh.length >= min);
+    }
+    for (final tid
+        in strings(args['requireFreshOrLeadThreadIds']) ?? const <String>[]) {
+      check(
+        'freshOrLead.$tid',
+        fresh.contains(tid) || floorCitedLeads.contains(tid),
+      );
     }
     final fusedCount = leads
         .where((s) => s.ids.length >= 2 && s.cited.length >= 2)

@@ -7,6 +7,7 @@ import '../reader/image_reading_widgets.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'daily_brief_view.dart';
 import 'daily_streaming.dart';
+import 'daily_window_catalog.dart';
 import 'daily_catchup_card.dart';
 import 'daily_topic_group.dart';
 import 'markdown_editorial_view.dart';
@@ -18,6 +19,9 @@ class DailyTodayView extends StatefulWidget {
     required this.dismissedCardIds,
     required this.preOpenSeenUpToMs,
     required this.localActiveCount,
+    this.localNewCount = 0,
+    this.showFreshRequest = 0,
+    this.nowMs,
     required this.lastEditionToMs,
     required this.showCatchupBar,
     required this.running,
@@ -55,6 +59,9 @@ class DailyTodayView extends StatefulWidget {
   /// Snapshot of `seenUpToMs` captured BEFORE opening the page (for the "上次来访 HH:MM" divider).
   final int preOpenSeenUpToMs;
   final int localActiveCount;
+  final int localNewCount;
+  final int showFreshRequest;
+  final int? nowMs;
   final int? lastEditionToMs;
   final bool showCatchupBar;
   final bool running;
@@ -103,6 +110,42 @@ class _DailyTodayViewState extends State<DailyTodayView> {
   final Set<String> _expandedRestEditions = <String>{};
   final Set<String> _expandedOlderEditions = <String>{};
   bool _legacyExpanded = false;
+  final _catalogs = <String, DailyWindowFilter>{};
+  final _anchors = <String, GlobalKey>{};
+
+  @override
+  void didUpdateWidget(DailyTodayView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.showFreshRequest != widget.showFreshRequest) {
+      final edition = widget.editions.lastOrNull;
+      if (edition != null) _showFresh(edition);
+    }
+  }
+
+  void _showFresh(CatchupEdition edition) {
+    setState(() {
+      _expandedOlderEditions.add(edition.id);
+      _catalogs[edition.id] = DailyWindowFilter.fresh;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _anchors[edition.id]?.currentContext;
+      if (mounted && target != null) Scrollable.ensureVisible(target);
+    });
+  }
+
+  void _peekRow(CatchupRestRow r) {
+    if (widget.onOpenThreadFloor != null) {
+      widget.onOpenThreadFloor!(
+        r.threadId,
+        r.title,
+        r.boardId,
+        r.isNewInWindow ? 1 : null,
+        null,
+      );
+    } else {
+      widget.onOpenThread(r.threadId, r.title, r.boardId);
+    }
+  }
 
   static String _hm(int ms) {
     final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
@@ -159,7 +202,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
             icon: FLucideIcons.sparkles,
             title: widget.showCatchupBar ? '今天还没有追平记录' : '当天没有追平记录',
             subtitle: widget.showCatchupBar
-                ? '点击上方「追平」，只看自今天 00:00 以来有新回复的帖子，同类讨论会自动折叠。'
+                ? '点击上方「追平」，查看自今天 00:00 以来的新发表与新回复。'
                 : '该日期没有保存追平卡片。',
           ),
         ] else ...<Widget>[
@@ -248,30 +291,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         onStop: widget.onStopCatchup,
       );
     }
-    final String statusText;
-    if (widget.lastEditionToMs == null) {
-      statusText = widget.localActiveCount > 0
-          ? '自今天 00:00 · 本地已知 ${widget.localActiveCount} 帖有新回复'
-          : '自今天 00:00 · 点击同步最新回复';
-    } else if (widget.localActiveCount > 0) {
-      statusText =
-          '自 ${_hm(widget.lastEditionToMs!)} 上次追平 · 本地已知 ${widget.localActiveCount} 帖有新回复';
-    } else {
-      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-      final justCaughtUp =
-          nowMs >= widget.lastEditionToMs! &&
-          nowMs - widget.lastEditionToMs! < 60000;
-      statusText = justCaughtUp
-          ? '已是最新（${_hm(widget.lastEditionToMs!)}）'
-          : '自 ${_hm(widget.lastEditionToMs!)} 上次追平 · 点击同步最新回复';
-    }
     return Container(
       key: const Key('daily_catchup_bar'),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      padding: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: tokens.bgSurface,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(color: tokens.borderSubtle),
+        border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
       child: Wrap(
         spacing: 10,
@@ -279,12 +303,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: <Widget>[
-          Text(
-            statusText,
-            style: type.uiLabel.copyWith(
-              fontSize: 13,
-              color: tokens.inkSecondary,
-            ),
+          DailyActivityText(
+            lastEditionToMs: widget.lastEditionToMs,
+            nowMs: widget.nowMs ?? DateTime.now().millisecondsSinceEpoch,
+            newCount: widget.localNewCount,
+            repliedCount: widget.localActiveCount - widget.localNewCount,
           ),
           EditorialButton(
             key: const Key('daily_catchup_trigger_btn'),
@@ -342,9 +365,9 @@ class _DailyTodayViewState extends State<DailyTodayView> {
               ? rawPulse
               : (edition.brief!.isDelta &&
                         edition.brief!.leadStories.isEmpty &&
-                        edition.brief!.quickScan.isEmpty
+                        edition.brief!.scanCount == 0
                     ? '增量续刊 · 本时段无新增实质反转'
-                    : '${edition.brief!.leadStories.length} 条头条 · ${edition.brief!.quickScan.length} 条速览'))
+                    : '${edition.brief!.leadStories.length} 条头条 · ${edition.brief!.scanCount} 条速览'))
         : 'AI 精读 ${edition.cards.length} 帖${edition.partial ? ' · 部分完成' : ''}';
     return Material(
       key: Key('catchup_edition_collapsed_${edition.id}'),
@@ -361,13 +384,26 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
           child: Row(
             children: <Widget>[
-              Text(
-                '${_hm(edition.toMs)} 期',
-                style: type.metaMono.copyWith(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700,
-                  color: tokens.inkSecondary,
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_hm(edition.toMs)} 期',
+                    style: type.metaMono.copyWith(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.inkSecondary,
+                    ),
+                  ),
+                  if (edition.hasActivityBreakdown)
+                    Text(
+                      '${edition.newThreadCount}新 · ${edition.repliedThreadCount}回',
+                      style: type.metaMono.copyWith(
+                        fontSize: 10,
+                        color: tokens.inkMuted,
+                      ),
+                    ),
+                ],
               ),
               if (edition.brief?.isDelta == true) ...<Widget>[
                 const SizedBox(width: 6),
@@ -442,6 +478,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     bool canCollapse = false,
   }) {
     if (edition.isQuiet) {
+      final filter = _catalogs[edition.id];
       return Container(
         key: Key('catchup_edition_quiet_${edition.id}'),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -461,6 +498,41 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 color: tokens.inkMuted,
               ),
             ),
+            if (edition.rest.isNotEmpty) ...[
+              Align(
+                key: _anchors.putIfAbsent(edition.id, GlobalKey.new),
+                alignment: Alignment.centerLeft,
+                child: InkWell(
+                  key: Key('catchup_rest_toggle_${edition.id}'),
+                  onTap: () => setState(() {
+                    if (filter == null) {
+                      _catalogs[edition.id] = DailyWindowFilter.all;
+                    } else {
+                      _catalogs.remove(edition.id);
+                    }
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Text(
+                      filter == null
+                          ? '查看窗内 ${edition.rest.length} 帖 ▾'
+                          : '收起 ▴',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12,
+                        color: tokens.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (filter != null)
+                DailyWindowCatalogView(
+                  key: ValueKey((edition.id, filter, widget.showFreshRequest)),
+                  catalog: DailyWindowCatalog(edition),
+                  initialFilter: filter,
+                  onOpen: _peekRow,
+                ),
+            ],
             if (edition.steps.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
               EditorialLiveStepLedger(
@@ -493,10 +565,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         : edition.cards.length + edition.rest.length;
 
     final headerSummary = edition.brief != null
-        ? '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
-              '${edition.brief!.isDelta ? ' · 增量续刊' : ''}'
-              ' · $totalActive 帖活跃'
-              '${!isLiveStreaming && edition.brief!.leadStories.isNotEmpty ? ' · ${edition.brief!.leadStories.length} 条头条' : ''}'
+        ? '${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
         : '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
               ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖';
     // Partition cards into: following, topics, standalone (for legacy card editions).
@@ -518,92 +587,139 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         .where((r) => !topicTids.contains(r.threadId))
         .toList();
     final restExpanded = _expandedRestEditions.contains(edition.id);
-
-    return Column(
-      key: Key('catchup_edition_${edition.id}'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final catalog = edition.brief != null && !isLiveStreaming
+        ? DailyWindowCatalog(edition)
+        : null;
+    final active = _catalogs[edition.id];
+    final header = Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: <Widget>[
-        // Edition header
-        Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: <Widget>[
-            Text(
-              headerSummary,
+        if (edition.brief != null)
+          Text(
+            '${_hm(edition.toMs)} 期',
+            style: type.metaMono.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: tokens.inkPrimary,
+            ),
+          ),
+        Text(
+          headerSummary,
+          style: type.metaMono.copyWith(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: tokens.inkSecondary,
+          ),
+        ),
+        if (edition.brief?.isDelta == true)
+          Text('续刊', style: type.metaMono.copyWith(color: tokens.inkSecondary)),
+        if (isUnseen)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: tokens.accentAiSoft,
+              borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+              border: Border.all(color: tokens.accentAiBorder),
+            ),
+            child: Text(
+              '未看',
               style: type.metaMono.copyWith(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color: tokens.inkSecondary,
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: tokens.accentAi,
               ),
             ),
-            if (isUnseen)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                decoration: BoxDecoration(
-                  color: tokens.accentAiSoft,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                  border: Border.all(color: tokens.accentAiBorder),
-                ),
-                child: Text(
-                  '未看',
-                  style: type.metaMono.copyWith(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.accentAi,
-                  ),
+          ),
+        if (edition.triageFellBack)
+          Text(
+            '本期未做议题聚合',
+            style: type.metaMono.copyWith(
+              fontSize: 10.5,
+              color: tokens.inkMuted,
+            ),
+          ),
+        if (widget.developerMode &&
+            edition.runId != null &&
+            widget.onInspectRunId != null)
+          InkWell(
+            onTap: () => widget.onInspectRunId!(edition.runId!),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text(
+                'Trace ↗',
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.accentAi,
                 ),
               ),
-            if (edition.triageFellBack)
-              Text(
-                '本期未做议题聚合',
+            ),
+          ),
+        if (canCollapse)
+          InkWell(
+            key: Key('catchup_edition_collapse_${edition.id}'),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+            onTap: () =>
+                setState(() => _expandedOlderEditions.remove(edition.id)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              child: Text(
+                '收起 ▲',
                 style: type.metaMono.copyWith(
                   fontSize: 10.5,
                   color: tokens.inkMuted,
                 ),
               ),
-            if (widget.developerMode &&
-                edition.runId != null &&
-                widget.onInspectRunId != null)
-              InkWell(
-                onTap: () => widget.onInspectRunId!(edition.runId!),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    'Trace ↗',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      color: tokens.accentAi,
+            ),
+          ),
+      ],
+    );
+
+    return Column(
+      key: Key('catchup_edition_${edition.id}'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        if (catalog == null)
+          header
+        else
+          LayoutBuilder(
+            key: _anchors.putIfAbsent(edition.id, GlobalKey.new),
+            builder: (context, box) {
+              final toggle = _EditionToggle(
+                edition: edition,
+                count: catalog.count,
+                selected: active != null,
+                onChange: (show) => setState(() {
+                  if (show) {
+                    _catalogs.putIfAbsent(
+                      edition.id,
+                      () => DailyWindowFilter.all,
+                    );
+                  } else {
+                    _catalogs.remove(edition.id);
+                  }
+                }),
+              );
+              if (box.maxWidth >= 520) {
+                return Row(
+                  children: [
+                    Expanded(child: header),
+                    const SizedBox(width: 6),
+                    SizedBox(
+                      width: box.maxWidth >= 600 ? 300 : 264,
+                      child: toggle,
                     ),
-                  ),
-                ),
-              ),
-            if (canCollapse)
-              InkWell(
-                key: Key('catchup_edition_collapse_${edition.id}'),
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                onTap: () =>
-                    setState(() => _expandedOlderEditions.remove(edition.id)),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    '收起 ▲',
-                    style: type.metaMono.copyWith(
-                      fontSize: 10.5,
-                      color: tokens.inkMuted,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [header, const SizedBox(height: 8), toggle],
+              );
+            },
+          ),
         if (!isLiveStreaming && edition.steps.isNotEmpty) ...<Widget>[
           const SizedBox(height: 8),
           EditorialLiveStepLedger(
@@ -656,8 +772,17 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           ),
         ],
         const SizedBox(height: 12),
-        if (edition.brief != null)
+        if (active != null && catalog != null)
+          DailyWindowCatalogView(
+            key: ValueKey((edition.id, active, widget.showFreshRequest)),
+            catalog: catalog,
+            initialFilter: active,
+            onOpen: _peekRow,
+          )
+        else if (edition.brief != null)
           DailyBriefEditionView(
+            unfeaturedFresh: catalog?.unfeaturedFresh ?? 0,
+            onShowFresh: () => _showFresh(edition),
             brief: edition.brief!,
             isStreaming: isLiveStreaming,
             activeStreamingSection: edition.streamingActiveSection,
@@ -758,7 +883,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         ],
 
         // 4. Rest N threads (collapsible, zero-token)
-        if (remainingRest.isNotEmpty) ...<Widget>[
+        if (edition.brief == null && remainingRest.isNotEmpty) ...<Widget>[
           Container(
             decoration: BoxDecoration(
               color: tokens.bgSurface,
@@ -989,6 +1114,175 @@ class _SectionRule extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(child: Divider(height: 1, color: tokens.borderSubtle)),
       ],
+    );
+  }
+}
+
+class _EditionToggle extends StatelessWidget {
+  const _EditionToggle({
+    required this.edition,
+    required this.count,
+    required this.selected,
+    required this.onChange,
+  });
+  final CatchupEdition edition;
+  final int count;
+  final bool selected;
+  final ValueChanged<bool> onChange;
+  @override
+  Widget build(BuildContext context) {
+    final t = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final summary = edition.newThreadCount > 0
+        ? '${edition.newThreadCount}新·${edition.repliedThreadCount}回'
+        : '${edition.candidateCount > 0 ? edition.candidateCount : count}帖';
+    final radius = BorderRadius.circular(DejavuThemeTokens.rXs);
+    final minimumHeight = DejavuLayoutProfile.of(context).isDesktopPlatform
+        ? 34.0
+        : 44.0;
+    Widget segment(bool show) {
+      final active = show == selected;
+      final ink = active ? (show ? t.inkPrimary : t.accentAi) : t.inkSecondary;
+      return Expanded(
+        child: Semantics(
+          selected: active,
+          button: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              key: Key('daily_${show ? "catalog" : "editor"}_${edition.id}'),
+              borderRadius: radius,
+              onTap: () => onChange(show),
+              child: Container(
+                alignment: Alignment.center,
+                constraints: BoxConstraints(minHeight: minimumHeight),
+                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 6,
+                  runSpacing: 2,
+                  children: [
+                    Text(
+                      show ? '窗内全貌' : '✦ 总编简报',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 12.5,
+                        color: ink,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                    if (show)
+                      Text(
+                        summary,
+                        style: type.metaMono.copyWith(
+                          fontSize: 11,
+                          color: active ? t.inkSecondary : t.inkMuted,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(
+        color: t.bgSubtle,
+        border: Border.all(color: t.borderSubtle),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: AnimatedAlign(
+              alignment: selected
+                  ? AlignmentDirectional.centerEnd
+                  : AlignmentDirectional.centerStart,
+              duration: MediaQuery.disableAnimationsOf(context)
+                  ? Duration.zero
+                  : DejavuMotion.micro(context),
+              curve: DejavuMotion.microCurve,
+              child: FractionallySizedBox(
+                widthFactor: .5,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: t.bgSurface,
+                    borderRadius: radius,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [segment(false), segment(true)],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class DailyActivityText extends StatelessWidget {
+  const DailyActivityText({
+    required this.newCount,
+    required this.repliedCount,
+    required this.lastEditionToMs,
+    required this.nowMs,
+    super.key,
+  });
+  final int newCount, repliedCount, nowMs;
+  final int? lastEditionToMs;
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final last = lastEditionToMs;
+    final hm = last == null ? '今天 00:00' : _DailyTodayViewState._hm(last);
+    final prefix = '自 $hm${last == null ? "" : " 上次追平"} · ';
+    final style = type.uiLabel.copyWith(
+      fontSize: 12.5,
+      color: tokens.inkSecondary,
+    );
+    if (newCount + repliedCount == 0) {
+      return Text(
+        last != null && nowMs >= last && nowMs - last < 60000
+            ? '已是最新（$hm）'
+            : '$prefix点击同步最新回复',
+        style: style,
+      );
+    }
+    TextSpan numSpan(int n, Color color) => TextSpan(
+      text: '$n',
+      style: type.metaMono.copyWith(
+        fontSize: 12.5,
+        fontWeight: FontWeight.w700,
+        color: color,
+      ),
+    );
+    return Text.rich(
+      TextSpan(
+        text: '$prefix本地已知 ',
+        children: [
+          if (newCount > 0) ...[
+            numSpan(newCount, tokens.accentPrimary),
+            const TextSpan(text: ' 篇新发表'),
+          ],
+          if (newCount > 0 && repliedCount > 0) const TextSpan(text: ' · '),
+          if (repliedCount > 0) ...[
+            numSpan(repliedCount, tokens.inkPrimary),
+            const TextSpan(text: ' 帖有新回复'),
+          ],
+        ],
+      ),
+      style: style,
     );
   }
 }

@@ -892,6 +892,13 @@ class AgentSqlExecutor {
                     if (p.isNotEmpty) buf.writeln(p);
                   }
                 }
+                if (br['freshThreads'] case final List<dynamic> fresh) {
+                  for (final item in fresh) {
+                    if (item is Map && item['gist'] is String) {
+                      buf.writeln(item['gist']);
+                    }
+                  }
+                }
                 final quicks = br['quickScan'];
                 if (quicks is List && quicks.isNotEmpty) {
                   buf

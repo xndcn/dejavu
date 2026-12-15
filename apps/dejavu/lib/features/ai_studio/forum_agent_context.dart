@@ -818,6 +818,37 @@ class ForumAgentContext extends AgentForumContext {
     limit: limit,
   );
   @override
+  Future<Map<String, CatchupCacheStats>> loadCatchupCacheStats(
+    List<String> threadIds, {
+    required CatchupWindow window,
+    required LlmCancelToken cancelToken,
+  }) async {
+    final current = currentThreadId;
+    final includeCurrent =
+        current != null &&
+        currentThreadPosts.isNotEmpty &&
+        threadIds.contains(current);
+    final stats = await repository.loadCatchupCacheStats(
+      includeCurrent
+          ? threadIds.where((id) => id != current).toList()
+          : threadIds,
+      window: window,
+      checkCancelled: cancelToken.check,
+    );
+    // Preserve the reader's merged in-memory and persisted view.
+    if (includeCurrent) {
+      stats.addAll(
+        await super.loadCatchupCacheStats(
+          [current],
+          window: window,
+          cancelToken: cancelToken,
+        ),
+      );
+    }
+    return stats;
+  }
+
+  @override
   Future<Map<String, List<ThreadReplySnapshot>>> loadThreadReplySnapshots(
     List<String> threadIds, {
     int? beforeOrAtMs,

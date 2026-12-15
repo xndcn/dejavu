@@ -99,11 +99,11 @@ class Checks(unittest.TestCase):
     def test_daily_discovery_packets(self):
         ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge"
         fields = {
-            "requireCatalogRead", "requireThreadIds", "requireSync",
+            "expectedActivity", "requireCatalogRead", "requireThreadIds", "requireFreshOrLeadThreadIds", "minFreshThreads", "requireSync",
             "minMultiThreadLeadStories", "maxMultiThreadLeadStories",
             "requireFusedThreadGroups", "forbidFusedThreadGroups",
         }
-        checks = {"catalogRead", "featuredTid", "fusedGroup", "noForcedFusion"}
+        checks = {"catalogRead", "featuredTid", "freshOrLead", "fusedGroup", "noForcedFusion"}
         seen = set()
         for case in cases("public", ids=ids):
             with self.subTest(case=case["id"]):

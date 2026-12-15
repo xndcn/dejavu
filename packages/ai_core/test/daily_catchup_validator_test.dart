@@ -5,6 +5,98 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'fresh summaries validate OP evidence, slots, jumps and progressive refs',
+    () {
+      final metas = {
+        for (var i = 1; i <= 11; i++)
+          'T$i': BriefThreadInputMeta(
+            ref: 'T$i',
+            threadId: '$i',
+            boardId: '2',
+            title: '新帖',
+            following: i == 3,
+            isNewInWindow: i != 1,
+            validFloors: {1, 2},
+            postIdByFloor: {1: 'op$i'},
+            totalReplies: 3,
+            fallbackJumpFloor: 2,
+          ),
+      };
+      final result = validateDailyBriefOutput(
+        rawText: jsonEncode({
+          'lead_stories': [
+            {
+              'headline': '头条',
+              'threads': ['T2'],
+              'prose': '实测 [T2#1]',
+            },
+          ],
+          'follow_updates': [
+            {'ref': 'T3', 'update': '进展 [T3#2]'},
+          ],
+          'fresh_threads': [
+            {'ref': 'T11', 'gist': '无效 [T11#99]'},
+            for (final i in [1, 2, 3, 4, 4, 5, 6, 7, 8, 9, 10])
+              {
+                'ref': 'T$i',
+                'tag': '实测',
+                'gist': '结果 [T$i#1][I9]',
+                'jump_floor': i == 5 ? 2 : 90,
+              },
+          ],
+          'quick_scan': [
+            {'ref': 'T4', 'one_liner': '重复'},
+            {'ref': 'T1', 'one_liner': '新回 [T1#2]'},
+          ],
+        }),
+        threadsByRef: metas,
+      );
+      final fresh = result.brief!.freshThreads;
+      expect(fresh.map((e) => e.threadId), ['4', '5', '6', '7', '8']);
+      expect(fresh.first.gist, '结果 [T4#1]');
+      expect(fresh.first.jumpFloor, 1);
+      expect(fresh.first.jumpPostId, 'op4');
+      expect(fresh.first.replyCount, 3);
+      expect(fresh[1].jumpFloor, 2);
+      expect(result.brief!.quickScan.single.ref, 'T1');
+      expect(
+        validateDailyBriefOutput(
+          rawText: '{"pulse":"无变化"}',
+          isDelta: true,
+          threadsByRef: metas,
+        ).brief!.freshThreads,
+        isEmpty,
+      );
+      CatchupBriefEdition? preview(String value) => previewDailyBriefPartial(
+        partial: parsePartialJsonObject(value),
+        threadsByRef: metas,
+      );
+      expect(preview('{"fresh_threads":[{"gist":"工具","ref":"T1'), isNull);
+      expect(preview('{"fresh_threads":[{"ref":"T4","gist":"无引用"}]}'), isNull);
+      expect(
+        validateDailyBriefOutput(
+          rawText: '{"pulse":"续刊","fresh_threads":"坏数组"}',
+          isDelta: true,
+          threadsByRef: metas,
+        ).ok,
+        isFalse,
+      );
+      expect(
+        preview(
+          '{"fresh_threads":[{"ref":"T4","gist":"工具 [T4#',
+        )!.freshThreads.single.gist,
+        '工具',
+      );
+      expect(
+        preview(
+          '{"fresh_threads":[{"ref":"T4","gist":"工具 [T4#1]"}',
+        )!.freshThreads.single.gist,
+        '工具 [T4#1]',
+      );
+    },
+  );
+
+  test(
     'brief image evidence survives JSON and is optional in old editions',
     () {
       const legacy = CatchupBriefEdition(pulse: '简报');

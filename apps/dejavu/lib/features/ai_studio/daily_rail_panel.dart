@@ -3,6 +3,8 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'daily_window_catalog.dart';
+
 /// Expanded (`>= 1200px`) right-hand 276px panel: 「本期依据」 (§8.4).
 ///
 /// Displays transparent run provenance: window, synced boards, candidate count,
@@ -18,10 +20,14 @@ class DailyRailPanel extends StatelessWidget {
     this.streaming = false,
     this.inSheet = false,
     this.onInspectRunId,
+    this.onShowFresh,
+    this.onOpenFresh,
     super.key,
   });
 
   final CatchupEdition? latestEdition;
+  final VoidCallback? onShowFresh;
+  final ValueChanged<CatchupRestRow>? onOpenFresh;
   final DayRecap? recap;
   final String Function(String boardId) boardLabel;
   final bool developerMode;
@@ -39,6 +45,11 @@ class DailyRailPanel extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
+    final edition = latestEdition;
+    final catalog =
+        edition != null && !streaming && edition.hasActivityBreakdown
+        ? DailyWindowCatalog(edition)
+        : null;
     return Container(
       key: const Key('daily_rail_panel'),
       width: inSheet ? double.infinity : 276,
@@ -63,15 +74,10 @@ class DailyRailPanel extends StatelessWidget {
                   color: tokens.inkSecondary,
                 ),
                 const SizedBox(width: 6),
-                Text(
-                  '本期依据',
-                  style: type.sectionHeading.copyWith(fontSize: 13.5),
-                ),
+                Text('本期依据', style: type.sectionHeading),
               ],
             ),
-            const SizedBox(height: 12),
-            Divider(height: 1, color: tokens.borderSubtle),
-            const SizedBox(height: 12),
+            Divider(height: 28, color: tokens.borderSubtle),
           ],
           if (streaming) ...[
             Text(
@@ -97,8 +103,8 @@ class DailyRailPanel extends StatelessWidget {
                     label: '头条深读',
                     value: '${brief.leadStories.length} 条',
                   ),
-                if (brief.quickScan.isNotEmpty)
-                  _MetricRow(label: '速览', value: '${brief.quickScan.length} 条'),
+                if (brief.scanCount > 0)
+                  _MetricRow(label: '速览', value: '${brief.scanCount} 条'),
               ],
             ] else if (recap case final draft?) ...[
               _MetricRow(label: '阅读足迹', value: '${draft.totalReadCount} 帖'),
@@ -147,30 +153,45 @@ class DailyRailPanel extends StatelessWidget {
                   ? '默认情报版块'
                   : latestEdition!.syncedBoardIds.map(boardLabel).join('、'),
             ),
-            _MetricRow(
-              label: '窗口候选',
-              value: '${latestEdition!.candidateCount} 帖',
-            ),
-            if (latestEdition!.brief != null) ...<Widget>[
+            if (catalog == null)
               _MetricRow(
-                label: '你在追的',
-                value:
-                    '${latestEdition!.brief!.followUpdates.length} 帖更新${latestEdition!.brief!.quietFollowRefs.isNotEmpty ? ' · ${latestEdition!.brief!.quietFollowRefs.length} 帖静默' : ''}',
+                label: '窗口候选',
+                value: '${latestEdition!.candidateCount} 帖',
               ),
+            if (catalog != null && edition != null) ...[
+              _ActivitySpread(edition: edition, catalog: catalog),
+              Divider(height: 28, color: tokens.borderSubtle),
+              if (edition.hydratedCount != null)
+                _MetricRow(
+                  label: '预抓上限',
+                  value:
+                      '${edition.hydratedCount} / $kBriefMaxHydratedThreads 帖',
+                ),
+            ],
+            if (latestEdition!.brief != null) ...<Widget>[
+              if (latestEdition!.brief!.followUpdates.isNotEmpty ||
+                  latestEdition!.brief!.quietFollowRefs.isNotEmpty)
+                _MetricRow(
+                  label: '你在追的',
+                  value:
+                      '${latestEdition!.brief!.followUpdates.length} 帖更新${latestEdition!.brief!.quietFollowRefs.isNotEmpty ? ' · ${latestEdition!.brief!.quietFollowRefs.length} 帖静默' : ''}',
+                ),
               _MetricRow(
                 label: '头条 / 速览',
                 value:
-                    '${latestEdition!.brief!.leadStories.length} 条头条 · ${latestEdition!.brief!.quickScan.length} 条速览',
+                    '${latestEdition!.brief!.leadStories.length} 条头条 · ${latestEdition!.brief!.scanCount} 条速览',
               ),
-              _MetricRow(
-                label: '破茧一隅',
-                value: '${latestEdition!.brief!.serendipity.length} 帖',
-              ),
-              _MetricRow(
-                label: '核对过滤',
-                value: '${latestEdition!.brief!.droppedClaims} 处',
-              ),
-            ] else ...<Widget>[
+              if (latestEdition!.brief!.serendipity.isNotEmpty)
+                _MetricRow(
+                  label: '破茧一隅',
+                  value: '${latestEdition!.brief!.serendipity.length} 帖',
+                ),
+              if (latestEdition!.brief!.droppedClaims > 0)
+                _MetricRow(
+                  label: '核对过滤',
+                  value: '${latestEdition!.brief!.droppedClaims} 处',
+                ),
+            ] else if (!latestEdition!.isQuiet) ...<Widget>[
               _MetricRow(
                 label: 'AI 精读',
                 value: '${latestEdition!.cards.length} 帖',
@@ -186,9 +207,77 @@ class DailyRailPanel extends StatelessWidget {
               label: '编排模式',
               value: latestEdition!.brief != null
                   ? (latestEdition!.brief!.isDelta ? '增量续刊简报' : '总编通览简报')
+                  : latestEdition!.isQuiet
+                  ? '静默期'
                   : (latestEdition!.triageFellBack ? '本地规则降级' : '逐帖追平卡'),
               highlight: latestEdition!.triageFellBack,
             ),
+            if (!inSheet &&
+                catalog != null &&
+                catalog.fresh.isNotEmpty &&
+                (edition?.brief != null || edition?.isQuiet == true)) ...[
+              Divider(height: 20, color: tokens.borderSubtle),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    '本窗新发速览 (${catalog.fresh.length})',
+                    style: type.sectionHeading.copyWith(
+                      fontSize: 14,
+                      color: tokens.inkPrimary,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: onShowFresh,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        '展开全貌 →',
+                        style: type.uiLabel.copyWith(
+                          fontSize: 12,
+                          color: tokens.accentPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              for (final row in catalog.fresh.take(6))
+                InkWell(
+                  key: Key('rail_fresh_${row.threadId}'),
+                  onTap: () => onOpenFresh?.call(row),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Tooltip(
+                            message: row.title,
+                            child: Text(
+                              row.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type.uiLabel.copyWith(
+                                fontSize: 13,
+                                color: tokens.inkPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        if (row.totalReplies != null)
+                          Text(
+                            '  ${row.totalReplies}回',
+                            style: type.metaMono.copyWith(
+                              fontSize: 11,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
             if (developerMode &&
                 latestEdition!.runId != null &&
                 onInspectRunId != null) ...<Widget>[
@@ -196,7 +285,7 @@ class DailyRailPanel extends StatelessWidget {
               EditorialButton(
                 label: '查看 Run 追踪',
                 icon: FLucideIcons.terminal,
-                variant: EditorialButtonVariant.subtle,
+                variant: EditorialButtonVariant.ghost,
                 compact: true,
                 onPressed: () => onInspectRunId!(latestEdition!.runId!),
               ),
@@ -275,14 +364,89 @@ class _MetricRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
+              textAlign: TextAlign.end,
               style: type.metaMono.copyWith(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: highlight ? tokens.semanticWarning : tokens.inkPrimary,
               ),
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _ActivitySpread extends StatelessWidget {
+  const _ActivitySpread({required this.edition, required this.catalog});
+  final CatchupEdition edition;
+  final DailyWindowCatalog catalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final following = catalog.replies.where((r) => r.following).length;
+    Widget column(bool fresh) {
+      final count = fresh ? edition.newThreadCount : edition.repliedThreadCount;
+      final chosen = (fresh ? catalog.fresh : catalog.replies)
+          .where((r) => catalog.featured.containsKey(r.threadId))
+          .length;
+      final color = fresh ? tokens.accentPrimary : tokens.inkPrimary;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            fresh ? '新发表' : '新回复',
+            style: type.uiLabel.copyWith(
+              color: tokens.inkSecondary,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              text: '$count',
+              children: [
+                TextSpan(
+                  text: fresh ? ' 篇' : ' 帖',
+                  style: type.metaMono.copyWith(color: color),
+                ),
+              ],
+            ),
+            style: type.metaMono.copyWith(
+              color: color,
+              fontSize: 23,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text(
+                '入选 $chosen',
+                style: type.metaMono.copyWith(color: tokens.accentAi),
+              ),
+              if (!fresh) Text('追更 $following', style: type.metaMono),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: column(true)),
+            VerticalDivider(width: 32, color: tokens.borderSubtle),
+            Expanded(child: column(false)),
+          ],
+        ),
       ),
     );
   }

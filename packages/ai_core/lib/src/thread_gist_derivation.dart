@@ -94,6 +94,9 @@ List<StoredThreadGist> extractGistsFromDailyArtifact(LivingArtifact artifact) {
     }
 
     if (brief != null) {
+      for (final item in brief.freshThreads) {
+        add(item.threadId, item.gist);
+      }
       for (final item in brief.quickScan) {
         add(item.threadId, item.oneLiner);
       }

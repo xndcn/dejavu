@@ -54,6 +54,83 @@ Post _post({
 );
 
 void main() {
+  test(
+    'BA-3 metadata and fresh summaries round trip without changing old editions',
+    () {
+      const item = BriefFreshThreadItem(
+        ref: 'T1',
+        threadId: '101',
+        boardId: '2',
+        title: '新帖',
+        tag: '分享',
+        gist: '主楼 [T1#1]',
+        jumpPostId: 'p',
+        replyCount: 2,
+      );
+      const ref = BriefThreadRef(
+        ref: 'T1',
+        threadId: '101',
+        boardId: '2',
+        title: '新帖',
+        isNewInWindow: true,
+        totalReplies: 2,
+        authorName: '读者',
+        createdDateKey: '2026-12-11',
+        lastPostAtMs: 75,
+      );
+      const row = CatchupRestRow(
+        threadId: '105',
+        boardId: '2',
+        title: '未收录',
+        isNewInWindow: true,
+        totalReplies: 0,
+        authorName: '甲',
+        createdDateKey: '2026-12-11',
+        lastPostAtMs: 95,
+      );
+      const ed = CatchupEdition(
+        id: 'b',
+        fromMs: 1,
+        toMs: 100,
+        createdAtMs: 100,
+        kind: 'brief',
+        maxObservedTid: 105,
+        newThreadCount: 2,
+        repliedThreadCount: 1,
+        hydratedCount: 1,
+        brief: CatchupBriefEdition(
+          pulse: '今日',
+          freshThreads: [item],
+          threadRefs: {'T1': ref},
+        ),
+        rest: [row],
+      );
+      final copy = CatchupEdition.fromJson(
+        jsonDecode(jsonEncode(ed.copyWith())) as Map<String, dynamic>,
+      );
+      expect(copy.toJson(), ed.toJson());
+      expect(copy.brief!.freshThreads.single.jumpFloor, 1);
+      expect(copy.rest.single.copyWith().totalReplies, 0);
+      expect(DailyCatchupPayload(editions: [copy]).cardSeenThreadIds, {'101'});
+      final legacy = CatchupEdition.fromJson({
+        'brief': {
+          'threadRefs': {
+            'T1': {'threadId': '40'},
+          },
+        },
+        'rest': [
+          {'threadId': '50'},
+        ],
+      });
+      expect(legacy.maxObservedTid, isNull);
+      expect(legacy.inferredMaxTid, 50);
+      expect(legacy.newThreadCount + legacy.repliedThreadCount, 0);
+      expect(legacy.brief!.freshThreads, isEmpty);
+      expect(legacy.brief!.threadRefs['T1']!.isNewInWindow, isFalse);
+      expect(legacy.rest.single.authorName, isNull);
+    },
+  );
+
   group('CatchupWindow & activity rules (D6)', () {
     test('defaults windowStart to local midnight when no prior edition', () {
       final now = DateTime(2026, 12, 11, 14, 30);

@@ -349,6 +349,9 @@ class ForumResearchAgent {
           for (final s in b.leadStories.take(4)) {
             parts.add('- 头条 ${s.headline}：${s.prose}');
           }
+          for (final f in b.freshThreads) {
+            parts.add('- 新帖首发 ${f.title}：${f.gist}');
+          }
           for (final q in b.quickScan.take(6)) {
             parts.add('- 速览 ${q.title}：${q.oneLiner}');
           }
@@ -1634,10 +1637,10 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
         if (ed.brief != null) {
           final br = ed.brief!;
           final mdHeader = br.isDelta
-              ? (br.leadStories.isEmpty && br.quickScan.isEmpty
+              ? (br.leadStories.isEmpty && br.scanCount == 0
                     ? '## 增量续刊简报'
-                    : '## 增量续刊简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览')
-              : '## 总编追平简报 · ${br.leadStories.length} 条头条 · ${br.quickScan.length} 条速览';
+                    : '## 增量续刊简报 · ${br.leadStories.length} 条头条 · ${br.scanCount} 条速览')
+              : '## 总编追平简报 · ${br.leadStories.length} 条头条 · ${br.scanCount} 条速览';
           buf
             ..writeln(mdHeader)
             ..writeln();
@@ -1670,6 +1673,14 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
               }
               buf.writeln();
             }
+          }
+          if (br.freshThreads.isNotEmpty) {
+            buf.writeln('### 本窗新帖首发');
+            for (final f in br.freshThreads) {
+              final uri = adapter.threadWebUri(f.threadId);
+              buf.writeln('- [${f.title}]($uri) · ${f.gist}');
+            }
+            buf.writeln();
           }
           if (br.quickScan.isNotEmpty) {
             buf.writeln('### 速览电报');

@@ -52,19 +52,32 @@
 
 [公开题库](../../evals/suites/public/workflows.yaml) 用[驱动](../../tool/eval_driver.dart)的三组独立合成历史，均在 2026-12-12 上海时间 23 点跑版块 2。题间的 tid 可以复用，禁止跨题关联。每题只运行生产日报，题面和检查项不进入模型提示。
 
-- `daily_unread_01_delta_new` 使用 `daily_unread_delta`。10 点的早报覆盖 4 帖，另有 6 帖已读到末楼、4 帖旧讨论续聊和 4 帖日期精度为天的未读新帖。通过 [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 的 `cachedThreadIds` 只为前 14 篇旧帖装载缓存，缺省仍装载全部可见正文。目标是报道 9305、9306。
-- `daily_fusion_01_cross_catalog` 使用 `daily_discovery_fusion`，18 帖中 9301 求助有 42 回，9314 撤包与回退实测有 6 回，9315 磨豆机横评有 5 回。要求读目录、同步、融合前两帖且不夹带第三帖。
-- `daily_fusion_02_no_forced_merge` 使用 `daily_no_fusion`，14 篇独立话题，要求扫目录、报道 9328 且跨帖头条为零。两道首期题用 `seed: titles`，预抓外没有初始正文。
+- `daily_unread_01_delta_new` 使用 `daily_unread_delta`。10 点的早报覆盖 4 帖，另有 6 帖已读到末楼、4 帖旧讨论续聊和 4 帖日期精度为天的未读新帖。通过 [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 的 `cachedThreadIds` 只为前 14 篇旧帖装载缓存，缺省仍装载全部可见正文。早报水位 9304。9305 为零回复相册校验，9306 为两回扩展坞实测，要求两者均以首发或有据头条入选。另两帖为密封圈对照和图书馆时间更正。本题至少有一条首发，以覆盖独立首发区。
+- `daily_fusion_01_cross_catalog` 使用 `daily_discovery_fusion`，31 帖中 9301 求助有 42 回，9314 撤包与回退实测有 6 回，9315 磨豆机横评有 5 回。要求读目录、同步、融合前两帖且不夹带第三帖。
+- `daily_fusion_02_no_forced_merge` 使用 `daily_no_fusion`，27 篇独立话题，要求扫目录、报道 9328 且跨帖头条为零。两道首期题用 `seed: titles`，预抓外没有初始正文。
 
 [检查器](../../tool/eval_checks.dart)逐步评分，排除来源表、图证表和丢弃原因。[离线回环](../../apps/dejavu/test/eval_driver_test.dart)覆盖多帖交叉引用、只填数组、未入选来源和禁配帖。[盲审构造](../../evals/dejavu_eval/packets.py)沿用白名单，[Python 测试](../../evals/tests/test_evals.py)验证判分键不会随包导出。
 
 | 声明 | 判分 |
 |---|---|
 | `requireCatalogRead` | `catalogRead` 要求本步 sh 输入指向目录，完整回执还要有实际访问路径。 |
-| `requireThreadIds` | `featuredTid.<tid>` 只认带有效编号的追更、静默追更、头条、速览、破茧。rest 和未使用来源不计。 |
+| `requireThreadIds` | `featuredTid.<tid>` 只认带有效编号的追更、静默追更、头条、新帖首发、速览、破茧。rest 和未使用来源不计。 |
+| `expectedActivity` | [工作流](../../tool/eval_workflows.dart) 直接核对刊期的 `new`、`replied` 和 `hydrated`。三题依次为 4/14/18、21/10/24、19/8/24。预抓数不包含模型随后补读的主题。预期值不进入模型输入或盲审包。 |
+| `requireFreshOrLeadThreadIds` | `freshOrLead.<tid>` 要求首发摘要或头条正文引用本帖的真实楼层。仅列来源、只进速览或引用其他帖均不满足。盲审另核对摘要是否忠于主楼，是否错误翻炒早发帖。 |
+| `minFreshThreads` | 只计带本帖楼层引用且按 tid 去重的首发。题目可独立约束首发区覆盖，产品仍允许没有合适新帖时留空。 |
 | `minMultiThreadLeadStories` / `maxMultiThreadLeadStories` | 同名检查统计含至少两个不同 tid、且 prose 引用至少两个本条所属帖子编号的头条。重复引同帖的不同楼只算一帖。 |
 | `requireFusedThreadGroups` | `fusedGroup.<排序后的 tid>` 要求同一头条包含整组，且正文引用至少两篇组内帖。 |
 | `forbidFusedThreadGroups` | `noForcedFusion.<排序后的 tid>` 只要整组出现在同一头条就失败，即使正文没有交叉引用。 |
+
+两道首期题额外提供 13 个竞争主题，使关键补读样本仍落在 24 个预抓目标之外。BA-3 变更的离线验收运行 `eval_driver_test.dart` 和 `evals/tests/test_evals.py`，包括首发判分正反例、跨帖查证、判分键隔离。下列历史结果对应原题，未计作本次真实模型或独立盲审通过。
+
+### BA-3 验收（2026-12-16）
+
+- [真实 Drift 回归](../../apps/dejavu/test/forum_agent_context_test.dart) 使用 20 页、1000 个缓存楼层的静默期，分别带和不带 49999 回的历史快照。旧筛选均加载 1000 楼正文，修复后两组均为 0，增量分别为 1 和未知。另测 5 万楼追更断点，命中第 601 页，保留首个未读楼和末楼。性能检查与生成质量分开判定。
+- 上海时区运行 `python -m dejavu_eval.tasks --tier public --feature daily --judge-mode api --judge-model openai/gpt-5.5 --concurrency 3`，被测模型 `gpt-6.1-terra`。首轮 `public1` 程序 5/6、盲审 6/6、引用 131/131。零回 9305 已作为有主楼证据的头条，与首发互斥。原判分强制要求它进入首发而误拒。保留首轮日志，修订判分并加入头条来源数组凑数、空首发与错误预抓数反例。
+
+- 新目录 `ba3-20261216-tRmNGm/acceptance`（任务 `VJNkoCpjWJcBaDpzsYxAhp`）完整复测 6 道公开日报题，程序、盲审及双通过均为 **6/6**，引用支持 **134/134**。每题 1 次，共 7 期，服务商回报每期首次请求输入 7880–13794 tokens，未含后续工具轮次。两道满额预抓题分别为 9927 和 9906，均通过目录补读和融合边界检查。这是样本观测值，不是最坏情况上界。
+- 未读增量题盲审 3/4，其余 5 题均为 4/4。9305、9306 为有据头条，9307、9308 进入首发。盲审包未展示气象栏概括的旧帖续聊，故保留原分并用 [verify](../../evals/dejavu_eval/verify.py) 固定第 1 步时钟复核 `v_posts`。9301–9304 各有 #12、#13 两楼，8 条均无实质进展，与模型收到的本窗材料逐条一致。未引用的楼层不计入引用分母。
 
 ### 追平基线和复测（2026-12-15）
 
