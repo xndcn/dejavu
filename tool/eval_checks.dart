@@ -1,13 +1,15 @@
 part of 'eval_driver.dart';
 
+Json _structuredBody(Json out) => Map.of(fields(out['structured']))
+  ..remove('threadRefs')
+  ..remove('imageRefs')
+  ..remove('droppedReasons');
+
 String _outputBody(Json out) =>
-    out['text'] as String? ??
-    jsonEncode(
-      Map.of(fields(out['structured']))
-        ..remove('threadRefs')
-        ..remove('imageRefs')
-        ..remove('droppedReasons'),
-    );
+    out['text'] as String? ?? jsonEncode(_structuredBody(out));
+
+final _storyCitation = RegExp(r'\[(T\d+)(?:#\d+楼?)?\]');
+final _threadRef = RegExp(r'^T\d+$');
 
 extension _Checks on _Trial {
   Set<String>? effectiveAllowedBoards(Json args) => w.forum.expandedBoards(
@@ -120,6 +122,76 @@ extension _Checks on _Trial {
     }
   }
 
+  void gradeDailyStories(Json args, Json body) {
+    Iterable<Json> entries(String field) =>
+        (body[field] as List? ?? const []).cast<Json>();
+    final featured = <String>{};
+    for (final field in [
+      'followUpdates',
+      'quietFollowRefs',
+      'quickScan',
+      'serendipity',
+    ]) {
+      for (final entry in entries(field)) {
+        if (entry case {
+          'ref': final String ref,
+          'threadId': final String tid,
+        } when _threadRef.hasMatch(ref)) {
+          featured.add(tid);
+        }
+      }
+    }
+    final leads = <({Set<String> ids, Set<String> cited})>[];
+    for (final story in entries('leadStories')) {
+      // Only the validated story's own parallel arrays map its prose to tids.
+      // The edition-wide source registry also contains unreported candidates.
+      final refs = strings(story['threadRefs']) ?? const <String>[];
+      final ids = strings(story['threadIds']) ?? const <String>[];
+      final citations = _storyCitation
+          .allMatches(story['prose'] as String? ?? '')
+          .map((m) => m[1]!)
+          .toSet();
+      final cited = <String>{};
+      for (var i = 0; i < refs.length && i < ids.length; i++) {
+        if (!_threadRef.hasMatch(refs[i])) continue;
+        featured.add(ids[i]);
+        if (citations.remove(refs[i])) cited.add(ids[i]);
+      }
+      leads.add((ids: ids.toSet(), cited: cited));
+    }
+    for (final tid in strings(args['requireThreadIds']) ?? const <String>[]) {
+      check('featuredTid.$tid', featured.contains(tid));
+    }
+    final fusedCount = leads
+        .where((s) => s.ids.length >= 2 && s.cited.length >= 2)
+        .length;
+    if (args['minMultiThreadLeadStories'] case final int min) {
+      check('minMultiThreadLeadStories', fusedCount >= min);
+    }
+    if (args['maxMultiThreadLeadStories'] case final int max) {
+      check('maxMultiThreadLeadStories', fusedCount <= max);
+    }
+    for (final forbid in [false, true]) {
+      final key = forbid
+          ? 'forbidFusedThreadGroups'
+          : 'requireFusedThreadGroups';
+      for (final group in args[key] as List? ?? const []) {
+        final tids = strings(group)!.toSet();
+        if (tids.length < 2) throw FormatException('Invalid $key group');
+        final suffix = (tids.toList()..sort()).join('.');
+        final matching = leads.where((s) => s.ids.containsAll(tids));
+        if (forbid) {
+          check('noForcedFusion.$suffix', matching.isEmpty);
+        } else {
+          check(
+            'fusedGroup.$suffix',
+            matching.any((s) => s.cited.intersection(tids).length >= 2),
+          );
+        }
+      }
+    }
+  }
+
   void grade(Json args, Json output, int start, int count, int runs, int wire) {
     final kind = args['workflow'];
     final text = output['text'] as String? ?? '';
@@ -147,6 +219,26 @@ extension _Checks on _Trial {
         .skip(runs)
         .expand((r) => r.spans)
         .where((s) => s.kind == AiTraceSpanKind.toolCall);
+    if (args['requireCatalogRead'] == true) {
+      check(
+        'catalogRead',
+        spans.any((s) {
+          const path = '/current/candidates.tsv';
+          if (s.name != 'sh' || !(s.inputJson ?? '').contains(path)) {
+            return false;
+          }
+          // An echo of the path is not a catalog read. Cross-check the
+          // virtual shell receipt whenever the bounded span retains it.
+          try {
+            final receipt = fields(jsonDecode(s.outputJson ?? '{}'));
+            return strings(receipt['accessed_paths'])?.contains(path) ?? false;
+          } on FormatException {
+            return s.truncated && s.status == 'ok';
+          }
+        }),
+      );
+    }
+    if (kind == 'daily') gradeDailyStories(args, _structuredBody(output));
     if (args['requireViewImage'] == true || args['minViewImages'] != null) {
       final okCalls = spans.where(
         (s) => s.name == 'view_image' && s.status == 'ok',

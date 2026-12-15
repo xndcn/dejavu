@@ -210,9 +210,143 @@ void main() {
       );
       expect(estimateWindowReplies(thread: t, window: w), isNull);
     });
+
+    test(
+      'date-only delta inference requires an unseen thread and explicit opt-in',
+      () {
+        final today = _thread(
+          id: '14',
+          createdDate: DateTime.utc(2026, 12, 11),
+          lastPostAt: to,
+        );
+        int? estimate({
+          bool enabled = true,
+          int? baseline,
+          List<Post> posts = const [],
+          ThreadSummary? thread,
+          DateTime? op,
+        }) => estimateWindowReplies(
+          thread: thread ?? today,
+          window: w,
+          assumeNewTodayWhenUnseen: enabled,
+          snapshots: [
+            if (baseline != null)
+              ThreadReplySnapshot(tsMs: w.fromMs, replyCount: baseline),
+            ThreadReplySnapshot(tsMs: w.toMs, replyCount: 10),
+          ],
+          cachedPosts: posts,
+          opPostedAt: op,
+        );
+        expect(estimateWindowReplies(thread: today, window: w), isNull);
+        expect(estimate(enabled: false), isNull);
+        expect(estimate(), 10);
+        expect(estimate(baseline: 8), 2);
+        expect(estimate(baseline: 11), isNull);
+        expect(estimate(op: from), isNull);
+        final prior = _post(id: '1', floor: 1, postedAt: from);
+        final tail = _post(id: '11', floor: 11, postedAt: to);
+        expect(estimate(posts: [prior]), isNull);
+        expect(estimate(posts: [prior, tail]), 1);
+        expect(estimate(posts: [tail]), 10);
+        expect(
+          estimate(
+            posts: [_post(id: '1', floor: 1, postedAt: from, isDeleted: true)],
+          ),
+          10,
+        );
+        expect(
+          estimate(
+            thread: _thread(
+              id: '15',
+              createdDate: DateTime.utc(2026, 12, 10),
+              lastPostAt: to,
+            ),
+          ),
+          isNull,
+        );
+        expect(
+          estimateWindowReplies(
+            thread: today,
+            window: computeCatchupWindow(nowLocal: to),
+          ),
+          10,
+        );
+      },
+    );
   });
 
   group('Following & Card floor range (§3.3–3.4)', () {
+    test('cache alone proves read-through only with a complete live tail', () {
+      final time = DateTime.utc(2026, 12, 11, 12);
+      final thread = _thread(
+        id: 'tail',
+        createdDate: time,
+        lastPostAt: time,
+        replyCount: 2,
+      );
+      final posts = [
+        for (var i = 1; i <= 3; i++) _post(id: '$i', floor: i, postedAt: time),
+      ];
+      const done = ThreadReadCursor(lastOpenedAtMs: 1, lastReadSortKey: 3);
+      const behind = ThreadReadCursor(lastOpenedAtMs: 1, lastReadFloor: 2);
+      expect(done.hasNoUnreadTail(thread, posts), isTrue);
+      expect(behind.hasNoUnreadTail(thread, posts), isFalse);
+      expect(done.hasNoUnreadTail(thread, posts.sublist(1)), isFalse);
+      expect(
+        done.hasNoUnreadTail(thread, [
+          ...posts.take(2),
+          _post(id: '3', floor: 3, postedAt: time, isDeleted: true),
+        ]),
+        isFalse,
+      );
+
+      // Opening after lastPostAt must not override explicit partial cursors.
+      final afterLast = time
+          .add(const Duration(minutes: 5))
+          .millisecondsSinceEpoch;
+      final longThread = _thread(
+        id: 'long',
+        createdDate: time,
+        lastPostAt: time,
+        replyCount: 100,
+      );
+      expect(
+        ThreadReadCursor(
+          lastOpenedAtMs: afterLast,
+          lastReadReplyCount: 19,
+        ).hasNoUnreadTail(longThread, const <Post>[]),
+        isFalse,
+      );
+      expect(
+        ThreadReadCursor(
+          lastOpenedAtMs: afterLast,
+          lastReadFloor: 20,
+        ).hasNoUnreadTail(longThread, const <Post>[]),
+        isFalse,
+      );
+      expect(
+        ThreadReadCursor(
+          lastOpenedAtMs: afterLast,
+          lastReadSortKey: 20,
+        ).hasNoUnreadTail(longThread, const <Post>[]),
+        isFalse,
+      );
+      expect(
+        ThreadReadCursor(
+          lastOpenedAtMs: afterLast,
+          lastReadSortKey: 2,
+          lastReadReplyCount: 2,
+        ).hasNoUnreadTail(thread, posts),
+        isFalse,
+      );
+      expect(
+        ThreadReadCursor(
+          lastOpenedAtMs: afterLast,
+        ).hasNoUnreadTail(longThread, const <Post>[]),
+        isTrue,
+      );
+    });
+
     test(
       'isFollowingCandidate checks 7-day lookback, window activity, and new floors after cursor',
       () {

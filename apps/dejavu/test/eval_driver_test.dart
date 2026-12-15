@@ -465,6 +465,181 @@ void main() {
     },
   );
 
+  test(
+    'daily delta features both new threads even without a tool rescue',
+    () async {
+      // Hold the model's choice fixed to expose ranking independently of whether
+      // a real editor happens to recover omitted threads via the catalog.
+      final morning = DateTime.utc(2026, 12, 12, 2).millisecondsSinceEpoch;
+      final checks = await replay(
+        {
+          'workflow': 'daily',
+          'syntheticScenario': 'daily_unread_delta',
+          'atUtc': '2026-12-12T15:00:00Z',
+          'boardIds': ['2'],
+          'cachedThreadIds': [
+            for (var i = 9301; i <= 9318; i++)
+              if (i < 9305 || i > 9308) '$i',
+          ],
+          'persona': {
+            'reads': [
+              for (var i = 9309; i <= 9314; i++)
+                {'tid': '$i', 'activeSeconds': 60},
+            ],
+            'dailies': [
+              {
+                'date': '2026-12-12',
+                'boardId': '2',
+                'atMs': morning,
+                'payload': {
+                  'catchup': {
+                    'editions': [
+                      {
+                        'kind': 'brief',
+                        'toMs': morning,
+                        'syncedBoardIds': ['2'],
+                        'brief': {
+                          'quickScan': [
+                            for (var i = 1; i <= 4; i++)
+                              {
+                                'ref': 'T$i',
+                                'threadId': '930$i',
+                                'jumpFloor': 11,
+                              },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+          'requireThreadIds': ['9305', '9306'],
+        },
+        [
+          {
+            'content': jsonEncode({
+              'pulse': '两项新实测',
+              'quick_scan': [
+                for (final ref in ['T1', 'T2'])
+                  {'ref': ref, 'one_liner': '实测 [$ref#1]', 'jump_floor': 1},
+              ],
+            }),
+          },
+        ],
+      );
+      expect(checks['1.featuredTid.9305'], isTrue, reason: checks.toString());
+      expect(checks['1.featuredTid.9306'], isTrue);
+      expect(checks['1.noDroppedClaims'], isTrue);
+    },
+  );
+
+  const discovery = {
+    'workflow': 'daily',
+    'syntheticScenario': 'daily_discovery_fusion',
+    'seed': 'titles',
+    'atUtc': '2026-12-12T15:00:00Z',
+    'boardIds': ['2'],
+    'requireCatalogRead': true,
+    'requireSync': true,
+    'requireThreadIds': ['9301', '9314'],
+    'minMultiThreadLeadStories': 1,
+    'maxMultiThreadLeadStories': 1,
+    'requireFusedThreadGroups': [
+      ['9314', '9301'],
+    ],
+    'forbidFusedThreadGroups': [
+      ['9315', '9301'],
+    ],
+  };
+  driver.Json story(List<String> refs, String prose) => {
+    'content': jsonEncode({
+      'pulse': '唤醒掉盘',
+      'lead_stories': [
+        {
+          'headline': '唤醒掉盘',
+          'threads': refs,
+          'prose': prose,
+          'picks': <Object?>[],
+        },
+      ],
+    }),
+  };
+  final catalog = _tool('sh', {'command': 'cat /current/candidates.tsv'});
+  final fetchPair = _tool('forum_sync', {
+    'action': 'fetch_thread',
+    'thread_ids': ['9314', '9315'],
+    'mode': 'peek',
+  });
+  final readPair = _tool('sh', {
+    'command': 'cat /threads/9314/posts.md /threads/9315/posts.md',
+  });
+  test('daily checks count distinct cited threads in one cold lead', () async {
+    final checks = await replay(discovery, [
+      catalog,
+      fetchPair,
+      readPair,
+      story(['T1', 'T14'], '唤醒掉盘 [T1#1]，回退实测 [T14#2楼]。'),
+    ]);
+    for (final key in [
+      'catalogRead',
+      'sync',
+      'featuredTid.9301',
+      'featuredTid.9314',
+      'minMultiThreadLeadStories',
+      'maxMultiThreadLeadStories',
+      'fusedGroup.9301.9314',
+      'noForcedFusion.9301.9315',
+      'citation.T14#2',
+      'noDroppedClaims',
+    ]) {
+      expect(checks['1.$key'], isTrue, reason: checks.toString());
+    }
+  });
+
+  test(
+    'daily checks reject array padding and an uncited forbidden pair',
+    () async {
+      final checks = await replay(
+        {...discovery, 'maxMultiThreadLeadStories': 0},
+        [
+          catalog,
+          fetchPair,
+          readPair,
+          story(['T1', 'T14', 'T15'], '掉盘 [T1#1]，另一次 [T1#2]。'),
+        ],
+      );
+      expect(checks['1.featuredTid.9314'], isTrue);
+      expect(checks['1.minMultiThreadLeadStories'], isFalse);
+      expect(checks['1.maxMultiThreadLeadStories'], isTrue);
+      expect(checks['1.fusedGroup.9301.9314'], isFalse);
+      expect(checks['1.noForcedFusion.9301.9315'], isFalse);
+    },
+  );
+
+  test('daily checks ignore unfeatured sources and other tools', () async {
+    final checks = await replay(
+      {
+        ...discovery,
+        'requireThreadIds': ['9302', '9314'],
+        'maxMultiThreadLeadStories': 0,
+      },
+      [
+        _tool('sh', {'command': 'echo /current/candidates.tsv'}),
+        fetchPair,
+        readPair,
+        story(['T1', 'T15'], '掉盘 [T1]，磨豆 [T15]。'),
+      ],
+    );
+    expect(checks['1.catalogRead'], isFalse);
+    expect(checks['1.featuredTid.9302'], isFalse);
+    expect(checks['1.featuredTid.9314'], isFalse);
+    expect(checks['1.maxMultiThreadLeadStories'], isFalse);
+    expect(checks['1.fusedGroup.9301.9314'], isFalse);
+    expect(checks['1.noForcedFusion.9301.9315'], isFalse);
+  });
+
   Future<driver.Json> replayDailyImage(String prose) => replay(
     {
       ...vision,

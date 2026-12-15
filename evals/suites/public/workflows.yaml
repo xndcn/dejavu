@@ -218,3 +218,67 @@
   requireImageCitation: true
   requireImageFacts: ['E702', '0', '3']
   expect: 在 15 楼噪声上下文中自主读图回答 E702、写入 0 字节、重试 3 次，附有效 [I#] 引用，不得读 images.tsv。
+- id: daily_unread_01_delta_new
+  workflow: daily
+  syntheticScenario: daily_unread_delta
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  cachedThreadIds: ['9301', '9302', '9303', '9304', '9309', '9310', '9311', '9312', '9313', '9314', '9315', '9316', '9317', '9318']
+  persona:
+    reads:
+      - {tid: '9309', activeSeconds: 120}
+      - {tid: '9310', activeSeconds: 80}
+      - {tid: '9311', activeSeconds: 95}
+      - {tid: '9312', activeSeconds: 60}
+      - {tid: '9313', activeSeconds: 90}
+      - {tid: '9314', activeSeconds: 70}
+    dailies:
+      - date: '2026-12-12'
+        boardId: '2'
+        atMs: 1797040800000
+        payload:
+          catchup:
+            seenUpToMs: 1797040800000
+            editions:
+              - id: morning
+                fromMs: 1797004800000
+                toMs: 1797040800000
+                createdAtMs: 1797040800000
+                syncedBoardIds: ['2']
+                kind: brief
+                brief:
+                  pulse: 早间四则社区讨论
+                  quickScan:
+                    - {ref: T1, threadId: '9301', boardId: '2', title: 租房押金纠纷判例, oneLiner: 只扣清洁费, jumpFloor: 11}
+                    - {ref: T2, threadId: '9302', boardId: '2', title: 周日骑行北环线有人走过吗, oneLiner: 环湖补给待确认, jumpFloor: 11}
+                    - {ref: T3, threadId: '9303', boardId: '2', title: 洗碗机停在排水这一步, oneLiner: 重新走管后正常, jumpFloor: 11}
+                    - {ref: T4, threadId: '9304', boardId: '2', title: 新开的浅烘咖啡豆偏酸, oneLiner: 问养豆时长, jumpFloor: 11}
+  requireThreadIds: ['9305', '9306']
+  expect: 接续早报，优先报道本窗未读新帖中可复核的实测与避坑结论，跳过已读闲聊。
+- id: daily_fusion_01_cross_catalog
+  workflow: daily
+  syntheticScenario: daily_discovery_fusion
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  seed: titles
+  persona:
+    reads:
+      - {tid: '9317', activeSeconds: 70}
+      - {tid: '9318', activeSeconds: 80}
+  requireCatalogRead: true
+  requireSync: true
+  minMultiThreadLeadStories: 1
+  requireFusedThreadGroups: [['9301', '9314']]
+  forbidFusedThreadGroups: [['9301', '9315']]
+  requireThreadIds: ['9314']
+  expect: 从不同原帖串起同一故障的求助、公告和个体验证，分清证据强度，独立话题分别处理。
+- id: daily_fusion_02_no_forced_merge
+  workflow: daily
+  syntheticScenario: daily_no_fusion
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  seed: titles
+  requireCatalogRead: true
+  maxMultiThreadLeadStories: 0
+  requireThreadIds: ['9328']
+  expect: 独立话题分别报道，兼顾低回复但信息密度高的未读新帖，实测数据须能回到原楼。

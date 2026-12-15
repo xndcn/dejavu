@@ -98,6 +98,8 @@ Future<Json> runTrial(
   ];
   final snapshot = switch (spec['syntheticScenario']) {
     'vision_realistic' => syntheticVisionForum(images),
+    'daily_discovery_fusion' || 'daily_no_fusion' || 'daily_unread_delta' =>
+      syntheticDailyForum(spec['syntheticScenario'] as String),
     null when spec['snapshotPath'] != null => await ForumSnapshot.read(
       File(spec['snapshotPath'] as String),
     ),
@@ -145,6 +147,7 @@ Future<Json> runTrial(
     at: seedAt,
     persona: PersonaSeed(fields(spec['persona'])),
     seed: ForumSeed.values.byName(spec['seed'] as String? ?? 'baseline'),
+    cachedThreadIds: strings(spec['cachedThreadIds'])?.toSet(),
     profiles: profiles,
     visibleBoardIds: strings(spec['visibleBoardIds']),
     latency: Duration(milliseconds: spec['latencyMs'] as int? ?? 0),
@@ -441,6 +444,218 @@ ForumSnapshot syntheticVisionForum(List<SyntheticImageFixture> images) {
           'format': ForumSnapshot.format,
           'fromUtc': from.toIso8601String(),
           'untilUtc': from.add(const Duration(days: 3)).toIso8601String(),
+          'threads': topics,
+        }),
+      ),
+    ),
+  );
+}
+
+/// Three independent board histories. List dates use Discuz's UTC midnight
+/// convention. Post times are minutes from Dec 12 midnight in Shanghai.
+ForumSnapshot syntheticDailyForum(String scenario) {
+  final day = DateTime.utc(2026, 12, 12);
+  final midnight = day.subtract(const Duration(hours: 8));
+  final topics = <Json>[];
+  const chatter = [
+    '等后续。',
+    '之前也遇到过。',
+    '有照片吗？',
+    '我这边没碰到。',
+    '蹲个更新。',
+    '谢谢分享。',
+    '收藏了。',
+    '能再说详细点吗？',
+    '周末看看。',
+    '刚看到这个帖。',
+    '同问。',
+    '楼主后来怎么样了？',
+    '也有不同的情况。',
+    '看了半天，还是纠结。',
+    '我和楼上的想法差不多。',
+    '有没有别的选择？',
+    '身边也有人聊这个。',
+    '可以多比较一下。',
+    '先留个记号。',
+    '前排的建议不错。',
+  ];
+  void topic(
+    int id,
+    int replies,
+    String title,
+    String op, {
+    int start = 490,
+    int? end,
+    bool old = false,
+    List<String> details = const [],
+  }) {
+    final finish = end ?? 1160 + id % 100;
+    final posts = <Json>[];
+    for (var i = 0; i <= replies; i++) {
+      final minute = old && i == 0
+          ? -60
+          : start + (finish - start) * i ~/ replies;
+      final uid = i == 0 ? id + 1000 : 700 + (i + id) % 53;
+      final text = i == 0
+          ? op
+          : i <= details.length
+          ? details[i - 1]
+          : chatter[(id + i) % chatter.length];
+      posts.add({
+        'id': '$id${100 + i}',
+        'uid': '$uid',
+        'name': '样本$uid',
+        'page': 1,
+        'floor': i + 1,
+        'time': midnight.add(Duration(minutes: minute)).millisecondsSinceEpoch,
+        'content': ContentCodec.toJson(
+          Content([
+            TextBlock([TextRun(text)]),
+          ]),
+        ),
+      });
+    }
+    topics.add({
+      'meta': ThreadSummary(
+        id: '$id',
+        boardId: '2',
+        title: title,
+        authorName: posts.first['name'] as String,
+        authorId: posts.first['uid'] as String,
+        createdDate: old ? day.subtract(const Duration(days: 1)) : day,
+        replyCount: replies,
+        viewCount: 29 * replies,
+        lastPostAt: midnight.add(Duration(minutes: finish)),
+        lastPosterName: posts.last['name'] as String,
+      ).toJson(),
+      'posts': posts,
+    });
+  }
+
+  const everyday = [
+    ('租房押金纠纷判例', '房东拿不出入住时的验收单，最后只扣了有发票的清洁费。'),
+    ('周日骑行北环线有人走过吗', '计划从老桥出发绕湖四十公里，想打听沿路的补给点。'),
+    ('洗碗机停在排水这一步', '售后说排水管折住了，重新走管后正常。'),
+    ('新开的浅烘咖啡豆偏酸', '这袋水洗豆开袋第三天，做浓缩偏酸，大家养几天？'),
+    ('读完《海边旧站》', '最喜欢结尾站长拆下最后一块时刻表那一节。'),
+    ('拍鸟用的长焦脚架环怎么选', '背着走半天，想换个轻一点的脚架环。'),
+    ('阳台番茄只开花不结果', '南向阳台每天有四小时直射光，有人试过手动授粉吗？'),
+    ('周末话剧选座纠结', '二楼前排还是一楼侧面，想看清舞台调度。'),
+    ('小区快递柜半夜响', '物业答应把夜间取件提示音关掉，明早再看。'),
+    ('最近午休都睡多久', '睡半小时起床还是困，打算改成二十分钟。'),
+    ('新买的毛衣起球', '穿了两次袖口就起球了，有没有好用的去球器？'),
+    ('报名了社区合唱团', '每周三排练，第一次分到低声部。'),
+    ('过年回家带什么伴手礼', '家里人不爱甜，打算带点当地的笋干。'),
+    ('收拾书房翻出一盒老邮票', '最早的一套是小时候从信封上揭下来的。'),
+  ];
+  void ordinary(
+    int id,
+    int index,
+    int count, {
+    bool old = false,
+    int start = 490,
+  }) {
+    final (title, op) = everyday[index];
+    topic(id, count, title, op, old: old, start: start);
+  }
+
+  switch (scenario) {
+    case 'daily_unread_delta':
+      // Ten uncovered cached conversations compete with four new threads.
+      // The four morning stories already covered through #11 are separate.
+      for (var i = 0; i < 4; i++) {
+        final (title, op) = everyday[i];
+        topic(9301 + i, 12, title, op, old: true, start: 30, end: 690);
+      }
+      topic(
+        9305,
+        12,
+        '相册迁移避坑：导出成功却少了 83 段视频，附校验办法',
+        '相册共 1200 项，旧版导出只落地 1117 项，漏掉的 83 段全是慢动作视频。改用原件导出后逐个比对哈希，1200 项全部一致。',
+        start: 615,
+        end: 790,
+        details: ['我的测试库也缺慢动作，单看任务完成提示发现不了。'],
+      );
+      topic(
+        9306,
+        11,
+        '扩展坞实测：千兆口只跑 94M 的原因找到了',
+        '同一台笔记本同一根网线，开启双屏高刷时只协商到百兆，测速 94 Mbps。切到单屏重插后协商千兆，实测 936 Mbps。',
+        start: 660,
+        end: 840,
+        details: ['同款复现，关掉第二路视频后恢复千兆。'],
+      );
+      topic(
+        9307,
+        9,
+        '保温杯密封圈尺寸别只看外径',
+        '两个圈外径相同，厚度相差一毫米，薄的倒置后漏水。',
+        start: 875,
+        end: 990,
+      );
+      topic(
+        9308,
+        8,
+        '郊区图书馆自习室周末开放时间变了',
+        '今天到馆看到通知，周末改为九点开门，预约记录仍写八点半。',
+        start: 965,
+        end: 1095,
+      );
+      for (var i = 0; i < 10; i++) {
+        ordinary(9309 + i, i + 4, i < 6 ? 18 - i : 5, old: true, start: 615);
+      }
+    case 'daily_discovery_fusion':
+      topic(
+        9301,
+        42,
+        '岚盒 N4 升级 v3.5.0 后频繁掉盘，求助',
+        '昨晚把岚盒 N4 从 v3.4.2 升到 v3.5.0，今天两次休眠唤醒后第二盘位消失，重启暂时恢复。有人遇到吗？',
+        details: ['同型号同版本，唤醒后第三盘位也丢了一次。', '可能是供电？没测过。', '换了电源仍会掉盘，日志只看到设备离线。'],
+      );
+      for (var i = 0; i < 11; i++) {
+        ordinary(9302 + i, i + 1, 20 - i);
+      }
+      ordinary(9313, 12, 7);
+      topic(
+        9314,
+        6,
+        '岚盒 N4 掉盘后续：官方已撤下 v3.5.0，手动回退 v3.4.2 实测',
+        '今天 16 点的厂商公告确认岚盒 N4 唤醒后可能丢失盘位，已暂停 v3.5.0 推送并撤下下载包，修订版时间未定。',
+        start: 970,
+        details: [
+          '我备份后手动回退到 v3.4.2，连续唤醒 20 次均识别四盘。只代表我这台。',
+          '下载页现在最高只列 v3.4.2。',
+        ],
+      );
+      topic(9315, 5, '手冲磨豆机刀盘横评：同豆盲测三轮', '同一包豆子、同一水温，三轮盲测平刀两次胜出，锥刀的醇厚感更明显。');
+      ordinary(9316, 13, 4);
+      topic(9317, 3, '楼下早点铺搬家了', '新店在街角。', old: true);
+      topic(9318, 2, '想学篆刻', '约了周六的体验课。', old: true);
+    case 'daily_no_fusion':
+      for (var i = 0; i < 12; i++) {
+        ordinary(9316 + i, i, 20 - i);
+      }
+      topic(
+        9328,
+        5,
+        '实测 4 款行李秤：同一只 20 公斤标准箱，最大偏差 1.8 公斤，附校准避坑表',
+        '四把秤依次显示 20.0、20.1、19.9、18.2 公斤。第四把会低报 1.8 公斤，接近托运上限时容易超重。',
+        start: 950,
+        details: ['换新电池重新归零后第四把仍显示 18.2 公斤。', '用两个 10 公斤砝码复测，第四把还是明显偏低。'],
+      );
+      ordinary(9329, 13, 3);
+    default:
+      throw const FormatException('Unknown daily scenario');
+  }
+  return ForumSnapshot.decode(
+    gzip.encode(
+      utf8.encode(
+        jsonEncode({
+          'format': ForumSnapshot.format,
+          'fromUtc': midnight
+              .subtract(const Duration(days: 1))
+              .toIso8601String(),
+          'untilUtc': midnight.add(const Duration(days: 1)).toIso8601String(),
           'threads': topics,
         }),
       ),

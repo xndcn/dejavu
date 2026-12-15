@@ -628,6 +628,56 @@ void main() {
 
   group('validateDailyBriefOutput & validateDreamMemoryOutput', () {
     test(
+      'multi-thread leads retain cited cold floors and scope picks to the story',
+      () {
+        final refs = {
+          for (final i in [1, 14, 15])
+            'T$i': BriefThreadInputMeta(
+              ref: 'T$i',
+              threadId: 't$i',
+              boardId: '2',
+              title: '样本 $i',
+              following: false,
+              validFloors: {1, 2},
+              postIdByFloor: {1: 'p${i}_1', 2: 'p${i}_2'},
+            ),
+        };
+        for (final explicit in [true, false]) {
+          final result = validateDailyBriefOutput(
+            threadsByRef: refs,
+            rawText: jsonEncode({
+              'lead_stories': [
+                {
+                  'headline': '回退确认',
+                  'threads': ['T1', 'T1', if (explicit) 'T14'],
+                  'prose': '故障 [T1#1]，撤包 [T14#1]，实测 [T14#2]。',
+                  'picks': [
+                    if (explicit) ...[
+                      {'ref': 'T1', 'label': '原帖', 'jump_floor': 1},
+                      {'ref': 'T14', 'label': '实测', 'jump_floor': 2},
+                      {'ref': 'T14', 'label': '重复', 'jump_floor': 1},
+                      {'ref': 'T15', 'label': '无关', 'jump_floor': 2},
+                    ],
+                  ],
+                },
+              ],
+            }),
+          );
+          expect(result.droppedClaims, 0);
+          final story = result.brief!.leadStories.single;
+          expect(story.threadRefs, ['T1', 'T14']);
+          expect(story.threadIds, ['t1', 't14']);
+          expect(story.prose, contains('[T14#2]'));
+          expect(story.picks.map((p) => p.ref), ['T1', 'T14']);
+          expect(story.picks.map((p) => p.jumpPostId), [
+            'p1_1',
+            explicit ? 'p14_2' : 'p14_1',
+          ]);
+        }
+      },
+    );
+
+    test(
       'validates hybrid brief refs/floors, strips fabricated citations, and falls back jump_floor',
       () {
         final refs = <String, BriefThreadInputMeta>{

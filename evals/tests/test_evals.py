@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 36)
+        self.assertEqual(len(suite), 39)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 11)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -51,6 +51,27 @@ class Checks(unittest.TestCase):
                     "requireImageFacts", "rejectStandalone", "syntheticScenario",
                 ):
                     self.assertNotIn(key, json.dumps(data))
+
+    def test_daily_discovery_packets(self):
+        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge"
+        fields = {
+            "requireCatalogRead", "requireThreadIds", "requireSync",
+            "minMultiThreadLeadStories", "maxMultiThreadLeadStories",
+            "requireFusedThreadGroups", "forbidFusedThreadGroups",
+        }
+        checks = {"catalogRead", "featuredTid", "fusedGroup", "noForcedFusion"}
+        seen = set()
+        for case in cases("public", ids=ids):
+            with self.subTest(case=case["id"]):
+                seen.update(fields.intersection(case))
+                bundle = dict(
+                    outcome=[], evidencePack=[], remoteCalls=[], transcript=[],
+                    codeChecks={f"1.{name}": False for name in checks},
+                )
+                blind = json.dumps(packet(dict(case=case, bundle=bundle)))
+                for key in fields | checks | {"codeChecks", "syntheticScenario", "cachedThreadIds"}:
+                    self.assertNotIn(key, blind)
+        self.assertEqual(seen, fields)
 
     def test_guard(self):
         with self.assertRaises(ValueError):

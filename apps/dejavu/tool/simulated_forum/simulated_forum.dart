@@ -99,6 +99,7 @@ final class SimulatedForum {
   static Future<T> run<T>(
     Future<T> Function(SimulatedForum world) body, {
     ForumSeed seed = ForumSeed.baseline,
+    Set<String>? cachedThreadIds,
     required ForumSnapshot snapshot,
     DateTime? at,
     PersonaSeed persona = const PersonaSeed(),
@@ -120,7 +121,7 @@ final class SimulatedForum {
       final world = SimulatedForum._(remote, db, visibleBoardIds);
       try {
         if (seed != ForumSeed.empty) {
-          await db.transaction(() => world._seed(seed));
+          await db.transaction(() => world._seed(seed, cachedThreadIds));
         }
         await db.transaction(() => persona.apply(db, remote));
         return await body(world);
@@ -134,7 +135,7 @@ final class SimulatedForum {
     }
   }
 
-  Future<void> _seed(ForumSeed seed) async {
+  Future<void> _seed(ForumSeed seed, Set<String>? cachedThreadIds) async {
     final start = clock().millisecondsSinceEpoch;
     for (final board in remote.catalog.boards) {
       if (!remote.topics.values.any((t) => t.summary.boardId == board.id)) {
@@ -153,6 +154,10 @@ final class SimulatedForum {
     // Keep the page cache cold so the repository can still request it.
     await db.batch((batch) {
       for (final topic in remote.topics.values) {
+        if (cachedThreadIds != null &&
+            !cachedThreadIds.contains(topic.summary.id)) {
+          continue;
+        }
         for (final p in topic.posts) {
           batch.insert(
             db.postCacheTable,

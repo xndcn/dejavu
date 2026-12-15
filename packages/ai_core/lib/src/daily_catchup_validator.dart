@@ -1423,7 +1423,11 @@ ValidatedBriefResult _mapBrief(
           if (p is! Map) continue;
           final ref = _normalizeTag(p['ref']?.toString() ?? '');
           final meta = threadsByRef[ref];
-          if (meta == null || !seenPickRefs.add(ref)) continue;
+          if (meta == null ||
+              !seenLeadT.contains(ref) ||
+              !seenPickRefs.add(ref)) {
+            continue;
+          }
           final label = p['label']?.toString().trim() ?? '';
           if (preview &&
               (label.isEmpty || !meta.validFloors.contains(p['jump_floor']))) {
@@ -1444,19 +1448,21 @@ ValidatedBriefResult _mapBrief(
         }
       }
       if (!preview && picks.isEmpty) {
-        final firstMeta = threadsByRef[tRefs.first]!;
-        final jf = resolveJumpFloor(firstMeta, null, prose);
-        picks.add(
-          BriefLeadPick(
-            ref: firstMeta.ref,
-            threadId: firstMeta.threadId,
-            boardId: firstMeta.boardId,
-            title: firstMeta.title,
-            label: '查看原帖',
-            jumpFloor: jf,
-            jumpPostId: firstMeta.postIdByFloor[jf],
-          ),
-        );
+        for (final ref in tRefs.take(2)) {
+          final meta = threadsByRef[ref]!;
+          final jf = resolveJumpFloor(meta, null, prose);
+          picks.add(
+            BriefLeadPick(
+              ref: ref,
+              threadId: meta.threadId,
+              boardId: meta.boardId,
+              title: meta.title,
+              label: picks.isEmpty ? '查看原帖' : '对照原帖',
+              jumpFloor: jf,
+              jumpPostId: meta.postIdByFloor[jf],
+            ),
+          );
+        }
       }
 
       final inferredUpdate =

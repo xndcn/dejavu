@@ -2343,6 +2343,254 @@ void main() {
   });
 
   group('Hybrid VFS Editor Agent (Daily Catchup + Day Recap)', () {
+    final today = DateTime.utc(2026, 12, 11);
+    final yesterday = DateTime.utc(2026, 12, 10);
+    final morning = DateTime(2026, 12, 11, 10);
+    final afternoon = DateTime(2026, 12, 11, 14);
+    ThreadSummary topic(
+      String id,
+      int replies, {
+      bool old = false,
+      String board = '2',
+    }) => _t(
+      id,
+      replyCount: replies,
+      createdDate: old ? yesterday : today,
+      lastPostAt: afternoon,
+      boardId: board,
+    );
+
+    Future<({String user, Map<String, List<String>> rows})> catalog(
+      _FakeForum forum, {
+      List<String>? syncedBoards,
+    }) async {
+      final store = _MemStore();
+      if (syncedBoards != null) {
+        final date = localDateKey(morning);
+        final ms = morning.millisecondsSinceEpoch;
+        await store.save(
+          LivingArtifact(
+            siteId: forum.siteId,
+            id: LivingArtifact.dailyId(date),
+            kind: LivingArtifactKind.daily,
+            dateKey: date,
+            title: date,
+            createdAtMs: ms,
+            updatedAtMs: ms,
+            payload: LivingArtifactPayload(
+              catchup: DailyCatchupPayload(
+                editions: [
+                  CatchupEdition(
+                    id: 'morning',
+                    fromMs: DateTime(2026, 12, 11).millisecondsSinceEpoch,
+                    toMs: ms,
+                    createdAtMs: ms,
+                    kind: 'brief',
+                    syncedBoardIds: syncedBoards,
+                    brief: CatchupBriefEdition(
+                      pulse: '早报',
+                      quickScan: [
+                        for (final id in ['surge', 'covered'])
+                          BriefQuickScanItem(
+                            ref: id == 'surge' ? 'T1' : 'T2',
+                            threadId: id,
+                            boardId: '2',
+                            title: id,
+                            tag: '讨论',
+                            oneLiner: '早间进展',
+                            jumpFloor: 3,
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      late String user;
+      late String tsv;
+      final provider = _ScriptedGenkitProvider((turn, req) {
+        if (turn == 0) {
+          user = req.messages.last.text;
+        } else {
+          final result =
+              req.messages.last.content.single.toolResponse!.output as Map;
+          tsv = result['stdout'] as String;
+        }
+        return gk.ModelResponse(
+          finishReason: gk.FinishReason.stop,
+          message: gk.Message(
+            role: gk.Role.model,
+            content: [
+              if (turn == 0)
+                gk.ToolRequestPart(
+                  toolRequest: gk.ToolRequest(
+                    name: 'sh',
+                    ref: 'catalog',
+                    input: {'command': 'cat /current/candidates.tsv'},
+                  ),
+                )
+              else
+                gk.TextPart(
+                  text:
+                      '{"pulse":"今日","lead_stories":[{"headline":"实测","threads":["T1"],"prose":"进展 [T1]"}]}',
+                ),
+            ],
+          ),
+        );
+      });
+      await ForumResearchAgent(
+        request: EditorialRequest(
+          provider: provider,
+          model: provider.defaultModel,
+          usageLedger: _MemLedger(),
+          clock: () => now,
+        ),
+        store: store,
+        forum: forum,
+        clock: () => now,
+      ).runDailyCatchup();
+      final lines = const LineSplitter().convert(tsv);
+      expect(
+        lines.first,
+        'ref\ttid\tstatus\thydrated\tcached\tcreated\tboard\twin_replies\ttotal_replies\ttitle\timages',
+      );
+      final rows = lines.skip(1).map((line) => line.split('\t'));
+      return (user: user, rows: {for (final row in rows) row[1]: row});
+    }
+
+    test(
+      'first edition keeps read threads behind unread, including bounces and old revivals',
+      () async {
+        final lastWeek = morning
+            .subtract(const Duration(days: 8))
+            .millisecondsSinceEpoch;
+        final forum = _FakeForum(
+          activeThreads: [
+            topic('done', 60),
+            topic('bounce', 8),
+            topic('revived', 80, old: true),
+            for (var i = 0; i < 10; i++) topic('new$i', 10 + i),
+            topic('cold', 2, old: true),
+          ],
+          readCursors: {
+            'done': ThreadReadCursor(
+              lastOpenedAtMs: morning.millisecondsSinceEpoch,
+              lastReadReplyCount: 60,
+              activeSeconds: 60,
+            ),
+            'bounce': ThreadReadCursor(
+              lastOpenedAtMs: now.millisecondsSinceEpoch,
+              lastReadReplyCount: 8,
+              activeSeconds: 14,
+            ),
+            'revived': ThreadReadCursor(
+              lastOpenedAtMs: lastWeek,
+              lastReadReplyCount: 40,
+              activeSeconds: 60,
+            ),
+          },
+          postsByTid: {
+            'done': _makePosts('done', count: 61, baseTime: morning),
+            for (var i = 0; i < 10; i++)
+              'new$i': _makePosts('new$i', count: 1, baseTime: morning),
+          },
+        );
+        final (:rows, :user) = await catalog(forum);
+        expect(forum.networkPostFetchCalls, 12);
+        expect(rows['done']!.take(6), [
+          'T14',
+          'done',
+          'READ#61',
+          'no',
+          'yes',
+          '2026-12-11',
+        ]);
+        expect(rows['revived']!.take(6), [
+          'T12',
+          'revived',
+          'UNREAD',
+          'yes',
+          'no',
+          '2026-12-10',
+        ]);
+        expect(rows['cold']!.take(5), ['T13', 'cold', 'UNREAD', 'no', 'no']);
+        expect(rows['bounce']![2], 'NEW');
+        expect(rows['new1']![4], 'yes');
+        expect(user, contains('未读未报共 13 帖，已预抓 12 帖'));
+        expect(user, contains('其中未读未报 1 篇'));
+        expect(user, isNot(contains('tid=done')));
+      },
+    );
+
+    test(
+      'delta scopes date-only estimates to prior sync and orders all five statuses',
+      () async {
+        final ms = morning.millisecondsSinceEpoch;
+        for (final boards in [
+          <String>['2'],
+          <String>[],
+        ]) {
+          final forum =
+              _FakeForum(
+                  activeThreads: [
+                    topic('done', 48),
+                    topic('covered', 40),
+                    topic('surge', 17),
+                    topic('unseen', 12),
+                    topic('other', 6, board: '6'),
+                    topic('earlier', 14),
+                    topic('follow', 2),
+                    topic('noFloor', 3),
+                  ],
+                  readCursors: {
+                    'done': ThreadReadCursor(
+                      lastOpenedAtMs: ms,
+                      lastReadReplyCount: 48,
+                      activeSeconds: 60,
+                    ),
+                    'follow': ThreadReadCursor(
+                      lastOpenedAtMs: ms,
+                      lastReadReplyCount: 1,
+                      activeSeconds: 60,
+                    ),
+                    'noFloor': ThreadReadCursor(
+                      lastOpenedAtMs: afternoon.millisecondsSinceEpoch,
+                    ),
+                  },
+                  postsByTid: {
+                    'earlier': _makePosts(
+                      'earlier',
+                      count: 2,
+                      baseTime: morning.subtract(const Duration(minutes: 1)),
+                    ),
+                    'done': _makePosts('done', count: 49, baseTime: morning),
+                  },
+                )
+                ..snapshots = {
+                  'surge': [ThreadReplySnapshot(tsMs: ms, replyCount: 2)],
+                };
+          final (:rows, :user) = await catalog(forum, syncedBoards: boards);
+          expect(rows['follow']!.take(3), ['T1', 'follow', 'FOLLOW#2']);
+          expect(rows['unseen']!.take(3), ['T2', 'unseen', 'NEW']);
+          expect(rows['unseen']![7], '12');
+          expect(rows['other']![7], boards.isEmpty ? '6' : '');
+          expect(rows['earlier']![2], 'UNREAD');
+          expect(rows['earlier']![7], '1');
+          expect(rows['surge']!.take(3), ['T5', 'surge', 'COVERED#3']);
+          expect(rows['covered']!.take(3), ['T6', 'covered', 'COVERED#3']);
+          expect(rows['covered']![7], '');
+          expect(rows['done']![2], 'READ#49');
+          expect(rows['noFloor']![2], 'READ#?');
+          expect(user, contains('[T2] tid=unseen | 新帖 | 本窗新冒头'));
+          expect(user, contains('已读至 #49（无新回）'));
+          expect(user, contains('已读（无新回）'));
+        }
+      },
+    );
+
     test(
       'daily VFS discovers has_image and saves the inspected cold post',
       () async {
@@ -2395,6 +2643,7 @@ void main() {
                 .split('\n')
                 .singleWhere((s) => s.startsWith('T13\t'));
             expect(row, startsWith('T13\tt13\tNEW\tno\t'));
+            expect(row.split('\t')[4], 'yes');
             expect(row.split('\t').last, 'has_image');
           }
           return gk.ModelResponse(
@@ -2415,7 +2664,7 @@ void main() {
                   }),
                   _ => gk.TextPart(
                     text:
-                        '{"pulse":"实测","quick_scan":[{"ref":"T13","one_liner":"型号 X28 [I1][T13#1]","jump_floor":1}]}',
+                        '{"pulse":"实测","lead_stories":[{"threads":["T1","T13"],"headline":"续航对照","prose":"主帖 [T1#1]，补测 [T13#2]。","picks":[]}],"quick_scan":[{"ref":"T13","one_liner":"型号 X28 [I1][T13#1]","jump_floor":1}]}',
                   ),
                 },
               ],
@@ -2435,6 +2684,9 @@ void main() {
         final brief = saved!.payload.catchup!.editions.single.brief!;
         expect(provider.details, [LlmImageDetail.high]);
         expect(brief.droppedClaims, 0);
+        final lead = brief.leadStories.single;
+        expect(lead.threadIds, ['t1', 't13']);
+        expect(lead.picks.map((p) => p.jumpPostId), ['t1_p1', 't13_p2']);
         expect(brief.quickScan.single.oneLiner, contains('[I1]'));
         final img = brief.imageRefs['I1']!;
         expect((img.threadId, img.postId, img.floor), ('t13', 't13_p1', 1));

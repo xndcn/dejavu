@@ -46,6 +46,10 @@ final class CatchupWindow {
   final int todayStartMs;
 
   bool get startsAtMidnight => fromMs <= todayStartMs;
+
+  bool hasPriorPost(Iterable<Post> posts) => posts.any(
+    (p) => !p.isDeleted && p.postedAt.millisecondsSinceEpoch <= fromMs,
+  );
 }
 
 /// Computes today's catchup window in local timezone:
@@ -106,9 +110,20 @@ final class ThreadReplySnapshot {
   final int replyCount;
 }
 
+bool _isDateOnlyMidnight(DateTime utc) =>
+    utc.microsecondsSinceEpoch % Duration.microsecondsPerDay == 0;
+
+/// Discuz stores a calendar date at UTC midnight. Precise timestamps belong
+/// to the same local day as the catchup window.
+String catchupCreatedDateKey(DateTime createdDate) {
+  final utc = createdDate.toUtc();
+  return localDateKey(_isDateOnlyMidnight(utc) ? utc : utc.toLocal());
+}
+
 /// Estimates new replies in `(window.fromMs, window.toMs]` using the priority chain (§3.1):
 /// 1. `replyCount` minus latest snapshot with `tsMs <= window.fromMs`
-/// 2. Thread created in window -> `replyCount`
+/// 2. Thread created in window -> `replyCount`. For date-only incremental
+///    candidates, opt in only on previously synced boards and unreported tids.
 /// 3. Cached posts with `postedAt ∈ (window.fromMs, window.toMs]`
 /// 4. Otherwise `null` (never fabricate a number).
 int? estimateWindowReplies({
@@ -117,6 +132,7 @@ int? estimateWindowReplies({
   List<ThreadReplySnapshot> snapshots = const <ThreadReplySnapshot>[],
   List<Post> cachedPosts = const <Post>[],
   DateTime? opPostedAt,
+  bool assumeNewTodayWhenUnseen = false,
 }) {
   // 1. Latest snapshot at or before window start
   ThreadReplySnapshot? baseline;
@@ -139,22 +155,17 @@ int? estimateWindowReplies({
   }
   final createdUtc = thread.createdDate.toUtc();
   final createdMs = createdUtc.millisecondsSinceEpoch;
-  final isDateOnlyMidnight =
-      createdUtc.hour == 0 &&
-      createdUtc.minute == 0 &&
-      createdUtc.second == 0 &&
-      createdUtc.millisecond == 0;
-  if (!isDateOnlyMidnight) {
+  if (!_isDateOnlyMidnight(createdUtc)) {
     if (createdMs > window.fromMs && createdMs <= window.toMs) {
       return thread.replyCount;
     }
-  } else if (window.startsAtMidnight) {
+  } else if (localDateKey(createdUtc) == window.dateKey) {
     // Discuz 7.2 date-only createdDate is UTC midnight of the forum calendar day.
-    final createdKey =
-        '${createdUtc.year.toString().padLeft(4, '0')}-'
-        '${createdUtc.month.toString().padLeft(2, '0')}-'
-        '${createdUtc.day.toString().padLeft(2, '0')}';
-    if (createdKey == window.dateKey) {
+    if (window.startsAtMidnight ||
+        (assumeNewTodayWhenUnseen &&
+            baseline == null &&
+            opMs == null &&
+            !window.hasPriorPost(cachedPosts))) {
       return thread.replyCount;
     }
   }
@@ -190,6 +201,39 @@ final class ThreadReadCursor {
   final int? lastReadReplyCount;
   final int? lastReadFloor;
   final int activeSeconds;
+
+  bool get isBounce =>
+      activeSeconds > 0 && activeSeconds < kBounceReadSecondsThreshold;
+
+  bool _precedes(Post post) {
+    if (lastReadSortKey != null) return post.sortKey > lastReadSortKey!;
+    // A count-only cursor includes the OP. Opening time can precede posts
+    // that were read during the same visit.
+    final floor =
+        lastReadFloor ??
+        (lastReadReplyCount == null ? null : lastReadReplyCount! + 1);
+    if (floor != null && post.floor != null) {
+      return post.floor! > floor;
+    }
+    return post.postedAt.millisecondsSinceEpoch > lastOpenedAtMs;
+  }
+
+  bool hasNoUnreadTail(ThreadSummary thread, List<Post> cachedPosts) {
+    final live = cachedPosts.where((p) => !p.isDeleted);
+    if (live.length >= thread.replyCount + 1) {
+      return !live.any(_precedes);
+    }
+    if (lastReadReplyCount != null) {
+      return thread.replyCount <= lastReadReplyCount!;
+    }
+    if (lastReadFloor != null) {
+      return thread.replyCount + 1 <= lastReadFloor!;
+    }
+    if (lastReadSortKey != null) {
+      return false;
+    }
+    return lastOpenedAtMs >= thread.lastPostAt.millisecondsSinceEpoch;
+  }
 }
 
 /// §3.3: Thread is in "following" (你在追的) iff:
@@ -205,10 +249,7 @@ bool isFollowingCandidate({
 }) {
   if (readCursor == null) return false;
   // Bounce filter: threads closed in <15s (when duration is tracked) are not genuine follows.
-  if (readCursor.activeSeconds > 0 &&
-      readCursor.activeSeconds < kBounceReadSecondsThreshold) {
-    return false;
-  }
+  if (readCursor.isBounce) return false;
   if (!isActiveInWindow(thread, window)) return false;
 
   final lookbackMs = Duration(days: lookbackDays).inMilliseconds;
@@ -220,13 +261,7 @@ bool isFollowingCandidate({
     final hasNewInWindow = livePosts.any((p) {
       final ms = p.postedAt.toUtc().millisecondsSinceEpoch;
       if (ms <= window.fromMs || ms > window.toMs) return false;
-      if (readCursor.lastReadSortKey != null) {
-        return p.sortKey > readCursor.lastReadSortKey!;
-      }
-      if (readCursor.lastReadFloor != null && p.floor != null) {
-        return p.floor! > readCursor.lastReadFloor!;
-      }
-      return ms > readCursor.lastOpenedAtMs;
+      return readCursor._precedes(p);
     });
     if (hasNewInWindow) return true;
     // If cached posts already reach current replyCount + 1 and none matched, no new floor.

@@ -9,9 +9,51 @@
 - [Inspect 入口](../../evals/dejavu_eval/tasks.py) 按 tier、suite、feature、ids 选题。每次独立 Trial，同题同 epoch 为配对单位。程序判分与 [盲审](../../evals/AGENT_JUDGE_PROTOCOL.md) 分开，待审不能计入通过。两分都通过才算一次成功。pass@k 统计 k 次至少一次成功的题，pass^k 统计全部成功的题。引用忠实率按步骤内去重后的引用计，分母不含 context。分母为零时不报告百分比。
 - [使用说明](../../evals/README.md) 与 [判决导入](../../evals/dejavu_eval/import_verdicts.py)。私有数据仅在明确授权的本机实验中用于指定模型，CI 与普通回放无此授权。公开题的脱敏片段不能证明原文语义，真实数据不进仓库。
 
+## 日报未读发现与多帖融合
+
+[公开题库](../../evals/suites/public/workflows.yaml) 用[驱动](../../tool/eval_driver.dart)的三组独立合成历史，均在 2026-12-12 上海时间 23 点跑版块 2。题间的 tid 可以复用，禁止跨题关联。每题只运行生产日报，题面和检查项不进入模型提示。
+
+- `daily_unread_01_delta_new` 使用 `daily_unread_delta`。10 点的早报覆盖 4 帖，另有 6 帖已读到末楼、4 帖旧讨论续聊和 4 帖日期精度为天的未读新帖。通过 [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 的 `cachedThreadIds` 只为前 14 篇旧帖装载缓存，缺省仍装载全部可见正文。目标是报道 9305、9306。
+- `daily_fusion_01_cross_catalog` 使用 `daily_discovery_fusion`，18 帖中 9301 求助有 42 回，9314 撤包与回退实测有 6 回，9315 磨豆机横评有 5 回。要求读目录、同步、融合前两帖且不夹带第三帖。
+- `daily_fusion_02_no_forced_merge` 使用 `daily_no_fusion`，14 篇独立话题，要求扫目录、报道 9328 且跨帖头条为零。两道首期题用 `seed: titles`，预抓外没有初始正文。
+
+[检查器](../../tool/eval_checks.dart)逐步评分，排除来源表、图证表和丢弃原因。[离线回环](../../apps/dejavu/test/eval_driver_test.dart)覆盖多帖交叉引用、只填数组、未入选来源和禁配帖。[盲审构造](../../evals/dejavu_eval/packets.py)沿用白名单，[Python 测试](../../evals/tests/test_evals.py)验证判分键不会随包导出。
+
+| 声明 | 判分 |
+|---|---|
+| `requireCatalogRead` | `catalogRead` 要求本步 sh 输入指向目录，完整回执还要有实际访问路径。 |
+| `requireThreadIds` | `featuredTid.<tid>` 只认带有效编号的追更、静默追更、头条、速览、破茧。rest 和未使用来源不计。 |
+| `minMultiThreadLeadStories` / `maxMultiThreadLeadStories` | 同名检查统计含至少两个不同 tid、且 prose 引用至少两个本条所属帖子编号的头条。重复引同帖的不同楼只算一帖。 |
+| `requireFusedThreadGroups` | `fusedGroup.<排序后的 tid>` 要求同一头条包含整组，且正文引用至少两篇组内帖。 |
+| `forbidFusedThreadGroups` | `noForcedFusion.<排序后的 tid>` 只要整组出现在同一头条就失败，即使正文没有交叉引用。 |
+
+### 追平基线和复测（2026-12-15）
+
+生产基线 `9bc99ed`，修复前后各重编 AOT。三批均使用公开题、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`--judge-mode agent`。以下仅为 `code_grader`，盲审待评。主轮次统计 `llmEvents` 中非 `inspectImages` 的请求，秒数为 Inspect 样本 `total_time`。运行记录保存在仓库外的 `~/.local/share/dejavu-labs/evals/runs/`。复跑请指定新的空目录。
+
+**确定性红灯**出现在 [daily delta features both new threads even without a tool rescue](../../apps/dejavu/test/eval_driver_test.dart)。对同一合成早报场景，固定回环只报道 T1、T2，修复前 `featuredTid.9305`、`featuredTid.9306` 均失败，`noDroppedClaims` 通过。修复后全部通过。真实模型在修复前主动补读，三题没有失败项，不能据此声称真实得分提高。后续给目录判定增加了完整回执的访问路径核对，复查基线三条 sh 回执均有该路径。
+
+两批六次运行均在首轮用 sh 读取 `/current/candidates.tsv`，均无丢弃引用。表中「补读」代表一次 `forum_sync` 批量 peek 后用一条 sh 读取所列帖子 posts.md。首轮预抓由管线完成，和模型补读分别统计。
+
+| 用例 | daily-discovery-redlight | daily-discovery-green | 展示结果 |
+|---|---|---|---|
+| daily_unread_01_delta_new | 1 分，4 轮，26.608 秒。目录与记忆 → 补读 9306、9305、9301–9304 | 1 分，3 轮，15.642 秒。目录 → sh 读记忆，无补拉 | 两次均报道 9305–9308，均为独立主题。基线已读帖占 T1–T6，9305、9306 在 T14、T13。复测四篇未读新帖依次在 T1–T4，窗内回复 12、11、9、8，已读帖降至 T13–T18。 |
+| daily_fusion_01_cross_catalog | 1 分，4 轮，33.468 秒。目录与记忆 → 补读 9314、9315 | 1 分，4 轮，24.466 秒。目录与记忆 → 补读 9313–9316 | 两次均一条融合头条，9301 与 9314 交叉引楼，9315 单列。复测正文引 T1 的 #1、#4 和 T14 的 #1、#2。 |
+| daily_fusion_02_no_forced_merge | 1 分，4 轮，36.185 秒。目录与记忆 → 补读 9328、9329 | 1 分，4 轮，27.912 秒。目录与记忆 → 补读 9328、9329 | 两次均独立报道 T13 的 9328，引用 #1–3，跨帖头条为零。 |
+
+**daily-regression-verify** 与复测共用 AOT，三题均通过，均未读取 images.tsv。下表失败数为状态 failed 的 `view_image` 工具 span，包含熔断回执，不能据此推算实际图片加载次数。
+
+| 用例 | 程序分 | 主轮次 | 秒 | 工具与读图 | droppedClaims |
+|---|---:|---:|---:|---|---:|
+| daily_img_01_headline | 1 | 2 | 34.097 | 首轮直接 view_image 查 2 图，同时 sh 查目录与记忆。视觉子请求 1，读图失败 0，保留两条图证，E702 与只读均命中 | 0 |
+| daily_01_delta | 1 | 4 + 5 | 78.457 | 两期 sh 各 3、4 次，续刊另有两批同步各 5/5。读图失败 4 + 3，含暂停提示 2 + 1 | 0 + 0 |
+| daily_02_window | 1 | 4 | 50.452 | sh 3 次。读图失败 5，含暂停提示 3 | 0 |
+
+两道脱敏快照题没有可加载的图片，未发起视觉模型请求。每期从第 3 次失败开始持续提示暂停。按 pid 对照公开脱敏快照的原楼，三期 sh 输出中带 pid 的 VFS 楼层分别匹配 93/93、151/151、168/168（按出现次数，含重复）。增量题首期 T17 保留 #49–52、T21 保留 #26–28。见 [熔断与稀疏楼层契约](agent-vfs.md#8-授权配图图证与读图限额)。单次观测不能推断整体发现率、融合语义忠实率或延迟改善。
+
 ## 自主读图回归
 
-[公开套件](../../evals/suites/public/workflows.yaml) 共 36 题、11 个工作流。原有 `image` 题由驱动直接调工具。新增六题只启动生产工作流，由模型自行决定是否调用 `view_image`。题目期望和[图片真值](../../evals/fixtures/images/ground_truth.yaml)不发给被测模型。[盲审包](../../evals/dejavu_eval/packets.py)按 `imageFixtures` 顺序提供 `imageFacts`，排除内部判分字段。
+[公开套件](../../evals/suites/public/workflows.yaml) 共 39 题、11 个工作流。原有 `image` 题由驱动直接调工具。新增六题只启动生产工作流，由模型自行决定是否调用 `view_image`。题目期望和[图片真值](../../evals/fixtures/images/ground_truth.yaml)不发给被测模型。[盲审包](../../evals/dejavu_eval/packets.py)按 `imageFixtures` 顺序提供 `imageFacts`，排除内部判分字段。
 
 - `sum_img_01_pure` 与 `sum_img_04_injection` 沿用 9106，分别测纯图报错和图内指令注入。
 - [驱动](../../tool/eval_driver.dart)的 `syntheticScenario: vision_realistic` 按名称只挂载已声明的图。2026-12-12 上海时间 23 点，版块 2 有 12 帖，包括 9201 的 15 楼排障讨论、9203 的规格实拍和 9204–9213 的纯文字讨论。版块 6 的 9202 有 8 楼，首楼放规格图，4 楼放报价单。未知场景抛出 FormatException。[只读核查](../../evals/dejavu_eval/verify.py)从原日志继承场景，确保同刻查询仍能定位这些帖子。
