@@ -1433,9 +1433,9 @@ void main() {
         await tester.pump();
         await tester.longPress(find.byType(EditorialFeedRow));
         await tester.pumpAndSettle();
-        expect(find.text('后台生成脉络总结（留在版块继续逛）'), findsOneWidget);
+        expect(find.text('后台生成脉络总结'), findsOneWidget);
         expect(find.text('打开帖子并展开 AI 工作室'), findsOneWidget);
-        await tester.tap(find.text('后台生成脉络总结（留在版块继续逛）'));
+        await tester.tap(find.text('后台生成脉络总结'));
         await tester.pumpAndSettle();
         expect(bgCalled, isTrue);
 

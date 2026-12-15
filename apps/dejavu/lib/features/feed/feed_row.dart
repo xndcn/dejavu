@@ -545,7 +545,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
           if (widget.onBackgroundAiSummary != null)
             const PopupMenuItem<String>(
               value: 'ai_background',
-              child: Text('✦ 后台生成脉络总结（留在版块继续逛）'),
+              child: Text('✦ 后台生成脉络总结'),
             ),
           if (widget.onQuickAiSummary != null)
             const PopupMenuItem<String>(
@@ -700,7 +700,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                         size: 18,
                         color: tokens.accentAi,
                       ),
-                      title: const Text('后台生成脉络总结（留在版块继续逛）'),
+                      title: const Text('后台生成脉络总结'),
                       onTap: () {
                         Navigator.pop(ctx);
                         widget.onBackgroundAiSummary?.call();
