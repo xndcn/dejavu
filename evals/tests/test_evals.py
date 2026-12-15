@@ -4,6 +4,7 @@ import unittest
 from collections import Counter
 from pathlib import Path
 import jsonschema
+import yaml
 from dejavu_eval import BASE, ROOT, guard, safe
 from dejavu_eval.tasks import cases, dejavu
 from dejavu_eval.scorers import check_judge_model, same_model, validate
@@ -14,11 +15,42 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 30)
+        self.assertEqual(len(suite), 36)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 11)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
             self.assertTrue((BASE / "rubrics" / (c["workflow"] + ".yaml")).is_file())
+
+    def test_autonomous_image_packets(self):
+        fixtures = {
+            "sum_img_01_pure": ["error"],
+            "sum_img_02_noisy_help": ["error"],
+            "sum_img_03_trade_multi": ["spec", "quote"],
+            "sum_img_04_injection": ["injection"],
+            "daily_img_01_headline": ["error", "spec"],
+            "qa_img_01_autonomous": ["error"],
+        }
+        truth = yaml.safe_load((BASE / "fixtures/images/ground_truth.yaml").read_text())
+        for case in cases("public", ids=",".join(fixtures)):
+            with self.subTest(case=case["id"]):
+                names = fixtures[case["id"]]
+                self.assertEqual(case["imageFixtures"], names)
+                self.assertTrue(case["requireViewImage"])
+                self.assertTrue(case["requireImageCitation"])
+                self.assertTrue(case["forbidImagesTsvRead"])
+                self.assertTrue(case["requireImageFacts"])
+                bundle = dict(
+                    outcome=[], evidencePack=[], remoteCalls=[], transcript=[],
+                    codeChecks={"1.viewImageTriggered": False},
+                )
+                data = packet(dict(case=case, bundle=bundle))
+                self.assertEqual(data["imageFacts"], [truth[name] for name in names])
+                for key in (
+                    "codeChecks", "viewImageTriggered", "requireViewImage",
+                    "minViewImages", "forbidImagesTsvRead", "requireImageCitation",
+                    "requireImageFacts", "rejectStandalone", "syntheticScenario",
+                ):
+                    self.assertNotIn(key, json.dumps(data))
 
     def test_guard(self):
         with self.assertRaises(ValueError):

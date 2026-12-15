@@ -28,6 +28,7 @@ async def verify(path, step, query, command):
             "tier",
             "snapshotPath",
             "synthetic",
+            "syntheticScenario",
             "imageFixtures",
             "profiles",
             "persona",

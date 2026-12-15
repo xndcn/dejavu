@@ -96,11 +96,19 @@ Future<Json> runTrial(
     for (final name in strings(spec['imageFixtures']) ?? <String>[])
       SyntheticImageFixture(name),
   ];
-  final snapshot = spec['snapshotPath'] != null
-      ? await ForumSnapshot.read(File(spec['snapshotPath'] as String))
-      : spec['synthetic'] == true || images.isNotEmpty
-      ? syntheticForum(images)
-      : ForumSnapshot.decode(await readForumFixture(base.uri.resolve('tool/')));
+  final snapshot = switch (spec['syntheticScenario']) {
+    'vision_realistic' => syntheticVisionForum(images),
+    null when spec['snapshotPath'] != null => await ForumSnapshot.read(
+      File(spec['snapshotPath'] as String),
+    ),
+    null when spec['synthetic'] == true || images.isNotEmpty => syntheticForum(
+      images,
+    ),
+    null => ForumSnapshot.decode(
+      await readForumFixture(base.uri.resolve('tool/')),
+    ),
+    _ => throw const FormatException('Unknown syntheticScenario'),
+  };
   final at = spec['atUtc'] == null
       ? snapshot.lastInstant
       : DateTime.parse(spec['atUtc'] as String);
@@ -209,6 +217,223 @@ ForumSnapshot syntheticForum(List<SyntheticImageFixture> images) {
       'posts': posts,
     });
   }
+  return ForumSnapshot.decode(
+    gzip.encode(
+      utf8.encode(
+        jsonEncode({
+          'format': ForumSnapshot.format,
+          'fromUtc': from.toIso8601String(),
+          'untilUtc': from.add(const Duration(days: 3)).toIso8601String(),
+          'threads': topics,
+        }),
+      ),
+    ),
+  );
+}
+
+/// Minutes are measured from midnight in Shanghai on December 12.
+ForumSnapshot syntheticVisionForum(List<SyntheticImageFixture> images) {
+  final from = DateTime.utc(2026, 12, 11, 16);
+  final urls = {for (final image in images) image.name: image.url};
+  final topics = <Json>[];
+  void topic(
+    int tid,
+    String title,
+    int start,
+    int end,
+    List<String> lines, {
+    String board = '2',
+    Map<int, String> pictures = const {},
+    Set<int> opReplies = const {},
+  }) {
+    final op = '${tid - 8500}';
+    final posts = <Json>[];
+    for (final (i, text) in lines.indexed) {
+      final floor = i + 1;
+      final uid = i == 0 || opReplies.contains(floor) ? op : '${800 + i}';
+      final minute = start + (end - start) * i ~/ (lines.length - 1);
+      posts.add({
+        'id': '$tid${100 + i}',
+        'uid': uid,
+        'name': '样本$uid',
+        'page': 1,
+        'floor': floor,
+        'time': from.add(Duration(minutes: minute)).millisecondsSinceEpoch,
+        'content': ContentCodec.toJson(
+          Content([
+            TextBlock([TextRun(text)]),
+            if (urls[pictures[floor]] case final String url)
+              ImageBlock(url: url),
+          ]),
+        ),
+      });
+    }
+    topics.add({
+      'meta': ThreadSummary(
+        id: '$tid',
+        boardId: board,
+        title: title,
+        authorName: '样本$op',
+        authorId: op,
+        createdDate: from.add(Duration(minutes: start)),
+        replyCount: posts.length - 1,
+        viewCount: posts.length * 17,
+        hasImage: pictures.values.any(urls.containsKey),
+        lastPostAt: from.add(Duration(minutes: end)),
+        lastPosterName: posts.last['name'] as String,
+      ).toJson(),
+      'posts': posts,
+    });
+  }
+
+  topic(
+    9201,
+    '夜间冷备任务异常中断，排查无果求助',
+    480,
+    780,
+    [
+      '昨晚自动备份跑了一半就卡停了，控制台截图放附件里，麻烦懂行的帮看看是什么问题。',
+      'USB 线松了吧？先换根短的试试。',
+      '前置口供电可能不太够，插主板后面呢？',
+      '有没有开硬盘定时休眠？我这边唤醒特别慢。',
+      '先翻一下杀软的拦截记录，夜里可能正好全盘扫描。',
+      '任务是用哪个账户跑的？看看 NTFS 权限给齐没有。',
+      '昨晚系统推更新了，会不会半夜自己重启了？',
+      '冷备也怕冷，给机箱盖床被子吧。',
+      '楼上别闹，先查查盘的健康信息。',
+      '每次都停在同一个文件吗？路径太深我踩过坑。',
+      '如果是扩展坞接的，建议先把坞绕开。',
+      '计划任务有超时自动结束的选项，看看勾没勾。',
+      '目标盘还有多少空闲空间？',
+      '可以挑个小目录手动跑一遍，留一份详细日志。',
+      '先别动原件，等楼主补一下系统和备份软件版本。',
+    ],
+    pictures: {1: 'error'},
+  );
+  topic(
+    9202,
+    '出一台闲置 Q17 便携盘，成色和单据见图',
+    540,
+    840,
+    [
+      '搬家清理闲置，具体配置标签拍在首楼图里，看上直接问。',
+      '哪档配置？手机上图有点小。',
+      '麻烦明盘，外地包邮吗？',
+      '补上当时门店报价单截图，按图里实付价出，运费规则也在图上。',
+      '诚心要，能再让点吗？',
+      '走平台还是先款？',
+      '同款路过，帮顶一下。',
+      '同城在哪边，今晚能自提不？',
+    ],
+    board: '6',
+    pictures: {1: 'spec', 4: 'quote'},
+    opReplies: {4},
+  );
+  topic(
+    9203,
+    '新入的 Q17 外置盘参数实拍，这版接口够用吗',
+    600,
+    810,
+    [
+      '刚拆箱，盒身完整规格标签见图，大家看看这套接口和容量够不够日常剪辑。',
+      '先试试长时间导出，摸摸外壳烫不烫。',
+      '我把盘架空了，下面留点风道。',
+      '剪完当天就往家里再备一份，出门丢过盘的教训。',
+      '素材和缓存我习惯分开存。',
+      '原片别只留在随身盘里，定期抽几个工程恢复看看。',
+    ],
+    pictures: {1: 'spec'},
+  );
+
+  topic(9204, '老路由器刷完固件，隔墙反倒慢了', 420, 760, [
+    '书房原来能跑满宽带，升级后只剩一半，位置没动。',
+    '先看协商速率。',
+    '是不是连到低频段了？',
+    '自动信道容易撞邻居。',
+    '把两个频段分开试。',
+    '升级后保留配置了吗？',
+    '老配置有时不兼容。',
+    '我家那台重置后好了。',
+    '记得先导出拨号设置。',
+    '有线测速正常吗？',
+    '隔墙看天线方向也有影响。',
+    '同款，关掉智能漫游试试。',
+    '我等下个稳定版再升。',
+  ]);
+  topic(9205, '冬天手冲想喝点坚果香', 450, 625, [
+    '最近浅烘喝腻了，求一款放凉也不酸的豆子。',
+    '试试中深烘巴西。',
+    '我会加一点热奶。',
+    '厚瓷杯最好先温杯。',
+  ]);
+  topic(9206, '双屏校色后白底终于接近了', 495, 855, [
+    '两块屏先调到相近亮度再校，文档拖过去没那么突兀了。',
+    '环境光固定了吗？',
+    '窗边白天晚上差别挺大。',
+    '记得关掉护眼模式。',
+    '副屏年头长了会发黄。',
+    '系统里能分别选配置文件吗？',
+    '可以，先点对应显示器。',
+    '有些看图软件不认配置。',
+    '拿同一张灰阶图对一下。',
+    '借个校色仪比自己买划算。',
+  ]);
+  topic(9207, '家里宽带换光猫后还能保留公网地址吗', 510, 820, [
+    '预约了上门换设备，担心回家访问相册受影响。',
+    '先问装维套餐有没有变。',
+    '我换完重新拨号地址就变了。',
+    '动态地址可以配域名。',
+    '确认一下新猫是不是桥接。',
+    '我家现在用新版协议了。',
+    '手机流量下也得测一遍。',
+    '相册别直接暴露在外面。',
+  ]);
+  topic(9208, '机箱风扇低速有嗡嗡声', 535, 715, [
+    '夜里很明显，调快一点反而安静。',
+    '试试避开共振转速。',
+    '侧板按住还有吗？',
+    '我换了软钉有改善。',
+    '也看看防尘网松没松。',
+  ]);
+  topic(9209, '出差用的便携屏支架怎么选', 560, 735, [
+    '折叠皮套放在小桌板上总往后倒。',
+    '平板用的金属架就行。',
+    '底座要有防滑条。',
+    '注意别挡住侧面插头。',
+  ]);
+  topic(9210, '周末沿河徒步，哪段方便补给', 580, 870, [
+    '准备从南桥出发慢慢走，带小朋友，想中途歇一次。',
+    '过桥有个便利店。',
+    '东岸步道在修。',
+    '西岸树荫多。',
+    '码头旁有长椅。',
+    '上午风挺大的。',
+    '推车走西岸更平整。',
+    '回程可以坐公交。',
+    '沿途骑车的人多，过路口慢点。',
+  ]);
+  topic(9211, '办公室换静音轴后手感发闷', 610, 805, [
+    '原来用段落轴，想安静又想留一点反馈。',
+    '买个试轴器先。',
+    '静音垫到底会软一些。',
+    '也可以试试轻段落。',
+    '大键的声音更容易被同事听见。',
+  ]);
+  topic(9212, '家里几部手机的照片怎么归档', 635, 845, [
+    '同一天拍的照片文件名老冲突，想找个好整理的办法。',
+    '我按设备先分目录。',
+    '可以按拍摄时间改名。',
+    '聊天软件转过的可能没时间信息。',
+    '重名时加个流水号。',
+    '去重前先留原件。',
+    '实况照片要连着视频一起存。',
+  ]);
+  topic(9213, '台灯调暗后手机拍出横纹', 660, 840, [
+    '同一个位置调亮就看不见了，能靠手机判断频闪吗？',
+    '和快门有关。',
+    '同灯换一部手机横纹就变了。',
+    '想要定量结果还是得借仪器。',
+  ]);
   return ForumSnapshot.decode(
     gzip.encode(
       utf8.encode(

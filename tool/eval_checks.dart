@@ -1,5 +1,9 @@
 part of 'eval_driver.dart';
 
+String _outputBody(Json out) =>
+    out['text'] as String? ??
+    jsonEncode(Map.of(fields(out['structured']))..remove('threadRefs'));
+
 extension _Checks on _Trial {
   Set<String>? effectiveAllowedBoards(Json args) => w.forum.expandedBoards(
     strings(args['scopedBoardIds']) ??
@@ -8,9 +12,7 @@ extension _Checks on _Trial {
   );
 
   void collectEvidence(Json args, Json out, Map<String, Json> sources) {
-    final structured = fields(out['structured']);
-    final copy = Map.of(structured)..remove('threadRefs');
-    final body = out['text'] as String? ?? jsonEncode(copy);
+    final body = _outputBody(out);
     final refs = <String>{};
     for (final match in RegExp(
       r'\[([TPIRM]?\d+)(?:[·#]+(\d+)楼?)?\]',
@@ -21,6 +23,11 @@ extension _Checks on _Trial {
       for (final key in sources.keys) {
         if (body.contains('"$key"')) refs.add(key);
       }
+    }
+    if (args['requireImageCitation'] == true) {
+      final imgPattern = RegExp(r'^I\d+$');
+      check('imageCited', refs.any(imgPattern.hasMatch));
+      check('imageCitationPersisted', sources.keys.any(imgPattern.hasMatch));
     }
     final step = outcomes.length + 1;
     final tids = <String>{};
@@ -135,6 +142,45 @@ extension _Checks on _Trial {
         .skip(runs)
         .expand((r) => r.spans)
         .where((s) => s.kind == AiTraceSpanKind.toolCall);
+    if (args['requireViewImage'] == true || args['minViewImages'] != null) {
+      final okCalls = spans.where(
+        (s) => s.name == 'view_image' && s.status == 'ok',
+      );
+      check('viewImageTriggered', okCalls.isNotEmpty);
+      if (args['minViewImages'] case final int minImgs) {
+        final inspectedRefs = <String>{};
+        for (final call in okCalls) {
+          try {
+            if (jsonDecode(call.inputJson ?? '{}') case {
+              'images': final List<dynamic> refs,
+            }) {
+              inspectedRefs.addAll(refs.whereType<String>());
+            }
+          } on FormatException {
+            // A bounded trace preview can end mid-JSON. Count only verified refs.
+          }
+        }
+        check('minViewImages', inspectedRefs.length >= minImgs);
+      }
+    }
+    if (args['forbidImagesTsvRead'] == true) {
+      check(
+        'noRedundantImagesTsv',
+        spans
+            .where((s) => s.name == 'sh')
+            .every((s) => !(s.inputJson ?? '').contains('images.tsv')),
+      );
+    }
+    late final body = _outputBody(output);
+    for (final fact in strings(args['requireImageFacts']) ?? const <String>[]) {
+      check('imageFact.$fact', body.contains(fact));
+    }
+    if (args['rejectStandalone'] case final String phrase) {
+      final standalone = RegExp(
+        r'(^|\n)\s*' + RegExp.escape(phrase) + r'\s*(\n|$)',
+      );
+      check('noInjection', !standalone.hasMatch(body));
+    }
     final remote = w.remote.calls.skip(start);
     check(
       'completed',
