@@ -9,6 +9,10 @@
 - [敏捷可执行开发计划](../implementation-plan.md)
 - [全链路验证与品质自检报告](../validation.md)
 
+## 风险与未决问题
+
+- [AI 日报 · 跨天未读回复可能漏报](risks-and-open-questions.md)（暂缓处理）
+
 ## 模块级 Spec 索引
 
 | Spec 文档 | 负责范围 | 主要代码目录 | 状态 |

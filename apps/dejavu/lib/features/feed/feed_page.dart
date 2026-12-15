@@ -1476,8 +1476,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     final repo = ref.read(forumRepositoryProvider);
     String? firstPostId;
     try {
-      final cached = await repo.loadCachedThreadPages(thread.id);
-      final p1 = cached[1];
+      final p1 = (await repo.cachedFirstPage(thread.id))?.posts;
       if (p1 != null && p1.isNotEmpty) {
         firstPostId =
             (p1.where((p) => p.floor == 1).firstOrNull ?? p1.first).id;

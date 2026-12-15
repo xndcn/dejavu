@@ -504,6 +504,12 @@ abstract class AgentForumContext {
     return peeked.posts;
   }
 
+  /// Empty when the backing store has no original page index.
+  Future<Map<int, List<Post>>> groupCachedThreadPages(
+    String threadId,
+    List<Post> posts,
+  ) async => const {};
+
   /// Reads incremental new replies after [sincePostId] (or local read_state).
   Future<({ThreadSummary? meta, List<Post> posts, String? sincePostId})>
   readThreadDelta(
@@ -749,11 +755,14 @@ abstract class AgentForumContext {
     List<String> threadIds,
   ) async => const <String, ThreadReadCursor>{};
 
-  /// Loads posts for [threadId], optionally doing polite network sync when
-  /// [allowNetwork] is true and cached posts do not yet cover the latest replies.
+  /// [sinceFloor] is exclusive. [startPageHint] suggests another page to
+  /// sample, never a coverage or read cutoff. [includeOp] requests context.
+  /// With [allowNetwork] disabled, read local posts only.
   Future<List<Post>> ensureThreadPostsForRange(
     String threadId, {
     int? sinceFloor,
+    int? startPageHint,
+    bool includeOp = true,
     bool allowNetwork = true,
     LlmCancelToken? cancelToken,
   }) async {

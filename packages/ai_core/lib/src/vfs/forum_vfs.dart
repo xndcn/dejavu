@@ -800,6 +800,18 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     return (meta: meta, posts: posts);
   }
 
+  Future<Map<int, List<Post>>> _pages(String tid, List<Post> posts) async {
+    final indexed = await forum.groupCachedThreadPages(tid, posts);
+    if (indexed.isNotEmpty) return indexed;
+    return {
+      for (var i = 0; i < posts.length; i += _pageSize)
+        i ~/ _pageSize + 1: posts.sublist(
+          i,
+          (i + _pageSize).clamp(0, posts.length),
+        ),
+    };
+  }
+
   Future<VfsEntry?> _statThreads(List<String> segs, String norm) async {
     if (segs.length == 1) {
       return const VfsEntry(
@@ -869,10 +881,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
     if (segs.length == 4 && segs[2] == 'pages') {
       final pageNum = _parsePageFileName(segs[3]);
       if (pageNum == null) return null;
-      final totalCachedPages = data.posts.isEmpty
-          ? 0
-          : ((data.posts.length - 1) ~/ _pageSize) + 1;
-      if (pageNum < 1 || pageNum > totalCachedPages) return null;
+      if (!(await _pages(tid, data.posts)).containsKey(pageNum)) return null;
       return VfsEntry(
         name: segs[3],
         path: '/threads/$tid/pages/${segs[3]}',
@@ -954,11 +963,9 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       ];
     }
     if (segs.length == 3 && segs[2] == 'pages') {
-      final totalPages = data.posts.isEmpty
-          ? 0
-          : ((data.posts.length - 1) ~/ _pageSize) + 1;
+      final pages = await _pages(tid, data.posts);
       return <VfsEntry>[
-        for (var p = 1; p <= totalPages; p++)
+        for (final p in pages.keys)
           VfsEntry(
             name: 'p${p.toString().padLeft(2, '0')}.md',
             path: '/threads/$tid/pages/p${p.toString().padLeft(2, '0')}.md',
@@ -1092,9 +1099,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
 
     if (segs.length == 3 && file == 'meta.md') {
       final meta = data.meta;
-      final cachedPages = data.posts.isEmpty
-          ? 0
-          : ((data.posts.length - 1) ~/ _pageSize) + 1;
+      final cachedPages = (await _pages(tid, data.posts)).length;
       final notes = await forum.loadLocalPostNotes(threadId: tid, limit: 20);
       final hls = await forum.loadLocalPostHighlights(threadId: tid, limit: 20);
       final sums = await forum.loadCachedSummaries(threadId: tid, limit: 1);
@@ -1141,10 +1146,22 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       if (data.posts.isEmpty) {
         return '<!-- cite: [${cite.key}] tid=$tid -->\n(暂无本地缓存楼层，请调用 forum_sync fetch_thread 拉取)\n';
       }
-      final opAuthorId = data.posts.first.authorId;
+      final opAuthorId =
+          data.posts.where((p) => p.floor == 1).firstOrNull?.authorId ??
+          data.meta?.authorId;
       final opPosts = data.posts
-          .where((p) => p.authorId == opAuthorId || p.floor == 1)
+          .where(
+            (p) =>
+                p.floor == 1 ||
+                (opAuthorId != null &&
+                    opAuthorId.isNotEmpty &&
+                    opAuthorId != '0' &&
+                    p.authorId == opAuthorId),
+          )
           .toList();
+      if (opPosts.isEmpty) {
+        return '<!-- cite: [${cite.key}] tid=$tid -->\n(暂无已确认的楼主发言，请先同步首页)\n';
+      }
       final compressed = _compressWithFloorTracking(
         tid,
         opPosts,
@@ -1179,16 +1196,14 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
       if (pageNum == null || pageNum < 1) {
         throw VfsException('ENOENT', 'Invalid page filename', path: norm);
       }
-      final start = (pageNum - 1) * _pageSize;
-      if (start >= data.posts.length) {
+      final slice = (await _pages(tid, data.posts))[pageNum];
+      if (slice == null) {
         throw VfsException(
           'ENOENT',
-          'Page $pageNum not cached (cached posts: ${data.posts.length}); call forum_sync fetch_thread',
+          'Page $pageNum not cached; call forum_sync fetch_thread',
           path: norm,
         );
       }
-      final end = (start + _pageSize).clamp(0, data.posts.length);
-      final slice = data.posts.sublist(start, end);
       final compressed = _compressWithFloorTracking(
         tid,
         slice,
@@ -1198,8 +1213,7 @@ Use `/boards/${board.id}/recent.tsv` for recent cached threads, or query `sql` w
         citeKey: cite.key,
         tid: tid,
         title: data.meta?.title ?? '帖子 #$tid',
-        subtitle:
-            'Page $pageNum (posts ${start + 1}..$end of ${data.posts.length})',
+        subtitle: 'Page $pageNum (${slice.length} cached posts)',
         compressed: compressed,
       );
     }

@@ -44,7 +44,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 24;
+  int get schemaVersion => 25;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -354,6 +354,25 @@ class DejavuDatabase extends _$DejavuDatabase {
         await _createTableIfMissing(m, name, table);
         await _addColumnIfMissing(m, name, table, table.origin, 'origin');
         await _addColumnIfMissing(m, name, table, table.aiMode, 'ai_mode');
+      }
+      if (from < 25) {
+        const name = 'read_state';
+        final table = readStateTable;
+        await _createTableIfMissing(m, name, table);
+        await _addColumnIfMissing(
+          m,
+          name,
+          table,
+          table.lastTailPage,
+          'last_tail_page',
+        );
+        await _addColumnIfMissing(
+          m,
+          name,
+          table,
+          table.lastTailPostId,
+          'last_tail_post_id',
+        );
       }
     },
     beforeOpen: (details) async {

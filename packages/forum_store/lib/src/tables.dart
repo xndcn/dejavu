@@ -123,6 +123,8 @@ class ReadStateTable extends Table {
   IntColumn get lastReadSortKey => integer().nullable()();
   IntColumn get lastOpenedAtMs => integer()();
   IntColumn get lastReadReplyCount => integer().nullable()();
+  IntColumn get lastTailPage => integer().nullable()();
+  TextColumn get lastTailPostId => text().nullable()();
   IntColumn get activeSeconds => integer().withDefault(const Constant(0))();
 
   @override

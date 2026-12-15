@@ -3351,6 +3351,28 @@ class $ReadStateTableTable extends ReadStateTable
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _lastTailPageMeta = const VerificationMeta(
+    'lastTailPage',
+  );
+  @override
+  late final GeneratedColumn<int> lastTailPage = GeneratedColumn<int>(
+    'last_tail_page',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _lastTailPostIdMeta = const VerificationMeta(
+    'lastTailPostId',
+  );
+  @override
+  late final GeneratedColumn<String> lastTailPostId = GeneratedColumn<String>(
+    'last_tail_post_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _activeSecondsMeta = const VerificationMeta(
     'activeSeconds',
   );
@@ -3371,6 +3393,8 @@ class $ReadStateTableTable extends ReadStateTable
     lastReadSortKey,
     lastOpenedAtMs,
     lastReadReplyCount,
+    lastTailPage,
+    lastTailPostId,
     activeSeconds,
   ];
   @override
@@ -3439,6 +3463,24 @@ class $ReadStateTableTable extends ReadStateTable
         ),
       );
     }
+    if (data.containsKey('last_tail_page')) {
+      context.handle(
+        _lastTailPageMeta,
+        lastTailPage.isAcceptableOrUnknown(
+          data['last_tail_page']!,
+          _lastTailPageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_tail_post_id')) {
+      context.handle(
+        _lastTailPostIdMeta,
+        lastTailPostId.isAcceptableOrUnknown(
+          data['last_tail_post_id']!,
+          _lastTailPostIdMeta,
+        ),
+      );
+    }
     if (data.containsKey('active_seconds')) {
       context.handle(
         _activeSecondsMeta,
@@ -3481,6 +3523,14 @@ class $ReadStateTableTable extends ReadStateTable
         DriftSqlType.int,
         data['${effectivePrefix}last_read_reply_count'],
       ),
+      lastTailPage: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_tail_page'],
+      ),
+      lastTailPostId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}last_tail_post_id'],
+      ),
       activeSeconds: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}active_seconds'],
@@ -3501,6 +3551,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   final int? lastReadSortKey;
   final int lastOpenedAtMs;
   final int? lastReadReplyCount;
+  final int? lastTailPage;
+  final String? lastTailPostId;
   final int activeSeconds;
   const ReadStateRow({
     required this.siteId,
@@ -3509,6 +3561,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     this.lastReadSortKey,
     required this.lastOpenedAtMs,
     this.lastReadReplyCount,
+    this.lastTailPage,
+    this.lastTailPostId,
     required this.activeSeconds,
   });
   @override
@@ -3525,6 +3579,12 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     map['last_opened_at_ms'] = Variable<int>(lastOpenedAtMs);
     if (!nullToAbsent || lastReadReplyCount != null) {
       map['last_read_reply_count'] = Variable<int>(lastReadReplyCount);
+    }
+    if (!nullToAbsent || lastTailPage != null) {
+      map['last_tail_page'] = Variable<int>(lastTailPage);
+    }
+    if (!nullToAbsent || lastTailPostId != null) {
+      map['last_tail_post_id'] = Variable<String>(lastTailPostId);
     }
     map['active_seconds'] = Variable<int>(activeSeconds);
     return map;
@@ -3544,6 +3604,12 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadReplyCount: lastReadReplyCount == null && nullToAbsent
           ? const Value.absent()
           : Value(lastReadReplyCount),
+      lastTailPage: lastTailPage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastTailPage),
+      lastTailPostId: lastTailPostId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(lastTailPostId),
       activeSeconds: Value(activeSeconds),
     );
   }
@@ -3560,6 +3626,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadSortKey: serializer.fromJson<int?>(json['lastReadSortKey']),
       lastOpenedAtMs: serializer.fromJson<int>(json['lastOpenedAtMs']),
       lastReadReplyCount: serializer.fromJson<int?>(json['lastReadReplyCount']),
+      lastTailPage: serializer.fromJson<int?>(json['lastTailPage']),
+      lastTailPostId: serializer.fromJson<String?>(json['lastTailPostId']),
       activeSeconds: serializer.fromJson<int>(json['activeSeconds']),
     );
   }
@@ -3573,6 +3641,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       'lastReadSortKey': serializer.toJson<int?>(lastReadSortKey),
       'lastOpenedAtMs': serializer.toJson<int>(lastOpenedAtMs),
       'lastReadReplyCount': serializer.toJson<int?>(lastReadReplyCount),
+      'lastTailPage': serializer.toJson<int?>(lastTailPage),
+      'lastTailPostId': serializer.toJson<String?>(lastTailPostId),
       'activeSeconds': serializer.toJson<int>(activeSeconds),
     };
   }
@@ -3584,6 +3654,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     Value<int?> lastReadSortKey = const Value.absent(),
     int? lastOpenedAtMs,
     Value<int?> lastReadReplyCount = const Value.absent(),
+    Value<int?> lastTailPage = const Value.absent(),
+    Value<String?> lastTailPostId = const Value.absent(),
     int? activeSeconds,
   }) => ReadStateRow(
     siteId: siteId ?? this.siteId,
@@ -3598,6 +3670,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     lastReadReplyCount: lastReadReplyCount.present
         ? lastReadReplyCount.value
         : this.lastReadReplyCount,
+    lastTailPage: lastTailPage.present ? lastTailPage.value : this.lastTailPage,
+    lastTailPostId: lastTailPostId.present
+        ? lastTailPostId.value
+        : this.lastTailPostId,
     activeSeconds: activeSeconds ?? this.activeSeconds,
   );
   ReadStateRow copyWithCompanion(ReadStateTableCompanion data) {
@@ -3616,6 +3692,12 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
       lastReadReplyCount: data.lastReadReplyCount.present
           ? data.lastReadReplyCount.value
           : this.lastReadReplyCount,
+      lastTailPage: data.lastTailPage.present
+          ? data.lastTailPage.value
+          : this.lastTailPage,
+      lastTailPostId: data.lastTailPostId.present
+          ? data.lastTailPostId.value
+          : this.lastTailPostId,
       activeSeconds: data.activeSeconds.present
           ? data.activeSeconds.value
           : this.activeSeconds,
@@ -3631,6 +3713,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
           ..write('lastReadSortKey: $lastReadSortKey, ')
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
           ..write('lastReadReplyCount: $lastReadReplyCount, ')
+          ..write('lastTailPage: $lastTailPage, ')
+          ..write('lastTailPostId: $lastTailPostId, ')
           ..write('activeSeconds: $activeSeconds')
           ..write(')'))
         .toString();
@@ -3644,6 +3728,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     lastReadSortKey,
     lastOpenedAtMs,
     lastReadReplyCount,
+    lastTailPage,
+    lastTailPostId,
     activeSeconds,
   );
   @override
@@ -3656,6 +3742,8 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
           other.lastReadSortKey == this.lastReadSortKey &&
           other.lastOpenedAtMs == this.lastOpenedAtMs &&
           other.lastReadReplyCount == this.lastReadReplyCount &&
+          other.lastTailPage == this.lastTailPage &&
+          other.lastTailPostId == this.lastTailPostId &&
           other.activeSeconds == this.activeSeconds);
 }
 
@@ -3666,6 +3754,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   final Value<int?> lastReadSortKey;
   final Value<int> lastOpenedAtMs;
   final Value<int?> lastReadReplyCount;
+  final Value<int?> lastTailPage;
+  final Value<String?> lastTailPostId;
   final Value<int> activeSeconds;
   final Value<int> rowid;
   const ReadStateTableCompanion({
@@ -3675,6 +3765,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     this.lastReadSortKey = const Value.absent(),
     this.lastOpenedAtMs = const Value.absent(),
     this.lastReadReplyCount = const Value.absent(),
+    this.lastTailPage = const Value.absent(),
+    this.lastTailPostId = const Value.absent(),
     this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   });
@@ -3685,6 +3777,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     this.lastReadSortKey = const Value.absent(),
     required int lastOpenedAtMs,
     this.lastReadReplyCount = const Value.absent(),
+    this.lastTailPage = const Value.absent(),
+    this.lastTailPostId = const Value.absent(),
     this.activeSeconds = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : siteId = Value(siteId),
@@ -3697,6 +3791,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Expression<int>? lastReadSortKey,
     Expression<int>? lastOpenedAtMs,
     Expression<int>? lastReadReplyCount,
+    Expression<int>? lastTailPage,
+    Expression<String>? lastTailPostId,
     Expression<int>? activeSeconds,
     Expression<int>? rowid,
   }) {
@@ -3708,6 +3804,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
       if (lastOpenedAtMs != null) 'last_opened_at_ms': lastOpenedAtMs,
       if (lastReadReplyCount != null)
         'last_read_reply_count': lastReadReplyCount,
+      if (lastTailPage != null) 'last_tail_page': lastTailPage,
+      if (lastTailPostId != null) 'last_tail_post_id': lastTailPostId,
       if (activeSeconds != null) 'active_seconds': activeSeconds,
       if (rowid != null) 'rowid': rowid,
     });
@@ -3720,6 +3818,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Value<int?>? lastReadSortKey,
     Value<int>? lastOpenedAtMs,
     Value<int?>? lastReadReplyCount,
+    Value<int?>? lastTailPage,
+    Value<String?>? lastTailPostId,
     Value<int>? activeSeconds,
     Value<int>? rowid,
   }) {
@@ -3730,6 +3830,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
       lastReadSortKey: lastReadSortKey ?? this.lastReadSortKey,
       lastOpenedAtMs: lastOpenedAtMs ?? this.lastOpenedAtMs,
       lastReadReplyCount: lastReadReplyCount ?? this.lastReadReplyCount,
+      lastTailPage: lastTailPage ?? this.lastTailPage,
+      lastTailPostId: lastTailPostId ?? this.lastTailPostId,
       activeSeconds: activeSeconds ?? this.activeSeconds,
       rowid: rowid ?? this.rowid,
     );
@@ -3756,6 +3858,12 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     if (lastReadReplyCount.present) {
       map['last_read_reply_count'] = Variable<int>(lastReadReplyCount.value);
     }
+    if (lastTailPage.present) {
+      map['last_tail_page'] = Variable<int>(lastTailPage.value);
+    }
+    if (lastTailPostId.present) {
+      map['last_tail_post_id'] = Variable<String>(lastTailPostId.value);
+    }
     if (activeSeconds.present) {
       map['active_seconds'] = Variable<int>(activeSeconds.value);
     }
@@ -3774,6 +3882,8 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
           ..write('lastReadSortKey: $lastReadSortKey, ')
           ..write('lastOpenedAtMs: $lastOpenedAtMs, ')
           ..write('lastReadReplyCount: $lastReadReplyCount, ')
+          ..write('lastTailPage: $lastTailPage, ')
+          ..write('lastTailPostId: $lastTailPostId, ')
           ..write('activeSeconds: $activeSeconds, ')
           ..write('rowid: $rowid')
           ..write(')'))
@@ -21975,6 +22085,8 @@ typedef $$ReadStateTableTableCreateCompanionBuilder =
       Value<int?> lastReadSortKey,
       required int lastOpenedAtMs,
       Value<int?> lastReadReplyCount,
+      Value<int?> lastTailPage,
+      Value<String?> lastTailPostId,
       Value<int> activeSeconds,
       Value<int> rowid,
     });
@@ -21986,6 +22098,8 @@ typedef $$ReadStateTableTableUpdateCompanionBuilder =
       Value<int?> lastReadSortKey,
       Value<int> lastOpenedAtMs,
       Value<int?> lastReadReplyCount,
+      Value<int?> lastTailPage,
+      Value<String?> lastTailPostId,
       Value<int> activeSeconds,
       Value<int> rowid,
     });
@@ -22026,6 +22140,16 @@ class $$ReadStateTableTableFilterComposer
 
   ColumnFilters<int> get lastReadReplyCount => $composableBuilder(
     column: $table.lastReadReplyCount,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastTailPage => $composableBuilder(
+    column: $table.lastTailPage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get lastTailPostId => $composableBuilder(
+    column: $table.lastTailPostId,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -22074,6 +22198,16 @@ class $$ReadStateTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get lastTailPage => $composableBuilder(
+    column: $table.lastTailPage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get lastTailPostId => $composableBuilder(
+    column: $table.lastTailPostId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get activeSeconds => $composableBuilder(
     column: $table.activeSeconds,
     builder: (column) => ColumnOrderings(column),
@@ -22112,6 +22246,16 @@ class $$ReadStateTableTableAnnotationComposer
 
   GeneratedColumn<int> get lastReadReplyCount => $composableBuilder(
     column: $table.lastReadReplyCount,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastTailPage => $composableBuilder(
+    column: $table.lastTailPage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get lastTailPostId => $composableBuilder(
+    column: $table.lastTailPostId,
     builder: (column) => column,
   );
 
@@ -22164,6 +22308,8 @@ class $$ReadStateTableTableTableManager
                 Value<int?> lastReadSortKey = const Value.absent(),
                 Value<int> lastOpenedAtMs = const Value.absent(),
                 Value<int?> lastReadReplyCount = const Value.absent(),
+                Value<int?> lastTailPage = const Value.absent(),
+                Value<String?> lastTailPostId = const Value.absent(),
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion(
@@ -22173,6 +22319,8 @@ class $$ReadStateTableTableTableManager
                 lastReadSortKey: lastReadSortKey,
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReadReplyCount: lastReadReplyCount,
+                lastTailPage: lastTailPage,
+                lastTailPostId: lastTailPostId,
                 activeSeconds: activeSeconds,
                 rowid: rowid,
               ),
@@ -22184,6 +22332,8 @@ class $$ReadStateTableTableTableManager
                 Value<int?> lastReadSortKey = const Value.absent(),
                 required int lastOpenedAtMs,
                 Value<int?> lastReadReplyCount = const Value.absent(),
+                Value<int?> lastTailPage = const Value.absent(),
+                Value<String?> lastTailPostId = const Value.absent(),
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion.insert(
@@ -22193,6 +22343,8 @@ class $$ReadStateTableTableTableManager
                 lastReadSortKey: lastReadSortKey,
                 lastOpenedAtMs: lastOpenedAtMs,
                 lastReadReplyCount: lastReadReplyCount,
+                lastTailPage: lastTailPage,
+                lastTailPostId: lastTailPostId,
                 activeSeconds: activeSeconds,
                 rowid: rowid,
               ),

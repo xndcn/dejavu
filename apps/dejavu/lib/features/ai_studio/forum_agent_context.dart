@@ -38,6 +38,32 @@ class ForumAgentContext extends AgentForumContext {
 
   @override
   BoardCatalog get catalog => repository.catalog;
+
+  Future<ThreadPage> _page(
+    String threadId,
+    PageLocator at,
+    LlmCancelToken? token, {
+    bool force = false,
+    void Function()? onRefresh,
+  }) async {
+    token?.check();
+    try {
+      final page = await repository.loadThreadPage(
+        threadId,
+        at,
+        force: force,
+        priority: RequestPriority.prefetch,
+        cancellation: token,
+        allowStale: !prePostCheck,
+        onRefresh: onRefresh,
+      );
+      token?.check();
+      return page;
+    } on RequestCancelledException {
+      throw const LlmCancelledException();
+    }
+  }
+
   @override
   Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(
     String threadId, {
@@ -46,64 +72,42 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     cancelToken?.check();
     final meta = await repository.cachedThread(threadId);
-    if (includeTail && prePostCheck) {
-      // Sparse cached pages may be neither the opening nor the latest page.
-      final cachedFirst = await repository.cachedFirstPage(threadId);
-      cancelToken?.check();
-      final first =
-          cachedFirst ??
-          await repository.refreshThreadPage(
-            threadId,
-            const PageNumber(1),
-            priority: RequestPriority.prefetch,
-            cancellation: cancelToken,
-          );
-      cancelToken?.check();
-      final live = first.posts.where((post) => !post.isDeleted).toList();
-      final more =
-          first.totalPages > 1 ||
-          (meta != null && meta.replyCount + 1 > first.posts.length);
-      if (more) {
-        final last = await repository.refreshThreadPage(
-          threadId,
-          const LastPage(),
-          priority: RequestPriority.prefetch,
-          cancellation: cancelToken,
-        );
-        cancelToken?.check();
-        if (last.page != first.page) {
-          live.addAll(last.posts.where((post) => !post.isDeleted));
-        }
-      }
-      return (
-        meta: meta ?? await repository.cachedThread(threadId),
-        posts: live,
-        fromCache: cachedFirst != null && !more,
-      );
-    }
-    final cachedPosts = await repository.loadCachedThreadPosts(threadId);
-    if (cachedPosts.isNotEmpty) {
-      if (!includeTail || cachedPosts.length <= 4) {
-        return (meta: meta, posts: cachedPosts, fromCache: true);
-      }
-      final combined = <Post>[
-        cachedPosts.first,
-        ...cachedPosts.skip(cachedPosts.length - 3),
-      ];
-      return (meta: meta, posts: combined, fromCache: true);
-    }
-
-    // Fallback to polite page 1 fetch under the shared cancel token.
-    cancelToken?.check();
-    final page = await repository.refreshThreadPage(
+    var refreshed = false;
+    void onRefresh() => refreshed = true;
+    final first = await _page(
       threadId,
       const PageNumber(1),
-      priority: RequestPriority.prefetch,
-      cancellation: cancelToken,
+      cancelToken,
+      onRefresh: onRefresh,
     );
-    final resolvedMeta = meta ?? await repository.cachedThread(threadId);
-    final live = page.posts.where((p) => !p.isDeleted).toList();
-    return (meta: resolvedMeta, posts: live, fromCache: false);
+    final live = first.posts.where((p) => !p.isDeleted).toList();
+    if (includeTail &&
+        (first.totalPages > 1 ||
+            (!refreshed &&
+                meta != null &&
+                meta.replyCount + 1 > first.posts.length))) {
+      final last = await _page(
+        threadId,
+        const LastPage(),
+        cancelToken,
+        force: prePostCheck,
+        onRefresh: onRefresh,
+      );
+      if (last.page == first.page) live.clear();
+      final ids = live.map((p) => p.id).toSet();
+      live.addAll(
+        last.posts.where((post) => !post.isDeleted && ids.add(post.id)),
+      );
+    }
+    cancelToken?.check();
+    final posts = includeTail && !prePostCheck && live.length > 4
+        ? [live.first, ...live.skip(live.length - 3)]
+        : live;
+    return (
+      meta: meta ?? await repository.cachedThread(threadId),
+      posts: posts,
+      fromCache: !refreshed,
+    );
   }
 
   @override
@@ -112,26 +116,11 @@ class ForumAgentContext extends AgentForumContext {
     int page, {
     LlmCancelToken? cancelToken,
   }) async {
-    cancelToken?.check();
-    final clampedPage = page < 1 ? 1 : page;
-    ThreadPage? result;
-    await for (final tp in repository.watchThreadPage(
+    final result = await _page(
       threadId,
-      PageNumber(clampedPage),
-      cancellation: cancelToken,
-    )) {
-      result = tp;
-      // Prefer cached page immediately if available without waiting on network.
-      if (tp.posts.isNotEmpty) break;
-    }
-    if (result == null) {
-      final fetched = await repository.refreshThreadPage(
-        threadId,
-        PageNumber(clampedPage),
-        cancellation: cancelToken,
-      );
-      result = fetched;
-    }
+      PageNumber(page < 1 ? 1 : page),
+      cancelToken,
+    );
     return result.posts.where((p) => !p.isDeleted).toList();
   }
 
@@ -246,27 +235,19 @@ class ForumAgentContext extends AgentForumContext {
     String threadId, {
     LlmCancelToken? cancelToken,
   }) async {
-    cancelToken?.check();
-    ThreadPage? result;
-    await for (final tp in repository.watchThreadPage(
-      threadId,
-      const LastPage(),
-      cancellation: cancelToken,
-    )) {
-      result = tp;
-      if (tp.posts.isNotEmpty) break;
-    }
-    result ??= await repository.refreshThreadPage(
-      threadId,
-      const LastPage(),
-      cancellation: cancelToken,
-    );
+    final result = await _page(threadId, const LastPage(), cancelToken);
     return (
       posts: result.posts.where((p) => !p.isDeleted).toList(),
       page: result.page,
       totalPages: result.totalPages,
     );
   }
+
+  @override
+  Future<Map<int, List<Post>>> groupCachedThreadPages(
+    String threadId,
+    List<Post> posts,
+  ) => repository.groupCachedThreadPages(threadId, posts);
 
   @override
   Future<List<Post>> loadCachedThreadPosts(String threadId) async {
@@ -299,42 +280,51 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     cancelToken?.check();
     final progress = await repository.loadReadProgress(threadId);
-    final effectiveSince = sincePostId ?? progress?.lastReadPostId;
-    final meta = await repository.cachedThread(threadId);
-
+    final explicit = sincePostId != null && sincePostId.isNotEmpty;
+    final effectiveSince = explicit ? sincePostId : progress?.lastReadPostId;
     try {
-      final landing = await repository.resolveReplyLanding(
-        threadId,
-        entry: progress,
-        cancellation: cancelToken,
-      );
-      final cached = await repository.loadCachedThreadPosts(threadId);
-      final all = cached.length >= landing.page.posts.length
-          ? cached
-          : landing.page.posts.where((p) => !p.isDeleted).toList();
-      if (effectiveSince != null && effectiveSince.isNotEmpty) {
-        final idx = all.indexWhere((p) => p.id == effectiveSince);
-        if (idx >= 0 && idx + 1 < all.length) {
-          return (
-            meta: meta,
-            posts: all.sublist(idx + 1),
-            sincePostId: effectiveSince,
-          );
+      if (explicit) {
+        final anchor = await _page(
+          threadId,
+          ContainingPost(sincePostId),
+          cancelToken,
+          force: true,
+        );
+        if (anchor.page < anchor.totalPages &&
+            anchor.posts.lastOrNull?.id == sincePostId) {
+          await _page(threadId, PageNumber(anchor.page + 1), cancelToken);
         }
+      } else {
+        await repository.resolveReplyLanding(
+          threadId,
+          entry: progress,
+          refreshTail: true,
+          cancellation: cancelToken,
+        );
       }
-      final newOnes = progress != null
-          ? all.where(progress.isNewReply).toList()
-          : all;
-      return (
-        meta: meta,
-        posts: newOnes.isNotEmpty ? newOnes : landing.page.posts,
-        sincePostId: effectiveSince,
-      );
-    } catch (e) {
-      if (e is LlmCancelledException) rethrow;
-      final cached = await repository.loadCachedThreadPosts(threadId);
-      return (meta: meta, posts: cached, sincePostId: effectiveSince);
+    } on RequestCancelledException {
+      throw const LlmCancelledException();
+    } on ForumException {
+      // An offline fallback must still obey the same cursor.
+      cancelToken?.check();
     }
+    cancelToken?.check();
+    final cached = await repository.loadCachedThreadPosts(threadId);
+    final index = cached.indexWhere((p) => p.id == effectiveSince);
+    final List<Post> delta;
+    if (explicit) {
+      delta = index < 0 ? const [] : cached.sublist(index + 1);
+    } else if (progress != null) {
+      delta = cached.where(progress.isNewReply).toList();
+    } else {
+      delta = cached;
+    }
+    cancelToken?.check();
+    return (
+      meta: await repository.cachedThread(threadId),
+      posts: delta,
+      sincePostId: effectiveSince,
+    );
   }
 
   @override
@@ -865,6 +855,7 @@ class ForumAgentContext extends AgentForumContext {
           lastReadPostId: e.value.lastReadPostId,
           lastReadSortKey: e.value.lastReadSortKey,
           lastReadReplyCount: e.value.lastReadReplyCount,
+          lastTailPage: e.value.lastTailPage,
           activeSeconds: e.value.activeSeconds,
         ),
     };
@@ -874,83 +865,115 @@ class ForumAgentContext extends AgentForumContext {
   Future<List<Post>> ensureThreadPostsForRange(
     String threadId, {
     int? sinceFloor,
+    int? startPageHint,
+    bool includeOp = true,
     bool allowNetwork = true,
     LlmCancelToken? cancelToken,
   }) async {
     cancelToken?.check();
-    var cached = await repository.loadCachedThreadPosts(threadId);
-    if (!allowNetwork) {
-      return cached.where((p) => !p.isDeleted).toList();
-    }
+    final cached = await repository.loadCachedThreadPosts(threadId);
+    cancelToken?.check();
+    if (!allowNetwork) return cached;
+    final pages = Map.of(
+      await repository.groupCachedThreadPages(threadId, cached),
+    );
+    var total = await repository.cachedThreadPageCount(threadId);
     final meta = await repository.cachedThread(threadId);
-    final expectedFloors = meta != null ? meta.replyCount + 1 : 0;
-    final resolved = resolvePostFloors(cached);
-    final hasOp = resolved.isNotEmpty && resolved.first.floor == 1;
-    final maxFloor = resolved.isNotEmpty ? resolved.last.floor : 0;
-    int? totalPages;
-    var pageSize = 50;
+    final expected = (meta?.replyCount ?? 0) + 1;
+    final checked = <int>{};
+    var changed = false;
+    var offline = false;
 
-    if (!hasOp) {
+    // Keep OP and tail available for context. Spend the three interior-page
+    // slots on the start of the requested range, then sample the remaining gap.
+    Future<void> check(PageLocator locator, {bool force = false}) async {
+      cancelToken?.check();
+      if (offline) return;
+      final number = locator is PageNumber ? locator.page : total;
+      if (number != null && !checked.add(number)) return;
       try {
-        final first = await repository.refreshThreadPage(
+        final result = await _page(
           threadId,
-          const PageNumber(1),
-          priority: RequestPriority.prefetch,
-          cancellation: cancelToken,
+          locator,
+          cancelToken,
+          force: force,
+          onRefresh: () => changed = true,
         );
-        totalPages = first.totalPages;
-        if (first.posts.length >= 10) pageSize = first.posts.length;
-      } catch (e) {
-        if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
-          throw const LlmCancelledException();
-        }
-      }
-    }
-    if (expectedFloors > 0 && maxFloor < expectedFloors) {
-      try {
-        final last = await repository.refreshThreadPage(
-          threadId,
-          const LastPage(),
-          priority: RequestPriority.prefetch,
-          cancellation: cancelToken,
-        );
-        totalPages = last.totalPages;
-      } catch (e) {
-        if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
-          throw const LlmCancelledException();
-        }
-      }
-    }
-
-    // Polite intermediate page fill when a thread grew across >1 page within the window.
-    if (totalPages != null && totalPages > 2) {
-      final startFloor = sinceFloor ?? 1;
-      final startPage = ((startFloor - 1) ~/ pageSize) + 1;
-      final cachedPages = await repository.loadCachedThreadPages(threadId);
-      var fetchedExtra = 0;
-      for (var p = totalPages - 1; p >= startPage && p >= 2; p--) {
-        if (fetchedExtra >= 3) break;
-        if (cachedPages.containsKey(p)) continue;
+        checked.add(result.page);
+        total = result.totalPages;
+        pages[result.page] = result.posts;
+      } on ForumException catch (e) {
         cancelToken?.check();
-        try {
-          await repository.refreshThreadPage(
-            threadId,
-            PageNumber(p),
-            priority: RequestPriority.prefetch,
-            cancellation: cancelToken,
-          );
-          fetchedExtra++;
-        } catch (e) {
-          if (e is LlmCancelledException || cancelToken?.isCancelled == true) {
-            throw const LlmCancelledException();
-          }
-          break;
-        }
+        // A sparse replay can lack a particular page. Don't keep trying on
+        // a disconnected, expired or rate-limited session.
+        offline = e is! ForbiddenException && e is! ParseException;
       }
     }
 
-    cached = await repository.loadCachedThreadPosts(threadId);
-    return cached.where((p) => !p.isDeleted).toList();
+    if (includeOp && !pages.containsKey(1)) {
+      await check(const PageNumber(1));
+    }
+    // A cached first page can have been the entire thread when it was
+    // fetched. Use its length only with evidence that it was a full page.
+    var size = 50;
+    final first = pages[1];
+    if (first != null &&
+        (total ?? 1) > 1 &&
+        first.length >= 10 &&
+        first.first.floor == 1 &&
+        first.last.floor == first.length &&
+        (checked.contains(1) ||
+            pages.entries.any(
+              (e) =>
+                  e.key > 1 &&
+                  e.value.firstOrNull?.floor == (e.key - 1) * first.length + 1,
+            ))) {
+      size = first.length;
+    }
+    // sinceFloor is exclusive: #50 is followed by #51 on page 2.
+    final start = sinceFloor != null && sinceFloor > 0
+        ? sinceFloor ~/ size + 1
+        : null;
+    final hints = <int>{
+      ?start,
+      if (startPageHint != null && startPageHint >= (start ?? 1)) startPageHint,
+    };
+    for (final n in hints) {
+      final limit = total;
+      if (limit != null && n > limit && (n - 1) * size >= expected) continue;
+      final last = pages[n]?.lastOrNull?.floor;
+      final partial = last != null && last < n * size && last < expected;
+      await check(PageNumber(n), force: partial);
+    }
+    final tail = total;
+    if (tail == null || !checked.contains(tail)) {
+      await check(const LastPage());
+    }
+    final end = total;
+    if (end != null && end > 2 && !offline) {
+      final from = (start ?? startPageHint ?? 1).clamp(1, end);
+      final targets = <int>{
+        if (from < end && (sinceFloor ?? 0) % size >= size - 2) from + 1,
+        (from + end) ~/ 2,
+        end - 1,
+        from + 1,
+      };
+      var slots = 3 - checked.where((n) => n > 1 && n < end).length;
+      for (final n in targets) {
+        if (slots <= 0 || offline) break;
+        if (n <= 1 || n < from || n >= end || checked.contains(n)) continue;
+        // A cached sample still occupies its slot. Repeating this request
+        // must not gradually download an entire long thread.
+        slots--;
+        if (!pages.containsKey(n)) await check(PageNumber(n));
+      }
+    }
+    cancelToken?.check();
+    final result = changed
+        ? await repository.loadCachedThreadPosts(threadId)
+        : cached;
+    cancelToken?.check();
+    return result;
   }
 
   @override

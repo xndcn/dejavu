@@ -240,6 +240,7 @@ class _ReaderPageIndex {
 typedef _AnchorPage = ({
   ThreadPage page,
   String? replyPostId,
+  bool preview,
   ForumException? refreshError,
 });
 
@@ -303,6 +304,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   bool _watchPageDivider = false;
   bool _awaitingAnchorLayout = false;
   bool _positioningReply = false;
+  bool _checkingReplies = false;
+  bool _movedFromPreview = false;
+  VoidCallback? _showRefreshedReplies;
   ForumException? _replyLandingError;
   double? _replyLandingOffset;
   String? _replyLandingPostId;
@@ -1053,7 +1057,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
           }
         });
     unawaited(_readCachedOriginalPoster());
-    unawaited(_loadAllLocalCachedPagesForMinimap());
+    if (!widget.selection.openReplies) {
+      unawaited(_loadAllLocalCachedPagesForMinimap());
+    }
     _entryProgress = _readingRepository.loadReadProgress(
       widget.selection.threadId,
     );
@@ -2139,7 +2145,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         _minimapViewport.value = (start: 0.0, end: 0.1, currentPage: 1);
         _opAuthorId = null;
         unawaited(_readCachedOriginalPoster());
-        unawaited(_loadAllLocalCachedPagesForMinimap());
+        if (!widget.selection.openReplies) {
+          unawaited(_loadAllLocalCachedPagesForMinimap());
+        }
       }
       unawaited(_videoCoordinator.stop());
       _postKeys.clear();
@@ -2838,7 +2846,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     ThreadSelection? selection,
     bool pauseSession = false,
   }) async {
-    if (_replyLandingError != null) return;
+    if (_checkingReplies ||
+        _showRefreshedReplies != null ||
+        _replyLandingError != null) {
+      return;
+    }
     final target = selection ?? widget.selection;
     final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
     final posts = _allPosts;
@@ -2901,6 +2913,48 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     );
   }
 
+  Stream<_AnchorPage> _replyAnchors(
+    ForumRepository repo,
+    String threadId,
+    LlmCancelToken cancel, {
+    required bool force,
+    required bool preview,
+  }) async* {
+    if (preview) {
+      final cached = await repo.loadCachedReplyTail(threadId);
+      if (cancel.isCancelled) return;
+      if (cached != null) {
+        yield (
+          page: cached,
+          replyPostId: cached.posts.lastWhere((post) => !post.isDeleted).id,
+          preview: true,
+          refreshError: null,
+        );
+      }
+    }
+    if (cancel.isCancelled) return;
+    try {
+      final landing = await repo.resolveReplyLanding(
+        threadId,
+        entry: _entrySnapshot,
+        force: force,
+        refreshTail: true,
+        scope: '$_scopeKey:replies',
+        cancellation: cancel,
+      );
+      if (!cancel.isCancelled) {
+        yield (
+          page: landing.page,
+          replyPostId: landing.postId,
+          preview: false,
+          refreshError: landing.refreshError,
+        );
+      }
+    } on RequestCancelledException {
+      if (!cancel.isCancelled) rethrow;
+    }
+  }
+
   Future<void> _loadAnchor(
     PageLocator locator, {
     required bool force,
@@ -2921,6 +2975,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     setState(() {
       _loadingPages.clear();
       _positioningReply = false;
+      _checkingReplies = openReplies;
+      _movedFromPreview = false;
+      _showRefreshedReplies = null;
       if (navigate || !force) {
         _replyLandingOffset = null;
         _replyLandingPostId = null;
@@ -2949,22 +3006,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _anchorCancel = LlmCancelToken();
     final recoveringFromReplyError = !openReplies && _replyLandingError != null;
     final Stream<_AnchorPage> stream = openReplies
-        ? repo
-              .resolveReplyLanding(
-                widget.selection.threadId,
-                entry: _entrySnapshot,
-                force: force,
-                scope: '$_scopeKey:replies',
-                cancellation: _anchorCancel,
-              )
-              .then(
-                (landing) => (
-                  page: landing.page,
-                  replyPostId: landing.postId,
-                  refreshError: landing.refreshError,
-                ),
-              )
-              .asStream()
+        ? _replyAnchors(
+            repo,
+            widget.selection.threadId,
+            _anchorCancel!,
+            force: force,
+            preview: !force || !hadContent,
+          )
         : repo
               .watchThreadPage(
                 widget.selection.threadId,
@@ -2974,137 +3022,188 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                 cancellation: _anchorCancel,
               )
               .map(
-                (page) => (page: page, replyPostId: null, refreshError: null),
+                (page) => (
+                  page: page,
+                  replyPostId: null,
+                  preview: false,
+                  refreshError: null,
+                ),
               );
 
     var firstEmission = true;
     int? landingPage;
+    var alignmentRevision = 0;
+    void present(_AnchorPage anchor) {
+      if (!mounted || gen != _generation) return;
+      final page = anchor.page;
+      final replyPostId = anchor.replyPostId;
+      final land =
+          openReplies ||
+          (navigate &&
+              (firstEmission ||
+                  (locator is LastPage &&
+                      landingPage != page.page &&
+                      _lastVisiblePostId ==
+                          _loadedPages[landingPage]?.firstOrNull?.id)));
+      if (land) landingPage = page.page;
+      setState(() {
+        if (land) {
+          _loadedPages.clear();
+          _loadingPages.clear();
+          _filterOrigin = null;
+          _filterAuthorId = null;
+          _filterAuthorName = null;
+          if (openReplies) {
+            _filterVideoOnly = false;
+            _filterSavedOnly = false;
+          }
+        }
+        _initialLoading = false;
+        if (page.title.isNotEmpty) _title = page.title;
+        if (page.boardId != null && page.boardId!.isNotEmpty) {
+          _boardId = page.boardId!;
+        }
+        if (page.typeLabel != null) _typeLabel = page.typeLabel;
+        _totalPages = page.totalPages < 1 ? 1 : page.totalPages;
+        _storePage(page);
+        _errorMessage = anchor.refreshError?.message;
+        _isOffline = anchor.refreshError is NetworkException;
+        if (openReplies) {
+          _checkingReplies = anchor.preview;
+          _showRefreshedReplies = null;
+          _replyLandingError = anchor.refreshError;
+          _replyLandingOffset = null;
+          _replyLandingPostId = replyPostId;
+          _positioningReply = true;
+        }
+      });
+      _syncDiagnosticContext();
+
+      // Reply navigation just checked the boundary. Avoid a speculative
+      // request for a potentially unrelated next page until scrolling.
+      if (!openReplies && page.page < _totalPages) {
+        unawaited(
+          _prefetcher.prefetchThreadPage(
+            widget.selection.threadId,
+            PageNumber(page.page + 1),
+            scope: _scopeKey,
+          ),
+        );
+      }
+
+      if (_activeReadSegmentStart == null && page.posts.isNotEmpty) {
+        _beginReadingSession();
+      }
+      if (firstEmission || land) {
+        if (firstEmission && openReplies) {
+          // Keep the full-thread minimap decode off the cache preview path.
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && gen == _generation) {
+              unawaited(_loadAllLocalCachedPagesForMinimap());
+            }
+          });
+        }
+        firstEmission = false;
+        final targetId =
+            replyPostId ??
+            highlightPostId ??
+            (locator is ContainingPost
+                ? locator.postId
+                : land
+                ? page.posts.firstOrNull?.id
+                : null);
+        if (targetId != null) {
+          _awaitingAnchorLayout = true;
+          final revision = ++alignmentRevision;
+          bool retired() =>
+              !mounted || gen != _generation || revision != alignmentRevision;
+          void positionAnchor(Duration _, [int attempts = 0]) {
+            if (retired()) return;
+            if (replyPostId != null && attempts < 4) {
+              if (_positionReplyLanding(replyPostId)) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (time) => positionAnchor(time, attempts + 1),
+                );
+                WidgetsBinding.instance.scheduleFrame();
+                return;
+              }
+            } else {
+              // A bookmark records the first visible floor. Leaving space
+              // above it would make the previous floor the next bookmark.
+              _jumpToLoadedPost(
+                targetId,
+                alignment:
+                    highlightPostId == null ||
+                        restoreInset != null ||
+                        withinPostFraction != null
+                    ? 0
+                    : 0.08,
+                inset: restoreInset,
+              );
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (retired()) return;
+              if (withinPostFraction != null && withinPostFraction > 0.0) {
+                _scrollWithinLoadedPost(targetId, withinPostFraction);
+              }
+              _awaitingAnchorLayout = false;
+              if (replyPostId != null) {
+                setState(() => _positioningReply = false);
+              }
+              if (_listController.isAttached) _updateReadingPosition();
+              if (replyPostId != null && !anchor.preview) _scheduleReadFlush();
+            });
+            WidgetsBinding.instance.scheduleFrame();
+            if (!anchor.preview &&
+                (replyPostId != null || highlightPostId != null) &&
+                (withinPostFraction == null || withinPostFraction <= 0.05)) {
+              _triggerSpotlight(targetId, isAi: highlightIsAi);
+            }
+          }
+
+          WidgetsBinding.instance.addPostFrameCallback(positionAnchor);
+        } else if (page.posts.isNotEmpty && (!force || !hadContent)) {
+          _lastVisiblePostId = page.posts.first.id;
+          _lastVisibleSortKey = page.posts.first.sortKey;
+          _currentReadingPage.value = _resolveCurrentReadingPage();
+          _readingPosition.value = (
+            progress: _readingPosition.value.progress,
+            floor: page.posts.first.floor,
+          );
+          unawaited(_flushReadProgress());
+        }
+      }
+    }
+
     _anchorSub = stream.listen(
       (anchor) {
         if (!mounted || gen != _generation) return;
-        final page = anchor.page;
-        final replyPostId = anchor.replyPostId;
-        final land =
-            openReplies ||
-            (navigate &&
-                (firstEmission ||
-                    (locator is LastPage &&
-                        landingPage != page.page &&
-                        _lastVisiblePostId ==
-                            _loadedPages[landingPage]?.firstOrNull?.id)));
-        if (land) landingPage = page.page;
-        setState(() {
-          if (land) {
-            _loadedPages.clear();
-            _loadingPages.clear();
-            _filterOrigin = null;
-            _filterAuthorId = null;
-            _filterAuthorName = null;
-          }
-          _initialLoading = false;
-          if (page.title.isNotEmpty) _title = page.title;
-          if (page.boardId != null && page.boardId!.isNotEmpty) {
-            _boardId = page.boardId!;
-          }
-          if (page.typeLabel != null) _typeLabel = page.typeLabel;
-          _totalPages = page.totalPages < 1 ? 1 : page.totalPages;
-          _storePage(page);
-          _errorMessage = anchor.refreshError?.message;
-          _isOffline = anchor.refreshError is NetworkException;
-          if (openReplies) {
+        // A reader who has started browsing the preview owns the viewport.
+        if (openReplies &&
+            !anchor.preview &&
+            (_movedFromPreview || _hasActiveViewFilter) &&
+            !firstEmission) {
+          setState(() {
+            _checkingReplies = false;
             _replyLandingError = anchor.refreshError;
-            _replyLandingOffset = null;
-            _replyLandingPostId = replyPostId;
-            _positioningReply = true;
-          }
-        });
-        _syncDiagnosticContext();
-
-        // Pre-warm adjacent pages silently.
-        if (page.page < _totalPages && anchor.refreshError == null) {
-          unawaited(
-            _prefetcher.prefetchThreadPage(
-              widget.selection.threadId,
-              PageNumber(page.page + 1),
-              scope: _scopeKey,
-            ),
-          );
-        }
-
-        if (_activeReadSegmentStart == null && page.posts.isNotEmpty) {
-          _beginReadingSession();
-        }
-        if (firstEmission || land) {
-          firstEmission = false;
-          final targetId =
-              replyPostId ??
-              highlightPostId ??
-              (locator is ContainingPost
-                  ? locator.postId
-                  : land
-                  ? page.posts.firstOrNull?.id
-                  : null);
-          if (targetId != null) {
-            _awaitingAnchorLayout = true;
-            void positionAnchor(Duration _, [int attempts = 0]) {
-              if (!mounted || gen != _generation) return;
-              if (replyPostId != null && attempts < 4) {
-                if (_positionReplyLanding(replyPostId)) {
-                  WidgetsBinding.instance.addPostFrameCallback(
-                    (time) => positionAnchor(time, attempts + 1),
-                  );
-                  WidgetsBinding.instance.scheduleFrame();
-                  return;
-                }
-              } else {
-                // A bookmark records the first visible floor. Leaving space
-                // above it would make the previous floor the next bookmark.
-                _jumpToLoadedPost(
-                  targetId,
-                  alignment:
-                      highlightPostId == null ||
-                          restoreInset != null ||
-                          withinPostFraction != null
-                      ? 0
-                      : 0.08,
-                  inset: restoreInset,
-                );
-              }
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (!mounted || gen != _generation) return;
-                if (withinPostFraction != null && withinPostFraction > 0.0) {
-                  _scrollWithinLoadedPost(targetId, withinPostFraction);
-                }
-                _awaitingAnchorLayout = false;
-                if (replyPostId != null) {
-                  setState(() => _positioningReply = false);
-                }
-                if (_listController.isAttached) _updateReadingPosition();
-              });
-              WidgetsBinding.instance.scheduleFrame();
-              if ((replyPostId != null || highlightPostId != null) &&
-                  (withinPostFraction == null || withinPostFraction <= 0.05)) {
-                _triggerSpotlight(targetId, isAi: highlightIsAi);
-              }
+            if (anchor.refreshError == null) {
+              _showRefreshedReplies = () => present(anchor);
             }
-
-            WidgetsBinding.instance.addPostFrameCallback(positionAnchor);
-          } else if (page.posts.isNotEmpty && (!force || !hadContent)) {
-            _lastVisiblePostId = page.posts.first.id;
-            _lastVisibleSortKey = page.posts.first.sortKey;
-            _currentReadingPage.value = _resolveCurrentReadingPage();
-            _readingPosition.value = (
-              progress: _readingPosition.value.progress,
-              floor: page.posts.first.floor,
-            );
-            unawaited(_flushReadProgress());
-          }
+          });
+          return;
         }
+        present(anchor);
       },
       onError: (Object error) {
         if (!mounted || gen != _generation) return;
         setState(() {
           _initialLoading = false;
+          _checkingReplies = false;
+          if (openReplies) {
+            _replyLandingError = error is ForumException
+                ? error
+                : const ParseException('加载帖子内容失败');
+          }
           _isOffline = error is NetworkException;
           _errorMessage = error is ForumException ? error.message : '加载帖子内容失败';
         });
@@ -3441,18 +3540,26 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     for (var p = 1; p <= _totalPages; p++) {
       cancelToken?.check();
       onPage?.call(p, _totalPages);
-      if (_loadedPages.containsKey(p)) continue;
-      final page = await repo.refreshThreadPage(
-        widget.selection.threadId,
+      if (_loadedPages.containsKey(p) && p != _totalPages) continue;
+      final page = await repo.loadThreadPage(
+        threadId,
         PageNumber(p),
         cancellation: cancelToken,
         scope: _scopeKey,
+        allowStale: true,
       );
       cancelToken?.check();
       if (!mounted || widget.selection.threadId != threadId) {
         throw const LlmCancelledException();
       }
-      if (mounted) setState(() => _storePage(page));
+      if (page.page != p && p <= page.totalPages) {
+        throw ParseException('未能取得第 $p 页');
+      }
+      setState(() {
+        _loadedPages.removeWhere((n, _) => n > page.totalPages);
+        _totalPages = page.totalPages;
+        _storePage(page);
+      });
     }
     return (title: _title, boardId: _boardId, posts: List.of(_allPosts));
   }
@@ -3534,6 +3641,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
       userScroll:
           autoHideChrome && pos.userScrollDirection != ScrollDirection.idle,
     );
+
+    if (_checkingReplies && !_awaitingAnchorLayout) {
+      _movedFromPreview = true;
+    }
+    if (_checkingReplies || (_positioningReply && _awaitingAnchorLayout)) {
+      return;
+    }
 
     // Bidirectional auto-pagination within 200px of edges.
     // Prepending samples the current layout. During a restore that layout
@@ -5904,6 +6018,19 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                       },
                     ),
                   ),
+                  if (_showRefreshedReplies case final showReplies?)
+                    Positioned(
+                      top: 8,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: EditorialButton(
+                          label: '查看最新回复',
+                          compact: true,
+                          onPressed: showReplies,
+                        ),
+                      ),
+                    ),
                   if (_positioningReply)
                     Positioned.fill(child: _buildSkeletonCanvas(tokens, type)),
 
@@ -6547,7 +6674,12 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         child: Padding(
           padding: EdgeInsets.fromLTRB(20, 20, 20, bottom),
           child: Center(
-            child: hasMore
+            child: _checkingReplies
+                ? Text(
+                    '正在检查新回复…',
+                    style: type.metaMono.copyWith(color: tokens.inkMuted),
+                  )
+                : hasMore
                 ? (_loadingPages.contains(_maxLoadedPage + 1)
                       ? const EditorialPulseSkeleton(width: 150, height: 18)
                       : EditorialButton(

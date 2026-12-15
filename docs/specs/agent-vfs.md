@@ -251,3 +251,9 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 [站内判重](../../packages/ai_core/lib/src/forum_research_agent.dart) 的工具集合为 `sql`、`sh` 和可关闭的 `forum_sync`，沿用 VFS 的搜索去重、六次会话额度与论坛冷却策略。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留本轮站内搜索是否实际到达远端及返回的主题元数据。[取消令牌](../../packages/ai_core/lib/src/llm_provider.dart) 为每个同步调用派生子令牌，停止整轮时同步取消，跳过时只结束当前在途同步并将跳过回执交给模型。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 在判重启用 `prePostCheck`，按需补齐首页，多页时检查末页。其他场景沿用原有预窥策略。[工具回归](../../packages/ai_core/test/forum_research_agent_test.dart) 和[真实 Drift 首末页回归](../../apps/dejavu/test/forum_agent_context_test.dart)
 
 [判重专用上下文](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 将虚拟 Shell 中的版块目录和作者主题限制在本机缓存。显式 forum_sync 可用同一子令牌补查作者，回放适配器同样[响应取消](../../apps/dejavu/tool/simulated_forum/remote.dart)。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留搜索列表给出的回复数，预窥新帖时不让只有正文的临时零回复数覆盖已知值。[判重回归](../../packages/ai_core/test/forum_research_agent_test.dart)
+
+## 深页同步与稀疏缓存
+
+[forum_sync](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 的 `page` 保留大于 500 的实际正页码。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 的 `page` / `tail` 等待 SWR 复核结果，`peek` 读取真实首末页，`delta` 根据阅读时间或指定帖子 ID 筛选，空增量不混入旧楼。站内判重仍强制复核多页帖末页。取消贯穿各次请求。
+
+[ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 的目录、stat、meta 页数和正文页共用缓存分页索引。例如仅有第 601 页时可读 `pages/p601.md`，不会生成虚假的 `p01.md`。无页索引的上下文保留按篇数切片。楼主发言以真实首楼或主题元数据识别。[真实 Drift 测试](../../apps/dejavu/test/forum_agent_context_test.dart) · [虚拟文件系统测试](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)

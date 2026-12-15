@@ -9,6 +9,56 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 
+class _BriefProvider implements LlmProvider {
+  String input = '';
+  @override
+  String get id => 'local-test';
+
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    cancelToken?.check();
+    input = messages.last.content;
+    yield LlmChunk(
+      text: jsonEncode({
+        'pulse': '长帖有新进展。',
+        'follow_updates': [
+          {
+            'ref': 'T1',
+            'update': '第一个新回复有实测数据 [T1#30001]。',
+            'jump_floor': 30001,
+          },
+        ],
+        'quiet_follows': <Object?>[],
+        'lead_stories': <Object?>[],
+        'quick_scan': <Object?>[],
+        'serendipity': <Object?>[],
+      }),
+      finishReason: 'stop',
+      usage: const LlmUsage(promptTokens: 100, completionTokens: 30),
+    );
+  }
+
+  @override
+  Future<LlmResponse> chat(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) => throw StateError('Expected streaming');
+  @override
+  void close() {}
+  @override
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async => [
+    'test',
+  ];
+  @override
+  Future<Duration> testConnection({LlmCancelToken? cancelToken}) async =>
+      Duration.zero;
+}
+
 class _AgentTestAdapter implements ForumAdapter {
   int listCalls = 0;
   int pageCalls = 0;
@@ -162,6 +212,334 @@ void main() {
       scheduler.close();
       await db.close();
     });
+
+    Future<void> seedListing(int replies) async {
+      adapter.onList = (board, page, mode, _) async => ThreadListPage(
+        boardId: board,
+        page: 1,
+        totalPages: 1,
+        threads: [
+          _thread(
+            'long',
+            boardId: board,
+            title: '长帖',
+            lastPostAt: now,
+            replies: replies,
+          ),
+        ],
+      );
+      await repo.refreshThreadList('2', page: 1);
+    }
+
+    ThreadPage part(int page, int total, {int? end}) => ThreadPage(
+      threadId: 'long',
+      title: '长帖',
+      boardId: '2',
+      page: page,
+      totalPages: total,
+      posts: [
+        for (var n = (page - 1) * 50 + 1; n <= (end ?? page * 50); n++)
+          _post(n, '正文$n', postedAt: now),
+      ],
+    );
+
+    test(
+      'daily catchup receives both ends of a sparse update without consuming the bookmark',
+      () async {
+        now = DateTime(2026, 11, 26, 14).toUtc();
+        await seedListing(29999);
+        final requests = <int>[];
+        adapter.onPage = (_, loc) async {
+          final n = loc is PageNumber ? loc.page : 1000;
+          requests.add(n);
+          return part(n, 1000);
+        };
+        // Simulate the older read_state row with a count, no cached bookmark.
+        await repo.saveReadProgress(
+          threadId: 'long',
+          lastReadPostId: '30000',
+          lastReadReplyCount: 29999,
+        );
+        final list = await db.select(db.boardListPageTable).get();
+        final before = await db.select(db.readStateTable).get();
+        now = now.add(const Duration(hours: 1));
+        await repo.refreshThreadPage('long', const LastPage());
+        requests.clear();
+        adapter.onList = (board, number, mode, _) async => ThreadListPage(
+          boardId: board,
+          page: 1,
+          totalPages: 1,
+          threads: [
+            _thread(
+              'long',
+              boardId: board,
+              title: '长帖',
+              lastPostAt: now,
+              replies: 49999,
+            ),
+          ],
+        );
+        final provider = _BriefProvider();
+        final context = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: DriftUsageLedger(db),
+            model: 'test',
+            clock: () => now,
+          ),
+          store: DriftLivingArtifactStore(db),
+          forum: context,
+          clock: () => now,
+        );
+        final result = await agent.runDailyCatchup(boardIds: ['2']);
+        expect(requests, contains(601));
+        expect(requests, hasLength(lessThanOrEqualTo(4)));
+        expect(provider.input, contains('正文30001'));
+        expect(provider.input, contains('正文50000'));
+        expect(provider.input, isNot(contains('正文30000')));
+        expect(
+          result
+              .payload
+              .catchup!
+              .editions
+              .single
+              .brief!
+              .followUpdates
+              .single
+              .jumpFloor,
+          30001,
+        );
+        expect(await db.select(db.readStateTable).get(), before);
+        expect(await db.select(db.boardListPageTable).get(), list);
+      },
+    );
+
+    test(
+      'AI range fills the first unread page even with a fresh thousand-page tail',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(49999);
+        final requested = <int>[];
+        adapter.onPage = (_, loc) async {
+          final n = loc is PageNumber ? loc.page : 1000;
+          requested.add(n);
+          return part(n, 1000);
+        };
+        await repo.refreshThreadPage('long', const PageNumber(1));
+        await repo.refreshThreadPage('long', const LastPage());
+        final list = await db.select(db.boardListPageTable).get();
+        requested.clear();
+        final posts = await ctx.ensureThreadPostsForRange(
+          'long',
+          sinceFloor: 30000,
+        );
+        expect(requested.first, 601);
+        expect(requested, hasLength(lessThanOrEqualTo(3)));
+        expect(posts.map((p) => p.floor), containsAll([1, 30001, 50000]));
+        final calls = requested.length;
+        await ctx.ensureThreadPostsForRange('long', sinceFloor: 30000);
+        expect(requested, hasLength(calls));
+        expect(await db.select(db.readStateTable).get(), isEmpty);
+        expect(await db.select(db.boardListPageTable).get(), list);
+      },
+    );
+
+    test(
+      'AI range does not infer page size from a former single-page cache',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(37);
+        adapter.onPage = (_, _) async => part(1, 1, end: 38);
+        await repo.refreshThreadPage('long', const PageNumber(1));
+        await seedListing(49999);
+        final requests = <int>[];
+        adapter.onPage = (_, loc) async {
+          final n = loc is PageNumber ? loc.page : 1000;
+          requests.add(n);
+          return part(n, 1000);
+        };
+        await repo.refreshThreadPage('long', const LastPage());
+        requests.clear();
+        final posts = await ctx.ensureThreadPostsForRange(
+          'long',
+          sinceFloor: 30000,
+        );
+        expect(requests.first, 601);
+        expect(posts.map((p) => p.floor), contains(30001));
+      },
+    );
+
+    test(
+      'AI range refreshes a partial old tail and never downloads a single page twice',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(2);
+        adapter.onPage = (_, _) async => part(1, 1, end: 3);
+        await ctx.ensureThreadPostsForRange('long');
+        expect(adapter.pageCalls, 1);
+        await seedListing(287);
+        adapter.onPage = (_, _) async => part(6, 6, end: 288);
+        await repo.refreshThreadPage('long', const LastPage());
+        await seedListing(320);
+        final requested = <int>[];
+        adapter.onPage = (_, loc) async {
+          final n = loc is PageNumber ? loc.page : 7;
+          requested.add(n);
+          return part(n, 7, end: n == 7 ? 321 : null);
+        };
+        final updated = await ctx.ensureThreadPostsForRange(
+          'long',
+          sinceFloor: 288,
+        );
+        expect(requested, [6, 7]);
+        expect(updated.map((p) => p.floor), containsAll([289, 300, 301, 321]));
+      },
+    );
+
+    test(
+      'AI range stays offline and cancellation stops adjacent requests',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(49999);
+        expect(
+          await ctx.ensureThreadPostsForRange(
+            'long',
+            sinceFloor: 30000,
+            allowNetwork: false,
+          ),
+          isEmpty,
+        );
+        expect(adapter.pageCalls, 0);
+        final token = LlmCancelToken();
+        adapter.onPage = (_, loc) async {
+          token.cancel();
+          return part(1, 1000);
+        };
+        await expectLater(
+          ctx.ensureThreadPostsForRange(
+            'long',
+            sinceFloor: 30000,
+            cancelToken: token,
+          ),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(adapter.pageCalls, 1);
+      },
+    );
+
+    test(
+      'AI sync really reads page 601 and preserves sparse VFS page numbers',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        final tools = DejavuVfsToolset(
+          forum: ctx,
+          citations: AiCitationCollector(),
+          cancelToken: LlmCancelToken(),
+        );
+        final requested = <int>[];
+        adapter.onPage = (_, loc) async {
+          final n = (loc as PageNumber).page;
+          requested.add(n);
+          return part(n, 1000);
+        };
+        final response = (await tools.forumSyncTool()({
+          'action': 'fetch_thread',
+          'mode': 'page',
+          'page': 601,
+          'thread_id': 'long',
+        })).output;
+        expect(response['ok'], isTrue);
+        expect(requested, [601]);
+        final vfs = tools.vfs;
+        expect(await vfs.stat('/threads/long/pages/p01.md'), isNull);
+        expect(
+          await vfs.readFile('/threads/long/pages/p601.md'),
+          contains('正文30001'),
+        );
+        expect(
+          await vfs.readFile('/threads/long/op.md'),
+          isNot(contains('正文30001')),
+        );
+        expect(requested, [601]);
+      },
+    );
+
+    test(
+      'AI tail consumes refreshed replies, and an empty delta never returns old posts',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(287);
+        adapter.onPage = (_, _) async => part(6, 6, end: 288);
+        await repo.refreshThreadPage('long', const LastPage());
+        await repo.saveReadProgress(
+          threadId: 'long',
+          lastReadPostId: '288',
+          lastReadReplyCount: 287,
+        );
+        now = now.add(const Duration(minutes: 1));
+        await seedListing(293);
+        adapter.onPage = (_, _) async => part(6, 6, end: 294);
+        final tail = await ctx.readThreadLastPage('long');
+        expect(tail.posts.last.floor, 294);
+        expect(
+          (await ctx.readThreadDelta('long', sincePostId: '294')).posts,
+          isEmpty,
+        );
+        expect(
+          (await ctx.readThreadDelta(
+            'long',
+            sincePostId: '288',
+          )).posts.map((p) => p.floor),
+          [289, 290, 291, 292, 293, 294],
+        );
+      },
+    );
+
+    test(
+      'AI peek checks the real OP and tail instead of an arbitrary middle page',
+      () async {
+        final ctx = ForumAgentContext(
+          repository: repo,
+          intelligenceSource: source,
+        );
+        await seedListing(49999);
+        adapter.onPage = (_, loc) async =>
+            part(loc is PageNumber ? loc.page : 1000, 1000);
+        await repo.refreshThreadPage('long', const PageNumber(600));
+        final result = await ctx.peekThread('long', includeTail: true);
+        expect(result.posts.first.floor, 1);
+        expect(result.posts.last.floor, 50000);
+        expect(result.fromCache, isFalse);
+        expect(adapter.pageCalls, 3);
+        expect(
+          (await ctx.peekThread('long', includeTail: true)).fromCache,
+          isTrue,
+        );
+        expect(adapter.pageCalls, 3);
+      },
+    );
 
     test(
       'composer peek verifies actual first and last page under one cancellation',

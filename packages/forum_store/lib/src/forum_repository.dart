@@ -20,6 +20,8 @@ final class ReadProgress {
     this.lastReadPostId,
     this.lastReadSortKey,
     this.lastReadReplyCount,
+    this.lastTailPage,
+    this.lastTailPostId,
   });
 
   final String siteId;
@@ -28,6 +30,35 @@ final class ReadProgress {
   final int? lastReadSortKey;
   final DateTime lastOpenedAt;
   final int? lastReadReplyCount;
+
+  // Thread extent at the last read, independent of the visible floor.
+  final int? lastTailPage;
+  final String? lastTailPostId;
+
+  factory ReadProgress._fromRow(ReadStateRow row) => ReadProgress(
+    siteId: row.siteId,
+    threadId: row.threadId,
+    lastReadPostId: row.lastReadPostId,
+    lastReadSortKey: row.lastReadSortKey,
+    lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
+      row.lastOpenedAtMs,
+      isUtc: true,
+    ),
+    lastReadReplyCount: row.lastReadReplyCount,
+    lastTailPage: row.lastTailPage,
+    lastTailPostId: row.lastTailPostId,
+  );
+
+  // A read-time hint only. 4D4Y counts replies without the original post,
+  // so 49 replies still fit on page 1 and 50 start page 2.
+  int? get _replyStartPage {
+    final saved = lastTailPage;
+    if (saved != null && saved > 0) return saved;
+    final replies = lastReadReplyCount;
+    if (replies == null || replies < 0) return null;
+    const postsPerPage = 50;
+    return replies ~/ postsPerPage + 1;
+  }
 
   bool isNewReply(Post post) =>
       !post.isDeleted && post.floor != 1 && post.postedAt.isAfter(lastOpenedAt);
@@ -586,6 +617,43 @@ class ForumRepository {
   Future<ThreadPage?> cachedFirstPage(String threadId) async =>
       (await _readCachedThreadPage(threadId, const PageNumber(1)))?.page;
 
+  /// The server page count is independent of which body pages survived eviction.
+  Future<int?> cachedThreadPageCount(String threadId) async =>
+      (await _readThreadMeta(threadId))?.totalPages;
+
+  /// Consumers that need a final result must not stop on the cached SWR event.
+  Future<ThreadPage> loadThreadPage(
+    String threadId,
+    PageLocator locator, {
+    bool force = false,
+    RequestPriority priority = RequestPriority.user,
+    String? scope,
+    ForumCancellation? cancellation,
+    bool allowStale = false,
+    void Function()? onRefresh,
+  }) async {
+    ThreadPage? result;
+    try {
+      await for (final page in watchThreadPage(
+        threadId,
+        locator,
+        force: force,
+        priority: priority,
+        scope: scope,
+        cancellation: cancellation,
+        onRefresh: onRefresh,
+      )) {
+        result = page;
+      }
+    } on NetworkException {
+      if (!allowStale || result == null) rethrow;
+    }
+    if (cancellation?.isCancelled == true || result == null) {
+      throw RequestCancelledException(scope);
+    }
+    return result;
+  }
+
   /// SWR stream for a thread page.
   Stream<ThreadPage> watchThreadPage(
     String threadId,
@@ -594,6 +662,7 @@ class ForumRepository {
     RequestPriority priority = RequestPriority.user,
     String? scope,
     ForumCancellation? cancellation,
+    void Function()? onRefresh,
   }) async* {
     final cached = await _readCachedThreadPage(threadId, locator);
     if (cancellation?.isCancelled == true) return;
@@ -630,6 +699,7 @@ class ForumRepository {
     if (!shouldFetch || cancellation?.isCancelled == true) return;
 
     try {
+      onRefresh?.call();
       final fresh = await ForumRequestContext.run(
         () => refreshThreadPage(
           threadId,
@@ -751,19 +821,74 @@ class ForumRepository {
     );
   }
 
-  /// Resolves a feed reply action before the reader presents a viewport.
-  /// A refresh failure can carry a landing from local pages and its error.
+  /// Last readable local page, even if only a sparse prefix is cached.
+  Future<ThreadPage?> loadCachedReplyTail(String threadId) async {
+    final pages =
+        await (db.select(db.threadPageTable)
+              ..where(
+                (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.page)]))
+            .get();
+    for (final row in pages) {
+      final page = (await _readCachedThreadPage(
+        threadId,
+        PageNumber(row.page),
+      ))?.page;
+      if (page != null && page.posts.any((post) => !post.isDeleted)) {
+        return page;
+      }
+    }
+    return null;
+  }
+
+  // Missing timestamps alone cannot establish a boundary. The exact post
+  // recorded at the previous tail is still known to have existed then.
+  ({String? firstNew, bool hasOld}) _replyBoundary(
+    ThreadPage page,
+    ReadProgress? entry,
+  ) {
+    var hasOld = false;
+    if (entry != null) {
+      for (final post in page.posts) {
+        if (post.isDeleted) continue;
+        final isOp =
+            post.floor == 1 ||
+            (page.page == 1 && post.floor == null && post == page.posts.first);
+        if (!isOp && entry.isNewReply(post)) {
+          return (firstNew: post.id, hasOld: hasOld);
+        }
+        if (post.id == entry.lastTailPostId ||
+            (!isOp && post.postedAt.millisecondsSinceEpoch > 0)) {
+          hasOld = true;
+        }
+      }
+    }
+    return (firstNew: null, hasOld: hasOld);
+  }
+
+  /// Start at the previous visit's tail, not the end of the current thread.
+  /// A legacy or stale checkpoint can still use chronological search.
   Future<({ThreadPage page, String postId, ForumException? refreshError})>
   resolveReplyLanding(
     String threadId, {
     required ReadProgress? entry,
     bool force = false,
+    bool refreshTail = false,
     String? scope,
     ForumCancellation? cancellation,
   }) async {
     ForumException? refreshError;
+    final checkpoint = entry?._replyStartPage;
 
-    Future<ThreadPage?> read(PageLocator locator) async {
+    void checkCancelled() {
+      if (cancellation?.isCancelled == true) {
+        throw RequestCancelledException(scope);
+      }
+    }
+
+    Future<ThreadPage?> read(PageLocator locator, {bool tail = false}) async {
+      checkCancelled();
       ThreadPage? result;
       if (refreshError != null) {
         result = (await _readCachedThreadPage(threadId, locator))?.page;
@@ -772,7 +897,7 @@ class ForumRepository {
           await for (final page in watchThreadPage(
             threadId,
             locator,
-            force: force,
+            force: force || (tail && (refreshTail || checkpoint != null)),
             scope: scope,
             cancellation: cancellation,
           )) {
@@ -782,60 +907,122 @@ class ForumRepository {
           refreshError = error;
         }
       }
-      if (cancellation?.isCancelled == true) {
-        throw RequestCancelledException(scope);
-      }
+      checkCancelled();
       return result;
     }
 
-    var page = await read(const LastPage());
-    if (page == null && refreshError != null) {
-      final cachedPages =
-          await (db.select(db.threadPageTable)
-                ..where(
-                  (row) =>
-                      row.siteId.equals(siteId) & row.threadId.equals(threadId),
-                )
-                ..orderBy([(row) => OrderingTerm.desc(row.page)]))
-              .get();
-      for (final cached in cachedPages) {
-        page = await read(PageNumber(cached.page));
-        if (page != null) break;
+    final known = checkpoint ?? (await _readThreadMeta(threadId))?.totalPages;
+    final locator = known != null && known > 0
+        ? PageNumber(known)
+        : const LastPage();
+    var page = await read(locator, tail: true);
+    if (refreshError is NetworkException) {
+      // One alternate route, never retry authorization / throttling failures.
+      final failed = refreshError;
+      refreshError = null;
+      final alternate = await read(
+        locator is LastPage ? const PageNumber(1) : const LastPage(),
+        tail: true,
+      );
+      if (refreshError == null) {
+        page = alternate;
+      } else if (refreshError is NetworkException) {
+        refreshError = failed;
       }
+    }
+    // A request past the end may be clamped to the last page or sent
+    // back to the first page. Trust the actual pagination in the response.
+    final shrank =
+        checkpoint != null && page != null && page.totalPages < checkpoint;
+    var fromCheckpoint = checkpoint != null && page?.page == checkpoint;
+    if (fromCheckpoint &&
+        refreshError == null &&
+        page != null &&
+        page.page < page.totalPages) {
+      final boundary = _replyBoundary(page, entry);
+      if (boundary.firstNew == null && (boundary.hasOld || page.page == 1)) {
+        // A full previous tail puts the first new reply on the next page.
+        final next = await read(PageNumber(page.page + 1), tail: true);
+        if (next != null && next.page == page.page + 1) {
+          final first = _replyBoundary(next, entry).firstNew;
+          if (first != null) {
+            return (page: next, postId: first, refreshError: refreshError);
+          }
+          page = next;
+        }
+      }
+      // If both pages predate the visit, the saved page count was stale.
+      // With an all-new page, deletions may have moved the boundary earlier.
+      fromCheckpoint = boundary.firstNew != null;
+    }
+    ThreadPage? previousTail;
+    if (!fromCheckpoint &&
+        refreshError == null &&
+        page != null &&
+        page.page < page.totalPages) {
+      previousTail = page;
+      page = await read(PageNumber(page.totalPages), tail: true);
+      if (refreshError == null && page != null && page.page < page.totalPages) {
+        page = await read(const LastPage(), tail: true);
+      }
+    }
+    if (shrank) fromCheckpoint = true;
+    if (refreshError != null && page == null) {
+      page = await loadCachedReplyTail(threadId);
+      checkCancelled();
     }
 
     ({ThreadPage page, String postId})? latest;
     ({ThreadPage page, String postId})? firstNew;
+    var older = 0;
+    var step = 1;
+    final undated = <int>{};
     while (page != null) {
       final livePosts = page.posts.where((post) => !post.isDeleted);
       final lastPost = livePosts.lastOrNull;
       if (latest == null && lastPost != null) {
         latest = (page: page, postId: lastPost.id);
       }
+      if (entry == null && latest != null) break;
 
-      var foundOlderReply = false;
-      if (entry != null) {
-        for (final post in livePosts) {
-          final isOp =
-              post.floor == 1 ||
-              (page.page == 1 &&
-                  post.floor == null &&
-                  post == page.posts.first);
-          if (isOp) continue;
-          if (entry.isNewReply(post)) {
-            firstNew = (page: page, postId: post.id);
-            break;
-          }
-          // Missing forum timestamps use the epoch and cannot prove a boundary.
-          foundOlderReply |= post.postedAt.millisecondsSinceEpoch > 0;
+      final boundary = _replyBoundary(page, entry);
+      final newId = boundary.firstNew;
+      if (newId != null) {
+        firstNew = (page: page, postId: newId);
+        if (boundary.hasOld) break;
+      } else if (boundary.hasOld) {
+        if (firstNew == null) break;
+        older = page.page;
+      } else {
+        undated.add(page.page);
+      }
+
+      // Recheck consecutive pages when deletions could have moved the
+      // boundary. Only legacy/stale checkpoints need exponential search.
+      final upper = firstNew?.page.page ?? page.page;
+      if (upper <= older + 1) break;
+      int next;
+      if (fromCheckpoint || refreshError != null || undated.isNotEmpty) {
+        next = upper - 1;
+        while (undated.contains(next)) {
+          next--;
         }
+        if (next <= older) break;
+      } else if (older > 0) {
+        next = (older + upper) ~/ 2;
+      } else {
+        next = (upper - step).clamp(1, upper - 1);
+        step *= 2;
       }
-      if (page.page <= 1 ||
-          (latest != null && (entry == null || foundOlderReply))) {
-        break;
+      var before = previousTail?.page == next
+          ? previousTail
+          : await read(PageNumber(next), tail: fromCheckpoint);
+      if (refreshError != null && next < upper - 1 && undated.isEmpty) {
+        // A failed distant probe says nothing about the intervening cache.
+        next = upper - 1;
+        before = await read(PageNumber(next));
       }
-      final before = await read(PageNumber(page.page - 1));
-      if (before == null || before.page >= page.page) break;
+      if (before == null || before.page != next) break;
       page = before;
     }
 
@@ -878,55 +1065,54 @@ class ForumRepository {
     String threadId, {
     bool includeDeleted = false,
   }) async {
-    final pageRows =
+    final posts = await loadCachedThreadPosts(
+      threadId,
+      includeDeleted: includeDeleted,
+    );
+    return groupCachedThreadPages(threadId, posts);
+  }
+
+  /// Reuse already decoded posts. Sparse pages keep their actual page numbers.
+  Future<Map<int, List<Post>>> groupCachedThreadPages(
+    String threadId,
+    List<Post> posts,
+  ) async {
+    if (posts.isEmpty) return const {};
+    final rows =
         await (db.select(db.threadPageTable)
               ..where(
                 (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
               )
-              ..orderBy([(t) => OrderingTerm.asc(t.page)]))
+              ..orderBy([(t) => OrderingTerm.desc(t.fetchedAtMs)]))
             .get();
-    if (pageRows.isEmpty) return const <int, List<Post>>{};
-
-    final postQuery = db.select(db.postCacheTable)
-      ..where((t) {
-        final base = t.siteId.equals(siteId) & t.threadId.equals(threadId);
-        return includeDeleted ? base : base & t.isDeleted.equals(false);
-      })
-      ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]);
-    final postRows = await postQuery.get();
-    if (postRows.isEmpty) return const <int, List<Post>>{};
-
-    final posts = <Post>[];
-    for (final row in postRows) {
-      posts.add(await _rowToPost(row));
-    }
-
-    final result = <int, List<Post>>{};
-    for (final pageRow in pageRows) {
-      final fresherPages = pageRows
-          .where(
-            (p) =>
-                p.page != pageRow.page && p.fetchedAtMs > pageRow.fetchedAtMs,
-          )
-          .toList(growable: false);
-      final pagePosts = <Post>[];
-      for (final post in posts) {
-        if (post.sortKey < pageRow.firstSortKey ||
-            post.sortKey > pageRow.lastSortKey) {
-          continue;
+    // Page timestamps are monotonic. Assign each post to its newest covering
+    // interval. Binary search avoids a full thread scan for each cached page.
+    final sorted = posts.toList()
+      ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    final assigned = <String>{};
+    final pages = <int, List<Post>>{};
+    for (final row in rows) {
+      var lo = 0;
+      var hi = sorted.length;
+      while (lo < hi) {
+        final mid = (lo + hi) ~/ 2;
+        if (sorted[mid].sortKey < row.firstSortKey) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
         }
-        final superseded = fresherPages.any(
-          (p) =>
-              p.firstSortKey <= post.sortKey && post.sortKey <= p.lastSortKey,
-        );
-        if (superseded) continue;
-        pagePosts.add(post);
       }
-      if (pagePosts.isNotEmpty) {
-        result[pageRow.page] = List<Post>.unmodifiable(pagePosts);
+      final page = <Post>[];
+      for (
+        var i = lo;
+        i < sorted.length && sorted[i].sortKey <= row.lastSortKey;
+        i++
+      ) {
+        if (assigned.add(sorted[i].id)) page.add(sorted[i]);
       }
+      if (page.isNotEmpty) pages[row.page] = List<Post>.unmodifiable(page);
     }
-    return result;
+    return {for (final n in pages.keys.toList()..sort()) n: pages[n]!};
   }
 
   /// Reads individual cached floors, including deletion markers, without network I/O.
@@ -965,18 +1151,7 @@ class ForumRepository {
       ..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds));
     return query.watch().map((rows) {
       return <String, ReadProgress>{
-        for (final row in rows)
-          row.threadId: ReadProgress(
-            siteId: row.siteId,
-            threadId: row.threadId,
-            lastReadPostId: row.lastReadPostId,
-            lastReadSortKey: row.lastReadSortKey,
-            lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
-              row.lastOpenedAtMs,
-              isUtc: true,
-            ),
-            lastReadReplyCount: row.lastReadReplyCount,
-          ),
+        for (final row in rows) row.threadId: ReadProgress._fromRow(row),
       };
     });
   }
@@ -987,18 +1162,7 @@ class ForumRepository {
               (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
             ))
             .getSingleOrNull();
-    if (row == null) return null;
-    return ReadProgress(
-      siteId: row.siteId,
-      threadId: row.threadId,
-      lastReadPostId: row.lastReadPostId,
-      lastReadSortKey: row.lastReadSortKey,
-      lastOpenedAt: DateTime.fromMillisecondsSinceEpoch(
-        row.lastOpenedAtMs,
-        isUtc: true,
-      ),
-      lastReadReplyCount: row.lastReadReplyCount,
-    );
+    return row == null ? null : ReadProgress._fromRow(row);
   }
 
   Future<void> markThreadRead(ThreadSummary topic) => db.transaction(() async {
@@ -1044,8 +1208,24 @@ class ForumRepository {
     final now = _clock().toLocal();
     final nowMs = now.millisecondsSinceEpoch;
     final safeDelta = activeSecondsDelta.clamp(0, 7200);
-    final seen =
-        lastReadReplyCount ?? (await _readThreadMeta(threadId))?.replyCount;
+    // Freeze the known extent only on a read. A later prefetch may advance
+    // thread_meta or evict the cached page before the next visit.
+    final tail = await db
+        .customSelect(
+          '''
+      SELECT m.reply_count, m.total_pages, p.post_id
+      FROM thread_meta m
+      LEFT JOIN thread_page t ON t.site_id = m.site_id
+        AND t.thread_id = m.thread_id AND t.page = m.total_pages
+      LEFT JOIN post_cache p ON p.site_id = t.site_id
+        AND p.thread_id = t.thread_id AND p.sort_key = t.last_sort_key
+        AND p.is_deleted = 0
+      WHERE m.site_id = ? AND m.thread_id = ?
+    ''',
+          variables: [Variable(siteId), Variable(threadId)],
+        )
+        .getSingleOrNull();
+    final seen = lastReadReplyCount ?? tail?.read<int>('reply_count');
     final existingState =
         await (db.select(db.readStateTable)..where(
               (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
@@ -1062,6 +1242,8 @@ class ForumRepository {
             lastReadSortKey: Value.absentIfNull(lastReadSortKey),
             lastOpenedAtMs: nowMs,
             lastReadReplyCount: Value.absentIfNull(seen),
+            lastTailPage: Value(tail?.readNullable<int>('total_pages')),
+            lastTailPostId: Value(tail?.readNullable<String>('post_id')),
             activeSeconds: Value(nextActiveSeconds),
           ),
         );
@@ -2223,14 +2405,26 @@ class ForumRepository {
 
     late List<Post> persistedPosts;
     await db.transaction(() async {
+      // Only this page's interval can contain deletions. Match incoming
+      // IDs separately as an edit can also move a post across an interval.
+      final freshById = {for (final post in page.posts) post.id: post};
+      if (freshById.isEmpty) throw const ParseException('帖子页没有楼层');
+      var lo = page.posts.first.sortKey;
+      var hi = lo;
+      for (final post in page.posts) {
+        if (post.sortKey < lo) lo = post.sortKey;
+        if (post.sortKey > hi) hi = post.sortKey;
+      }
       final existingRows =
           await (db.select(db.postCacheTable)..where(
                 (t) =>
-                    t.siteId.equals(siteId) & t.threadId.equals(page.threadId),
+                    t.siteId.equals(siteId) &
+                    t.threadId.equals(page.threadId) &
+                    (t.sortKey.isBetweenValues(lo, hi) |
+                        t.postId.isIn(freshById.keys)),
               ))
               .get();
 
-      final freshById = {for (final post in page.posts) post.id: post};
       final snapshots = <CachedPostSnapshot>[];
       for (final row in existingRows) {
         final fresh = freshById[row.postId];

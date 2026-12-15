@@ -123,6 +123,18 @@ class ThreadSummaryService {
     SummaryMode? mode,
   }) => summaryStore.load(siteId, threadId, mode: mode);
 
+  static bool matchesArchive(
+    StoredSummary summary, {
+    required SummaryMode mode,
+    required String model,
+    required String promptHash,
+  }) =>
+      summary.model == model &&
+      summary.promptVersion == currentPromptVersion &&
+      summary.mode == mode &&
+      summary.promptHash == promptHash &&
+      summary.postIdsBySequence.isNotEmpty;
+
   Future<ThreadSummaryResult> summarize({
     required String siteId,
     required String threadId,
@@ -130,6 +142,7 @@ class ThreadSummaryService {
     required List<Post> posts,
     SummaryMode mode = SummaryMode.standard,
     bool forceRegenerate = false,
+    StoredSummary? requiredBase,
     void Function(String delta)? onTextDelta,
     void Function(String stage)? onStageChange,
     ProgressCallback? onProgress,
@@ -150,33 +163,33 @@ class ThreadSummaryService {
     final existing = await summaryStore.load(siteId, threadId, mode: mode);
     final highestSortKey = posts.last.sortKey;
 
-    final canReuseExact =
+    final compatible =
         !forceRegenerate &&
         existing != null &&
-        existing.model == model &&
-        existing.promptVersion == currentPromptVersion &&
-        existing.mode == mode &&
-        existing.promptHash == prompt.promptHash &&
-        existing.postIdsBySequence.isNotEmpty &&
-        highestSortKey <= existing.coveredUntilSortKey;
-
-    if (canReuseExact) {
+        matchesArchive(
+          existing,
+          mode: mode,
+          model: model,
+          promptHash: prompt.promptHash,
+        );
+    // An incremental fetch cannot be treated as a complete thread if the
+    // archive or prompt changed while its remaining pages were loading.
+    if (requiredBase != null &&
+        (!compatible ||
+            existing.coveredUntilSortKey != requiredBase.coveredUntilSortKey ||
+            existing.coveredPostCount != requiredBase.coveredPostCount ||
+            existing.createdAt != requiredBase.createdAt)) {
+      throw StateError('摘要或提示词已变化，请重新加载帖子后再试');
+    }
+    if (compatible && highestSortKey <= existing.coveredUntilSortKey) {
       return ThreadSummaryResult(
         summary: existing,
         usage: const LlmUsage(promptTokens: 0, completionTokens: 0),
         fromCache: true,
       );
     }
-
     final canIncremental =
-        !forceRegenerate &&
-        existing != null &&
-        existing.model == model &&
-        existing.promptVersion == currentPromptVersion &&
-        existing.mode == mode &&
-        existing.promptHash == prompt.promptHash &&
-        existing.postIdsBySequence.isNotEmpty &&
-        highestSortKey > existing.coveredUntilSortKey;
+        compatible && highestSortKey > existing.coveredUntilSortKey;
 
     final calibration = await usageLedger.calibrationFactor(provider.id, model);
     final estimator = TokenEstimator(calibrationFactor: calibration);

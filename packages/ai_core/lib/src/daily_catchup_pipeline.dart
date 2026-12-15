@@ -459,8 +459,9 @@ final class DailyCatchupPipeline {
         cancelToken: token,
         (cand) async {
           token.check();
+          final prior = priorContext.coveredByTid[cand.thread.id];
           final prevFloor = _maxNullableInt(
-            priorContext.coveredByTid[cand.thread.id]?.coveredMaxFloor,
+            prior?.coveredMaxFloor,
             priorContext.quietFloorByTid[cand.thread.id],
           );
           final effectiveSinceFloor = _maxNullableInt(
@@ -471,6 +472,11 @@ final class DailyCatchupPipeline {
             final posts = await forum.ensureThreadPostsForRange(
               cand.thread.id,
               sinceFloor: effectiveSinceFloor,
+              startPageHint: _maxNullableInt(
+                _windowPage(snapshotsByTid[cand.thread.id], finalWindow.fromMs),
+                _visitPage(cand.readCursor),
+              ),
+              includeOp: prior == null || prior.priorSummary.isEmpty,
               allowNetwork: true,
               cancelToken: token,
             );
@@ -1406,6 +1412,7 @@ final class DailyCatchupPipeline {
 
       // Fetch posts for footprint threads needing sync (concurrency 2)
       final postsByReadTid = <String, List<Post>>{};
+      var checkedReads = 0;
       await _runPool<AgentDailyFootprintDetail>(
         footprints,
         concurrency: 2,
@@ -1413,18 +1420,21 @@ final class DailyCatchupPipeline {
         (fp) async {
           token.check();
           var posts = await forum.loadCachedThreadPosts(fp.threadId);
-          final cachedHighest = posts.isEmpty
-              ? 0
-              : resolvePostFloors(posts).last.floor;
-          final needsSync =
-              allowNetwork &&
-              (posts.isEmpty ||
-                  (fp.currentReplyCount != null &&
-                      cachedHighest < fp.currentReplyCount! + 1));
-          if (needsSync) {
+          final resolved = resolvePostFloors(posts);
+          final floor = _footprintFloor(fp, resolved);
+          final knownLast = fp.currentReplyCount;
+          // A cached last page alone cannot prove coverage after the visit.
+          final complete =
+              knownLast != null &&
+              resolved.length >= knownLast + 1 &&
+              resolved.first.floor == 1 &&
+              resolved.last.floor == resolved.length;
+          if (allowNetwork && !complete) {
             try {
               posts = await forum.ensureThreadPostsForRange(
                 fp.threadId,
+                sinceFloor: floor,
+                includeOp: false,
                 allowNetwork: true,
                 cancelToken: token,
               );
@@ -1434,7 +1444,18 @@ final class DailyCatchupPipeline {
               }
             }
           }
+          token.check();
           postsByReadTid[fp.threadId] = posts;
+          checkedReads++;
+          onProgress?.call(
+            AiStageProgress(
+              stepIndex: 1,
+              totalSteps: 2,
+              fraction: 0.10 + 0.2 * checkedReads / footprints.length,
+              title: '整理当日阅读足迹',
+              detail: '已核对 $checkedReads/${footprints.length} 帖',
+            ),
+          );
         },
       );
       // Gather highlights, notes, favorites for footprint threads so the recap
@@ -1468,18 +1489,14 @@ final class DailyCatchupPipeline {
         final postIdByFloor = <int, String>{
           for (final e in resolved) e.floor: e.post.id,
         };
-        final opAuthorId = resolved.isNotEmpty
-            ? resolved.first.post.authorId
-            : null;
+        final opAuthorId = resolved
+            .where((e) => e.floor == 1)
+            .firstOrNull
+            ?.post
+            .authorId;
 
         // Resolve last floor read on day D
-        int? readCursorFloor;
-        if (fp.lastReadPostId != null &&
-            floorByPostId.containsKey(fp.lastReadPostId)) {
-          readCursorFloor = floorByPostId[fp.lastReadPostId];
-        } else if (fp.lastReplyCountSeen != null) {
-          readCursorFloor = fp.lastReplyCountSeen! + 1;
-        }
+        final readCursorFloor = _footprintFloor(fp, resolved);
 
         // Day-D posts after user left
         final afterDayPosts = resolved.where((e) {
@@ -1669,6 +1686,10 @@ final class DailyCatchupPipeline {
           try {
             final posts = await forum.ensureThreadPostsForRange(
               entry.thread.id,
+              startPageHint: _windowPage(
+                missedSnaps[entry.thread.id],
+                dayWin.startMs,
+              ),
               allowNetwork: allowNetwork,
               cancelToken: token,
             );
@@ -2187,9 +2208,10 @@ final class DailyCatchupPipeline {
   }) async {
     cancelToken.check();
     final tid = candidate.thread.id;
+    final prevCard = prevCatchup.latestCardForThread(tid);
     final posts = await forum.ensureThreadPostsForRange(
       tid,
-      sinceFloor: candidate.readCursorFloor,
+      sinceFloor: _maxNullableInt(candidate.readCursorFloor, prevCard?.toFloor),
       allowNetwork: true,
       cancelToken: cancelToken,
     );
@@ -2205,8 +2227,6 @@ final class DailyCatchupPipeline {
     final readCursorFloor =
         candidate.readCursorFloor ??
         _resolveReadCursorFloor(candidate.readCursor, posts);
-    final prevCard = prevCatchup.latestCardForThread(tid);
-
     final windowResolved = resolved.where((e) {
       final ms = e.post.postedAt.toUtc().millisecondsSinceEpoch;
       return ms > window.fromMs && ms <= window.toMs;
@@ -2736,6 +2756,43 @@ final class DailyCatchupPipeline {
     return rem == 0 ? '$mins分' : '$mins分$rem秒';
   }
 
+  // Snapshots guide page selection only. They never move the actual
+  // read/coverage cutoff or replace timestamp checks.
+  static int? _visitPage(ThreadReadCursor? cursor) {
+    if (cursor == null) return null;
+    final page = cursor.lastTailPage;
+    final replies = cursor.lastReadReplyCount;
+    if (replies == null || replies < 0) return page;
+    // Keep the stored page if the forum's actual pagination disagrees.
+    if (page != null && page != replies ~/ 50 + 1) return page;
+    return (replies + 1) ~/ 50 + 1;
+  }
+
+  static int? _windowPage(List<ThreadReplySnapshot>? snapshots, int fromMs) {
+    ThreadReplySnapshot? latest;
+    for (final s in snapshots ?? const <ThreadReplySnapshot>[]) {
+      if (s.tsMs <= fromMs &&
+          s.replyCount >= 0 &&
+          (latest == null || s.tsMs > latest.tsMs)) {
+        latest = s;
+      }
+    }
+    return latest == null ? null : (latest.replyCount + 1) ~/ 50 + 1;
+  }
+
+  static int? _footprintFloor(
+    AgentDailyFootprintDetail fp,
+    List<({int floor, Post post})> resolved,
+  ) {
+    if (fp.lastReadPostId != null) {
+      for (final item in resolved) {
+        if (item.post.id == fp.lastReadPostId) return item.floor;
+      }
+    }
+    final count = fp.lastReplyCountSeen;
+    return count == null || count < 0 ? null : count + 1;
+  }
+
   static int? _resolveReadCursorFloor(
     ThreadReadCursor? cursor,
     List<Post> cachedPosts,
@@ -2748,7 +2805,7 @@ final class DailyCatchupPipeline {
         if (e.post.id == cursor.lastReadPostId) return e.floor;
       }
     }
-    if (cursor.lastReadReplyCount != null) {
+    if (cursor.lastReadReplyCount != null && cursor.lastReadReplyCount! >= 0) {
       return cursor.lastReadReplyCount! + 1;
     }
     return null;

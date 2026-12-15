@@ -1454,119 +1454,130 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         ? initialBoardId
         : (meta?.boardId ?? '');
 
-    final cachedPages = await repo.loadCachedThreadPages(threadId);
-    final cachedPosts = await repo.loadCachedThreadPosts(threadId);
+    // Sparse pages (especially a lone tail) cannot prove completeness.
+    // Reuse each cached interior page and revalidate the tail through SWR.
+    final pages = Map.of(await repo.loadCachedThreadPages(threadId));
+    var total = await repo.cachedThreadPageCount(threadId) ?? 1;
     final scope = 'ai_task:$threadId';
-
-    if (cachedPosts.isNotEmpty && cachedPages.isNotEmpty) {
-      // Check if we already know totalPages from page 1 or fetch missing pages.
-      final firstPage = await repo.cachedFirstPage(threadId);
-      final totalPages = firstPage?.totalPages ?? 1;
-      if (cachedPages.length >= totalPages) {
-        final fpTitle = firstPage?.title;
-        final fpBoard = firstPage?.boardId;
-        return (
-          title: (fpTitle != null && fpTitle.isNotEmpty) ? fpTitle : title,
-          boardId: (fpBoard != null && fpBoard.isNotEmpty) ? fpBoard : boardId,
-          posts: cachedPosts.where((p) => !p.isDeleted).toList(),
-        );
-      }
-      final byId = <String, Post>{for (final p in cachedPosts) p.id: p};
-      var knownTotal = totalPages;
-      for (var p = 1; p <= knownTotal; p++) {
-        cancelToken.check();
-        if (cachedPages.containsKey(p)) continue;
-        reportProgress(
-          AiStageProgress(
-            stepIndex: 1,
-            totalSteps: 2,
-            fraction: 0.5 * (p - 1) / (knownTotal <= 0 ? 1 : knownTotal),
-            title: '加载全帖楼层',
-            detail: '正在获取第 $p/$knownTotal 页',
-          ),
-        );
-        try {
-          final fetched = await _withTransientRetry(
-            cancelToken: cancelToken,
-            action: () => repo.refreshThreadPage(
-              threadId,
-              PageNumber(p),
-              cancellation: cancelToken,
-              scope: scope,
-            ),
-          );
-          if (fetched.title.isNotEmpty) title = fetched.title;
-          final fetchedBoard = fetched.boardId;
-          if (fetchedBoard != null && fetchedBoard.isNotEmpty) {
-            boardId = fetchedBoard;
-          }
-          if (fetched.totalPages > knownTotal) knownTotal = fetched.totalPages;
-          for (final post in fetched.posts) {
-            byId[post.id] = post;
-          }
-        } catch (e) {
-          if (cancelToken.isCancelled || e is LlmCancelledException) rethrow;
-          // Fall back to already cached floors when offline.
-          break;
-        }
-      }
-      final merged = byId.values.where((p) => !p.isDeleted).toList()
-        ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
-      return (title: title, boardId: boardId, posts: merged);
-    }
-
-    // No cached posts yet: fetch page 1 then remaining pages.
-    reportProgress(
-      const AiStageProgress(
-        stepIndex: 1,
-        totalSteps: 2,
-        fraction: 0.05,
-        title: '加载全帖楼层',
-        detail: '正在获取第 1 页',
-      ),
-    );
-    final first = await _withTransientRetry(
-      cancelToken: cancelToken,
-      action: () => repo.refreshThreadPage(
-        threadId,
-        const PageNumber(1),
-        cancellation: cancelToken,
-        scope: scope,
-      ),
-    );
-    if (first.title.isNotEmpty) title = first.title;
-    final firstBoard = first.boardId;
-    if (firstBoard != null && firstBoard.isNotEmpty) boardId = firstBoard;
-    final byId = <String, Post>{for (final p in first.posts) p.id: p};
-    var totalPages = first.totalPages;
-    for (var p = 2; p <= totalPages; p++) {
+    for (var p = 1; p <= total; p++) {
       cancelToken.check();
+      if (p != total && pages.containsKey(p)) continue;
       reportProgress(
         AiStageProgress(
           stepIndex: 1,
           totalSteps: 2,
-          fraction: 0.5 * (p - 1) / (totalPages <= 0 ? 1 : totalPages),
+          fraction: 0.5 * (p - 1) / total,
           title: '加载全帖楼层',
-          detail: '正在获取第 $p/$totalPages 页',
+          detail: '正在获取第 $p/$total 页',
         ),
       );
       final page = await _withTransientRetry(
         cancelToken: cancelToken,
-        action: () => repo.refreshThreadPage(
+        action: () => repo.loadThreadPage(
           threadId,
           PageNumber(p),
           cancellation: cancelToken,
           scope: scope,
+          allowStale: true,
         ),
       );
-      if (page.totalPages > totalPages) totalPages = page.totalPages;
-      for (final post in page.posts) {
-        byId[post.id] = post;
+      cancelToken.check();
+      if (page.page != p && p <= page.totalPages) {
+        throw ParseException('未能取得第 $p 页');
       }
+      if (page.title.isNotEmpty) title = page.title;
+      if (page.boardId?.isNotEmpty == true) boardId = page.boardId!;
+      total = page.totalPages;
+      pages[page.page] = page.posts;
     }
-    final merged = byId.values.where((p) => !p.isDeleted).toList()
+    final byId = <String, Post>{
+      for (var n = 1; n <= total; n++)
+        for (final post in pages[n] ?? const <Post>[])
+          if (!post.isDeleted) post.id: post,
+    };
+    final merged = byId.values.toList()
       ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
     return (title: title, boardId: boardId, posts: merged);
+  }
+
+  /// Locate the exact last summarized post. A count is not a page locator:
+  /// deletions may have moved it and the preceding pages may have been evicted.
+  Future<({String title, String boardId, List<Post> posts})?> _summarySuffix({
+    required StoredSummary base,
+    required String boardId,
+    required String title,
+    required LlmCancelToken token,
+    required ProgressCallback report,
+  }) async {
+    final id = base.postIdsBySequence[base.coveredPostCount];
+    if (id == null || id.isEmpty) return null;
+    final repo = ref.read(forumRepositoryProvider);
+    Future<ThreadPage> fetch(PageLocator locator) => _withTransientRetry(
+      cancelToken: token,
+      action: () => repo.loadThreadPage(
+        base.threadId,
+        locator,
+        force: locator is ContainingPost,
+        cancellation: token,
+        scope: 'ai_task:${base.threadId}',
+        allowStale: true,
+      ),
+    );
+    token.check();
+    report(
+      AiStageProgress(
+        stepIndex: 1,
+        totalSteps: 2,
+        fraction: 0,
+        title: '核对上次总结位置',
+        detail: '上次覆盖 ${base.coveredPostCount} 楼',
+      ),
+    );
+    ThreadPage page;
+    try {
+      page = await fetch(ContainingPost(id));
+    } on ForbiddenException {
+      return null;
+    } on ParseException {
+      return null;
+    }
+    token.check();
+    if (!page.posts.any(
+      (p) =>
+          !p.isDeleted && p.id == id && p.sortKey == base.coveredUntilSortKey,
+    )) {
+      return null;
+    }
+    if (page.boardId?.isNotEmpty == true && page.boardId != boardId) {
+      return null;
+    }
+    final start = page.page;
+    final updatedTitle = page.title.isNotEmpty ? page.title : title;
+    final byId = <String, Post>{};
+    while (true) {
+      token.check();
+      for (final p in page.posts) {
+        if (!p.isDeleted && p.sortKey >= base.coveredUntilSortKey) {
+          byId[p.id] = p;
+        }
+      }
+      if (page.page >= page.totalPages) break;
+      final next = page.page + 1;
+      report(
+        AiStageProgress(
+          stepIndex: 1,
+          totalSteps: 2,
+          fraction: 0.5 * (next - start) / (page.totalPages - start + 1),
+          title: '加载新增楼层',
+          detail: '正在获取第 $next/${page.totalPages} 页',
+        ),
+      );
+      page = await fetch(PageNumber(next));
+      if (page.page != next) throw ParseException('未能取得第 $next 页');
+    }
+    final posts = byId.values.toList()
+      ..sort((a, b) => a.sortKey.compareTo(b.sortKey));
+    return (title: updatedTitle, boardId: boardId, posts: posts);
   }
 
   Future<T> _withTransientRetry<T>({
@@ -2074,13 +2085,51 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       runner: (runtime) async {
         final repo = ref.read(forumRepositoryProvider);
         final webConfig = settings.toWebSearchConfig();
-        final loaded = await _resolveThreadPostsStandalone(
-          threadId: threadId,
-          initialTitle: threadTitle,
-          initialBoardId: boardId,
-          cancelToken: runtime.cancelToken,
-          reportProgress: (p) => _onStageProgress(taskId, p),
-        );
+        final model = settings.llmModel.isEmpty
+            ? 'gpt-6.1-terra'
+            : settings.llmModel;
+        final prompts = _buildPrompts(settings);
+        final archive = forceRegenerate
+            ? null
+            : await ref
+                  .read(summaryStoreProvider)
+                  .load(repo.siteId, threadId, mode: resolvedMode);
+        StoredSummary? base;
+        if (archive != null && boardId != null && boardId.isNotEmpty) {
+          final prompt = await prompts.resolveMode(
+            resolvedMode,
+            variables: {
+              'board_name': ref.read(boardCatalogProvider).label(boardId),
+            },
+          );
+          if (ThreadSummaryService.matchesArchive(
+            archive,
+            mode: resolvedMode,
+            model: model,
+            promptHash: prompt.promptHash,
+          )) {
+            base = archive;
+          }
+        }
+        final suffix = base == null
+            ? null
+            : await _summarySuffix(
+                base: base,
+                boardId: boardId!,
+                title: displayTitle,
+                token: runtime.cancelToken,
+                report: (p) => _onStageProgress(taskId, p),
+              );
+        if (suffix == null) base = null;
+        final loaded =
+            suffix ??
+            await _resolveThreadPostsStandalone(
+              threadId: threadId,
+              initialTitle: threadTitle,
+              initialBoardId: boardId,
+              cancelToken: runtime.cancelToken,
+              reportProgress: (p) => _onStageProgress(taskId, p),
+            );
         runtime.cancelToken.check();
         if (loaded.posts.isEmpty) {
           throw StateError('当前帖子尚无可用于总结的楼层内容');
@@ -2091,10 +2140,13 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final boardName = ref
             .read(boardCatalogProvider)
             .label(resolvedBoardId.isEmpty ? null : resolvedBoardId);
-        final seqMap = <int, String>{
-          for (var i = 0; i < loaded.posts.length; i++)
-            i + 1: loaded.posts[i].id,
-        };
+        final seqMap = <int, String>{...?base?.postIdsBySequence};
+        var sequence = base?.coveredPostCount ?? 0;
+        for (final post in loaded.posts) {
+          if (base == null || post.sortKey > base.coveredUntilSortKey) {
+            seqMap[++sequence] = post.id;
+          }
+        }
         final intelSource = ForumIntelligenceSource(
           repo,
           ref.read(summaryStoreProvider),
@@ -2112,12 +2164,10 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         final service = ThreadSummaryService(
           imageService: _images(settings, provider),
           provider: provider,
-          prompts: _buildPrompts(settings),
+          prompts: prompts,
           summaryStore: ref.read(summaryStoreProvider),
           usageLedger: ref.read(usageLedgerProvider),
-          model: settings.llmModel.isEmpty
-              ? 'gpt-6.1-terra'
-              : settings.llmModel,
+          model: model,
           budget: settings.toBudgetConfig(),
           webSearchConfig: webConfig,
           agentForum: agentForum,
@@ -2128,6 +2178,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           threadTitle: loaded.title,
           posts: loaded.posts,
           mode: resolvedMode,
+          requiredBase: base,
           forceRegenerate: forceRegenerate,
           cancelToken: runtime.cancelToken,
           boardName: boardName,

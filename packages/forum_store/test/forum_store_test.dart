@@ -441,65 +441,514 @@ void main() {
         },
       );
 
-      test('reply landing crosses pages using the frozen open time', () async {
-        final entry = ReadProgress(
-          siteId: repo.siteId,
-          threadId: 'thread',
-          lastOpenedAt: now,
-          lastReadPostId: '8',
-          lastReadSortKey: 8,
-          lastReadReplyCount: 99,
-        );
-        final later = now.add(const Duration(minutes: 1));
-        final requested = <PageLocator>[];
-        adapter.onPage = (id, locator) async {
-          requested.add(locator);
-          return switch (locator) {
-            LastPage() => ThreadPage(
-              threadId: id,
-              title: id,
-              page: 3,
-              totalPages: 3,
-              posts: [_makePost(8, 'latest', postedAt: later)],
-            ),
-            PageNumber(page: 2) => ThreadPage(
-              threadId: id,
-              title: id,
-              page: 2,
-              totalPages: 3,
-              posts: [
-                _makePost(4, 'same instant', postedAt: now),
-                _makePost(6, 'first new', postedAt: later),
-                _makePost(7, 'later new', postedAt: later),
-              ],
-            ),
-            _ => throw StateError('Unexpected locator $locator'),
-          };
-        };
-
-        final landing = await repo.resolveReplyLanding('thread', entry: entry);
-        expect(landing.page.page, 2);
-        expect(landing.postId, '6');
-        expect(landing.refreshError, isNull);
-        expect(requested, [const LastPage(), const PageNumber(2)]);
-
-        for (final snapshot in [
-          null,
-          ReadProgress(
+      test(
+        'reply landing without page or count crosses pages using the frozen open time',
+        () async {
+          final entry = ReadProgress(
             siteId: repo.siteId,
             threadId: 'thread',
-            lastOpenedAt: later,
-          ),
-        ]) {
-          final latest = await repo.resolveReplyLanding(
-            'thread',
-            entry: snapshot,
+            lastOpenedAt: now,
+            lastReadPostId: '8',
+            lastReadSortKey: 8,
           );
-          expect(latest.page.page, 3);
-          expect(latest.postId, '8');
-        }
-        expect(requested, [const LastPage(), const PageNumber(2)]);
-      });
+          final later = now.add(const Duration(minutes: 1));
+          final requested = <PageLocator>[];
+          adapter.onPage = (id, locator) async {
+            requested.add(locator);
+            return switch (locator) {
+              LastPage() => ThreadPage(
+                threadId: id,
+                title: id,
+                page: 3,
+                totalPages: 3,
+                posts: [_makePost(8, 'latest', postedAt: later)],
+              ),
+              PageNumber(page: 2) => ThreadPage(
+                threadId: id,
+                title: id,
+                page: 2,
+                totalPages: 3,
+                posts: [
+                  _makePost(4, 'same instant', postedAt: now),
+                  _makePost(6, 'first new', postedAt: later),
+                  _makePost(7, 'later new', postedAt: later),
+                ],
+              ),
+              _ => throw StateError('Unexpected locator $locator'),
+            };
+          };
+
+          final landing = await repo.resolveReplyLanding(
+            'thread',
+            entry: entry,
+          );
+          expect(landing.page.page, 2);
+          expect(landing.postId, '6');
+          expect(landing.refreshError, isNull);
+          expect(requested, [const LastPage(), const PageNumber(2)]);
+
+          for (final snapshot in [
+            null,
+            ReadProgress(
+              siteId: repo.siteId,
+              threadId: 'thread',
+              lastOpenedAt: later,
+            ),
+          ]) {
+            final latest = await repo.resolveReplyLanding(
+              'thread',
+              entry: snapshot,
+            );
+            expect(latest.page.page, 3);
+            expect(latest.postId, '8');
+          }
+          expect(requested, [const LastPage(), const PageNumber(2)]);
+        },
+      );
+
+      test(
+        'reply estimate counts the OP, respects exact pages and ignores invalid counts',
+        () async {
+          final requested = <PageLocator>[];
+          final later = now.add(const Duration(minutes: 1));
+          for (final (count, savedPage, expected) in <(int?, int?, int?)>[
+            (0, null, 1),
+            (49, null, 1),
+            (50, null, 2),
+            (287, null, 6),
+            (299, null, 6),
+            (300, null, 7),
+            (29999, null, 600),
+            (29999, 412, 412),
+            (-1, null, null),
+            (null, null, null),
+          ]) {
+            final tid = 'count-$count-page-$savedPage';
+            final page = expected ?? 1000;
+            requested.clear();
+            adapter.onPage = (id, loc) async {
+              requested.add(loc);
+              return ThreadPage(
+                threadId: id,
+                title: id,
+                page: page,
+                totalPages: 1000,
+                posts: [
+                  _makePost(page * 50 - 1, 'old', postedAt: now),
+                  _makePost(page * 50, 'first', postedAt: later),
+                ],
+              );
+            };
+            final entry = ReadProgress(
+              siteId: repo.siteId,
+              threadId: tid,
+              lastOpenedAt: now,
+              lastTailPage: savedPage,
+              lastReadReplyCount: count,
+            );
+            final result = await repo.resolveReplyLanding(
+              tid,
+              entry: entry,
+              refreshTail: true,
+            );
+            expect(requested, [
+              if (expected == null) const LastPage() else PageNumber(expected),
+            ], reason: tid);
+            expect(result.postId, '${page * 50}');
+            expect(result.refreshError, isNull);
+          }
+        },
+      );
+
+      test(
+        'reply estimate rechecks the boundary even when newer metadata and a fresh cached page exist',
+        () async {
+          final requested = <PageLocator>[];
+          final later = now.add(const Duration(minutes: 1));
+          adapter.onPage = (id, loc) async {
+            requested.add(loc);
+            final page = (loc as PageNumber).page;
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: page,
+              totalPages: 1000,
+              posts: [
+                if (page == 599) _makePost(29949, 'old', postedAt: now),
+                if (page == 599 && requested.length > 1)
+                  _makePost(29950, 'first', postedAt: later),
+                if (page == 600) _makePost(29951, 'new', postedAt: later),
+              ],
+            );
+          };
+          await repo.refreshThreadPage('thread', const PageNumber(599));
+          final result = await repo.resolveReplyLanding(
+            'thread',
+            entry: ReadProgress(
+              siteId: repo.siteId,
+              threadId: 'thread',
+              lastOpenedAt: now,
+              lastReadReplyCount: 29999,
+            ),
+          );
+          expect(result.postId, '29950');
+          expect(requested, [
+            const PageNumber(599),
+            const PageNumber(600),
+            const PageNumber(599),
+          ]);
+        },
+      );
+
+      for (final mode in ['mixed', 'full', 'deleted', 'shrunk']) {
+        test(
+          'reply checkpoint survives cache eviction and later metadata ($mode)',
+          () async {
+            final requests = <PageLocator>[];
+            final later = now.add(const Duration(minutes: 1));
+            final old = _makePost(30000, 'last old', postedAt: now);
+            final first = _makePost(30001, 'first new', postedAt: later);
+            final newest = _makePost(50000, 'latest', postedAt: later);
+            ThreadPage page(int n, int total, List<Post> posts) => ThreadPage(
+              threadId: 'thread',
+              title: 'thread',
+              page: n,
+              totalPages: total,
+              posts: posts,
+            );
+            adapter.onPage = (_, _) async => page(600, 600, [old]);
+            await repo.refreshThreadPage('thread', const PageNumber(600));
+            await repo.saveReadProgress(
+              threadId: 'thread',
+              lastReadPostId: '15000',
+              lastReadSortKey: 15000,
+              lastReadReplyCount: 29999,
+            );
+            await CacheEvictor(db).clearPostCache();
+            adapter.onPage = (_, _) async => page(1000, 1000, [newest]);
+            await repo.refreshThreadPage('thread', const LastPage());
+            final entry = await repo.loadReadProgress('thread');
+            expect(entry?.lastReadPostId, '15000');
+            expect(entry?.lastTailPage, 600);
+            expect(entry?.lastTailPostId, '30000');
+            final watched = (await repo.watchReadStates([
+              'thread',
+            ]).first)['thread'];
+            expect(watched?.lastTailPage, 600);
+            expect(watched?.lastTailPostId, '30000');
+            adapter.onPage = (_, loc) async {
+              requests.add(loc);
+              return switch ((mode, loc)) {
+                ('mixed', PageNumber(page: 600)) => page(600, 1000, [
+                  old,
+                  first,
+                ]),
+                ('full', PageNumber(page: 600)) => page(600, 1000, [old]),
+                ('full', PageNumber(page: 601)) => page(601, 1000, [first]),
+                ('deleted', PageNumber(page: 600)) => page(600, 1000, [newest]),
+                ('deleted', PageNumber(page: 599)) => page(599, 1000, [
+                  _makePost(30002, 'new', postedAt: later),
+                ]),
+                ('deleted', PageNumber(page: 598)) => page(598, 1000, [
+                  _makePost(29998, 'older', postedAt: now),
+                  first,
+                ]),
+                ('shrunk', PageNumber(page: 600)) => page(1, 598, [
+                  _makePost(1, 'op', postedAt: now),
+                ]),
+                ('shrunk', PageNumber(page: 598)) => page(598, 598, [
+                  old,
+                  first,
+                ]),
+                _ => throw StateError('Unexpected page $loc: $requests'),
+              };
+            };
+            final landing = await repo.resolveReplyLanding(
+              'thread',
+              entry: entry,
+              refreshTail: true,
+            );
+            expect(landing.postId, '30001');
+            expect(landing.refreshError, isNull);
+            expect(requests, [
+              const PageNumber(600),
+              if (mode == 'full') const PageNumber(601),
+              if (mode == 'deleted') const PageNumber(599),
+              if (mode == 'deleted' || mode == 'shrunk') const PageNumber(598),
+            ]);
+          },
+        );
+      }
+
+      test(
+        'reply checkpoint recognizes an undated old tail and refreshes the next page',
+        () async {
+          final requests = <PageLocator>[];
+          final old = _makePost(200, 'old', postedAt: DateTime.utc(1970));
+          adapter.onPage = (id, loc) async {
+            final n = (loc as PageNumber).page;
+            requests.add(loc);
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: n,
+              totalPages: requests.length == 1 ? 4 : 900,
+              posts: [
+                if (n == 4)
+                  old
+                else
+                  _makePost(
+                    201,
+                    'new',
+                    postedAt: now.add(const Duration(minutes: 1)),
+                  ),
+              ],
+            );
+          };
+          await repo.refreshThreadPage('thread', const PageNumber(4));
+          await repo.saveReadProgress(threadId: 'thread', lastReadPostId: '3');
+          final result = await repo.resolveReplyLanding(
+            'thread',
+            entry: await repo.loadReadProgress('thread'),
+          );
+          expect(result.postId, '201');
+          expect(requests, [
+            const PageNumber(4),
+            const PageNumber(4),
+            const PageNumber(5),
+          ]);
+        },
+      );
+
+      test(
+        'v24 read_state migration keeps the bookmark without guessing a historical tail',
+        () async {
+          final dir = await Directory.systemTemp.createTemp(
+            'dejavu-reply-migration',
+          );
+          addTearDown(() => dir.delete(recursive: true));
+          final file = File('${dir.path}/db');
+          final seed = DejavuDatabase(NativeDatabase(file));
+          await seed.customStatement(
+            'ALTER TABLE read_state DROP COLUMN last_tail_post_id',
+          );
+          await seed.customStatement(
+            'ALTER TABLE read_state DROP COLUMN last_tail_page',
+          );
+          await seed.customStatement(
+            "INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_opened_at_ms,last_read_reply_count) VALUES ('4d4y','thread','42',123,29999)",
+          );
+          await seed.customStatement('PRAGMA user_version=24');
+          await seed.close();
+
+          ForumRepository open() => ForumRepository(
+            adapter: adapter,
+            db: DejavuDatabase(NativeDatabase(file)),
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          final migrated = open();
+          final entry = await migrated.loadReadProgress('thread');
+          expect(entry?.lastReadPostId, '42');
+          expect(entry?.lastOpenedAt.millisecondsSinceEpoch, 123);
+          expect(entry?.lastReadReplyCount, 29999);
+          expect(entry?.lastTailPage, isNull);
+          expect(entry?.lastTailPostId, isNull);
+          final requested = <PageLocator>[];
+          adapter.onPage = (id, loc) async {
+            requested.add(loc);
+            final page = (loc as PageNumber).page;
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: page,
+              totalPages: 601,
+              posts: [
+                if (page == 600)
+                  _makePost(30000, 'last', postedAt: entry!.lastOpenedAt)
+                else
+                  _makePost(30001, 'first new', postedAt: now),
+              ],
+            );
+          };
+          final result = await migrated.resolveReplyLanding(
+            'thread',
+            entry: entry,
+            refreshTail: true,
+          );
+          expect(result.postId, '30001');
+          expect(requested, [const PageNumber(600), const PageNumber(601)]);
+          expect(
+            (await migrated.loadReadProgress('thread'))?.lastTailPage,
+            isNull,
+          );
+          await migrated.saveReadProgress(
+            threadId: 'thread',
+            lastReadPostId: '43',
+          );
+          await migrated.db.close();
+          final reopened = open();
+          addTearDown(reopened.db.close);
+          final after = await reopened.loadReadProgress('thread');
+          expect(after?.lastReadPostId, '43');
+          expect(after?.lastTailPage, 601);
+          expect(after?.lastTailPostId, '30001');
+        },
+      );
+
+      test(
+        'reply landing bounds long chronological searches and finds an interior boundary',
+        () async {
+          final requested = <int>[];
+          adapter.onPage = (id, locator) async {
+            final number = locator is PageNumber ? locator.page : 128;
+            requested.add(number);
+            if (requested.length > 16) {
+              throw const NetworkException('too many requests');
+            }
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: number,
+              totalPages: 128,
+              posts: [
+                for (final floor in [number * 2 - 1, number * 2])
+                  _makePost(
+                    floor,
+                    'floor',
+                    postedAt: floor < 76
+                        ? now
+                        : now.add(const Duration(minutes: 1)),
+                  ),
+              ],
+            );
+          };
+          final landing = await repo.resolveReplyLanding(
+            'thread',
+            entry: ReadProgress(
+              siteId: repo.siteId,
+              threadId: 'thread',
+              lastOpenedAt: now,
+            ),
+          );
+          expect(landing.refreshError, isNull);
+          expect(landing.postId, '76');
+          expect(requested.length, lessThanOrEqualTo(16));
+          expect(requested.toSet(), hasLength(requested.length));
+        },
+      );
+
+      test(
+        'reply landing checks a growing numbered tail and reuses it at the page boundary',
+        () async {
+          var grown = false;
+          final requested = <PageLocator>[];
+          adapter.onPage = (id, locator) async {
+            requested.add(locator);
+            if (locator is! PageNumber) {
+              throw const NetworkException('lastpost failed');
+            }
+            final number = locator.page;
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: number,
+              totalPages: grown ? 7 : 6,
+              posts: [
+                if (number == 6) _makePost(288, 'known', postedAt: now),
+                if (grown)
+                  _makePost(
+                    number == 6 ? 289 : 301,
+                    'new',
+                    postedAt: now.add(const Duration(minutes: 1)),
+                  ),
+              ],
+            );
+          };
+          await repo.refreshThreadPage('thread', const PageNumber(6));
+          requested.clear();
+          grown = true;
+          final result = await repo.resolveReplyLanding(
+            'thread',
+            entry: ReadProgress(
+              siteId: repo.siteId,
+              threadId: 'thread',
+              lastOpenedAt: now,
+            ),
+            force: true,
+          );
+          expect(result.refreshError, isNull);
+          expect(result.postId, '289');
+          expect(requested, [const PageNumber(6), const PageNumber(7)]);
+        },
+      );
+
+      test(
+        'reply landing recovers a failed cold lastpost via the actual page count',
+        () async {
+          final requested = <PageLocator>[];
+          adapter.onPage = (id, locator) async {
+            requested.add(locator);
+            if (locator is! PageNumber) throw const NetworkException('timeout');
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: locator.page,
+              totalPages: 6,
+              posts: [_makePost(locator.page == 6 ? 294 : 1, 'post')],
+            );
+          };
+          final result = await repo.resolveReplyLanding(
+            'thread',
+            entry: null,
+            refreshTail: true,
+          );
+          expect(result.refreshError, isNull);
+          expect(result.postId, '294');
+          expect(requested, [
+            const LastPage(),
+            const PageNumber(1),
+            const PageNumber(6),
+          ]);
+          adapter.onPage = (_, _) async => throw const AuthRequiredException();
+          await expectLater(
+            repo.resolveReplyLanding('another', entry: null, refreshTail: true),
+            throwsA(isA<AuthRequiredException>()),
+          );
+          expect(adapter.pageCalls, 4);
+        },
+      );
+
+      test(
+        'reply landing cannot skip a new reply next to an undated probe',
+        () async {
+          adapter.onPage = (id, locator) async {
+            final number = locator is PageNumber ? locator.page : 9;
+            final date = number == 6
+                ? DateTime.utc(1970)
+                : number >= 7
+                ? now.add(const Duration(minutes: 1))
+                : now;
+            return ThreadPage(
+              threadId: id,
+              title: id,
+              page: number,
+              totalPages: 9,
+              posts: [_makePost(number, 'post', postedAt: date)],
+            );
+          };
+          final result = await repo.resolveReplyLanding(
+            'thread',
+            entry: ReadProgress(
+              siteId: repo.siteId,
+              threadId: 'thread',
+              lastOpenedAt: now,
+            ),
+          );
+          expect(result.postId, '7');
+          expect(result.refreshError, isNull);
+        },
+      );
 
       test('reply landing falls back to a cached page while offline', () async {
         final later = now.add(const Duration(minutes: 1));
@@ -1756,7 +2205,7 @@ void main() {
 
         final upgraded = DejavuDatabase(NativeDatabase(file));
         addTearDown(upgraded.close);
-        expect(upgraded.schemaVersion, 24);
+        expect(upgraded.schemaVersion, 25);
         final upgradedRepo = ForumRepository(
           adapter: adapter,
           db: upgraded,

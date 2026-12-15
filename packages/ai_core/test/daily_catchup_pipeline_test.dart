@@ -303,6 +303,7 @@ class _FakeForum extends AgentForumContext {
 
   int networkSyncCalls = 0;
   int networkPostFetchCalls = 0;
+  final rangeCalls = <String, ({int? since, int? hint, bool op})>{};
   final List<String> syncedBoards = <String>[];
 
   @override
@@ -390,11 +391,18 @@ class _FakeForum extends AgentForumContext {
   Future<List<Post>> ensureThreadPostsForRange(
     String threadId, {
     int? sinceFloor,
+    int? startPageHint,
+    bool includeOp = true,
     bool allowNetwork = true,
     LlmCancelToken? cancelToken,
   }) async {
     cancelToken?.check();
     if (allowNetwork) networkPostFetchCalls++;
+    rangeCalls[threadId] = (
+      since: sinceFloor,
+      hint: startPageHint,
+      op: includeOp,
+    );
     return postsByTid[threadId] ?? const <Post>[];
   }
 
@@ -973,6 +981,7 @@ void main() {
               ).toUtc().millisecondsSinceEpoch,
               lastReadReplyCount: 1,
               lastReadFloor: 2,
+              lastTailPage: 1,
               activeSeconds: 150,
             ),
             // t2 was closed in 10s (< 15s bounce threshold) -> MUST NOT be treated as following!
@@ -1088,6 +1097,7 @@ void main() {
         expect(ed.brief, isNotNull);
         expect(ed.brief!.pulse, '实操工具与社区争论同步升温。');
         expect(ed.brief!.followUpdates.single.threadId, 't1');
+        expect(forum.rangeCalls['t1'], (since: 2, hint: 1, op: true));
         expect(ed.brief!.leadStories.single.threadIds, contains('t5'));
         expect(ed.brief!.quickScan.single.threadId, 't3');
         expect(ed.brief!.serendipity.single.threadId, 't2');
@@ -1339,6 +1349,7 @@ void main() {
         expect(ed2.brief!.leadStories[0].isUpdate, isFalse);
         expect(ed2.brief!.leadStories[1].isUpdate, isTrue);
         expect(ed2.brief!.threadRefs['T3']?.coveredMaxFloor, 7);
+        expect(forum.rangeCalls['t_old'], (since: 5, hint: 1, op: false));
 
         // Verify prompt carries same-day prior story ledger, prioritizes fresh threads (T1/T2 before T3),
         // and strictly cuts off old covered floors #1..#5 for t_old while feeding #6/#7!
@@ -1551,6 +1562,7 @@ void main() {
         final recapArt = await agent.runDayRecap(dateKey: pastDate);
         final recap = recapArt.payload.catchup!.recap!;
         expect(recap.hasJournal, isTrue);
+        expect(forum.rangeCalls['fp_deep'], (since: 2, hint: null, op: false));
         expect(recap.journalTitle, '本地工具的深度一天');
         expect(recap.deepReadCount, 1);
         expect(recap.bouncedReadCount, 1);

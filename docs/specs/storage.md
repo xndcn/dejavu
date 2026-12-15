@@ -1,17 +1,17 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v24（划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v23 无损升级）
-> 核对日期：2026-12-14
+> 状态：Schema v25（阅读记录保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v24 无损升级）
+> 核对日期：2026-12-15
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 30 表定义与数据库（Schema v24，支持 v1–v23 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 30 表定义与数据库（Schema v25，支持 v1–v24 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
-| `ForumRepository.resolveReplyLanding` 按已存打开时间跨页找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
+| `ForumRepository.resolveReplyLanding` 从上次已知末页按打开时间找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 按楼层 ID 批量读取缓存及按版本重解析 | [`ForumRepository.loadCachedPostsByIds`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart`、`apps/dejavu/test/reader_test.dart` |
 | 按页号一次性读取主题全部本地稀疏缓存页（零网络、删楼过滤、重叠按新页覆盖） | [`ForumRepository.loadCachedThreadPages`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
 | 站内引用帖本地元信息批量查询（零网络查 `thread_meta` + 首楼摘录 + 阅读断点） | [`ForumRepository.loadCachedThreadLinkMetas`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -25,7 +25,8 @@
 - 删除校正仅针对严格落在 `(lo, hi)` 区间内且本次未出现的楼层；页边界与区间外楼层永不误标删除。
 - `loadCachedPostsByIds` 按站点、主题和楼层 ID 读取 `post_cache`，返回以楼层 ID 为键的命中项，并保留删除标记。查询零网络，和普通缓存页共享 `_rowToPost`。旧版正文按对应适配器的解析器版本从 `raw_html` 重建，写回时核对原 HTML 和旧版本，保护并发更新的缓存。预取先于本地读取时也按同一解析器版本比较内容指纹，避免把解析升级计为楼层编辑。
 - `watchReadStates` 与 `watchSummarizedThreadIds` 基于 Drift 持续响应式流，支持桌面 Master-Detail 跨栏实时联动。
-- `resolveReplyLanding` 复用正文页 SWR 和同一取消信号。按时间顺序从末页向前核对，遇到新回复边界或到第一页时返回目标页与楼层 ID。回复时间必须严格晚于打开快照，排除首楼和删除标记。刷新遇到论坛错误时继续核对已有连续缓存页，缺少末页缓存时从最近的本地页开始。缓存结果携带原错误，没有可用缓存时上报该错误。解析落点只读阅读进度，正文确认后由阅读器保存断点。
+- [ForumRepository.loadCachedReplyTail 与 resolveReplyLanding](../../packages/forum_store/lib/src/forum_repository.dart) 先从页码最大的可读本地页预览。查找新回复时，`ReadProgress._replyStartPage` 优先取进入快照的有效 `lastTailPage`，缺失时用上次打开时的非负 `lastReadReplyCount ~/ 50 + 1` 估算（4D4Y 每页 50 楼，回复数不含首楼）。估算仅决定从哪页开始复核，不写入断点。即使缓存仍有效，也向论坛核对起始页与相邻分界页。页内有新旧分界时立即返回。只有旧回复且总页数增长时复核下一页。整页都是新回复时向前逐页复核，直到找到分界或首页；页数缩减时采信论坛实际分页。严格晚于 `lastOpenedAt` 的现存回复才计入新回，排除首楼。时间缺失时可用已保存的末楼 ID 确认旧楼。
+- 历史页码与回复数均不可用、页码已失效或连续两页都早于上次打开时间且仍有后页时，按论坛分页重新定位。首次访问直达末楼，旧记录按时间向前扩大范围再二分，时间不明时逐页核对。首次取页遇到网络异常可换一次入口，登录、权限、限流和解析错误不触发切换。所有请求共享取消信号。失败时只检查连续缓存并保留错误，预览与定位均不写断点或版块列表快照。[跨页、删楼、网络回退与取消回归](../../packages/forum_store/test/forum_store_test.dart)
 - `CacheEvictor` 默认阈值 200 MiB，按 UTF-8 逻辑字节估算并按最久未读整帖淘汰，**永不淘汰 `read_state`、`reading_activity`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`**。
 - `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑星期一对齐的近 12/16 周 GitHub 风格热力图、`currentStreakDays`（截至今日或昨日的连续阅读天数）、`activeDaysInWindow`（窗口活跃天数）与昼夜光带 24h 阅读节律。版块占比使用阅读断点关联主题元数据，按帖子实际版块 ID 分组，缺失版块信息单列为未知。
 
@@ -157,3 +158,11 @@
 [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 额外接收可选 allowedBoardIds。受限时无关联版块的楼层、历史统计、读图、阅读记录和摘要不可读。帖子与读图 FTS 以可见语义行原 rowid 建临时索引。[隔离回归](ai-evals.md)。
 
 [ForumRepository.refreshMemberTopics](../../packages/forum_store/lib/src/forum_repository.dart) 将调用方的 ForumCancellation 同时传给调度器与适配器。判重中止会撤销排队和在途的作者主题查询。没有表结构变化。[传递与缓存回归](../../packages/forum_store/test/profile_stats_store_test.dart)
+
+## Schema v25 · 上次阅读时的主题末页
+
+[read_state](../../packages/forum_store/lib/src/tables.dart) 增加可空的 `last_tail_page` 与 `last_tail_post_id`。[迁移](../../packages/forum_store/lib/src/database.dart) 保留旧断点，不用今天的分页反推历史值。[saveReadProgress](../../packages/forum_store/lib/src/forum_repository.dart) 与续读楼层、打开时间同事务保存当时已知的总页数和对应末页缓存的末楼 ID。缺少末页正文时只保存已知页码，不额外联网。单条读取与列表订阅返回相同快照。后台刷新、预取、清空正文缓存均不改写这两列。[升级、重启与缓存淘汰回归](../../packages/forum_store/test/forum_store_test.dart)
+
+## 稀疏正文分页复用
+
+[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的 `cachedThreadPageCount` 读取已知总页数。`groupCachedThreadPages` 复用已解码正文，从较新的页区间开始，按排序键二分定位并消除重叠。`_saveThreadPage` 仅取新页排序区间及本页 ID 对应的旧记录参与校正，保留跨区间编辑识别和严格开区间删楼规则。`loadThreadPage` 等待 SWR 最终结果，显式允许时可在网络错误后保留缓存，取消不转为缓存成功。`watchThreadPage` 的 `onRefresh` 在启动复核时通知调用者。[存储回归](../../packages/forum_store/test/forum_store_test.dart) · [AI 取页回归](../../apps/dejavu/test/forum_agent_context_test.dart)

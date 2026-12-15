@@ -527,33 +527,27 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     final resumeEnabled = ref.read(appSettingsProvider).resumeReadingPosition;
     final locator = _initialPeekLocator(progress, resumeEnabled);
 
-    // Check local cache presence so `_fromCache` reflects actual cached page
-    // availability rather than guessing from `thread_meta`.
-    var hasLocalPage = false;
-    try {
-      final cachedPages = await repo.loadCachedThreadPages(tid);
-      hasLocalPage = cachedPages.isNotEmpty;
-    } catch (_) {}
-    if (!mounted || cancel.isCancelled || gen != _loadGen) return;
-    var emissionCount = 0;
+    // SWR emits a local hit before it starts revalidation. Another cached
+    // page of this thread says nothing about this specific locator.
+    var fetching = false;
     _sub = repo
         .watchThreadPage(
           tid,
           locator,
           scope: 'thread_peek:$tid',
           cancellation: cancel,
+          onRefresh: () => fetching = true,
         )
         .listen(
           (page) {
             if (!mounted || cancel.isCancelled || gen != _loadGen) return;
-            emissionCount++;
             setState(() {
               _page = page;
               _previewLinkMetasFuture = null;
               _previewLinkMetasIdentity = null;
               _loading = false;
               _error = null;
-              _fromCache = emissionCount == 1 && hasLocalPage;
+              _fromCache = !fetching;
             });
             _scheduleScrollToFocusedPost(gen);
           },

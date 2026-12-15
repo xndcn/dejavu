@@ -168,3 +168,8 @@
 [工坊与预览](../../packages/ai_core/lib/src/prompt_registry.dart) 登记书写坞严格纠错、帮拟标题、自由指令和发帖前搜论坛判重。[用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 分列书写坞与判重。[判重条](../../apps/dejavu/lib/features/compose/composer_duplicate_strip.dart) 仅在用户点击继续追问时保存 `LivingArtifactKind.adHocQa`，通过 `initialAiArtifactId` 打开原会话，保留 `[T1#2]` 形式的楼层证据和来源。未提交正文不作为问答轮次保存。[设置回归](../../apps/dejavu/test/settings_test.dart) 和[交接回归](../../apps/dejavu/test/compose_test.dart)
 
 [统一搜索](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) 打开判重档案时沿用可见版块范围。站内远端搜索只在该会话临时启用，用户手动切换才写入偏好。新建搜索恢复原有设置。移动端先展示结论与引用，点击输入框后再唤起键盘。[追问](../../apps/dejavu/lib/features/search/ai_search_track_view.dart) 成功发起后收起键盘给答案留出空间，启动失败则保留输入。关闭动效时直接定位到末尾。桌面仍聚焦追问框。[搜索范围和偏好回归](../../apps/dejavu/test/unified_search_test.dart)
+
+## 长帖追平与全帖加载
+
+- [ForumAgentContext.ensureThreadPostsForRange](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 按实际分页和已知楼号选取请求页。默认按 50 楼估算，仅用本次取得的多页帖首页或经后页起始楼号验证的缓存首页推断其他页长。`sinceFloor` 表示已经覆盖的最后一楼。优先检查下一楼所在页和窗口提示页，再复核末页。需要首楼时复用本地首页。每帖最多取首末页加 3 个中间页，中间页优先覆盖分界，再从中间和靠近结尾处取样。一个页面在同次任务中只占一个位置，重复追平复用有效缓存。单页首抓直接复用。未满的旧末页遇到回复增长时重新核对。论坛请求共享取消信号，不写阅读进度或版块「最新」快照。[千页长帖输入、分页与取消测试](../../apps/dejavu/test/forum_agent_context_test.dart)
+- [AiTaskOrchestrator](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 对可复用的摘要从旧引用映射找到最后覆盖的帖子，核对 ID 和排序键后逐页补齐到末页。缺少定位依据、无法确认旧楼、显式重新生成和普通追问走完整正文路径。全帖加载按实际页码补洞，末页经 SWR 复核。缺少必需页面时不把残缺内容标为全帖完成。继续通过 AiStageProgress 展示核对位置和实际页数。[任务回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)

@@ -191,6 +191,7 @@ final class ThreadReadCursor {
     this.lastReadPostId,
     this.lastReadSortKey,
     this.lastReadReplyCount,
+    this.lastTailPage,
     this.lastReadFloor,
     this.activeSeconds = 0,
   });
@@ -199,6 +200,7 @@ final class ThreadReadCursor {
   final String? lastReadPostId;
   final int? lastReadSortKey;
   final int? lastReadReplyCount;
+  final int? lastTailPage;
   final int? lastReadFloor;
   final int activeSeconds;
 

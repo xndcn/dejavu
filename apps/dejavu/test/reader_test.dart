@@ -62,6 +62,7 @@ class _ReaderStubAdapter implements ForumAdapter {
   final Future<void>? pageTwoReady;
   final List<PageLocator> requestedLocators = <PageLocator>[];
   bool offline = false;
+  Future<void>? replyGate;
 
   @override
   String get siteId => '4d4y';
@@ -101,6 +102,7 @@ class _ReaderStubAdapter implements ForumAdapter {
     ForumCancellation? cancellation,
   }) async {
     requestedLocators.add(at);
+    if (replyGate != null) await replyGate;
     if (offline) throw const NetworkException();
     if (at == const PageNumber(2) && pageTwoReady != null) {
       await pageTwoReady;
@@ -784,79 +786,304 @@ void main() {
     await reader.close();
   });
 
-  testWidgets('reply entry aligns the cross-page new reply and its divider', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 760);
-    addTearDown(tester.view.reset);
-    final opened = DateTime.utc(2026, 11, 29);
-    final later = opened.add(const Duration(minutes: 1));
-    var now = opened;
-    final reader = await _newRepliesTestReader(
-      tester,
-      {
-        1: _datedPage(1, [
-          _datedFloor(1, opened),
-          _datedFloor(2, opened),
-          _datedFloor(3, later),
-        ]),
-        2: _datedPage(2, [_datedFloor(4, later)]),
-      },
-      clock: () => now,
-      tokens: DejavuThemeTokens.xuanQi,
-    );
-    await tester.runAsync(
-      () => reader.repository.saveReadProgress(
-        threadId: 'dated',
-        lastReadPostId: 'dated_2',
-        lastReadReplyCount: 1,
-      ),
-    );
-    now = later.add(const Duration(hours: 1));
-    await reader.open(
-      const ThreadSelection(
-        threadId: 'dated',
-        locator: LastPage(),
-        openReplies: true,
-        replyCount: 3,
-      ),
-    );
+  testWidgets(
+    'reply entry uses the prior reply count and aligns the new reply divider',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 760);
+      addTearDown(tester.view.reset);
+      final opened = DateTime.utc(2026, 11, 29);
+      final later = opened.add(const Duration(minutes: 1));
+      var now = opened;
+      final reader = await _newRepliesTestReader(
+        tester,
+        {
+          1: _datedPage(1, [
+            _datedFloor(1, opened),
+            _datedFloor(2, opened),
+            _datedFloor(3, later),
+          ]),
+          2: _datedPage(2, [_datedFloor(4, later)]),
+        },
+        clock: () => now,
+        tokens: DejavuThemeTokens.xuanQi,
+      );
+      await tester.runAsync(
+        () => reader.repository.saveReadProgress(
+          threadId: 'dated',
+          lastReadPostId: 'dated_2',
+          lastReadReplyCount: 1,
+        ),
+      );
+      now = later.add(const Duration(hours: 1));
+      await reader.open(
+        const ThreadSelection(
+          threadId: 'dated',
+          locator: LastPage(),
+          openReplies: true,
+          replyCount: 3,
+        ),
+      );
 
-    final canvas = find.byType(CustomScrollView);
-    final divider = _newRepliesDivider(3);
-    expect(divider, findsOneWidget);
-    expect(_newRepliesDivider(4), findsNothing);
-    expect(
-      tester.getTopLeft(divider).dy,
-      closeTo(tester.getTopLeft(canvas).dy, 0.5),
-    );
-    expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 2 条');
-    expect(reader.adapter.requestedLocators.take(2), [
-      const LastPage(),
-      const PageNumber(1),
-    ]);
-    await tester.pump(const Duration(milliseconds: 1300));
-    final recorded = await tester.runAsync(
-      () => reader.repository.loadReadProgress('dated'),
-    );
-    expect(recorded?.lastReadPostId, 'dated_3');
-    await reader.open(
-      ThreadSelection(
+      final canvas = find.byType(CustomScrollView);
+      final divider = _newRepliesDivider(3);
+      expect(divider, findsOneWidget);
+      expect(_newRepliesDivider(4), findsNothing);
+      expect(
+        tester.getTopLeft(divider).dy,
+        closeTo(tester.getTopLeft(canvas).dy, 0.5),
+      );
+      expect(_newRepliesLabel(tester, 3).textSpan!.toPlainText(), '新回复 · 2 条');
+      expect(reader.adapter.requestedLocators, [const PageNumber(1)]);
+      await tester.pump(const Duration(milliseconds: 1300));
+      final recorded = await tester.runAsync(
+        () => reader.repository.loadReadProgress('dated'),
+      );
+      expect(recorded?.lastReadPostId, 'dated_3');
+      await reader.open(
+        ThreadSelection(
+          threadId: 'dated',
+          locator: const LastPage(),
+          openReplies: true,
+          replyCount: recorded?.lastReadReplyCount,
+        ),
+      );
+      expect(divider, findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('floor_header_dated_4'))).dy,
+        closeTo(tester.getTopLeft(canvas).dy, 0.5),
+      );
+      expect(tester.takeException(), isNull);
+      await reader.close();
+    },
+  );
+
+  testWidgets(
+    'reply entry shows cached #288 before a slow refresh and lands at #289',
+    (tester) async {
+      final opened = DateTime.utc(2026, 12, 15, 12);
+      final later = opened.add(const Duration(minutes: 1));
+      var now = opened;
+      ThreadPage tail(int end) => ThreadPage(
         threadId: 'dated',
-        locator: const LastPage(),
-        openReplies: true,
-        replyCount: recorded?.lastReadReplyCount,
-      ),
-    );
-    expect(divider, findsNothing);
-    expect(
-      tester.getTopLeft(find.byKey(const Key('floor_header_dated_4'))).dy,
-      closeTo(tester.getTopLeft(canvas).dy, 0.5),
-    );
-    expect(tester.takeException(), isNull);
-    await reader.close();
-  });
+        title: '长帖',
+        page: 6,
+        totalPages: 6,
+        posts: [
+          for (var i = 251; i <= end; i++)
+            _datedFloor(i, i <= 288 ? opened : later),
+        ],
+      );
+      final pages = {6: tail(288)};
+      final reader = await _newRepliesTestReader(
+        tester,
+        pages,
+        clock: () => now,
+      );
+      await tester.runAsync(() async {
+        await reader.repository.refreshThreadPage('dated', const PageNumber(6));
+        await reader.repository.saveReadProgress(
+          threadId: 'dated',
+          lastReadPostId: 'dated_280',
+        );
+      });
+      now = later;
+      pages[6] = tail(294);
+      final gate = Completer<void>();
+      reader.adapter.requestedLocators.clear();
+      reader.adapter.replyGate = gate.future;
+      await reader.open(
+        const ThreadSelection(
+          threadId: 'dated',
+          locator: LastPage(),
+          openReplies: true,
+          replyCount: 293,
+        ),
+        settle: false,
+      );
+      for (var frame = 0; frame < 16; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final canvas = find.byType(CustomScrollView);
+      final preview = find.byKey(const Key('floor_header_dated_288'));
+      expect(preview, findsOneWidget);
+      expect(
+        find.text('第 288 楼的第 1 段正文', findRichText: true).hitTestable(),
+        findsOneWidget,
+      );
+      expect(
+        tester.getTopLeft(preview).dy,
+        closeTo(tester.getTopLeft(canvas).dy, .5),
+      );
+      expect(find.text('正在检查新回复…'), findsOneWidget);
+      expect(reader.adapter.requestedLocators, [const PageNumber(6)]);
+      await tester.pump(const Duration(milliseconds: 1500));
+      final pending = await tester.runAsync(
+        () => reader.repository.loadReadProgress('dated'),
+      );
+      expect(pending?.lastReadPostId, 'dated_280');
+      expect(pending?.lastTailPage, 6);
+      expect(pending?.lastTailPostId, 'dated_288');
+      expect(pending?.lastOpenedAt, opened);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('正在检查新回复…'), findsNothing);
+      expect(
+        tester.getTopLeft(_newRepliesDivider(289)).dy,
+        closeTo(tester.getTopLeft(canvas).dy, .5),
+      );
+      expect(
+        _newRepliesLabel(tester, 289).textSpan!.toPlainText(),
+        '新回复 · 6 条',
+      );
+      await tester.pump(const Duration(milliseconds: 1500));
+      final confirmed = await tester.runAsync(
+        () => reader.repository.loadReadProgress('dated'),
+      );
+      expect(confirmed?.lastReadPostId, 'dated_289');
+      expect(confirmed?.lastTailPostId, 'dated_294');
+      expect(tester.takeException(), isNull);
+      await reader.close();
+    },
+  );
+
+  testWidgets(
+    'reply entry stops at the previous tail after hundreds of new pages',
+    (tester) async {
+      final opened = DateTime.utc(2026, 12, 15);
+      final later = opened.add(const Duration(minutes: 1));
+      var now = opened;
+      ThreadPage page(int total) => ThreadPage(
+        threadId: 'dated',
+        title: '长帖',
+        page: 600,
+        totalPages: total,
+        posts: [
+          _datedFloor(29998, opened),
+          if (total > 600) _datedFloor(29999, later),
+        ],
+      );
+      final pages = {600: page(600)};
+      final reader = await _newRepliesTestReader(
+        tester,
+        pages,
+        clock: () => now,
+      );
+      await tester.runAsync(() async {
+        await reader.repository.refreshThreadPage(
+          'dated',
+          const PageNumber(600),
+        );
+        await reader.repository.saveReadProgress(
+          threadId: 'dated',
+          lastReadPostId: 'dated_15000',
+        );
+      });
+      pages[600] = page(1000);
+      now = later;
+      reader.adapter.requestedLocators.clear();
+      await reader.open(
+        const ThreadSelection(
+          threadId: 'dated',
+          locator: LastPage(),
+          openReplies: true,
+        ),
+      );
+      expect(_newRepliesDivider(29999), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1500));
+      expect(reader.adapter.requestedLocators, [const PageNumber(600)]);
+      final saved = await tester.runAsync(
+        () => reader.repository.loadReadProgress('dated'),
+      );
+      expect(saved?.lastReadPostId, 'dated_29999');
+      expect(saved?.lastTailPage, 1000);
+      expect(saved?.lastTailPostId, isNull);
+      await reader.close();
+    },
+  );
+
+  testWidgets(
+    'reply entry preserves a scrolled cache preview until the reader accepts',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 15);
+      final pages = {
+        2: _datedPage(2, [for (var i = 4; i <= 12; i++) _datedFloor(i, now)]),
+      };
+      final reader = await _newRepliesTestReader(
+        tester,
+        pages,
+        clock: () => now,
+      );
+      await tester.runAsync(
+        () => reader.repository.refreshThreadPage('dated', const PageNumber(2)),
+      );
+      pages[2] = _datedPage(2, [...pages[2]!.posts, _datedFloor(13, now)]);
+      final gate = Completer<void>();
+      reader.adapter.replyGate = gate.future;
+      await reader.open(
+        const ThreadSelection(
+          threadId: 'dated',
+          locator: LastPage(),
+          openReplies: true,
+        ),
+      );
+      final canvas = find.byType(CustomScrollView);
+      final controller = tester.widget<CustomScrollView>(canvas).controller!;
+      controller.jumpTo(controller.offset - 300);
+      await tester.pumpAndSettle();
+      final before = controller.offset;
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(controller.offset, closeTo(before, .5));
+      expect(find.text('查看最新回复'), findsOneWidget);
+      await tester.tap(find.text('查看最新回复'));
+      await tester.pumpAndSettle();
+      expect(find.text('查看最新回复'), findsNothing);
+      expect(
+        tester.getTopLeft(find.byKey(const Key('floor_header_dated_13'))).dy,
+        closeTo(tester.getTopLeft(canvas).dy, .5),
+      );
+      await reader.close();
+    },
+  );
+
+  testWidgets(
+    'reply entry cancels pending refresh on exit without marking the preview read',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 15);
+      final reader = await _newRepliesTestReader(tester, {
+        1: _datedPage(1, [_datedFloor(1, now), _datedFloor(2, now)]),
+      }, clock: () => now);
+      await tester.runAsync(
+        () => reader.repository.refreshThreadPage('dated', const PageNumber(1)),
+      );
+      final gate = Completer<void>();
+      reader.adapter.replyGate = gate.future;
+      await reader.open(
+        const ThreadSelection(
+          threadId: 'dated',
+          locator: LastPage(),
+          openReplies: true,
+        ),
+      );
+      expect(find.byKey(const Key('floor_header_dated_2')), findsOneWidget);
+      expect(reader.adapter.requestedLocators, [
+        const PageNumber(1),
+        const PageNumber(2),
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(
+        await tester.runAsync(
+          () => reader.repository.loadReadProgress('dated'),
+        ),
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+      await reader.close();
+    },
+  );
 
   testWidgets('reply entry keeps its read snapshot through offline retry', (
     tester,

@@ -108,6 +108,7 @@ class _StubAdapter implements ForumAdapter {
   int failFirstFetchCount;
   final List<Post>? customPosts;
   int fetchThreadPageCalls = 0;
+  ThreadPage Function(String, PageLocator)? pageBuilder;
   @override
   String get siteId => '4d4y';
   @override
@@ -149,6 +150,7 @@ class _StubAdapter implements ForumAdapter {
       failFirstFetchCount--;
       throw const SocketException('Connection reset by peer');
     }
+    if (pageBuilder != null) return pageBuilder!(threadId, at);
     final posts =
         customPosts ??
         <Post>[
@@ -805,6 +807,98 @@ void main() {
         );
         await Future<void>.delayed(const Duration(milliseconds: 120));
         expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+      },
+    );
+
+    test(
+      'standalone summary fills holes, then resumes from the covered post after eviction',
+      () async {
+        final requested = <int>[];
+        var total = 3;
+        final adapter = _StubAdapter()
+          ..pageBuilder = (id, loc) {
+            final n = loc is PageNumber ? loc.page : 3;
+            requested.add(n);
+            return ThreadPage(
+              threadId: id,
+              title: '三页主题',
+              boardId: '2',
+              page: n,
+              totalPages: total,
+              posts: [
+                Post(
+                  id: 'p$n',
+                  sortKey: n,
+                  floor: n,
+                  authorName: '作者',
+                  authorId: 'u',
+                  postedAt: DateTime.utc(2026, 12, 1),
+                  rawHtml: '<p>$n</p>',
+                  contentHash: 'h$n',
+                  content: Content([
+                    TextBlock([TextRun('正文第$n楼')]),
+                  ]),
+                ),
+              ],
+            );
+          };
+        final env = await _createDeps(adapter: adapter);
+        final container = await _createContainer(env.deps, env.prefs);
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        });
+        await env.deps.repository.refreshThreadPage('2001', const LastPage());
+        Future<StoredSummary?> summarize({bool force = false}) async {
+          final started = container
+              .read(aiTaskOrchestratorProvider.notifier)
+              .startThreadSummary(
+                threadId: '2001',
+                threadTitle: '三页主题',
+                forceRegenerate: force,
+                boardId: '2',
+                providerBuilder: (_) => _ControlledLlmProvider(),
+              );
+          expect(started.status, AiTaskStartStatus.started);
+          for (var i = 0; i < 100; i++) {
+            if (container
+                    .read(aiTaskOrchestratorProvider)
+                    .taskById(started.taskId!)
+                    ?.isCompleted ==
+                true) {
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          expect(
+            container
+                .read(aiTaskOrchestratorProvider)
+                .taskById(started.taskId!)
+                ?.isCompleted,
+            isTrue,
+          );
+          return env.deps.summaryStore.load('4d4y', '2001');
+        }
+
+        final first = await summarize();
+        expect(requested, [3, 1, 2]);
+        expect(first?.coveredPostCount, 3);
+
+        total = 5;
+        await env.deps.cacheEvictor.clearPostCache();
+        requested.clear();
+        final updated = await summarize();
+        expect(requested, [3, 4, 5]);
+        expect(updated?.coveredPostCount, 5);
+        expect(updated?.postIdsBySequence, {
+          for (var i = 1; i <= 5; i++) i: 'p$i',
+        });
+
+        requested.clear();
+        final full = await summarize(force: true);
+        expect(requested, [1, 2]);
+        expect(full?.coveredPostCount, 5);
       },
     );
 

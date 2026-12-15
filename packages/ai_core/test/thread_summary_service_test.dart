@@ -267,6 +267,21 @@ void main() {
       expect(receivedPrompts.last, contains('已有总结'));
       expect(receivedPrompts.last, contains('[3]'));
 
+      // A newer archive must not be overwritten with a partial response
+      // fetched against the previous archive.
+      final callsBefore = provider.calls;
+      await expectLater(
+        service.summarize(
+          siteId: '4d4y',
+          threadId: '100',
+          threadTitle: '测试主题',
+          posts: [_post(4, '已过时的增量输入')],
+          requiredBase: r1.summary,
+        ),
+        throwsStateError,
+      );
+      expect(provider.calls, callsBefore);
+
       // Buy & Sell trade mode switches prompt template cleanly.
       final rTrade = await service.summarize(
         siteId: '4d4y',

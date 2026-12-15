@@ -627,7 +627,7 @@ class DejavuVfsToolset {
       }
     }
     final mode = (input['mode']?.toString().trim() ?? 'peek').toLowerCase();
-    final pageNum = ((input['page'] as num?)?.toInt() ?? 1).clamp(1, 500);
+    final pageNum = (input['page'] as num?)?.toInt() ?? 1;
 
     final results = <Map<String, dynamic>>[];
     final artifacts = <String>[];
@@ -636,7 +636,12 @@ class DejavuVfsToolset {
       final batch = ids.skip(i).take(_maxConcurrentFetches).toList();
       final batchOut = await Future.wait<Map<String, dynamic>>([
         for (final tid in batch)
-          _fetchOneThread(tid, token, mode: mode, page: pageNum),
+          _fetchOneThread(
+            tid,
+            token,
+            mode: mode,
+            page: pageNum < 1 ? 1 : pageNum,
+          ),
       ]);
       for (final item in batchOut) {
         results.add(item);
