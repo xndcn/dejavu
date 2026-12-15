@@ -143,6 +143,7 @@ class _RichAgentForumContext extends AgentForumContext {
 
   bool hasFootprint = true;
   int remoteSearchCalls = 0;
+  bool failSearch = false;
   int? simulatedCooldown;
 
   @override
@@ -288,6 +289,7 @@ class _RichAgentForumContext extends AgentForumContext {
     LlmCancelToken? cancelToken,
   }) async {
     remoteSearchCalls++;
+    if (failSearch) throw const LlmNetworkException('TLS');
     if (simulatedCooldown != null) {
       return AgentRemoteSearchResult(
         items: <ThreadSummary>[_sampleThread('t_local', '本地缓存 $query')],
@@ -434,7 +436,7 @@ final class _FakeAdapter implements ForumAdapter {
 void main() {
   group('Unified 5-tool DejavuVfsToolset & PromptRegistry cutover', () {
     test(
-      'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), enforces 3-call remote search cap, and resolves VFS paths',
+      'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), caches searches and allows six successful remote calls, and resolves VFS paths',
       () async {
         final forum = _RichAgentForumContext();
         final citations = AiCitationCollector();
@@ -464,22 +466,45 @@ void main() {
         expect(deltaRes['ok'], isTrue);
         expect(deltaRes['saved_to'], '/tmp/board_delta.tsv');
 
-        // 2. forum_sync(search_remote) + 3-call session cap
+        // A failed request is neither cached nor charged. Even a full
+        // session can reuse an earlier query on the same board.
         final syncTool = toolset.forumSyncTool();
-        for (var i = 0; i < 3; i++) {
-          final r = (await syncTool(<String, dynamic>{
-            'action': 'search_remote',
-            'query': 'Mac Mini',
-          })).output;
+        Future<Map<String, dynamic>> search(
+          String query, [
+          String? board,
+        ]) async => (await syncTool({
+          'action': 'search_remote',
+          'query': query,
+          'board_id': ?board,
+        })).output;
+        forum.failSearch = true;
+        await expectLater(
+          search('Mac Mini'),
+          throwsA(isA<LlmNetworkException>()),
+        );
+        forum.failSearch = false;
+        final pair = await Future.wait([
+          search('Mac Mini'),
+          search('mac mini'),
+        ]);
+        expect(pair.last, pair.first);
+        expect(pair.first['saved_to'], '/tmp/remote_search_1.tsv');
+        expect((await search(' MAC MINI ', 'all')), pair.first);
+        expect(forum.remoteSearchCalls, 2);
+        expect(
+          (await search('Mac Mini', '2'))['saved_to'],
+          '/tmp/remote_search_2.tsv',
+        );
+        for (var i = 3; i <= 6; i++) {
+          final r = await search('Mac Mini $i');
           expect(r['ok'], isTrue);
           expect(r['remote_used'], isTrue);
         }
-        final capped = (await syncTool(<String, dynamic>{
-          'action': 'search_remote',
-          'query': 'Mac Mini',
-        })).output;
+        final capped = await search('Mac Mini 7');
         expect(capped['ok'], isFalse);
-        expect(capped['error'], contains('上限'));
+        expect(capped['error'], contains('6 次'));
+        expect(await search('Mac Mini'), pair.first);
+        expect(forum.remoteSearchCalls, 7);
 
         // 3. forum_sync(fetch_thread, delta) -> materializes into /threads/t_other/
         final deltaFetch = (await syncTool(<String, dynamic>{

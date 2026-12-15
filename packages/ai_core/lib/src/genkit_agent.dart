@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io' show IOException;
+import 'dart:math' as math;
 
 import 'package:genkit/genkit.dart'
     as gk_core
@@ -15,6 +18,12 @@ import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
 import 'web_search_policy.dart';
+
+/// Physical fuse for runaway recursion or slow drift, never a business quota.
+/// Pass it explicitly: Genkit 1.0.3 falls back to _defaultMaxTurns = 5 on null.
+const int kAgentSafetyMaxTurns = 30;
+
+enum AgentGuardrailStopReason { contextWatermark, doomLoop, safetyMaxTurns }
 
 /// Accumulates token usage across every turn of a multi-turn Genkit tool loop
 /// and enforces daily/monthly token budgets before each model invocation.
@@ -48,10 +57,15 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
 
   LlmUsage _accumulated = const LlmUsage(promptTokens: 0, completionTokens: 0);
   int _estimatedPromptTotal = 0;
+  int _lastPromptTokens = 0;
+  int _lastEstimatedPrompt = 0;
   int _turns = 0;
   bool _recorded = false;
 
   LlmUsage get accumulatedUsage => _accumulated;
+
+  /// Input usage of the last individual turn, estimated if unreported.
+  int get lastPromptTokens => _lastPromptTokens;
   int get turnCount => _turns;
 
   Future<void> checkBudgets() async {
@@ -114,7 +128,7 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     await checkBudgets();
     _turns++;
     final estimator = TokenEstimator(calibrationFactor: calibrationFactor);
-    final estPrompt = _estimateRequestPrompt(request, estimator);
+    final estPrompt = _estimatePrompt(request.messages);
     _estimatedPromptTotal += estPrompt;
 
     final taggedConfig = <String, dynamic>{
@@ -144,10 +158,13 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     final response = await next(nextReq, ctx);
     if (response.toolRequests.isNotEmpty) onToolRound?.call();
     final u = response.usage;
+    _lastEstimatedPrompt = estPrompt;
+    final reported = u?.inputTokens ?? 0;
+    _lastPromptTokens = reported > 0 ? reported : estPrompt;
     final turnUsage =
         u != null && ((u.inputTokens ?? 0) > 0 || (u.outputTokens ?? 0) > 0)
         ? LlmUsage(
-            promptTokens: u.inputTokens ?? estPrompt,
+            promptTokens: lastPromptTokens,
             completionTokens:
                 u.outputTokens ?? estimator.estimateText(response.text),
             cachedTokens: u.cachedContentTokens,
@@ -160,20 +177,220 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     return response;
   }
 
-  int _estimateRequestPrompt(
-    gk.ModelRequest request,
-    TokenEstimator estimator,
-  ) {
-    final buf = StringBuffer();
-    for (final m in request.messages) {
-      buf.write(m.text);
-      for (final p in m.content) {
-        if (p.isToolResponse && p.toolResponse?.output != null) {
-          buf.write(p.toolResponse!.output.toString());
-        }
+  int _estimatePrompt(List<gk.Message> messages) {
+    final estimator = TokenEstimator(calibrationFactor: calibrationFactor);
+    var total = 3;
+    for (final message in messages) {
+      total += 4;
+      for (final part in message.content) {
+        total += estimator.estimateText(part.text ?? jsonEncode(part.toJson()));
       }
     }
-    return estimator.estimateText(buf.toString());
+    return total;
+  }
+}
+
+String _canonicalToolSignature(String toolName, Object? input) {
+  Object? normalize(Object? value) => switch (value) {
+    Map<String, dynamic> map => {
+      for (final key in map.keys.toList()..sort()) key: normalize(map[key]),
+    },
+    List<Object?> list => list.map(normalize).toList(),
+    String text => text.trim().replaceAll(RegExp(r'\s+'), ' '),
+    _ => value,
+  };
+  return jsonEncode([toolName, normalize(input)]);
+}
+
+/// Per-run state. Genkit re-enters generate after the entire batch of tools
+/// has settled. Wrap StepLedgerMiddleware so even user skips count as attempts.
+class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
+  AgentGuardrailMiddleware({
+    required this.budgetMw,
+    required int maxOutputTokens,
+    required this.ledger,
+    this.runTrace,
+    this.softContextRatio = 0.75,
+    this.hardContextRatio = 0.88,
+    this.windowSize = 8,
+  }) : assert(windowSize >= 2),
+       _availableInput = math.max(
+         1,
+         TokenEstimator.availableInputBudget(
+           contextWindow: budgetMw.budget.contextWindow,
+           maxOutputTokens: maxOutputTokens,
+         ),
+       );
+
+  final BudgetAndUsageMiddleware budgetMw;
+  final AiStepLedgerController ledger;
+  final AiRunTraceController? runTrace;
+  final double softContextRatio, hardContextRatio;
+  final int windowSize;
+  final int _availableInput;
+  final _recent = <({String signature, bool succeeded})>[];
+  int _loopStrikes = 0;
+  int _consecutiveNoProgressTurns = 0;
+  bool _hadTools = false;
+  bool _madeProgress = false;
+  int _providerOverhead = 0;
+  int? _warningPercent;
+  AgentGuardrailStopReason? _pendingStopReason;
+  AgentGuardrailStopReason? _stopReason;
+  AgentGuardrailStopReason? get stopReason => _stopReason;
+
+  @override
+  Future<gk.GenerateResult<dynamic>> generate(
+    gk_core.GenerateTurnState envelope,
+    gk_core.ActionFnArg<gk.ModelResponseChunk, gk.GenerateActionOptions, void>
+    ctx,
+    Future<gk.GenerateResult<dynamic>> Function(
+      gk_core.GenerateTurnState envelope,
+      gk_core.ActionFnArg<gk.ModelResponseChunk, gk.GenerateActionOptions, void>
+      ctx,
+    )
+    next,
+  ) async {
+    ctx.cancel?.throwIfCancelled();
+    final request = envelope.request;
+    if (envelope.currentTurn > 0 && _hadTools) {
+      _consecutiveNoProgressTurns = _madeProgress
+          ? 0
+          : _consecutiveNoProgressTurns + 1;
+      if (_consecutiveNoProgressTurns >= 3) {
+        _pendingStopReason = AgentGuardrailStopReason.doomLoop;
+      }
+    }
+    _hadTools = false;
+    _madeProgress = false;
+    if (envelope.currentTurn > 0 && _pendingStopReason != null) {
+      return _abort(request, _pendingStopReason!);
+    }
+
+    // Preserve provider-reported overhead (e.g. tool schemas) while adding
+    // the newly appended assistant calls and tool results to the estimate.
+    final estimate = budgetMw._estimatePrompt(request.messages);
+    _providerOverhead = math.max(
+      _providerOverhead,
+      budgetMw.lastPromptTokens - budgetMw._lastEstimatedPrompt,
+    );
+    final estimatedPrompt = estimate + _providerOverhead;
+    if (envelope.currentTurn > 0 &&
+        estimatedPrompt >= (_availableInput * hardContextRatio).floor()) {
+      return _abort(request, AgentGuardrailStopReason.contextWatermark);
+    }
+    if (estimatedPrompt >= (_availableInput * softContextRatio).floor()) {
+      _warningPercent = (estimatedPrompt * 100 / _availableInput).round();
+    }
+    return next(envelope, ctx);
+  }
+
+  gk.GenerateResult<dynamic> _abort(
+    gk.GenerateActionOptions request,
+    AgentGuardrailStopReason reason,
+  ) {
+    _stopReason = reason;
+    return gk.GenerateResult<dynamic>(
+      gk.ModelResponse(
+        finishReason: gk.FinishReason.aborted,
+        finishMessage: 'guardrail:${reason.name}',
+        request: gk.GenerateRequest(
+          messages: request.messages,
+          config: request.config,
+        ),
+      ),
+      request: gk.ModelRequest(
+        messages: request.messages,
+        config: request.config,
+      ),
+      output: null,
+    );
+  }
+
+  @override
+  Future<gk.ToolResult<dynamic>> tool(
+    gk.ToolRequestPart request,
+    gk_core.ActionFnArg<void, dynamic, void> ctx,
+    Future<gk.ToolResult<dynamic>> Function(
+      gk.ToolRequestPart request,
+      gk_core.ActionFnArg<void, dynamic, void> ctx,
+    )
+    next,
+  ) async {
+    ctx.cancel?.throwIfCancelled();
+    _hadTools = true;
+    final call = request.toolRequest;
+    final signature = _canonicalToolSignature(call.name, call.input);
+    final matches = _recent.where((entry) => entry.signature == signature);
+    final alreadySucceeded = matches.any((entry) => entry.succeeded);
+    gk.ToolResult<dynamic> result;
+    if (alreadySucceeded || matches.length >= 2) {
+      if (++_loopStrikes >= 2) {
+        _pendingStopReason = AgentGuardrailStopReason.doomLoop;
+      }
+      final error = alreadySucceeded
+          ? '刚才已成功执行过完全相同的调用，结果已在当前上下文中，请直接使用已有证据、换用其他参数/工具，或直接汇总回答。'
+          : '相同调用已连续失败两次，请换用其他参数或工具，或基于已有证据回答。';
+      final output = <String, dynamic>{
+        'ok': false,
+        'loop_detected': true,
+        'error': error,
+      };
+      final id = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        toolName: call.name,
+        title: '已跳过重复查阅',
+      );
+      ledger.updateStep(id, status: AiStepStatus.skipped, detail: error);
+      runTrace?.recordToolCall(
+        toolName: call.name,
+        input: call.input,
+        output: output,
+        durationMs: 0,
+        status: 'skipped',
+        summary: error,
+      );
+      result = gk.ToolResult.response(output);
+    } else {
+      try {
+        result = await next(request, ctx);
+      } on Exception catch (e) {
+        // Unhandled tool throws terminate Genkit's loop. Only convert transient
+        // I/O failures, never cancellation, budget errors or programming faults.
+        if (e is! IOException &&
+            e is! TimeoutException &&
+            e is! LlmNetworkException) {
+          rethrow;
+        }
+        ctx.cancel?.throwIfCancelled();
+        result = gk.ToolResult.response(<String, dynamic>{
+          'ok': false,
+          'error': '网络请求失败，可重试一次或使用已有证据。',
+        });
+      }
+    }
+    if (result is! gk.ToolResponseResult<dynamic>) return result;
+    final output = result.output;
+    final succeeded =
+        output is! Map ||
+        (output['ok'] != false &&
+            output['skipped'] != true &&
+            output['loop_detected'] != true);
+    if (succeeded) _madeProgress = true;
+    _recent.add((signature: signature, succeeded: succeeded));
+    if (_recent.length > windowSize) _recent.removeAt(0);
+    final pct = _warningPercent;
+    if (pct != null && output is Map) {
+      return gk.ToolResult.response(
+        <String, dynamic>{
+          ...output.cast<String, dynamic>(),
+          '_guardrail_hint': '上下文窗口已使用约 $pct%，请勿继续大范围探索，完成必要核验后立即基于已有证据收口回答。',
+        },
+        parts: result.parts,
+        metadata: result.metadata,
+      );
+    }
+    return result;
   }
 }
 
@@ -497,6 +714,7 @@ final class AgentRunResult {
     required List<AiCitationSource> citations,
     required this.ledger,
     this.fellBackWithoutTools = false,
+    this.guardrailStopReason,
     this.runId,
   }) : citations = List<AiCitationSource>.unmodifiable(citations);
 
@@ -505,6 +723,7 @@ final class AgentRunResult {
   final List<AiCitationSource> citations;
   final AiStepLedgerSnapshot ledger;
   final bool fellBackWithoutTools;
+  final AgentGuardrailStopReason? guardrailStopReason;
   final String? runId;
 }
 
@@ -541,7 +760,7 @@ class GenkitAgentRunner {
     required String systemPrompt,
     required List<LlmMessage> messages,
     List<gk.Tool<dynamic, dynamic>> tools = const <gk.Tool<dynamic, dynamic>>[],
-    int maxTurns = 5,
+    int maxTurns = kAgentSafetyMaxTurns,
     int? outputLimit,
     double? temperature,
     bool webSearchEnabled = false,
@@ -673,6 +892,12 @@ class GenkitAgentRunner {
       cancelController.cancel('已取消生成');
     });
 
+    final guardrailMw = AgentGuardrailMiddleware(
+      budgetMw: budgetMw,
+      maxOutputTokens: maxOut,
+      ledger: ledger,
+      runTrace: runTrace,
+    );
     Future<gk.GenerateResult<dynamic>> invoke({
       required List<gk.Tool<dynamic, dynamic>> runTools,
       required bool enableNativeSearch,
@@ -708,7 +933,11 @@ class GenkitAgentRunner {
           if (stageLabel != null && stageLabel.isNotEmpty)
             'stageLabel': stageLabel,
         },
-        use: <gk_core.GenerateMiddleware>[budgetMw, stepMw],
+        use: <gk_core.GenerateMiddleware>[
+          budgetMw,
+          if (runTools.isNotEmpty) guardrailMw,
+          stepMw,
+        ],
         cancel: cancelController.token,
         onChunk: onTextDelta == null
             ? null
@@ -721,6 +950,15 @@ class GenkitAgentRunner {
       );
     }
 
+    void checkCancellation(gk.GenerateResult<dynamic> result) {
+      if (cancelToken?.isCancelled == true ||
+          result.cause is LlmCancelledException ||
+          result.finishMessage?.contains('cancelled') == true) {
+        throw const LlmCancelledException();
+      }
+    }
+
+    AgentGuardrailStopReason? stopReason;
     var fellBack = false;
     gk.GenerateResult<dynamic> result;
     try {
@@ -729,6 +967,7 @@ class GenkitAgentRunner {
         enableNativeSearch: useNativeSearch,
       );
 
+      checkCancellation(result);
       if (result.finishReason == gk.FinishReason.failed &&
           effectiveTools.isNotEmpty &&
           result.cause != null &&
@@ -743,77 +982,92 @@ class GenkitAgentRunner {
           runTools: const <gk.Tool<dynamic, dynamic>>[],
           enableNativeSearch: useNativeSearch,
         );
+        checkCancellation(result);
       }
-      if (cancelToken?.isCancelled == true ||
-          result.cause is LlmCancelledException ||
-          result.finishReason == gk.FinishReason.aborted) {
-        if (cancelToken?.isCancelled == true ||
-            result.cause is LlmCancelledException ||
-            result.finishMessage?.contains('cancelled') == true) {
-          ledger.setPhase(AiRunPhase.cancelled, headline: '已取消生成');
-          if (ownsRunTrace) runTrace.finish(status: 'cancelled');
-          throw const LlmCancelledException();
-        }
-        // Reached maxTurns without producing final text: do one final no-tool synthesis turn.
-        if (result.text.trim().isEmpty) {
-          final synthStep = ledger.startStep(
-            phase: AiRunPhase.streaming,
-            title: '达到查阅步数上限，正在汇总最终回答',
-          );
-          final finalModel = genkitProvider.createGenkitModel(
-            modelOverride: modelName,
-            citationCollector: collector,
-            enableNativeWebSearch: false,
-            cancelToken: cancelToken,
-            featureTag: feature.name,
-            runId: runTrace.runId,
-            stageLabel: stageLabel ?? '上限收尾汇总',
-            onTraceEvent: runTrace.recordLlmTurn,
-          );
-          final resolvedDefaultSynth = await prompts.resolveInstruction(
+      if (result.finishReason == gk.FinishReason.aborted &&
+          result.text.trim().isEmpty) {
+        stopReason =
+            guardrailMw.stopReason ?? AgentGuardrailStopReason.safetyMaxTurns;
+        final (title, defaultLabel) = switch (stopReason) {
+          AgentGuardrailStopReason.contextWatermark => (
+            '上下文接近上限，正在汇总最终回答',
+            '上下文上限收尾汇总',
+          ),
+          AgentGuardrailStopReason.doomLoop => ('检测到重复查阅，正在汇总最终回答', '防循环收尾汇总'),
+          AgentGuardrailStopReason.safetyMaxTurns => (
+            '达到查阅步数上限，正在汇总最终回答',
+            '上限收尾汇总',
+          ),
+        };
+        final synthesisLabel = stageLabel ?? defaultLabel;
+        final synthStep = ledger.startStep(
+          phase: AiRunPhase.streaming,
+          title: title,
+        );
+        final finalModel = genkitProvider.createGenkitModel(
+          modelOverride: modelName,
+          citationCollector: collector,
+          enableNativeWebSearch: false,
+          cancelToken: cancelToken,
+          featureTag: feature.name,
+          runId: runTrace.runId,
+          stageLabel: synthesisLabel,
+          onTraceEvent: runTrace.recordLlmTurn,
+        );
+        var synthPromptText = maxTurnsSynthesisPrompt?.trim() ?? '';
+        if (synthPromptText.isEmpty) {
+          synthPromptText = await prompts.resolveInstruction(
             AiPromptKey.agentMaxTurnsSynthesis,
           );
-          final synthPromptText =
-              (maxTurnsSynthesisPrompt != null &&
-                  maxTurnsSynthesisPrompt.trim().isNotEmpty)
-              ? maxTurnsSynthesisPrompt.trim()
-              : (resolvedDefaultSynth.isNotEmpty
-                    ? resolvedDefaultSynth
-                    : '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。');
-          final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
-            model: finalModel,
-            system: systemPrompt,
-            messages: <gk.Message>[
-              ...result.messages,
-              gk.Message(
-                role: gk.Role.user,
-                content: <gk.Part>[gk.TextPart(text: synthPromptText)],
-              ),
-            ],
-            maxTurns: 1,
-            config: <String, dynamic>{
-              'model': modelName,
-              'maxOutputTokens': maxOut,
-              'temperature': ?temperature,
-              'runId': runTrace.runId,
-              'stageLabel': stageLabel ?? '上限收尾汇总',
-            },
-            use: <gk_core.GenerateMiddleware>[budgetMw],
-            cancel: cancelController.token,
-            onChunk: onTextDelta == null
-                ? null
-                : (chunk) {
-                    if (cancelToken?.isCancelled == true) return;
-                    if (chunk.role == gk.Role.model && chunk.text.isNotEmpty) {
-                      onTextDelta(chunk.text);
-                    }
-                  },
-          );
-          ledger.updateStep(synthStep, status: AiStepStatus.done);
-          result = synthRes;
+          if (synthPromptText.isEmpty) {
+            synthPromptText = '请不再调用工具，立即基于已收集的所有证据给出完整中文回答。';
+          }
         }
+        checkCancellation(result);
+        final synthRes = await gk.generate<dynamic, Map<String, dynamic>>(
+          model: finalModel,
+          // The aborted history already includes the original system prompt.
+          messages: <gk.Message>[
+            ...result.messages,
+            gk.Message(
+              role: gk.Role.user,
+              content: <gk.Part>[gk.TextPart(text: synthPromptText)],
+            ),
+          ],
+          maxTurns: 1,
+          config: <String, dynamic>{
+            'model': modelName,
+            'maxOutputTokens': maxOut,
+            'temperature': ?temperature,
+            'runId': runTrace.runId,
+            'stageLabel': synthesisLabel,
+          },
+          use: <gk_core.GenerateMiddleware>[budgetMw],
+          cancel: cancelController.token,
+          onChunk: onTextDelta == null
+              ? null
+              : (chunk) {
+                  if (cancelToken?.isCancelled == true) return;
+                  if (chunk.role == gk.Role.model && chunk.text.isNotEmpty) {
+                    onTextDelta(chunk.text);
+                  }
+                },
+        );
+        checkCancellation(synthRes);
+        ledger.updateStep(
+          synthStep,
+          // Streaming previews may temporarily replace the active title.
+          title: title,
+          status: synthRes.finishReason == gk.FinishReason.stop
+              ? AiStepStatus.done
+              : AiStepStatus.failed,
+        );
+        result = synthRes;
       }
     } catch (e) {
+      if (e is LlmCancelledException) {
+        ledger.setPhase(AiRunPhase.cancelled, headline: '已取消生成');
+      }
       if (ownsRunTrace) {
         runTrace.finish(
           status: e is LlmCancelledException ? 'cancelled' : 'error',
@@ -874,6 +1128,7 @@ class GenkitAgentRunner {
       citations: collector.sources,
       ledger: ledger.snapshot,
       fellBackWithoutTools: fellBack,
+      guardrailStopReason: stopReason,
       runId: runTrace.runId,
     );
   }

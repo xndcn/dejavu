@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException;
 import 'package:ai_core/ai_core.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:genkit/genkit.dart' as gk;
@@ -514,6 +515,7 @@ String _validCardJson(int f1, int f2) => jsonEncode(<String, Object?>{
 class _ImageFixture implements AiImageReadingStore, AiImageLoader {
   final rows = <String, StoredImageReading>{};
   bool skip = false;
+  bool failLoad = false;
   @override
   bool isCached(ImageBlock image) => true;
   @override
@@ -523,6 +525,7 @@ class _ImageFixture implements AiImageReadingStore, AiImageLoader {
     required LlmCancelToken cancelToken,
   }) async {
     if (skip) cancelToken.cancel();
+    if (failLoad) throw const HandshakeException('TLS');
     return LlmImageAttachment(
       mimeType: 'image/jpeg',
       base64Data: 'YWJj',
@@ -713,9 +716,17 @@ void main() {
         expect(ledger.records.single.feature, AiFeature.imageReading);
         expect(ledger.records.single.promptTokens, 40);
         fixture.skip = true;
-        expect((await call('跳过'))['skipped'], true);
-        expect((await call('达到上限'))['ok'], false);
+        expect((await call('重试'))['skipped'], true);
         fixture.skip = false;
+        fixture.failLoad = true;
+        expect((await call('重试'))['ok'], false);
+        fixture.failLoad = false;
+        final retried = await Future.wait([call('重试'), call('重试')]);
+        expect(retried.first['ok'], true);
+        expect(retried.last, retried.first);
+        expect(await call('重试'), retried.first);
+        expect(provider.details, [LlmImageDetail.auto, LlmImageDetail.auto]);
+        expect((await call('达到上限'))['error'], contains('2 次读图上限'));
         Future<StoredImageReading> manual({bool force = false}) =>
             service.readImage(
               siteId: '4d4y',
@@ -728,9 +739,13 @@ void main() {
             );
         expect((await manual()).detailLevel, 'high');
         expect((await manual()).source, 'manual');
-        expect(provider.details, [LlmImageDetail.auto, LlmImageDetail.high]);
+        expect(provider.details, [
+          LlmImageDetail.auto,
+          LlmImageDetail.auto,
+          LlmImageDetail.high,
+        ]);
         await manual(force: true);
-        expect(provider.details, hasLength(3));
+        expect(provider.details, hasLength(4));
         ledger.totalTokensToday = 500000;
         await expectLater(
           manual(force: true),
@@ -2343,6 +2358,17 @@ void main() {
           genkitProvider.seenToolNames.first,
           isNot(contains('web_search')),
         );
+        final firstRequest = genkitProvider.requests.first;
+        expect(
+          firstRequest.tools!
+              .singleWhere((t) => t.name == 'view_image')
+              .description,
+          contains('每次最多 4 张，本轮最多 6 次'),
+        );
+        expect(
+          firstRequest.messages.first.text,
+          isNot(contains('最多 2 次，每次 2 张')),
+        );
         expect(candidatesTsvOutput, contains('T15\tt_gem\tNEW\tno\t'));
         expect(gemOpOutput, contains('<!-- cite: [T15] tid=t_gem -->'));
         expect(gemOpOutput, contains('第1楼实测续航表现非常稳定'));
@@ -2521,9 +2547,8 @@ void main() {
       },
     );
 
-    test(
-      'forum_sync fetch_thread preserves pre-registered [T#] cite_key, /current/context.md stays concise when candidates.tsv mounted, and maxTurns exhaustion synthesizes strict JSON with system prompt',
-      () async {
+    test('daily JSON after seven lookups with and without a loop', () async {
+      for (final repeat in [false, true]) {
         final store = _MemStore();
         final ledger = _MemLedger();
         final now = DateTime(2026, 12, 11, 15, 0);
@@ -2554,10 +2579,7 @@ void main() {
         var synthesisPromptAskedJson = false;
 
         final genkitProvider = _ScriptedGenkitProvider((turn, req) {
-          // Keep calling tools until maxTurns (5) exhausts, verifying:
-          // turn 0 -> forum_sync(fetch_thread, thread_id: "T13") returns cite_key "[T13]"
-          // turn 1 -> cat /current/context.md stays concise (no duplicate alias dump)
-          // turns 2..4 -> exhaust remaining tool turns so Genkit aborts into final synthesis turn (turn 5)
+          // Seven different requests, optionally followed by two blocked duplicates.
           if (turn == 0) {
             return gk.ModelResponse(
               finishReason: gk.FinishReason.stop,
@@ -2611,7 +2633,7 @@ void main() {
               ),
             );
           }
-          if (turn < kBriefAgentMaxTurns) {
+          if (turn < (repeat ? 9 : 7)) {
             if (turn == 2) {
               for (final m in req.messages) {
                 for (final p in m.content) {
@@ -2632,18 +2654,29 @@ void main() {
                     toolRequest: gk.ToolRequest(
                       ref: 'c_${turn + 1}',
                       name: 'sh',
-                      input: <String, dynamic>{'command': 'ls /current'},
+                      input: <String, dynamic>{
+                        'command':
+                            'head -n ${turn > 6 ? 6 : turn} /current/candidates.tsv',
+                      },
                     ),
                   ),
                 ],
               ),
             );
           }
-          // Final no-tool synthesis turn triggered after maxTurns exhaustion.
+          expect(req.tools?.isEmpty ?? true, repeat);
+          expect(req.output?.constrained, isTrue);
+          expect(req.config?['schemaName'], 'daily_brief');
+          expect(
+            req.messages.where((m) => m.role == gk.Role.system),
+            hasLength(1),
+          );
           synthesisHadSystemPrompt = req.messages.any(
             (m) => m.role == gk.Role.system && m.text.contains('Dejavu 追平报'),
           );
-          synthesisPromptAskedJson = req.messages.last.text.contains('JSON');
+          synthesisPromptAskedJson = req.messages.last.text.contains(
+            '最终追平简报 JSON 对象',
+          );
           return gk.ModelResponse(
             finishReason: gk.FinishReason.stop,
             usage: gk.GenerationUsage(inputTokens: 150, outputTokens: 80),
@@ -2652,7 +2685,7 @@ void main() {
               content: <gk.Part>[
                 gk.TextPart(
                   text: jsonEncode(<String, Object?>{
-                    'pulse': '步数上限兜底依然稳健成稿，冷门帖 T13 通过 forum_sync 核实入选。',
+                    'pulse': '多轮查阅后成稿，冷门帖 T13 通过 forum_sync 核实入选。',
                     'follow_updates': <Object?>[],
                     'quiet_follows': <String>[],
                     'lead_stories': <Object?>[
@@ -2708,7 +2741,14 @@ void main() {
           isNot(contains('## Pre-registered Thread Citations')),
         );
         expect(synthesisHadSystemPrompt, isTrue);
-        expect(synthesisPromptAskedJson, isTrue);
+        expect(synthesisPromptAskedJson, repeat);
+        expect(genkitProvider.turns, repeat ? 10 : 8);
+        expect(
+          art.payload.catchup!.editions.single.steps.any(
+            (s) => s.title.contains('检测到重复查阅'),
+          ),
+          repeat,
+        );
         expect(
           art
               .payload
@@ -2721,7 +2761,7 @@ void main() {
               .threadId,
           't_13',
         );
-      },
-    );
+      }
+    });
   });
 }

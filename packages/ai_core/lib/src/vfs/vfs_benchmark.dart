@@ -429,7 +429,7 @@ Future<VfsBenchmarkRunResult> runLiveBenchmarkTask({
   required String model,
   required AgentForumContext forum,
   PromptRegistry prompts = const PromptRegistry(),
-  int maxTurns = 8,
+  int maxTurns = kAgentSafetyMaxTurns,
   DateTime Function() clock = DateTime.now,
 }) async {
   final citations = AiCitationCollector();

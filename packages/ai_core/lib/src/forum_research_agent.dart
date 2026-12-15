@@ -1161,8 +1161,6 @@ class ForumResearchAgent {
     final overrides = await prompts.loadOverrideMap();
     final toolset = DejavuVfsToolset(
       imageService: enableImages ? imageService : null,
-      maxImages: 3,
-      maxImageCalls: 2,
       forum: forum,
       citations: collector,
       cancelToken: token,
@@ -1213,7 +1211,6 @@ class ForumResearchAgent {
         webEnabled: webSearchEnabled,
         remoteForumEnabled: remoteForumEnabled,
       ),
-      maxTurns: 8,
       webSearchEnabled: webSearchEnabled,
       citationCollector: collector,
       ledgerController: ledger,

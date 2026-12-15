@@ -3,9 +3,11 @@
 /// - `sh(command)` — zero-network pure-Dart [VirtualShell] over [ForumVfs]
 /// - `forum_sync(action, ...)` — explicit 4D4Y remote I/O with polite throttling
 /// - `view_image(images, question, detail?)` — scoped visual evidence
-/// - `web_search(query)` — Tier 2 keyless client-side waterfall (3-call session cap)
+/// - `web_search(query)` — Tier 2 keyless client-side waterfall
 /// - `fetch_url(url)` — SSRF-hardened external link reader
 library;
+
+import 'dart:async';
 
 import 'package:forum_core/forum_core.dart';
 import 'package:genkit/lite.dart' as gk;
@@ -32,7 +34,7 @@ class DejavuVfsToolset {
     required this.cancelToken,
     this.imageService,
     this.maxImages = 4,
-    this.maxImageCalls = 3,
+    this.maxImageCalls = 6,
     this.dailyImages = false,
     this.focus = const ForumVfsFocus(),
     this.webSearchConfig = const AiWebSearchConfig(),
@@ -67,6 +69,7 @@ class DejavuVfsToolset {
   final int maxImages, maxImageCalls;
   final bool dailyImages;
   int _imageCalls = 0;
+  int _imagesInFlight = 0;
   final _imageCache = <String, Future<Map<String, dynamic>>>{};
 
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> viewImageTool() {
@@ -121,15 +124,30 @@ class DejavuVfsToolset {
     final key =
         '${(images.keys.toList()..sort()).join(',')}:${q.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}';
     if (_imageCache[key] case final cached?) return cached;
-    if (_imageCalls >= maxImageCalls) {
+    if (_imageCalls + _imagesInFlight >= maxImageCalls) {
       return {'ok': false, 'error': '本轮已达 $maxImageCalls 次读图上限，请依据已有证据回答'};
     }
-    _imageCalls++;
-    return _imageCache[key] = _inspect(
-      images.values.toList(),
-      q,
-      detail == 'high' && !dailyImages,
-    );
+    _imagesInFlight++;
+    try {
+      final pending = _inspect(
+        images.values.toList(),
+        q,
+        detail == 'high' && !dailyImages,
+      );
+      _imageCache[key] = pending;
+      final result = await pending;
+      if (result['ok'] == true && result['skipped'] != true) {
+        _imageCalls++;
+      } else {
+        unawaited(_imageCache.remove(key));
+      }
+      return result;
+    } catch (_) {
+      unawaited(_imageCache.remove(key));
+      rethrow;
+    } finally {
+      _imagesInFlight--;
+    }
   }
 
   Future<Map<String, dynamic>> _inspect(
@@ -211,9 +229,12 @@ class DejavuVfsToolset {
 
   int _sqlSeq = 0;
   int _webSearchCalls = 0;
+  int _webSearchesInFlight = 0;
   int _remoteSearchCalls = 0;
-  static const int _maxWebSearchCallsPerSession = 3;
-  static const int _maxRemoteSearchCallsPerSession = 3;
+  final _remoteSearchCache =
+      <String, Future<gk.ToolResult<Map<String, dynamic>>>>{};
+  static const int _maxWebSearchCallsPerSession = 6;
+  static const int _maxRemoteSearchCallsPerSession = 6;
   static const int _maxConcurrentFetches = 2;
   static const int _inlineSqlRows = 40;
   static const int _inlineSqlMaxChars = 8000;
@@ -686,24 +707,42 @@ class DejavuVfsToolset {
         'error': 'search_remote 缺少 query 关键词。',
       });
     }
-    if (_remoteSearchCalls >= _maxRemoteSearchCallsPerSession) {
+    final rawBoard = input['board_id']?.toString().trim();
+    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
+        ? null
+        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
+
+    final key = '${query.toLowerCase()}|${boardId ?? ''}';
+    if (_remoteSearchCache[key] case final cached?) return cached;
+    // Each entry reserves exactly one slot, pending or successful.
+    if (_remoteSearchCache.length >= _maxRemoteSearchCallsPerSession) {
       return gk.ToolResult.response(<String, dynamic>{
         'ok': false,
         'error':
             '本轮会话远端 search_remote 已达上限（$_maxRemoteSearchCallsPerSession 次），请改用本地 sql 检索或复查 /tmp/ 中已有搜索结果。',
       });
     }
-    _remoteSearchCalls++;
-    final rawBoard = input['board_id']?.toString().trim();
-    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
-        ? null
-        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
+    try {
+      final pending = _searchRemote(query, boardId);
+      _remoteSearchCache[key] = pending;
+      return await pending;
+    } catch (_) {
+      unawaited(_remoteSearchCache.remove(key));
+      rethrow;
+    }
+  }
 
+  Future<gk.ToolResult<Map<String, dynamic>>> _searchRemote(
+    String query,
+    String? boardId,
+  ) async {
     final res = await forum.searchForumRemote(
       query: query,
       boardId: boardId,
       cancelToken: cancelToken,
     );
+    _checkCancel();
+    final searchId = ++_remoteSearchCalls;
     final visible = res.items
         .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
         .toList();
@@ -722,7 +761,7 @@ class DejavuVfsToolset {
         '[${cite.key}]\t${t.id}\t${t.boardId}\t$date\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
       );
     }
-    final outPath = '/tmp/remote_search_$_remoteSearchCalls.tsv';
+    final outPath = '/tmp/remote_search_$searchId.tsv';
     final tsv = buf.toString();
     await vfs.writeFile(outPath, tsv);
 
@@ -854,11 +893,11 @@ class DejavuVfsToolset {
     });
   }
 
-  /// 4. Client-side keyless web search waterfall (3-call session cap).
+  /// 4. Client-side keyless web search waterfall.
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> webSearchTool() {
     final spec = _resolveToolSpec(
       AiPromptKey.toolWebSearch,
-      '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 3 次调用，产出 [W#] 证据。',
+      '端侧免 Key 联网检索工具，单次上限 5 条摘要（≤ 160 字/条）、单轮会话上限 $_maxWebSearchCallsPerSession 次调用，产出 [W#] 证据。',
       const <String, Object?>{
         'type': 'object',
         'properties': <String, Object?>{
@@ -882,27 +921,43 @@ class DejavuVfsToolset {
       inputSchema: _schemaFromMap(spec.schema),
       fn: (input, ctx) async {
         _checkCancel();
-        if (_webSearchCalls >= _maxWebSearchCallsPerSession) {
+        if (_webSearchCalls + _webSearchesInFlight >=
+            _maxWebSearchCallsPerSession) {
           return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
             'results': const <Object?>[],
-            'warning': '本轮会话联网检索已达 3 次上限，请基于已有证据作答。',
-            'summary': '已达本轮 3 次联网检索上限',
+            'warning':
+                '本轮会话联网检索已达 $_maxWebSearchCallsPerSession 次上限，请基于已有证据作答。',
+            'summary': '已达本轮 $_maxWebSearchCallsPerSession 次联网检索上限',
           });
         }
-        _webSearchCalls++;
         final query = input['query']?.toString().trim() ?? '';
+        if (query.isEmpty) {
+          return gk.ToolResult.response(<String, dynamic>{
+            'ok': false,
+            'error': 'web_search 缺少 query 关键词。',
+          });
+        }
         final freshness = input['freshness']?.toString();
         final maxResults = ((input['max_results'] as num?)?.toInt() ?? 5).clamp(
           1,
           5,
         );
-        final resp = await _webSearchEngine.search(
-          query,
-          config: webSearchConfig,
-          freshness: freshness,
-          maxResults: maxResults,
-          cancelToken: cancelToken,
-        );
+        _webSearchesInFlight++;
+        final WebSearchResponse resp;
+        try {
+          resp = await _webSearchEngine.search(
+            query,
+            config: webSearchConfig,
+            freshness: freshness,
+            maxResults: maxResults,
+            cancelToken: cancelToken,
+          );
+          _checkCancel();
+          _webSearchCalls++;
+        } finally {
+          _webSearchesInFlight--;
+        }
         final items = <Map<String, dynamic>>[];
         final domains = <String>[];
         for (final hit in resp.hits) {

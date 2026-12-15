@@ -34,7 +34,7 @@ class EditorialRequest {
     required String systemPrompt,
     required List<LlmMessage> messages,
     List<gk.Tool<dynamic, dynamic>> tools = const <gk.Tool<dynamic, dynamic>>[],
-    int maxTurns = 5,
+    int maxTurns = kAgentSafetyMaxTurns,
     bool webSearchEnabled = false,
     AiCitationCollector? citationCollector,
     AiStepLedgerController? ledgerController,

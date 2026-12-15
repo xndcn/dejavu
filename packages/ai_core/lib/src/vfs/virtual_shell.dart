@@ -19,7 +19,7 @@ final class VirtualShellLimits {
   const VirtualShellLimits({
     this.maxCommandsPerRun = 32,
     this.maxPipelineStages = 12,
-    this.maxInlineOutputChars = 12000,
+    this.maxInlineOutputChars = 20000,
     this.maxSpillOutputChars = 512 * 1024,
     this.maxWalkFiles = 200,
     this.maxGrepMatches = 300,

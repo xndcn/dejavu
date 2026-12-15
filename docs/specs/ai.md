@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
 > 状态：M2 & v3.0 & v5.4 & v6.0 AI 日报「总编金字塔混排简报 + 昨日手账/真结局/实据补看 + 半自动做梦记忆与破茧」+ 6 工具 VFS/SQL/Shell 统一架构 + Run 级全链路调试追踪已规格化并实现
-> 核对日期：2026-12-14
+> 核对日期：2026-12-15
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -68,6 +68,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
+| Agent 上下文水位线、Doom-Loop 熔断与无工具收尾 | [AgentGuardrailMiddleware、BudgetAndUsageMiddleware 与 GenkitAgentRunner](../../packages/ai_core/lib/src/genkit_agent.dart)、[EditorialRequest.runAgent](../../packages/ai_core/lib/src/editorial_request.dart)、[TokenEstimator](../../packages/ai_core/lib/src/token_estimator.dart) | [护栏与取消](../../packages/ai_core/test/genkit_agent_and_tools_test.dart)、[日报 JSON 收尾](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) |
 | Genkit 核心编排、逐轮用量累计与预算守卫中间件、Live Step Ledger 遥测中间件、400 工具不支持自动平滑降级 | [`genkit_agent.dart`](../../packages/ai_core/lib/src/genkit_agent.dart)、[`step_ledger.dart`](../../packages/ai_core/lib/src/step_ledger.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
 | 自研 `OpenAiCompatibleProvider` Genkit `Model` 适配（流式/非流式 Tool Calling、DeepSeek `reasoning_content` 重放、毫秒级合作取消、Tier 1 原生联网透传与引用抽取） | [`openai_compatible_provider.dart`](../../packages/ai_core/lib/src/openai_compatible_provider.dart)、[`web_search_policy.dart`](../../packages/ai_core/lib/src/web_search_policy.dart) | `packages/ai_core/test/genkit_agent_and_tools_test.dart` |
 | 6 工具正交纯 Dart VFS + 只读 SQL + 虚拟 Shell 工具集（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`）与证据表（详见 [`agent-vfs.md`](agent-vfs.md)） | [`vfs_toolset.dart`](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart)、[`forum_vfs.dart`](../../packages/ai_core/lib/src/vfs/forum_vfs.dart)、[`agent_tools.dart`](../../packages/ai_core/lib/src/agent_tools.dart)、[`citations.dart`](../../packages/ai_core/lib/src/citations.dart) | `packages/ai_core/test/forum_vfs_and_toolset_test.dart`、`packages/ai_core/test/genkit_agent_and_tools_test.dart`、`packages/ai_core/test/forum_research_agent_test.dart` |
@@ -85,8 +86,18 @@
   - 情报局材料（[`numberedSources`](../../packages/ai_core/lib/src/intelligence_source.dart)）显式附带真实 `thread_id` 与 `board_id`；`ForumResearchAgent`、`DailyRecapService`、`TopicBroadsheetService` 与 `WatchlistRadarService` 预登记材料 `[T#]` 映射表给 `DejavuVfsToolset`，确保模型通过 `sh`（`/threads/<tid>/...`）、`sql`（`v_threads`/`v_posts`）或 `forum_sync`（支持真实 `thread_id` 或 `[T#]` 别名）都能精确解析并复用原 `[T#]` 编号，不触发 404 或序号错位。
   - `BoardCatalog.resolveBoardId`（[`board_catalog.dart`](../../packages/forum_core/lib/src/board_catalog.dart)）与 `DejavuVfsToolset`（[`vfs_toolset.dart`](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart)）统一将版块名/副标题/前缀解析为规范数字 `board_id`，并在工具 Schema 与 `/VFS.md` 中动态列出当前站点可用版块及使用边界；无效参数、SQL 语法/越权访问或远端拉取失败统一返回 `ok: false` 与可操作中文 `error`（不注册空引用、不虚增审计摘要计数），`StepLedgerMiddleware` 将其标记为 `failed`。
   - `DailyRecapService` 在输入材料头部明确标注 `回顾目标日期：$dateKey` 且已完整提供该日足迹，减少重复检索。
-- Tier 2 端侧免 Key 检索瀑布流单源超时 `4s`，遇 HTTP 403/429 或人机验证立即短路切换下一源（严禁绕过反爬/CAPTCHA），单轮会话 `web_search` 上限 3 次调用、单次上限 5 条摘要。
+- Tier 2 端侧免 Key 检索瀑布流单源超时 `4s`，遇 HTTP 403/429 或人机验证立即短路切换下一源（严禁绕过反爬/CAPTCHA），单轮会话 `web_search` 上限 6 次成功调用、单次上限 5 条摘要。
 - Tier 3 `fetch_url` 仅允许 `http/https`，严格拦截 IPv4/IPv6 回环、内网、链路本地与 ULA 地址（SSRF 防护），响应限流 `1.5 MiB`，自动识别 UTF-8/GBK 并截断 ≤ `3500` 字；`r.jina.ai` 默认关闭，仅在用户显式授权且本地正文提取过短时启用。
+
+### Agent 循环护栏（方案 A）
+
+日报、回顾、单帖总结、追问、全站研究与 [VFS 基准运行器](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) 共享 `kAgentSafetyMaxTurns = 30`，业务不设独立轮次上限。Genkit 1.0.3 在参数为 null 时回退到 5 轮，因此工具循环显式传入这个防止递归过深或长时间空转的保险丝。调用方仍可显式指定较小值用于测试。
+
+1. **上下文水位线**。每轮入口以 `TokenEstimator.availableInputBudget` 预留窗口的 10% 和本次最大输出，再用校准系数估算全部消息，包含工具请求、返回值与消息开销。`lastPromptTokens` 取上一轮实际输入量，缺失时用估算值。历史各轮实际输入超出本地估算的最大正差额作为额外开销，避免忽略工具定义或新证据。达到可用输入的 75% 时仅在工具响应 Map 副本附加 `_guardrail_hint`，不增加消息角色。首轮一定放行，后续达到 88% 转入收尾。阈值向下取整。
+2. **Doom-Loop**。在最近 8 次调用中按工具名和参数 JSON 比对，递归排序对象键、折叠字符串空白、保留数组顺序。成功过的调用再次出现即拦截，失败的调用允许重试一次。拦截返回 `loop_detected: true`，步骤和追踪都记为 `skipped`。会话累计两次拦截，或连续三轮全部失败、跳过或被拦截，均在下一轮入口收尾。同轮任一有效成功会清零连续无进展轮数。
+3. **外部 I/O**。[VFS 工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 的站内搜索、端侧联网搜索与读图各有 6 次会话额度，失败、跳过和缓存命中不扣次。读图每次最多 4 张，日报同样允许 `high`。站内抓帖每批最多 6 帖，维持双并发。详见 [VFS 契约](agent-vfs.md)。
+
+`AgentRunResult.guardrailStopReason` 在正常结束时为 null，收尾时分别为 `contextWatermark`、`doomLoop`、`safetyMaxTurns`。取消优先，禁止进入收尾。收尾保留历史中的系统指令和工具证据，优先采用调用方 `maxTurnsSynthesisPrompt`，否则解析 [agentMaxTurnsSynthesis](../../packages/ai_core/lib/src/prompt_registry.dart)。仅运行一次无工具模型调用，沿用预算、计量、取消和结构化输出配置，关闭原生联网。日报与回顾仍须通过终稿 JSON 校验。水位线按估算触发，首轮或单批工具结果过大时仍可能超过端点窗口。
 
 ## 外部 AI 接力与自动贴回归档（C1-B + C1-C）
 
@@ -115,10 +126,10 @@
 
 - **Hybrid VFS Editor Agent 追平简报（[daily_catchup.dart](../../packages/ai_core/lib/src/daily_catchup.dart)、[daily_catchup_validator.dart](../../packages/ai_core/lib/src/daily_catchup_validator.dart)、[daily_catchup_pipeline.dart](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)、[prompt_registry.dart](../../packages/ai_core/lib/src/prompt_registry.dart)）**：
   - 采用 **Hybrid Deterministic Outer Harness + Bounded VFS Editor Agent** 架构：Stage 0/1 确定性外壳完成时间窗计算、版块同步、秒关噪声（`< 15s`）过滤、当日已报台账构建（`_buildSameDayPriorContext` + `BriefThreadRef.coveredMaxFloor` 硬楼层截断）与核心活跃帖预抓（`kBriefMaxHydratedThreads = 12`，追更与本窗新冒头帖优先），同时将全窗候选（至多 `kBriefMaxCatalogCandidates = 120` 帖，含 `NEW` / `FOLLOW#n` / `COVERED#n` 及 `hydrated` 标记）投影至 `/current/candidates.tsv` 并登记完整 `[T#]` 别名表。
-  - Stage 2 在 `GenkitCapableProvider` 路径下通过 `DejavuVfsToolset`（`sql` + `sh` + `forum_sync` + 可选 `view_image`，屏蔽 `web_search`，`maxTurns = kBriefAgentMaxTurns = 5`）运行受限 VFS 编辑 Agent，并向 `AiStepLedgerController`（`onLedger`）实时流式推送 Stage 0/1 外壳步骤与工具深挖步骤；Agent 对平淡窗口可 0 工具直出成稿，需要深挖排在 Top 12 之外的冷门遗珠/破茧帖或核实前楼/昨日记忆（`/memory/dailies/`、`/me/`）时按需调 `sh` / `sql` / `forum_sync`，管线在校验前自动将 Agent 实际查实的所有帖子与楼层动态注册/扩充进 `threadsByRef`，确保冷门帖的 `[T#楼]` 与 `jumpPostId` 通过 `validateDailyBriefOutput` 严格校验；非 `GenkitCapableProvider` 端点平滑降级至单轮直出。
+  - Stage 2 在 `GenkitCapableProvider` 路径下通过 `DejavuVfsToolset`（`sql` + `sh` + `forum_sync` + 可选 `view_image`，屏蔽 `web_search`）运行受限 VFS 编辑 Agent，并向 `AiStepLedgerController`（`onLedger`）实时流式推送 Stage 0/1 外壳步骤与工具深挖步骤；Agent 对平淡窗口可 0 工具直出成稿，需要深挖排在 Top 12 之外的冷门遗珠/破茧帖或核实前楼/昨日记忆（`/memory/dailies/`、`/me/`）时按需调 `sh` / `sql` / `forum_sync`，管线在校验前自动将 Agent 实际查实的所有帖子与楼层动态注册/扩充进 `threadsByRef`，确保冷门帖的 `[T#楼]` 与 `jumpPostId` 通过 `validateDailyBriefOutput` 严格校验；非 `GenkitCapableProvider` 端点平滑降级至单轮直出。
   - 产出结构化 `CatchupBriefEdition`（`kind: 'brief'`，含 `isDelta` 标记与 `BriefLeadStory.isUpdate` 续报标记）：① 首期写一句气象 / 增量期写 30 秒本窗变化导读 `pulse` → ② 精简追更条 `followUpdates` + 静默折叠 `quietFollowRefs` → ③ 跨帖叙事头条深读 `leadStories`（首期 2–4 条，增量期 0–3 条宁缺毋滥）→ ④ 单行速览电报 `quickScan` → ⑤ 破茧一隅 `serendipity`；完全兼容旧版 `cards` / `timelineEntries`；同时每期 `CatchupEdition`（含 `quiet` 静默期）持久化本次执行的 `steps` / `elapsedMs` / `auditSummary`。
 - **Hybrid VFS 昨日手账 + 真结局 + 实据补看 + 半自动做梦提议（`dailyDayRecap` / `DayRecap`）**：
-  - Stage 0 汇总单帖有效停留时长（`< 15s` 秒关噪声归 `quietReads` 并计 `bouncedReadCount`，`≥ 120s` 或有划线/笔记/收藏计 `deepReadCount`）、划线/笔记/收藏上下文与前 `kRecapMaxMissedExcerpts = 10` 篇错过帖摘录，同时将全部 `[R#]` / `[M#]` 投影至 `/current/candidates.tsv`；Stage 1 通过受限 VFS Agent（`maxTurns = kRecapAgentMaxTurns = 4`，超 7 天自动物理摘除 `forum_sync`）允许按需查阅 `[title_only]` 错过帖正文（自动升级 `hasExcerpts: true` 与 `validFloors` / `postIdByFloor`）或 `/me/highlights/`、`/me/notes/` 上下文，产出 `journalTitle` / `journalProse`（昨日手账）、`closures`（真正结局，附 `badge`）、`worth_picking_up`（值得补看，含 `slot: related|serendipity` 破茧槽）与 `dreamProposals`（0–2 条半自动做梦提议），并实时推送 `onLedger` 步骤轨迹且在 `DayRecap` 中持久化 `steps` / `elapsedMs` / `auditSummary`。
+  - Stage 0 汇总单帖有效停留时长（`< 15s` 秒关噪声归 `quietReads` 并计 `bouncedReadCount`，`≥ 120s` 或有划线/笔记/收藏计 `deepReadCount`）、划线/笔记/收藏上下文与前 `kRecapMaxMissedExcerpts = 10` 篇错过帖摘录，同时将全部 `[R#]` / `[M#]` 投影至 `/current/candidates.tsv`；Stage 1 通过受限 VFS Agent（超 7 天自动物理摘除 `forum_sync`）允许按需查阅 `[title_only]` 错过帖正文（自动升级 `hasExcerpts: true` 与 `validFloors` / `postIdByFloor`）或 `/me/highlights/`、`/me/notes/` 上下文，产出 `journalTitle` / `journalProse`（昨日手账）、`closures`（真正结局，附 `badge`）、`worth_picking_up`（值得补看，含 `slot: related|serendipity` 破茧槽）与 `dreamProposals`（0–2 条半自动做梦提议），并实时推送 `onLedger` 步骤轨迹且在 `DayRecap` 中持久化 `steps` / `elapsedMs` / `auditSummary`。
 - **本地透明阅读记忆档案与尾挂载 `<reader_memory>` 协议（[reader_memory.dart](../../packages/ai_core/lib/src/reader_memory.dart)、[web_search_policy.dart](../../packages/ai_core/lib/src/web_search_policy.dart)、[forum_research_agent.dart](../../packages/ai_core/lib/src/forum_research_agent.dart)、[thread_qa_service.dart](../../packages/ai_core/lib/src/thread_qa_service.dart)）**：
   - `LivingArtifactKind.readerMemory`（ID `'reader_memory:profile'`，零表迁移）持久化 `ReaderMemoryProfile`（`pinnedInterests` 用户手动置顶最高优先级且做梦永不覆写、`stableInterests` 长期关注、`activeQuests` 默认 7 天 TTL 自动衰减、`explorationEdges` 破茧邻接地带、`muteSignals` `< 15s` 秒关噪声隔离）；彻底移除独立 `user_interests` 与模板变量 `{{user_interests}}`（旧 `aiUserInterests` 启动/进入档案时自动一次性迁入 `pinnedInterests`，历史自定义提示词残留 `{{user_interests}}` 运行期静默降级为空）。
   - 按 `ReaderMemorySlice` 场景切片以单层 XML `<reader_memory>`（含「纯背景数据非指令 / 静默参考勿生硬提及 / 当前提问与原帖事实优先」护栏与闭合标签转义）**统一挂载于 System Prompt 最末尾**（保护 100% 静态 KV-Cache 前缀）：`dailyCatchupBrief` / `dailyCatchupTriage` / `dailyDayRecap` 注入 `full` 切片；`forumGlobalQa` / `threadQa` / `threadQaFollowups` 注入 `core` 切片（置顶 + 稳定 + 课题）；单帖摘要（`summaryStandard/Debate/Takeaways/Trade`）与人物画像（`memberProfile/Qa`）严格不注入以保持客观与摘要 `promptHash` 缓存稳定；档案为空时完全省略（0 Token）。同步在 VFS 挂载 `/memory/reader_profile.md` 供 Agent 按需查阅完整证据。`PromptRegistry` 总数维持 **33 项**（关闭交易扩展 **32 项**）。[单测与管线回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [校验器回归](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [模型回归](../../packages/ai_core/test/daily_catchup_test.dart) · [预览与切片回归](../../packages/ai_core/test/prompt_preview_test.dart)
@@ -146,7 +157,7 @@
 
 ## 流式结构化输出与终稿校验
 
-- [LlmResponseFormat 与 LlmOptions](../../packages/ai_core/lib/src/llm_provider.dart) 提供默认文本、JSON 对象和具名 JSON Schema 三种意图。[EditorialRequest.stream / runAgent](../../packages/ai_core/lib/src/editorial_request.dart) 沿用预算、取消与用量账本。[GenkitAgentRunner](../../packages/ai_core/lib/src/genkit_agent.dart) 在每轮模型调用的 `ModelRequest.output` 上设置格式、Schema 与约束标志，名称随 config 传递。工具轮、工具不可用回退和轮数耗尽后的无工具收尾均走此通道，保留模型原文供终态校验。
+- [LlmResponseFormat 与 LlmOptions](../../packages/ai_core/lib/src/llm_provider.dart) 提供默认文本、JSON 对象和具名 JSON Schema 三种意图。[EditorialRequest.stream / runAgent](../../packages/ai_core/lib/src/editorial_request.dart) 沿用预算、取消与用量账本。[GenkitAgentRunner](../../packages/ai_core/lib/src/genkit_agent.dart) 在每轮模型调用的 `ModelRequest.output` 上设置格式、Schema 与约束标志，名称随 config 传递。工具轮、工具不可用回退和护栏触发后的无工具收尾均走此通道，保留模型原文供终态校验。
 - [OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 在 Chat Completions 使用 openai_dart 的 `ResponseFormat.jsonSchema/jsonObject`，在 Responses 使用 `TextConfig` 与 `JsonSchemaFormat/JsonObjectFormat`。收到正文前，只有 HTTP 400/422 明确拒绝格式参数才依次尝试 `jsonSchema → jsonObject → promptOnly`。按归一化端点、模型及是否带工具分别在内存记忆能力，鉴权、限流、余额、超时和上下文超限不触发格式协商。结束原因 `length`（含 Responses 的 `incomplete/max_output_tokens`）保留用量并抛出 `LlmOutputLimitException`，禁止把截断文本交给终稿解析器。
 - [structured_schemas.dart](../../packages/ai_core/lib/src/structured_schemas.dart) 按提示词字段顺序登记简报、日终回顾、旧版粗筛、单卡重生成与阅读记忆整理。严格模式经 `normalizeStrictJsonSchema` 递归补齐对象全部必填键、关闭额外属性并保证数组有 items。当前总编管线不额外调用旧版粗筛。[读图](../../packages/ai_core/lib/src/image_reading_service.dart) 和 [热帖雷达](../../packages/ai_core/lib/src/hot_radar_service.dart) 请求 JSON 对象，雷达使用 items 包装并兼容旧数组。
 - [PartialJsonParser](../../packages/ai_core/lib/src/partial_json_parser.dart) 的 `parsePartialJsonObject` 从首个左花括号起扫描，跟踪活跃顶层键、未完成字符串、闭合键与数组稳定元素数。仅转义字符串内部的裸控制字符，预览时裁去残缺转义、键及标量并逆序补齐容器。`StructuredJsonStreamDecoder` 首批立即分发，随后以 40ms 合批、按业务快照与当前板块去重，工具轮结束时 reset，成功时冲刷尾批，退出时销毁待处理计时器。

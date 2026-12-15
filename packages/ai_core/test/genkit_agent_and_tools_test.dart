@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:enough_convert/enough_convert.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:genkit/genkit.dart' as gk;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
@@ -229,7 +230,367 @@ class _FakeAgentForum extends AgentForumContext {
   );
 }
 
+class _FlakyWebSearchEngine extends ClientWebSearchEngine {
+  _FlakyWebSearchEngine({super.clientFactory, super.useIsolateParsing});
+  int attempts = 0;
+  @override
+  Future<WebSearchResponse> search(
+    String query, {
+    required AiWebSearchConfig config,
+    String? freshness,
+    int maxResults = 5,
+    LlmCancelToken? cancelToken,
+  }) async {
+    if (++attempts == 1) throw const HandshakeException('TLS');
+    return super.search(
+      query,
+      config: config,
+      freshness: freshness,
+      maxResults: maxResults,
+      cancelToken: cancelToken,
+    );
+  }
+}
+
+/// Real Genkit turns with deterministic model decisions and tool outcomes.
+class _GuardrailScript implements GenkitCapableProvider {
+  _GuardrailScript(this.turns, {this.reportedInput, this.onTool});
+
+  final List<List<String>> turns;
+  final int? reportedInput;
+  final Map<String, dynamic> Function(String query, int attempt)? onTool;
+  final requests = <gk.ModelRequest>[];
+  final calls = <String>[];
+  final token = LlmCancelToken();
+  final ledger = _MemUsageLedger();
+  final trace = AiRunTraceController(
+    observer: null,
+    runId: 'run',
+    feature: 'test',
+    title: 'guardrails',
+  );
+
+  @override
+  String get id => 'guardrails';
+  @override
+  LlmTraceObserver? get traceObserver => null;
+  @override
+  bool supportsNativeWebSearchFor({
+    required AiWebSearchConfig config,
+    required String modelName,
+    required bool webSearchEnabled,
+  }) => false;
+
+  @override
+  gk.Model<Map<String, dynamic>> createGenkitModel({
+    String? modelOverride,
+    AiCitationCollector? citationCollector,
+    AiStepLedgerController? ledgerController,
+    bool enableNativeWebSearch = false,
+    LlmCancelToken? cancelToken,
+    String? featureTag,
+    String? runId,
+    String? stageLabel,
+    void Function(LlmTraceEvent event)? onTraceEvent,
+  }) => gk.Model<Map<String, dynamic>>(
+    name: 'test/guardrails',
+    fn: (request, ctx) async {
+      final turn = requests.length;
+      requests.add(request);
+      final done = turn >= turns.length || (request.tools?.isEmpty ?? true);
+      return gk.ModelResponse(
+        finishReason: gk.FinishReason.stop,
+        usage: reportedInput == null
+            ? null
+            : gk.GenerationUsage(inputTokens: reportedInput, outputTokens: 10),
+        message: gk.Message(
+          role: gk.Role.model,
+          content: [
+            if (done)
+              gk.TextPart(text: '成稿')
+            else
+              for (final (index, query) in turns[turn].indexed)
+                gk.ToolRequestPart(
+                  toolRequest: gk.ToolRequest(
+                    name: 'lookup',
+                    ref: 'call_${turn}_$index',
+                    input: <String, dynamic>{
+                      'args': [
+                        if (turn.isEven)
+                          {'q': query, 'limit': 1}
+                        else
+                          {'limit': 1, 'q': query},
+                      ],
+                    },
+                  ),
+                ),
+          ],
+        ),
+      );
+    },
+  );
+
+  List<Map<String, dynamic>> get outputs => [
+    for (final message in requests.last.messages)
+      for (final part in message.content)
+        if (part.isToolResponse)
+          (part.toolResponse!.output as Map).cast<String, dynamic>(),
+  ];
+
+  Future<AgentRunResult> run({
+    String prompt = '查',
+    AiBudgetConfig budget = const AiBudgetConfig(),
+    bool Function(String)? skip,
+  }) =>
+      GenkitAgentRunner(
+        provider: this,
+        usageLedger: ledger,
+        modelName: 'm',
+        budget: budget,
+      ).run(
+        siteId: '4d4y',
+        feature: AiFeature.threadQa,
+        systemPrompt: '编',
+        messages: [LlmMessage.user(prompt)],
+        cancelToken: token,
+        runTraceController: trace,
+        onToolSkipRequested: skip,
+        tools: [
+          gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
+            name: 'lookup',
+            description: '查阅',
+            fn: (input, ctx) async {
+              final query =
+                  ((input['args'] as List).single as Map)['q'] as String;
+              calls.add(query);
+              return gk.ToolResult.response(
+                onTool?.call(query, calls.length) ??
+                    const <String, dynamic>{'ok': true},
+              );
+            },
+          ),
+        ],
+      );
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+void _guardrailTests() {
+  const small = AiBudgetConfig(contextWindow: 2000, maxOutputTokens: 200);
+  test('seven distinct tool turns followed by an ordinary answer', () async {
+    final script = _GuardrailScript([
+      for (var i = 0; i < 7; i++) ['q$i'],
+    ]);
+    final result = await script.run();
+    expect(kAgentSafetyMaxTurns, 30);
+    expect(result.guardrailStopReason, isNull);
+    expect(script.calls, hasLength(7));
+    expect(script.requests, hasLength(8));
+    expect(script.requests.last.tools, isNotEmpty);
+    expect(result.text, '成稿');
+  });
+
+  test(
+    'exact 75% hints only on a copy of tool output, no extra roles',
+    () async {
+      const original = <String, dynamic>{'ok': true};
+      for (final length in [1187, 1188]) {
+        final script = _GuardrailScript([
+          ['a'],
+        ], onTool: (_, _) => original);
+        // 1600 usable, 1200 soft. System text and framing cost 12 tokens.
+        final result = await script.run(prompt: '查' * length, budget: small);
+        expect(result.guardrailStopReason, isNull);
+        expect(
+          script.outputs.single['_guardrail_hint'],
+          length == 1188 ? contains('75%') : isNull,
+        );
+        expect(script.requests.last.messages.map((m) => m.role), [
+          gk.Role.system,
+          gk.Role.user,
+          gk.Role.model,
+          gk.Role.tool,
+        ]);
+      }
+      expect(original, isNot(contains('_guardrail_hint')));
+    },
+  );
+
+  test(
+    '88% never blocks turn zero, then synthesizes once with history',
+    () async {
+      final script = _GuardrailScript([
+        ['a'],
+        ['b'],
+      ]);
+      final result = await script.run(prompt: '查' * 1396, budget: small);
+      expect(script.calls, ['a']);
+      expect(script.requests, hasLength(2));
+      expect(script.requests.first.tools, isNotEmpty);
+      expect(script.requests.last.tools ?? [], isEmpty);
+      expect(script.requests.last.config?['stageLabel'], '上下文上限收尾汇总');
+      expect(script.outputs.single['_guardrail_hint'], contains('88%'));
+      expect(result.text, '成稿');
+      expect(
+        result.guardrailStopReason,
+        AgentGuardrailStopReason.contextWatermark,
+      );
+      expect(result.ledger.steps.last.title, contains('上下文接近上限'));
+      expect(
+        script.ledger.records.single.promptTokens,
+        result.usage.promptTokens,
+      );
+    },
+  );
+
+  test(
+    'reported input plus fresh tool payload crosses hard watermark',
+    () async {
+      final script = _GuardrailScript(
+        [
+          ['a'],
+          ['b'],
+        ],
+        reportedInput: 1300,
+        onTool: (_, _) => {'text': '文' * 110},
+      );
+      final result = await script.run(budget: small);
+      expect(script.calls, ['a']);
+      expect(
+        result.guardrailStopReason,
+        AgentGuardrailStopReason.contextWatermark,
+      );
+      expect(script.outputs.single['text'], '文' * 110);
+      expect(result.usage.promptTokens, 2600);
+    },
+  );
+
+  test(
+    'nested key order and whitespace normalize, one strike can recover',
+    () async {
+      final script = _GuardrailScript([
+        ['one two'],
+        ['  one\n  two '],
+        ['other'],
+      ]);
+      final result = await script.run();
+      expect(script.calls, ['one two', 'other']);
+      expect(script.outputs[1]['loop_detected'], true);
+      expect(result.ledger.steps[1].status, AiStepStatus.skipped);
+      expect(script.trace.snapshot.spans[1].status, 'skipped');
+      expect(result.guardrailStopReason, isNull);
+    },
+  );
+
+  test('two strikes on one or different signatures synthesize once', () async {
+    for (final queries in [
+      ['a', 'a', 'a'],
+      ['a', 'a', 'b', 'b'],
+    ]) {
+      final script = _GuardrailScript([
+        for (final query in queries) [query],
+        ['unused'],
+      ]);
+      final result = await script.run();
+      expect(script.calls, queries.toSet().toList());
+      expect(
+        script.outputs.where((m) => m['loop_detected'] == true),
+        hasLength(2),
+      );
+      expect(script.requests.last.tools ?? [], isEmpty);
+      expect(script.requests.last.config?['stageLabel'], '防循环收尾汇总');
+      expect(result.ledger.steps.last.title, contains('检测到重复查阅'));
+      expect(result.guardrailStopReason, AgentGuardrailStopReason.doomLoop);
+    }
+  });
+
+  test(
+    'TLS retry and one success in a mixed batch reset no-progress',
+    () async {
+      final script = _GuardrailScript(
+        [
+          ['a'],
+          ['a', 'b'],
+          ['c'],
+          ['d'],
+        ],
+        onTool: (_, attempt) {
+          if (attempt == 1) throw const HandshakeException('TLS');
+          return {'ok': attempt == 2};
+        },
+      );
+      final result = await script.run();
+      expect(script.calls, ['a', 'a', 'b', 'c', 'd']);
+      expect(script.outputs.first['ok'], false);
+      expect(script.outputs[1]['ok'], true);
+      expect(result.guardrailStopReason, isNull);
+    },
+  );
+
+  test(
+    'no-progress counts whole rounds, blocks a third failed attempt',
+    () async {
+      for (final same in [false, true]) {
+        final script = _GuardrailScript([
+          for (var i = 0; i < 4; i++)
+            if (same) ['a'] else ['a$i', 'b$i'],
+        ], onTool: (_, _) => {'ok': false});
+        final result = await script.run();
+        expect(script.calls, hasLength(same ? 2 : 6));
+        if (same) expect(script.outputs.last['loop_detected'], true);
+        expect(script.requests, hasLength(4));
+        expect(script.requests.last.tools ?? [], isEmpty);
+        expect(result.guardrailStopReason, AgentGuardrailStopReason.doomLoop);
+      }
+    },
+  );
+
+  test(
+    'user skips are not progress and never hit the underlying tool',
+    () async {
+      final script = _GuardrailScript([
+        ['a'],
+        ['b'],
+        ['c'],
+      ]);
+      final result = await script.run(skip: (_) => true);
+      expect(script.calls, isEmpty);
+      expect(result.guardrailStopReason, AgentGuardrailStopReason.doomLoop);
+    },
+  );
+
+  test('old signatures expire after eight intervening calls', () async {
+    final script = _GuardrailScript([
+      ['a'],
+      [for (var i = 0; i < 8; i++) 'b$i'],
+      ['a'],
+    ]);
+    expect((await script.run()).guardrailStopReason, isNull);
+    expect(script.calls, hasLength(10));
+  });
+
+  test('cancellation takes precedence over pending loop synthesis', () async {
+    late final _GuardrailScript script;
+    script = _GuardrailScript(
+      [
+        ['a'],
+        ['a'],
+        ['a', 'cancel'],
+      ],
+      onTool: (query, _) {
+        if (query == 'cancel') script.token.cancel();
+        return {'ok': true};
+      },
+    );
+    await expectLater(script.run(), throwsA(isA<LlmCancelledException>()));
+    expect(script.requests, hasLength(3));
+    expect(script.requests.every((r) => r.tools?.isNotEmpty == true), true);
+  });
+}
+
 void main() {
+  group('Agent guardrails', _guardrailTests);
   group('Genkit OpenAiCompatibleProvider & Middleware', () {
     late HttpServer server;
     late String baseUrl;
@@ -811,11 +1172,11 @@ void main() {
     );
 
     test(
-      'all 9 agent tools execute and respect web_search 3-call session cap',
+      'VFS tools execute and respect web_search six-success session cap',
       () async {
         final collector = AiCitationCollector();
         final cancelToken = LlmCancelToken();
-        final mockWeb = ClientWebSearchEngine(
+        final mockWeb = _FlakyWebSearchEngine(
           clientFactory: () => MockClient(
             (req) async => http.Response(
               jsonEncode({
@@ -905,14 +1266,21 @@ void main() {
         expect(fetchOut['ok'], isTrue);
         expect(fetchOut['citation_key'], '[W1]');
 
-        // web_search capped at 3 calls per session
         final wsTool = toolset.webSearchTool();
-        for (var i = 1; i <= 3; i++) {
+        expect(wsTool.description, contains('上限 6 次调用'));
+        await expectLater(
+          wsTool({'query': 'q1'}),
+          throwsA(isA<HandshakeException>()),
+        );
+        for (var i = 1; i <= 6; i++) {
           final r = (await wsTool({'query': 'q$i'})).output;
           expect((r['results'] as List).length, 1);
         }
-        final cappedRes = (await wsTool({'query': 'q4'})).output;
-        expect(cappedRes['warning'], contains('3 次上限'));
+        final cappedRes = (await wsTool({'query': 'q7'})).output;
+        expect(cappedRes['ok'], isFalse);
+        expect(cappedRes['warning'], contains('6 次上限'));
+        expect(cappedRes['summary'], contains('6 次'));
+        expect(mockWeb.attempts, 7);
 
         // Serialization round-trip for AiCitationSource & AiStepEntry
         final citeJson = collector.sources.first.toJson();
@@ -2175,7 +2543,7 @@ void main() {
     );
 
     test(
-      'GenkitAgentRunner maxTurns exhaustion triggers final no-tool synthesis and records tool failure cleanly',
+      'GenkitAgentRunner maxTurns exhaustion triggers final no-tool synthesis and reports safetyMaxTurns',
       () async {
         final receivedToolCounts = <int>[];
         final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -2205,7 +2573,8 @@ void main() {
                           'type': 'function',
                           'function': {
                             'name': 'sh',
-                            'arguments': '{"command":"ls /"}',
+                            'arguments':
+                                '{"command":"echo ${receivedToolCounts.length}"}',
                           },
                         },
                       ],
@@ -2279,6 +2648,10 @@ void main() {
             );
 
         expect(res.text, contains('最终总结'));
+        expect(
+          res.guardrailStopReason,
+          AgentGuardrailStopReason.safetyMaxTurns,
+        );
         // Two tool turns + one no-tool synthesis turn.
         expect(receivedToolCounts, [1, 1, 0]);
         expect(

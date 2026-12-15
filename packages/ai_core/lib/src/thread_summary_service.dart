@@ -358,7 +358,6 @@ class ThreadSummaryService {
             systemPrompt: agentSystemPrompt,
             messages: messages.skip(1).toList(),
             tools: tools,
-            maxTurns: 5,
             webSearchEnabled: webSearchEnabled,
             citationCollector: collector,
             ledgerController: ledgerController,

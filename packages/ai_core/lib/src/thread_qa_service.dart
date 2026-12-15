@@ -308,7 +308,6 @@ class ThreadQaService {
         systemPrompt: agentPrompt,
         messages: messages.skip(1).toList(),
         tools: tools,
-        maxTurns: 6,
         webSearchEnabled: webSearchEnabled,
         citationCollector: collector,
         ledgerController: ledgerController,

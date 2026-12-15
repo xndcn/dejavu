@@ -816,9 +816,9 @@ final class DailyCatchupPipeline {
         final overrides = await prompts.loadOverrideMap();
         final toolset = DejavuVfsToolset(
           imageService: imageService,
-          maxImages: 2,
-          maxImageCalls: 2,
-          dailyImages: true,
+          maxImages: 4,
+          maxImageCalls: 6,
+          dailyImages: false,
           forum: forum,
           citations: collector,
           cancelToken: token,
@@ -855,8 +855,7 @@ final class DailyCatchupPipeline {
         }
         final systemPrompt = await resolveAgentToolSystemPrompt(
           prompts: prompts,
-          basePrompt:
-              '${resolvedBriefPrompt.text} 仅对纯图或关键事实在图中的头条抽检，最多 2 次，每次 2 张。',
+          basePrompt: resolvedBriefPrompt.text,
           webSearchEnabled: false,
           useNativeWebSearch: false,
           isThreadScope: false,
@@ -876,7 +875,6 @@ final class DailyCatchupPipeline {
               webEnabled: false,
               remoteForumEnabled: true,
             ),
-            maxTurns: kBriefAgentMaxTurns,
             temperature: 0.2,
             webSearchEnabled: false,
             citationCollector: collector,
@@ -884,7 +882,7 @@ final class DailyCatchupPipeline {
             cancelToken: token,
             onToolSkipRequested: onToolSkipRequested,
             maxTurnsSynthesisPrompt:
-                '已达到 VFS 查阅步数上限，请立即停止调用工具，严格按系统提示词约定的 JSON 格式直接输出最终追平简报 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
+                '请立即停止调用工具，基于已查证的材料，严格按系统提示词约定的 JSON 格式直接输出最终追平简报 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
             runTraceController: runTrace,
             runTitle: '今日追平$boardTitleSuffix · ${_hm(nowLocal)}',
             stageLabel: isDeltaEdition
@@ -1905,7 +1903,6 @@ final class DailyCatchupPipeline {
               webEnabled: false,
               remoteForumEnabled: allowNetwork,
             ),
-            maxTurns: kRecapAgentMaxTurns,
             temperature: 0.2,
             webSearchEnabled: false,
             citationCollector: collector,
@@ -1913,7 +1910,7 @@ final class DailyCatchupPipeline {
             cancelToken: token,
             onToolSkipRequested: onToolSkipRequested,
             maxTurnsSynthesisPrompt:
-                '已达到 VFS 查阅步数上限，请立即停止调用工具，严格按系统提示词约定的 JSON 格式直接输出最终日终回顾 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
+                '请立即停止调用工具，基于已查证的材料，严格按系统提示词约定的 JSON 格式直接输出最终日终回顾 JSON 对象（不要输出任何 Markdown 代码块或额外解释）。',
             runTraceController: runTrace,
             runTitle: '$dateKey$boardTitleSuffix 日终回顾',
             stageLabel: 'Stage 1 · VFS 日终回顾 Agent',

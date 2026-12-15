@@ -201,6 +201,19 @@ void main() {
       },
     );
 
+    test(
+      'default shell inlines 20,000 characters and spills longer output',
+      () async {
+        // cat includes a trailing newline in stdout.
+        await vfs.writeFile('/tmp/batch', '字' * 19999);
+        final exact = await sh.execute('cat /tmp/batch');
+        expect(exact.stdout, hasLength(20000));
+        expect(exact.spilledPath, isNull);
+        await vfs.writeFile('/tmp/batch', '字' * 20000);
+        expect((await sh.execute('cat /tmp/batch')).spilledPath, isNotNull);
+      },
+    );
+
     test('enforces cancellation and command limits', () async {
       final token = LlmCancelToken()..cancel();
       await expectLater(
