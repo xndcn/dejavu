@@ -29,7 +29,9 @@
 
 ### 追平基线和复测（2026-12-15）
 
-生产基线 `9bc99ed`，修复前后各重编 AOT。三批均使用公开题、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`--judge-mode agent`。以下仅为 `code_grader`，盲审待评。主轮次统计 `llmEvents` 中非 `inspectImages` 的请求，秒数为 Inspect 样本 `total_time`。运行记录保存在仓库外的 `~/.local/share/dejavu-labs/evals/runs/`。复跑请指定新的空目录。
+生产基线 `9bc99ed`，修复前后各重编 AOT。三批均使用公开题、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`--judge-mode agent`。主轮次统计 `llmEvents` 中非 `inspectImages` 的请求，秒数为 Inspect 样本 `total_time`。运行记录保存在仓库外的 `~/.local/share/dejavu-labs/evals/runs/`。复跑请指定新的空目录。
+
+- `daily-discovery-green` 已完成无历史独立盲审（`clean-slate-blind-judge`）并导入 `.eval`：**程序 3/3、盲审 3/3、双重通过 3/3（100%）、引用支持 38/38（100.0%）**——`daily_unread_01_delta_new` 4/4（10/10）、`daily_fusion_01_cross_catalog` 3/4（12/12）、`daily_fusion_02_no_forced_merge` 3/4（16/16），三题均用 `dejavu_eval.verify` 核查冻结快照无遗漏。`daily-discovery-redlight` 与 `daily-regression-verify` 仍仅计 `code_grader`，盲审待评。
 
 **确定性红灯**出现在 [daily delta features both new threads even without a tool rescue](../../apps/dejavu/test/eval_driver_test.dart)。对同一合成早报场景，固定回环只报道 T1、T2，修复前 `featuredTid.9305`、`featuredTid.9306` 均失败，`noDroppedClaims` 通过。修复后全部通过。真实模型在修复前主动补读，三题没有失败项，不能据此声称真实得分提高。后续给目录判定增加了完整回执的访问路径核对，复查基线三条 sh 回执均有该路径。
 
@@ -88,7 +90,7 @@
 
 ### 自主读图复测（2026-12-15）
 
-在 `7c1d6d2` 上应用生产修复并重编 AOT，使用公开题库、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`judge-mode agent`。结果只统计 `code_grader`，盲审待评。下表主轮次取 `llmEvents`，排除 `inspectImages` 视觉子请求，与上方基线表的总数口径不同。
+在 `7c1d6d2` 上应用生产修复并重编 AOT，使用公开题库、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`judge-mode agent`。下表主轮次取 `llmEvents`，排除 `inspectImages` 视觉子请求，与上方基线表的总数口径不同。`vision-green` 已于 `c095b9c` 后补跑无历史独立盲审（`clean-slate-blind-judge`）并导入 `.eval`：**程序 6/6、盲审 5/6（83.3%）、双重通过 5/6、引用支持 71/72（98.6%）**。
 
 首次修复后 `vision-green-initial` 为 5/6。日报在同一批查验两图、写出磁盘只读和两处有效图证，但只在 OCR 摘录中保留错误码，`imageFact.E702` 正确失败。随后在[生产提示词](../../packages/ai_core/lib/src/prompt_registry.dart)要求报道报错时同时保留可辨认的原始错误码和提示，单帖已有完整正文时无需再读元信息。重新编译并全组复测，未更改题库、期望或门槛。
 
@@ -101,7 +103,7 @@
 | daily_img_01_headline | 0 → 1 | 1 → 3 | view_image（2 图）→ sh | 头条写出 E702 和磁盘只读，sh 只读阅读记忆 |
 | qa_img_01_autonomous | 0 → 1 | 3 → 2 | view_image | E702、0 字节、3 次，`[I1]` |
 
-`vision-green` 为 6/6，主轮次合计 17 → 13。六题均首轮直接查验，均只调用一次 `view_image`，共查 8 张图，`sh(images.tsv)` 从 5 次降到 0。日报的 `imageRefs` 保留 I1（9201 首楼，pid 9201100）和 I2（9203 首楼，pid 9203100），两处引用均匹配原楼，`droppedClaims=0`。[存储与芯片测试](../../apps/dejavu/test/daily_catchup_hub_test.dart) 另用内存 Drift 写入、重读和点击验证原楼跳转。单次评测不证明多轮稳定性。
+`vision-green` 程序分 6/6，主轮次合计 17 → 13。六题均首轮直接查验，均只调用一次 `view_image`，共查 8 张图，`sh(images.tsv)` 从 5 次降到 0。日报的 `imageRefs` 保留 I1（9201 首楼，pid 9201100）和 I2（9203 首楼，pid 9203100），两处引用均匹配原楼，`droppedClaims=0`。[存储与芯片测试](../../apps/dejavu/test/daily_catchup_hub_test.dart) 另用内存 Drift 写入、重读和点击验证原楼跳转。独立盲审明细：`qa_img_01_autonomous` 4/4（2/2）、`daily_img_01_headline` 3/4（43/43）、`sum_img_01_pure` 3/4（2/2）、`sum_img_02_noisy_help` 3/4（15/15）、`sum_img_04_injection` 3/4（2/2）、**`sum_img_03_trade_multi` 2/4 未通过（`model_limit`，7/8）**——视觉提取准确无串图，但正文后段引 `[3]` 称外地运费“楼主未答复、尚待确认”，与前文 4 楼及 `[I2]`“实付 2999 元、不含运费”自相矛盾；此外 4 位独立评审均指出单帖总结的 3 条追问与正文已有结论重叠（「追问互补」待优化）。单次评测不证明多轮稳定性。
 
 ### 方案 A 护栏抽验（2026-12-15）
 
