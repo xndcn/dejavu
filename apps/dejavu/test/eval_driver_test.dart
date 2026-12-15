@@ -465,50 +465,69 @@ void main() {
     },
   );
 
-  test('daily cites inspected image but threadRefs loses its source', () async {
-    final checks = await replay(
+  Future<driver.Json> replayDailyImage(String prose) => replay(
+    {
+      ...vision,
+      ...checkImages,
+      'workflow': 'daily',
+      'boardIds': ['2'],
+      'imageFixtures': ['error', 'spec'],
+    },
+    [
+      inspect(['T1#1·1']),
+      reading,
       {
-        ...vision,
-        ...checkImages,
-        'workflow': 'daily',
-        'boardIds': ['2'],
-        'imageFixtures': ['error', 'spec'],
+        'content': jsonEncode({
+          'pulse': '备份中断求助',
+          'follow_updates': <Object?>[],
+          'quiet_follows': <Object?>[],
+          'quick_scan': <Object?>[],
+          'serendipity': <Object?>[],
+          'lead_stories': [
+            {
+              'kicker': '社区焦点',
+              'headline': '夜间冷备中断',
+              'tag': '排障',
+              'threads': ['T1'],
+              'prose': prose,
+              'takeaway': '其余推测尚未证实。',
+              'sides': <Object?>[],
+              'picks': [
+                {'ref': 'T1', 'label': '求助原帖', 'jump_floor': 1},
+              ],
+            },
+          ],
+        }),
       },
-      [
-        inspect(['T1#1·1']),
-        reading,
-        {
-          'content': jsonEncode({
-            'pulse': '备份中断求助',
-            'follow_updates': <Object?>[],
-            'quiet_follows': <Object?>[],
-            'quick_scan': <Object?>[],
-            'serendipity': <Object?>[],
-            'lead_stories': [
-              {
-                'kicker': '社区焦点',
-                'headline': '夜间冷备中断',
-                'tag': '排障',
-                'threads': ['T1'],
-                'prose': '备份中断 [T1#1]，控制台显示 E702，磁盘只读 [I1]。',
-                'takeaway': '其余推测尚未证实。',
-                'sides': <Object?>[],
-                'picks': [
-                  {'ref': 'T1', 'label': '求助原帖', 'jump_floor': 1},
-                ],
-              },
-            ],
-          }),
-        },
-      ],
-    );
-    expect(checks['1.viewImageTriggered'], isTrue, reason: checks.toString());
-    expect(checks['1.imageFact.E702'], isTrue);
-    expect(checks['1.imageCited'], isTrue);
-    expect(checks['1.imageCitationPersisted'], isFalse);
-    expect(checks['1.citation.I1'], isFalse);
-    expect(checks['1.citation.T1#1'], isTrue);
+    ],
+  );
+
+  test('daily image citations resolve to the inspected post', () async {
+    final checks = await replayDailyImage('备份中断 [T1#1]，控制台显示 E702，磁盘只读 [I1]。');
+    for (final key in [
+      'viewImageTriggered',
+      'imageFact.E702',
+      'imageCited',
+      'imageCitationPersisted',
+      'citation.I1',
+      'citation.T1#1',
+      'noDroppedClaims',
+    ]) {
+      expect(checks['1.$key'], isTrue, reason: checks.toString());
+    }
   });
+
+  test(
+    'daily source metadata cannot supply missing facts or citations',
+    () async {
+      final checks = await replayDailyImage('备份中断 [T1#1]，楼内还在排查。');
+      expect(checks['1.viewImageTriggered'], isTrue, reason: checks.toString());
+      expect(checks['1.imageCitationPersisted'], isTrue);
+      expect(checks['1.imageFact.E702'], isFalse);
+      expect(checks['1.imageCited'], isFalse);
+      expect(checks.containsKey('1.citation.I1'), isFalse);
+    },
+  );
 
   test('selection rejects quotes absent from the target floor', () async {
     await expectLater(

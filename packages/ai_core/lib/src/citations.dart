@@ -31,6 +31,14 @@ final class AiCitationSource {
   final int? floor, imageIndex;
   final String? url;
 
+  // Image evidence is stored as a floor citation with its own I-number.
+  static final _imageRef = RegExp(r'^I\d+$');
+  bool get isImageCitation =>
+      kind == AiCitationKind.floor &&
+      imageKey != null &&
+      imageKey!.isNotEmpty &&
+      _imageRef.hasMatch(key);
+
   Map<String, Object?> toJson() => <String, Object?>{
     if (imageKey != null) ...{
       'imageKey': imageKey,

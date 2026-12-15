@@ -8,6 +8,7 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/ai_studio/daily_brief_view.dart';
 import 'package:dejavu/features/ai_studio/daily_recap_view.dart';
 import 'package:dejavu/features/ai_studio/daily_today_view.dart';
 import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
@@ -204,6 +205,116 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('saved daily image chip opens its own thread, floor and post', (
+    tester,
+  ) async {
+    final opened = <(String, String, String, int?, String?)>[];
+    const brief = CatchupBriefEdition(
+      pulse: '控制台显示磁盘只读 [I1]，另附报价表 [I2]，有人猜测断网 [T1#1]。',
+      threadRefs: {
+        'T1': BriefThreadRef(
+          ref: 'T1',
+          threadId: 'other',
+          boardId: '6',
+          title: '猜测',
+        ),
+        'T2': BriefThreadRef(
+          ref: 'T2',
+          threadId: '9201',
+          boardId: '2',
+          title: '备份求助',
+        ),
+      },
+      imageRefs: {
+        'I1': AiCitationSource(
+          kind: AiCitationKind.floor,
+          key: 'I1',
+          imageKey: 'console',
+          label: '图1·#4',
+          title: '控制台截图',
+          threadId: '9201',
+          floor: 4,
+          postId: 'p4',
+        ),
+        'I2': AiCitationSource(
+          kind: AiCitationKind.floor,
+          key: 'I2',
+          imageKey: 'quote',
+          label: '报价表',
+          title: '报价截图',
+          threadId: '9201',
+          floor: 7,
+          postId: 'p7',
+        ),
+      },
+    );
+    final restored = await tester.runAsync(() async {
+      final db = DejavuDatabase(NativeDatabase.memory());
+      try {
+        final store = DriftLivingArtifactStore(db);
+        await store.save(
+          const LivingArtifact(
+            siteId: '4d4y',
+            id: 'daily:2026-12-12',
+            dateKey: '2026-12-12',
+            kind: LivingArtifactKind.daily,
+            title: '今日追平',
+            createdAtMs: 2,
+            updatedAtMs: 2,
+            payload: LivingArtifactPayload(
+              catchup: DailyCatchupPayload(
+                editions: [
+                  CatchupEdition(
+                    id: 'ed',
+                    fromMs: 1,
+                    toMs: 2,
+                    createdAtMs: 2,
+                    kind: 'brief',
+                    brief: brief,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        final saved = await store.loadDaily('4d4y', '2026-12-12');
+        return saved!.payload.catchup!.editions.single.brief!;
+      } finally {
+        await db.close();
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(
+          DejavuThemeTokens.builtInThemes.first,
+        ),
+        home: Scaffold(
+          body: DailyBriefEditionView(
+            brief: restored!,
+            boardLabel: (id) => id,
+            onOpenThreadFloor: (tid, title, board, floor, pid) =>
+                opened.add((tid, title, board, floor, pid)),
+          ),
+        ),
+      ),
+    );
+    final image = find.byWidgetPredicate(
+      (w) => w is AiCitationChip && w.label == 'I1',
+    );
+    final imageChip = tester.widget<AiCitationChip>(image);
+    expect(imageChip.code, 'I1');
+    expect(imageChip.contextLabel, '图1·#4');
+    final image2 = find.byWidgetPredicate(
+      (w) => w is AiCitationChip && w.label == 'I2',
+    );
+    final imageChip2 = tester.widget<AiCitationChip>(image2);
+    expect(imageChip2.code, 'I2·#7');
+    expect(imageChip2.contextLabel, '报价表');
+    await tester.tap(image);
+    await tester.pumpAndSettle();
+    expect(opened, [('9201', '备份求助', '2', 4, 'p4')]);
+  });
+
   testWidgets('structured daily pages grow below the ledger and restore on stop', (
     tester,
   ) async {

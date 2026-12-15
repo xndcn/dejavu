@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
 > 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 6 工具切流 + Run 级调试台已实现
-> 核对日期：2026-12-14
+> 核对日期：2026-12-15
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -126,6 +126,8 @@
 
 ## 读图任务、检片条和图证坞
 
+- [DailyBriefEditionView](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 在气象、追更、头条标题与正文、要点、正反观点、速览和破茧角度中，以本期 `imageRefs` 将 `[I1]` 排为 `AiCitationChip`。沿用原帖引用声道与主题色，显示编号、图号与已知楼层（当图签已含 `#楼层` 时不重复拼楼层）。点击用图证的 `threadId` 匹配 `threadRefs` 取得标题与版块，按图证的 `floor` 和 `postId` 打开原楼。缺少来源时不展示芯片。[跨帖跳楼回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+- [读图服务装配](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在已有 Provider 而设置模型名为空时，与主任务一样使用 `gpt-6.1-terra`。请求与保存的读图记录使用同一模型名，沿用原有连接配置检查。[生命周期回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
 - [AiTaskOrchestrator](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 按图键去重主动读图。准备图片、主模型解析和保存阶段反映在全局任务进度中，关画廊或切帖不会取消。[设置](../../apps/dejavu/lib/features/settings/settings_subpages.dart) 仅在协议状态显示视觉可用或仅文本，测试连接清除负缓存并允许下次读图重试。账本显示「AI 读图」。
 - [单帖工作室](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart)、[日报](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 和 [AI 搜索](../../apps/dejavu/lib/features/search/ai_search_track_view.dart) 提供缓存缩略图构建器，随步骤轨自动折叠。[Markdown](../../apps/dejavu/lib/features/ai_studio/markdown_editorial_view.dart) 识别 `[图2·#1]` 和 `[I1]`，只在有证据映射时渲染眼睛芯片。图文坞提供 72×54 缩略图、暗房、楼层定位和聚焦追问，正文不嵌入缩略图。从证据坞打开暗房时携带原图楼层、图号和追问操作。窄屏大字下聚焦胶囊独占一行，避免省略图号。页签减小水平内边距，新对话保留带提示的线性图标。移动端图片追问初始展开到可用高度的 84%，为检片条留出空间。
 - [本地搜索](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) 将图证混排至全部及 AI，磁盘缺图时显示线性图标。入库或删除后自动重查当前关键词，点击命中通过 ContainingPost 定位楼层并显示 AI 高亮。AI 搜索关闭远端搜帖时仍可按需取图，由检索范围提示说明。验证见 [阅读交互](../../apps/dejavu/test/reader_test.dart) 、[后台续跑与取消](../../apps/dejavu/test/ai_task_lifecycle_test.dart)、[图证实时检索与楼层高亮](../../apps/dejavu/test/unified_search_test.dart) 与 [协议缓存](../../apps/dejavu/test/settings_test.dart)。

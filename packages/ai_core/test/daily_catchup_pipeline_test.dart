@@ -455,6 +455,7 @@ ThreadSummary _t(
   required DateTime lastPostAt,
   int replyCount = 10,
   bool isSticky = false,
+  bool hasImage = false,
 }) => ThreadSummary(
   id: id,
   boardId: boardId,
@@ -467,6 +468,7 @@ ThreadSummary _t(
   lastPostAt: lastPostAt,
   lastPosterName: 'replier',
   isSticky: isSticky,
+  hasImage: hasImage,
 );
 
 List<Post> _makePosts(
@@ -474,6 +476,7 @@ List<Post> _makePosts(
   required int count,
   required DateTime baseTime,
   int startFloor = 1,
+  ImageBlock? firstImage,
 }) => <Post>[
   for (var i = 0; i < count; i++)
     Post(
@@ -485,6 +488,7 @@ List<Post> _makePosts(
       postedAt: baseTime.add(Duration(minutes: i + 1)),
       content: Content(<Block>[
         TextBlock(<Inline>[TextRun('第${startFloor + i}楼实测续航表现非常稳定可以连续使用十小时')]),
+        if (i == 0 && firstImage != null) firstImage,
       ]),
       rawHtml: '第${startFloor + i}楼实测续航表现非常稳定可以连续使用十小时',
       contentHash: 'hash_${tid}_${startFloor + i}',
@@ -516,6 +520,7 @@ class _ImageFixture implements AiImageReadingStore, AiImageLoader {
   final rows = <String, StoredImageReading>{};
   bool skip = false;
   bool failLoad = false;
+  int loadAttempts = 0;
   @override
   bool isCached(ImageBlock image) => true;
   @override
@@ -524,6 +529,7 @@ class _ImageFixture implements AiImageReadingStore, AiImageLoader {
     required LlmImageDetail detail,
     required LlmCancelToken cancelToken,
   }) async {
+    loadAttempts++;
     if (skip) cancelToken.cancel();
     if (failLoad) throw const HandshakeException('TLS');
     return LlmImageAttachment(
@@ -753,6 +759,65 @@ void main() {
         );
         token.cancel();
         await expectLater(call('取消'), throwsA(isA<LlmCancelledException>()));
+      },
+    );
+    test(
+      'view_image circuit breaker pauses after consecutive load failures, resets on success, and ignores skips',
+      () async {
+        final token = LlmCancelToken();
+        final tools = DejavuVfsToolset(
+          forum: forum,
+          citations: AiCitationCollector(),
+          cancelToken: token,
+          imageService: service,
+          focus: const ForumVfsFocus(currentThreadId: '101'),
+          maxImageCalls: 6,
+          maxFailedImageCalls: 3,
+        );
+        await tools.vfs.readFile('/current/thread/images.tsv');
+        Future<Map<String, dynamic>> call(String q) => tools.viewImages({
+          'images': ['#1·1'],
+          'question': q,
+          'detail': 'high',
+        });
+
+        // One successful read is cached for later reuse even if breaker trips.
+        final cachedOk = await call('先读一次');
+        expect(cachedOk['ok'], isTrue);
+        expect(fixture.loadAttempts, 1);
+
+        // Two failures followed by a skip and a success reset the streak.
+        fixture.failLoad = true;
+        final fail1 = await call('失败1');
+        final fail2 = await call('失败2');
+        expect(fail1['ok'], isFalse);
+        expect(fail2['ok'], isFalse);
+        expect(fail2['error'], isNot(contains('已暂停继续读图')));
+        fixture.failLoad = false;
+        fixture.skip = true;
+        expect((await call('用户跳过'))['skipped'], isTrue);
+        fixture.skip = false;
+        expect((await call('恢复成功'))['ok'], isTrue);
+        final attemptsBeforeStreak = fixture.loadAttempts;
+
+        // Three consecutive failures trip the circuit breaker.
+        fixture.failLoad = true;
+        expect((await call('连败1'))['error'], isNot(contains('已暂停继续读图')));
+        expect((await call('连败2'))['error'], isNot(contains('已暂停继续读图')));
+        final tripped = await call('连败3');
+        expect(tripped['ok'], isFalse);
+        expect(tripped['error'], contains('已暂停继续读图'));
+        expect(fixture.loadAttempts, attemptsBeforeStreak + 3);
+
+        // Subsequent uncached calls short-circuit with zero loader attempts.
+        final blocked = await call('连败4');
+        expect(blocked['ok'], isFalse);
+        expect(blocked['error'], contains('已暂停继续读图'));
+        expect(fixture.loadAttempts, attemptsBeforeStreak + 3);
+
+        // Already-cached successful call still returns without touching loader.
+        expect(await call('先读一次'), cachedOk);
+        expect(fixture.loadAttempts, attemptsBeforeStreak + 3);
       },
     );
     test(
@@ -1912,6 +1977,94 @@ void main() {
   );
 
   group('Per-board Plan C catchup isolation & legacy compatibility', () {
+    test('legacy briefs keep only images from retained threads', () {
+      final catalog = _FakeForum().catalog;
+      final collector = AiCitationCollector();
+      for (final tid in ['a', 'b', 'unknown']) {
+        collector.registerImage(
+          imageKey: tid,
+          imageUrl: 'https://example.org/$tid',
+          threadId: tid,
+          postId: 'p$tid',
+          floor: 1,
+          index: 1,
+          label: '图',
+          excerpt: 'OCR $tid',
+        );
+      }
+      const thread = BriefThreadRef(
+        ref: 'T1',
+        threadId: 'a',
+        boardId: '2',
+        title: '求助',
+      );
+      const other = BriefThreadRef(
+        ref: 'T2',
+        threadId: 'b',
+        boardId: '6',
+        title: '交易',
+      );
+      CatchupEdition edition(String id, List<BriefThreadRef> refs) =>
+          CatchupEdition(
+            id: id,
+            fromMs: 1,
+            toMs: 2,
+            createdAtMs: 2,
+            kind: 'brief',
+            rest: const [
+              CatchupRestRow(
+                threadId: 'rest',
+                title: '其他',
+                boardId: '2',
+                lastPostAtMs: 1,
+              ),
+            ],
+            brief: CatchupBriefEdition(
+              pulse: '简报',
+              quietFollowRefs: refs,
+              threadRefs: {for (final t in refs) t.ref: t},
+              imageRefs: collector.byKey,
+            ),
+          );
+      final legacy = LivingArtifact(
+        siteId: '4d4y',
+        id: 'daily:2026-12-11',
+        kind: LivingArtifactKind.daily,
+        title: '日报',
+        createdAtMs: 1,
+        updatedAtMs: 2,
+        payload: LivingArtifactPayload(
+          catchup: DailyCatchupPayload(
+            editions: [
+              edition('both', [thread, other]),
+              edition('other', [other]),
+            ],
+          ),
+        ),
+      );
+      final editions = legacy
+          .filterLegacyDailyForBoard('2', catalog)!
+          .payload
+          .catchup!
+          .editions;
+      expect(editions.first.brief!.imageRefs.keys, ['I1']);
+      // Only the rest row is visible. copyWith must not restore the hidden brief.
+      expect(editions.last.brief, isNull);
+      expect(jsonEncode(editions.first.toJson()), isNot(contains('OCR b')));
+      expect(
+        legacy
+            .filterLegacyDailyForBoard('6', catalog)!
+            .payload
+            .catchup!
+            .editions
+            .first
+            .brief!
+            .imageRefs
+            .keys,
+        ['I2'],
+      );
+    });
+
     test(
       'LivingArtifact.dailyId, parseDailyId, and filterLegacyDailyForBoard round-trip',
       () {
@@ -2190,6 +2343,105 @@ void main() {
   });
 
   group('Hybrid VFS Editor Agent (Daily Catchup + Day Recap)', () {
+    test(
+      'daily VFS discovers has_image and saves the inspected cold post',
+      () async {
+        final store = _MemStore();
+        final ledger = _MemLedger();
+        final base = DateTime(2026, 12, 11, 9);
+        final threads = [
+          for (var i = 1; i <= 13; i++)
+            _t(
+              't$i',
+              createdDate: base,
+              lastPostAt: base.add(Duration(minutes: 100 - i)),
+              replyCount: 30 - i,
+              hasImage: i == 13,
+            ),
+        ];
+        final forum = _FakeForum(
+          activeThreads: threads,
+          postsByTid: {
+            for (final t in threads)
+              t.id: _makePosts(
+                t.id,
+                count: 3,
+                baseTime: base,
+                firstImage: t.hasImage
+                    ? const ImageBlock(url: 'https://example.org/gem.jpg')
+                    : null,
+              ),
+          },
+        );
+        final provider = _ScriptedGenkitProvider((turn, req) {
+          gk.Part call(String name, Map<String, dynamic> args) =>
+              gk.ToolRequestPart(
+                toolRequest: gk.ToolRequest(
+                  name: name,
+                  ref: 'call$turn',
+                  input: args,
+                ),
+              );
+          if (turn == 0) {
+            final prompt = req.messages.map((m) => m.text).join();
+            expect(prompt, contains('无需先读 images.tsv'));
+            expect(prompt, contains('原始错误码和错误提示'));
+            expect(prompt, isNot(contains('first read images.tsv')));
+          }
+          if (turn == 1) {
+            final response =
+                req.messages.last.content.single.toolResponse!.output as Map;
+            final row = (response['stdout'] as String)
+                .split('\n')
+                .singleWhere((s) => s.startsWith('T13\t'));
+            expect(row, startsWith('T13\tt13\tNEW\tno\t'));
+            expect(row.split('\t').last, 'has_image');
+          }
+          return gk.ModelResponse(
+            finishReason: gk.FinishReason.stop,
+            usage: gk.GenerationUsage(inputTokens: 100, outputTokens: 20),
+            message: gk.Message(
+              role: gk.Role.model,
+              content: [
+                switch (turn) {
+                  0 => call('sh', {
+                    'command':
+                        'cat /current/candidates.tsv && cat /threads/t13/op.md',
+                  }),
+                  1 => call('view_image', {
+                    'images': ['T13#1·1'],
+                    'question': '型号？',
+                    'detail': 'high',
+                  }),
+                  _ => gk.TextPart(
+                    text:
+                        '{"pulse":"实测","quick_scan":[{"ref":"T13","one_liner":"型号 X28 [I1][T13#1]","jump_floor":1}]}',
+                  ),
+                },
+              ],
+            ),
+          );
+        });
+        final vision = _vision(provider, ledger, _ImageFixture());
+        final agent = ForumResearchAgent(
+          request: vision.request,
+          imageService: vision,
+          store: store,
+          forum: forum,
+          clock: () => now,
+        );
+        final art = await agent.runDailyCatchup();
+        final saved = await store.load(art.siteId, art.id);
+        final brief = saved!.payload.catchup!.editions.single.brief!;
+        expect(provider.details, [LlmImageDetail.high]);
+        expect(brief.droppedClaims, 0);
+        expect(brief.quickScan.single.oneLiner, contains('[I1]'));
+        final img = brief.imageRefs['I1']!;
+        expect((img.threadId, img.postId, img.floor), ('t13', 't13_p1', 1));
+        expect(img.excerpt, contains('X28'));
+      },
+    );
+
     test(
       'runDailyCatchup mounts /current/candidates.tsv, lets Agent inspect cold unhydrated thread via sh, dynamically registers it for validation, and emits live StepLedger steps',
       () async {

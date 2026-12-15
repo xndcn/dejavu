@@ -128,6 +128,39 @@ void main() {
     );
 
     test(
+      'non-current no-image threads preserve real floor numbers across posts.md, op.md and pages',
+      () async {
+        final forum = _FakeVfsForumContext();
+        final citations = AiCitationCollector();
+        final vfs = ForumVfs(
+          forum: forum,
+          citations: citations,
+          focus: const ForumVfsFocus(currentThreadId: '101'),
+          pageSize: 10,
+          clock: () => DateTime.utc(2026, 12, 10, 12),
+        );
+
+        final postsMd = await vfs.readFile('/threads/202/posts.md');
+        expect(postsMd, contains('[#49 pid=p202_49]'));
+        expect(postsMd, contains('[#50 pid=p202_50]'));
+        expect(postsMd, contains('[#59 pid=p202_59]'));
+        expect(postsMd, contains('[#60 pid=p202_60]'));
+        expect(postsMd, isNot(contains('[#1 pid=p202_49]')));
+        expect(postsMd, isNot(contains('[#2 pid=p202_50]')));
+
+        final opMd = await vfs.readFile('/threads/202/op.md');
+        expect(opMd, contains('[#49 pid=p202_49]'));
+        expect(opMd, contains('[#51 pid=p202_51]'));
+        expect(opMd, isNot(contains('[#2 pid=p202_51]')));
+
+        final p2 = await vfs.readFile('/threads/202/pages/p02.md');
+        expect(p2, contains('[#59 pid=p202_59]'));
+        expect(p2, contains('[#60 pid=p202_60]'));
+        expect(p2, isNot(contains('[#1 pid=p202_59]')));
+      },
+    );
+
+    test(
       'supports stat, listDir, accelerated board search, /boards, /me subtrees, and /members/threads.tsv',
       () async {
         for (final dir in <String>[
@@ -436,6 +469,36 @@ final class _FakeVfsForumContext extends AgentForumContext {
     ),
   ];
 
+  final ThreadSummary _discontinuousThread = ThreadSummary(
+    id: '202',
+    boardId: '2',
+    title: '不连续缓存帖',
+    authorName: 'Carol',
+    authorId: 'u3',
+    createdDate: DateTime.utc(2026, 12, 9),
+    replyCount: 52,
+    viewCount: 300,
+    lastPostAt: DateTime.utc(2026, 12, 10),
+    lastPosterName: 'Dave',
+  );
+
+  late final List<Post> _discontinuousPosts = <Post>[
+    for (var floor = 49; floor <= 60; floor++)
+      Post(
+        id: 'p202_$floor',
+        authorName: floor.isOdd ? 'Carol' : 'Dave',
+        authorId: floor.isOdd ? 'u3' : 'u4',
+        postedAt: DateTime.utc(2026, 12, 10, 9, floor - 48),
+        content: Content(<Block>[
+          TextBlock(<Inline>[TextRun('第$floor楼实测记录')]),
+        ]),
+        rawHtml: '<p>第$floor楼实测记录</p>',
+        floor: floor,
+        sortKey: floor,
+        contentHash: 'h202_$floor',
+      ),
+  ];
+
   @override
   List<Post> get currentThreadPosts => _posts;
 
@@ -461,11 +524,19 @@ final class _FakeVfsForumContext extends AgentForumContext {
 
   @override
   Future<ThreadSummary?> loadCachedThreadMeta(String threadId) async =>
-      threadId == '101' ? _thread : null;
+      switch (threadId) {
+        '101' => _thread,
+        '202' => _discontinuousThread,
+        _ => null,
+      };
 
   @override
   Future<List<Post>> loadCachedThreadPosts(String threadId) async =>
-      threadId == '101' ? _posts : const <Post>[];
+      switch (threadId) {
+        '101' => _posts,
+        '202' => _discontinuousPosts,
+        _ => const <Post>[],
+      };
 
   @override
   Future<({ThreadSummary? meta, List<Post> posts, bool fromCache})> peekThread(

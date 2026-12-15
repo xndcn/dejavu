@@ -367,6 +367,7 @@ class _GatedVision extends _ControlledLlmProvider implements LlmVisionProvider {
     LlmCancelToken? cancelToken,
   }) {
     expect(opts?.runId, isNotEmpty);
+    expect(opts?.model, 'gpt-6.1-terra');
     expect(images.single.detail, LlmImageDetail.high);
     expect(images.single.width, 32);
     called.complete();
@@ -484,12 +485,16 @@ void main() {
   );
 
   test(
-    'manual image task owns downloads and vision cancellation independently of reader',
+    'manual image task uses the fallback model and owns downloads and cancellation',
     () async {
       final fixture = await ImageStoreFixture.create();
       addTearDown(fixture.dispose);
-      final env = await _createDeps(images: fixture.store);
+      final env = await _createDeps(
+        images: fixture.store,
+        initialPrefs: const {'llmModel': ''},
+      );
       final container = await _createContainer(env.deps, env.prefs);
+      expect(container.read(appSettingsProvider).llmModel, isEmpty);
       addTearDown(() async {
         container.dispose();
         await env.deps.database.close();
@@ -549,10 +554,9 @@ void main() {
         if (cancel) expect(await db.loadByKey('4d4y', target.key), isNull);
       }
       expect(fixture.http.requests, hasLength(1));
-      expect(
-        (await db.loadByKey(env.deps.adapter.siteId, target.key))?.summaryText,
-        '型号 X28',
-      );
+      final saved = await db.loadByKey(env.deps.adapter.siteId, target.key);
+      expect(saved?.summaryText, '型号 X28');
+      expect(saved?.model, 'gpt-6.1-terra');
     },
   );
 

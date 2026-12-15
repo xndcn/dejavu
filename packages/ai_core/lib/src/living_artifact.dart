@@ -843,6 +843,13 @@ final class LivingArtifact {
             for (final e in b.threadRefs.entries)
               if (matchesBoard(e.value.boardId)) e.key: e.value,
           };
+          final keptTids = keptThreadRefs.values.map((t) => t.threadId).toSet();
+          final keptImageRefs = <String, AiCitationSource>{
+            for (final e in b.imageRefs.entries)
+              if (e.value.threadId != null &&
+                  keptTids.contains(e.value.threadId))
+                e.key: e.value,
+          };
           final keepDeltaPulseOnly =
               b.isDelta &&
               b.pulse.trim().isNotEmpty &&
@@ -862,6 +869,7 @@ final class LivingArtifact {
               quickScan: quicks,
               serendipity: serens,
               threadRefs: keptThreadRefs,
+              imageRefs: keptImageRefs,
               droppedClaims: b.droppedClaims,
               droppedReasons: b.droppedReasons,
             );
@@ -882,6 +890,7 @@ final class LivingArtifact {
         filteredEditions.add(
           ed.copyWith(
             brief: filteredBrief,
+            clearBrief: filteredBrief == null,
             cards: cards,
             rest: rest,
             topics: topics,

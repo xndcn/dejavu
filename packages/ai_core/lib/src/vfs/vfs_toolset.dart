@@ -35,6 +35,7 @@ class DejavuVfsToolset {
     this.imageService,
     this.maxImages = 4,
     this.maxImageCalls = 6,
+    this.maxFailedImageCalls = 3,
     this.dailyImages = false,
     this.focus = const ForumVfsFocus(),
     this.webSearchConfig = const AiWebSearchConfig(),
@@ -66,10 +67,11 @@ class DejavuVfsToolset {
   }
 
   final ImageReadingService? imageService;
-  final int maxImages, maxImageCalls;
+  final int maxImages, maxImageCalls, maxFailedImageCalls;
   final bool dailyImages;
   int _imageCalls = 0;
   int _imagesInFlight = 0;
+  int _failedImageCalls = 0;
   final _imageCache = <String, Future<Map<String, dynamic>>>{};
 
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> viewImageTool() {
@@ -117,13 +119,19 @@ class DejavuVfsToolset {
     for (final ref in refs) {
       final t = ref is String ? vfs.resolveImage(ref) : null;
       if (t == null) {
-        return {'ok': false, 'error': '未授权图号，请先查阅本帖 images.tsv，禁止传入 URL。'};
+        return {
+          'ok': false,
+          'error': '未授权图号，请直接传入正文内联图号或先查阅本帖 images.tsv，禁止传入 URL。',
+        };
       }
       images[t.key] = t;
     }
     final key =
         '${(images.keys.toList()..sort()).join(',')}:${q.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}';
     if (_imageCache[key] case final cached?) return cached;
+    if (_failedImageCalls >= maxFailedImageCalls) {
+      return {'ok': false, 'error': '本轮多次配图加载失败，已暂停继续读图，请直接依据已有文字证据作答。'};
+    }
     if (_imageCalls + _imagesInFlight >= maxImageCalls) {
       return {'ok': false, 'error': '本轮已达 $maxImageCalls 次读图上限，请依据已有证据回答'};
     }
@@ -138,8 +146,21 @@ class DejavuVfsToolset {
       final result = await pending;
       if (result['ok'] == true && result['skipped'] != true) {
         _imageCalls++;
+        _failedImageCalls = 0;
       } else {
         unawaited(_imageCache.remove(key));
+        if (result['skipped'] != true) {
+          _failedImageCalls++;
+          if (_failedImageCalls >= maxFailedImageCalls) {
+            final base = (result['error'] as String?)?.trim() ?? '';
+            return {
+              'ok': false,
+              'error': base.isEmpty || base.startsWith('图片加载失败')
+                  ? '本轮多次配图加载失败，已暂停继续读图，请直接依据已有文字证据作答。'
+                  : '$base 本轮已暂停继续读图，请直接依据已有文字证据作答。',
+            };
+          }
+        }
       }
       return result;
     } catch (_) {

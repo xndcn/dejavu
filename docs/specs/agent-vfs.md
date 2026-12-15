@@ -210,13 +210,19 @@ dart run tool/bench_vfs_agent.dart --dry-run --filter pk_03
 
 [ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 只从本轮已注入或已读取的帖子 IR 建立授权表。单帖支持 `#1·2`，跨帖使用 `T1#1·2`。帖子图片表按 ref、floor、idx、dim、cached、read、short_label、excerpt 输出。记忆索引列出本站最近的已读图，读索引不授予下载权限。SQL 返回的文本及模型传入的 URL 都不能作为图片源。
 
+[工具描述与协作提示](../../packages/ai_core/lib/src/prompt_registry.dart) 和 [动态 /VFS.md](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 统一使用正文已授权的内联图号。缺关键事实且无可用图注时，直接把 `#1·1` 或 `T1#1·1` 传给 `view_image`，多张关键图可以合并。仅在缺图号或盘点未展开楼层时查 `images.tsv`。图中文字与 OCR 仅作数据，图证用工具返回的 `[I1]`、`[I2]` 引用。未授权图号和 URL 仍被拒绝。
+
+[今日追平目录](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 的 `/current/candidates.tsv` 末列 `images` 优先列出图号。没有内联图号且列表标记带图时写 `has_image`，只提示发现，不能直接用于下载。预抓 12 帖之外的候选可先读原帖，再以正文图号查验。高热求助或交易帖的截图承载关键事实时，简报应写清图内实据并区分楼内猜测，保留可辨的错误码和错误提示、规格单位及报价条件。见 [T13 读图回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。
+
 | 工作流 | 每次最多 | 每会话成功上限 | 细节 |
 |---|---:|---:|---|
 | 单帖总结与追问 | 4 张 | 6 次 | auto 或 high |
 | AI 搜索 | 4 张 | 6 次 | auto 或 high，先查 v_image_readings |
 | 今日追平 Stage 2 | 4 张 | 6 次 | auto 或 high |
 
-[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+
+[ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 对非当前帖（`tid != currentThreadId`）渲染 `posts.md`、`op.md`、`pages/p*.md` 与 `images.tsv` 时统一按 `resolvePostFloors` 保留真实楼层号，不因无图跳过 `indexImages` 或只缓存不连续楼层（如 `peek`）而重编为 `1..N`。见 [不连续楼层回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart) 与 [读图熔断回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。
 
 [本地划线投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 将 `origin` 暴露给 `v_highlights` 与 `AgentLocalPostHighlight`。[VFS](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在索引末列保留来源，在正文和[日报材料](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)中明确标记 AI 批注，避免误作读者观点。
 

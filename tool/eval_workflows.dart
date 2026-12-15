@@ -59,6 +59,9 @@ extension _Workflows on _Trial {
           for (final e in brief.threadRefs.entries) {
             sources[e.key] = e.value.toJson();
           }
+          for (final e in brief.imageRefs.entries) {
+            sources[e.key] = e.value.toJson();
+          }
           if (covered.isNotEmpty) check('isDelta', brief.isDelta);
         }
       case 'recap':

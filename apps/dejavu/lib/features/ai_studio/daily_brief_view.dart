@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'daily_streaming.dart';
 
-final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
+final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+|I\d+)(?:#(\d+)楼?)?\]');
 
 /// Renders a v6.0 hybrid front-page [CatchupBriefEdition]:
 /// 1. Pulse ("一句气象", Plan A)
@@ -86,6 +86,7 @@ class DailyBriefEditionView extends StatelessWidget {
                       color: tokens.inkPrimary,
                     ),
                     threadRefs: brief.threadRefs,
+                    imageRefs: brief.imageRefs,
                     showThreadContext: brief.threadRefs.length > 1,
                     onOpenThreadFloor: onOpenThreadFloor,
                   ),
@@ -377,6 +378,7 @@ class DailyBriefEditionView extends StatelessWidget {
                       color: tokens.inkSecondary,
                     ),
                     threadRefs: brief.threadRefs,
+                    imageRefs: brief.imageRefs,
                     onOpenThreadFloor: onOpenThreadFloor,
                   ),
                 ],
@@ -489,9 +491,12 @@ class DailyBriefEditionView extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 5),
-          Text(
-            story.headline,
-            style: type.feedTitle.copyWith(
+          _BriefCitedText(
+            text: story.headline,
+            threadRefs: brief.threadRefs,
+            imageRefs: brief.imageRefs,
+            onOpenThreadFloor: onOpenThreadFloor,
+            baseStyle: type.feedTitle.copyWith(
               fontSize: 16,
               height: 1.35,
               color: tokens.inkPrimary,
@@ -577,6 +582,7 @@ class DailyBriefEditionView extends StatelessWidget {
               color: tokens.inkPrimary,
             ),
             threadRefs: brief.threadRefs,
+            imageRefs: brief.imageRefs,
             showThreadContext: isMultiThread,
             onOpenThreadFloor: onOpenThreadFloor,
           ),
@@ -588,9 +594,12 @@ class DailyBriefEditionView extends StatelessWidget {
                 color: tokens.bgSubtle,
                 borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
               ),
-              child: Text(
-                '要点：${story.takeaway}',
-                style: type.uiLabel.copyWith(
+              child: _BriefCitedText(
+                text: '要点：${story.takeaway}',
+                threadRefs: brief.threadRefs,
+                imageRefs: brief.imageRefs,
+                onOpenThreadFloor: onOpenThreadFloor,
+                baseStyle: type.uiLabel.copyWith(
                   fontSize: 12.8,
                   height: 1.48,
                   fontWeight: FontWeight.w500,
@@ -634,6 +643,7 @@ class DailyBriefEditionView extends StatelessWidget {
                         color: tokens.inkSecondary,
                       ),
                       threadRefs: brief.threadRefs,
+                      imageRefs: brief.imageRefs,
                       showThreadContext: isMultiThread,
                       onOpenThreadFloor: onOpenThreadFloor,
                     ),
@@ -802,6 +812,7 @@ class DailyBriefEditionView extends StatelessWidget {
                   color: tokens.inkPrimary,
                 ),
                 threadRefs: brief.threadRefs,
+                imageRefs: brief.imageRefs,
                 onOpenThreadFloor: onOpenThreadFloor,
               ),
             ),
@@ -882,6 +893,7 @@ class DailyBriefEditionView extends StatelessWidget {
                   color: tokens.inkSecondary,
                 ),
                 threadRefs: brief.threadRefs,
+                imageRefs: brief.imageRefs,
                 onOpenThreadFloor: onOpenThreadFloor,
               ),
               if (item.whyOutside.isNotEmpty) ...<Widget>[
@@ -902,13 +914,13 @@ class DailyBriefEditionView extends StatelessWidget {
   }
 }
 
-/// Renders brief prose replacing `[T3#12]` / `[T3]` tokens with compact
-/// clickable community-voice floor chips.
+/// Renders thread, floor and inspected image references as clickable chips.
 class _BriefCitedText extends StatelessWidget {
   const _BriefCitedText({
     required this.text,
     required this.baseStyle,
     required this.threadRefs,
+    this.imageRefs = const <String, AiCitationSource>{},
     required this.onOpenThreadFloor,
     this.showThreadContext = false,
     this.caret = false,
@@ -917,6 +929,7 @@ class _BriefCitedText extends StatelessWidget {
   final String text;
   final TextStyle baseStyle;
   final Map<String, BriefThreadRef> threadRefs;
+  final Map<String, AiCitationSource> imageRefs;
   final bool showThreadContext;
   final bool caret;
   final void Function(
@@ -943,37 +956,16 @@ class _BriefCitedText extends StatelessWidget {
         spans.add(TextSpan(text: text.substring(cursor, m.start)));
       }
       final ref = m[1]!.toUpperCase();
-      final floor = m[2] != null ? int.tryParse(m[2]!) : null;
-      final meta = threadRefs[ref];
-      if (meta != null) {
-        final pid = floor != null ? meta.postIdByFloor[floor] : null;
-        final code = floor != null ? '$ref#$floor' : '¶ $ref';
-        final shortCtx = showThreadContext
-            ? DailyBriefEditionView._shortTitle(meta.title, maxRunes: 10)
-            : null;
+      final chip = ref.startsWith('I')
+          ? _imageChip(ref)
+          : _threadChip(ref, int.tryParse(m[2] ?? ''));
+      if (chip != null) {
         spans.add(
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: AiCitationChip(
-                label: floor != null ? '#$floor' : ref,
-                voice: EditorialCitationVoice.thread,
-                code: showThreadContext
-                    ? code
-                    : (floor != null ? '#$floor' : '¶ $ref'),
-                contextLabel: shortCtx,
-                previewTooltip: floor != null
-                    ? '${meta.title} · #$floor（点击速览）'
-                    : '${meta.title}（点击速览）',
-                onTap: () => onOpenThreadFloor(
-                  meta.threadId,
-                  meta.title,
-                  meta.boardId,
-                  floor,
-                  pid,
-                ),
-              ),
+              child: chip,
             ),
           ),
         );
@@ -985,5 +977,62 @@ class _BriefCitedText extends StatelessWidget {
     }
     if (caret) spans.add(dailyCaret);
     return Text.rich(TextSpan(style: baseStyle, children: spans));
+  }
+
+  AiCitationChip? _imageChip(String ref) {
+    final img = imageRefs[ref];
+    if (img == null || img.threadId == null || img.threadId!.isEmpty) {
+      return null;
+    }
+    final thread = threadRefs.values
+        .where((t) => t.threadId == img.threadId)
+        .firstOrNull;
+    final floor = img.floor;
+    final imageLabel = img.label.trim();
+    final hasFloorInLabel =
+        floor != null && RegExp('#$floor(?![0-9])').hasMatch(imageLabel);
+    final contextLabel = imageLabel.isNotEmpty
+        ? imageLabel
+        : (img.imageIndex != null ? '图${img.imageIndex}' : null);
+    final code = floor != null && !hasFloorInLabel ? '$ref·#$floor' : ref;
+    return AiCitationChip(
+      label: ref,
+      voice: EditorialCitationVoice.thread,
+      code: code,
+      contextLabel: contextLabel,
+      previewTooltip:
+          '${thread?.title ?? img.title}${floor != null ? ' · #$floor' : ''}（点击查看原楼配图）',
+      onTap: () => onOpenThreadFloor(
+        img.threadId!,
+        thread?.title ?? img.title,
+        thread?.boardId ?? '',
+        floor,
+        img.postId,
+      ),
+    );
+  }
+
+  AiCitationChip? _threadChip(String ref, int? floor) {
+    final meta = threadRefs[ref];
+    if (meta == null) return null;
+    final code = floor != null ? '$ref#$floor' : '¶ $ref';
+    return AiCitationChip(
+      label: floor != null ? '#$floor' : ref,
+      voice: EditorialCitationVoice.thread,
+      code: showThreadContext || floor == null ? code : '#$floor',
+      contextLabel: showThreadContext
+          ? DailyBriefEditionView._shortTitle(meta.title, maxRunes: 10)
+          : null,
+      previewTooltip: floor != null
+          ? '${meta.title} · #$floor（点击速览）'
+          : '${meta.title}（点击速览）',
+      onTap: () => onOpenThreadFloor(
+        meta.threadId,
+        meta.title,
+        meta.boardId,
+        floor,
+        floor == null ? null : meta.postIdByFloor[floor],
+      ),
+    );
   }
 }

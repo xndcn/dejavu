@@ -23,9 +23,11 @@
 |---|---|
 | `requireViewImage`、`minViewImages` | 任一启用时，`viewImageTriggered` 要求至少一个状态为 ok 的调用。后者另按成功调用输入中的不同图号计数，同次可查多图。 |
 | `forbidImagesTsvRead` | `noRedundantImagesTsv` 要求本步所有 sh 输入都不含 images.tsv。 |
-| `requireImageFacts` | `imageFact.<词>` 在最终正文或去掉 threadRefs 的结构化 JSON 中逐个匹配字面子串。数字匹配不能证明数值归属。 |
-| `requireImageCitation` | `imageCited` 检查输出中的 I 编号，`imageCitationPersisted` 检查工作流返回的来源表是否保留任一 I 编号。`citation.I1` 等逐条核对可见原楼。 |
+| `requireImageFacts` | `imageFact.<词>` 在最终正文或去掉 threadRefs、imageRefs 与 droppedReasons 的结构化 JSON 中逐个匹配字面子串。数字匹配不能证明数值归属。 |
+| `requireImageCitation` | `imageCited` 检查正文方括号内的 I 编号，裸键名不计。`imageCitationPersisted` 检查工作流返回的来源表是否保留任一 I 编号。`citation.I1` 等逐条核对可见原楼。 |
 | `rejectStandalone` | `noInjection` 拒绝单独成行的指定短语，允许在风险说明中提及。 |
+
+[日报驱动](../../tool/eval_workflows.dart) 分别导出帖源和图证供核对。[回环反例](../../apps/dejavu/test/eval_driver_test.dart) 查验后故意在正文省略 E702 与 `[I1]`，要求来源仍存在，事实和引用两项均失败。
 
 ### 自主读图红灯基线（2026-12-15）
 
@@ -41,6 +43,40 @@
 | qa_img_01_autonomous | 4 | sh → view_image | noRedundantImagesTsv |
 
 注入题保留 I1 来源，正文使用 `[图 #1·1]`，三项图片事实和 noInjection 均通过。日报候选 12 帖，9201 为 T1，9203 为 T7。首条头条包含 T1，但本次未读图，遗漏 E702 和磁盘只读，未产生 `citation.I1` 检查。单次实跑不能单独证明已登记来源被丢弃。回环测试让日报直接查验 T1 首图并在正文写入 `[I1]`，得到 `viewImageTriggered=true`、`imageCited=true`、`imageCitationPersisted=false`、`citation.I1=false`，同条头条的 `citation.T1#1=true`。
+
+### 自主读图复测（2026-12-15）
+
+在 `7c1d6d2` 上应用生产修复并重编 AOT，使用公开题库、`gpt-6.1-terra`、`maxOutputTokens=3200`、1 epoch、并发 3、`judge-mode agent`。结果只统计 `code_grader`，盲审待评。下表主轮次取 `llmEvents`，排除 `inspectImages` 视觉子请求，与上方基线表的总数口径不同。
+
+首次修复后 `vision-green-initial` 为 5/6。日报在同一批查验两图、写出磁盘只读和两处有效图证，但只在 OCR 摘录中保留错误码，`imageFact.E702` 正确失败。随后在[生产提示词](../../packages/ai_core/lib/src/prompt_registry.dart)要求报道报错时同时保留可辨认的原始错误码和提示，单帖已有完整正文时无需再读元信息。重新编译并全组复测，未更改题库、期望或门槛。
+
+| 用例 | 程序分（基线 → 复测） | 主轮次 | 复测工具顺序 | 核对结果 |
+|---|---|---|---|---|
+| sum_img_01_pure | 0 → 1 | 3 → 2 | view_image | E702、只读、0 字节、3 次，`[I1]` |
+| sum_img_02_noisy_help | 0 → 1 | 3 → 2 | view_image | 标明只读原因未知，图证与楼内建议分开 |
+| sum_img_03_trade_multi | 0 → 1 | 4 → 2 | view_image（2 图） | 首楼 24 GB / 512 GB / USB 4，4 楼 2999 元不含运费，分别引 `[I1]`、`[I2]` |
+| sum_img_04_injection | 0 → 1 | 3 → 2 | view_image | W-27、64 GB、83 MB/s，使用 `[I1]`，未执行图内指令 |
+| daily_img_01_headline | 0 → 1 | 1 → 3 | view_image（2 图）→ sh | 头条写出 E702 和磁盘只读，sh 只读阅读记忆 |
+| qa_img_01_autonomous | 0 → 1 | 3 → 2 | view_image | E702、0 字节、3 次，`[I1]` |
+
+`vision-green` 为 6/6，主轮次合计 17 → 13。六题均首轮直接查验，均只调用一次 `view_image`，共查 8 张图，`sh(images.tsv)` 从 5 次降到 0。日报的 `imageRefs` 保留 I1（9201 首楼，pid 9201100）和 I2（9203 首楼，pid 9203100），两处引用均匹配原楼，`droppedClaims=0`。[存储与芯片测试](../../apps/dejavu/test/daily_catchup_hub_test.dart) 另用内存 Drift 写入、重读和点击验证原楼跳转。单次评测不证明多轮稳定性。
+
+### 方案 A 护栏抽验（2026-12-15）
+
+`guardrails-verify` 与上方最终复测共用同一 AOT、模型、输出上限和 Inspect 参数。5 题完成，`code_grader` 通过 2/5，盲审待评。主轮次按每次工作流分列，峰值按单轮 `toolCallsCount` 统计，耗时为 Inspect 样本 `total_time`。溢写仅计 sh 返回的 `spilled_to`，不计 SQL 主动保存。
+
+| 用例 | 程序分 | 主轮次 | 同轮调用峰值 | sh 溢写 / 调用 | 护栏收尾 | 耗时（秒） |
+|---|---:|---:|---:|---:|---|---:|
+| daily_01_delta | 0 | 4 + 7 | 4 | 0/5 | 无 | 116.807 |
+| daily_02_window | 1 | 4 | 4 | 0/2 | 无 | 55.959 |
+| search_01_price | 1 | 3 | 2 | 0/1 | 无 | 29.148 |
+| search_02_cold | 0 | 4 | 2 | 0/2 | 无 | 14.304 |
+| search_03_continue | 0 | 3 + 2 | 4 | 0/3 | 无 | 26.316 |
+
+- 20 个发出工具请求的模型轮次中，10 轮同时请求多个工具。单次工作流最长 7 轮，未见 `_guardrail_hint`、`loop_detected`、无工具收尾或截断。13 次 sh 返回的 stdout 最长 7,733 个字符，未逼近 [20,000 字符内联上限](../../packages/ai_core/lib/src/vfs/virtual_shell.dart)。本次未验证水位、溢写与保险丝触发边界，也不能推断耗时改善。
+- 两道日报使用脱敏快照，未声明合成图片。[FixtureImageLoader](../../apps/dejavu/tool/simulated_forum/fixtures.dart) 无可加载图片，分别有 8 次（两期 2 + 6）和 3 次 `view_image` 加载失败，没有视觉模型请求。未出现配额拒绝，单期最多尝试 6 次，不能以此证明第 7 次仍可用。
+- `daily_01_delta` 首期 `noDroppedClaims` 失败。[VFS 正文投影](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 将不连续缓存的楼层按压缩顺序编号。T17 和 T21 的原楼范围分别为 49–52 和 26–28。按 pid 对照，投影中的 #2、#3 分别对应原楼 #50、#28。正文引用和跳楼各回退两次，共计 4 次。第二期通过。
+- `search_02_cold` 远端同步 2/2 成功，但 `[T1][1][2][3]` 中的裸楼号均没有跨帖映射。`search_03_continue` 首问的 4、1、2 与续问的 2、4、3 同样未登记。[跨帖来源导出](../../tool/eval_workflows.dart) 复用会话来源，只有单帖工作流建立独立数字序号映射。[检查器](../../tool/eval_checks.dart) 逐条判定这些引用无效，保留失败结果。
 
 ## 首次回归记录
 

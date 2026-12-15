@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:crypto/crypto.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'citations.dart';
 import 'intelligence_source.dart' show localDateKey;
 import 'reader_memory.dart';
 import 'step_ledger.dart';
@@ -1203,6 +1204,7 @@ final class CatchupBriefEdition {
     this.quickScan = const <BriefQuickScanItem>[],
     this.serendipity = const <BriefSerendipityItem>[],
     this.threadRefs = const <String, BriefThreadRef>{},
+    this.imageRefs = const <String, AiCitationSource>{},
     this.droppedClaims = 0,
     this.droppedReasons = const <String>[],
   });
@@ -1218,6 +1220,7 @@ final class CatchupBriefEdition {
   final List<BriefQuickScanItem> quickScan;
   final List<BriefSerendipityItem> serendipity;
   final Map<String, BriefThreadRef> threadRefs;
+  final Map<String, AiCitationSource> imageRefs;
   final int droppedClaims;
   final List<String> droppedReasons;
 
@@ -1238,12 +1241,17 @@ final class CatchupBriefEdition {
       'threadRefs': <String, Object?>{
         for (final e in threadRefs.entries) e.key: e.value.toJson(),
       },
+    if (imageRefs.isNotEmpty)
+      'imageRefs': <String, Object?>{
+        for (final e in imageRefs.entries) e.key: e.value.toJson(),
+      },
     if (droppedClaims > 0) 'droppedClaims': droppedClaims,
     if (droppedReasons.isNotEmpty) 'droppedReasons': droppedReasons,
   };
 
   factory CatchupBriefEdition.fromJson(Map<String, dynamic> json) {
     final rawRefs = json['threadRefs'];
+    final rawImages = json['imageRefs'];
     final parsedRefs = <String, BriefThreadRef>{};
     if (rawRefs is Map) {
       for (final e in rawRefs.entries) {
@@ -1292,6 +1300,14 @@ final class CatchupBriefEdition {
               .toList() ??
           const <BriefSerendipityItem>[],
       threadRefs: parsedRefs,
+      imageRefs: <String, AiCitationSource>{
+        if (rawImages is Map)
+          for (final e in rawImages.entries)
+            if (e.value is Map)
+              e.key.toString(): AiCitationSource.fromJson(
+                (e.value as Map).cast<String, dynamic>(),
+              ),
+      },
       droppedClaims: (json['droppedClaims'] as num?)?.toInt() ?? 0,
       droppedReasons:
           (json['droppedReasons'] as List?)

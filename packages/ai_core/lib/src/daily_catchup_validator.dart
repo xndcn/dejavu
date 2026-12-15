@@ -2,15 +2,16 @@ import 'dart:convert';
 
 import 'package:forum_core/forum_core.dart';
 
+import 'citations.dart';
 import 'daily_catchup.dart';
 import 'partial_json_parser.dart';
 import 'reader_memory.dart';
 
-/// Hide even the opening bracket when a delta ends immediately before T/R/M.
+/// Hide even the opening bracket when a delta ends immediately before T/I/R/M.
 String stripTrailingIncompleteCitation(String text) {
   final start = text.lastIndexOf('[');
   if (start < 0 || text.indexOf(']', start) >= 0) return text;
-  if (start == text.length - 1 || 'TRM'.contains(text[start + 1])) {
+  if (start == text.length - 1 || 'TIiRM'.contains(text[start + 1])) {
     return text.substring(0, start);
   }
   return text;
@@ -102,6 +103,7 @@ Map<String, dynamic> _projectPartial(PartialJsonParseResult partial) {
 CatchupBriefEdition? previewDailyBriefPartial({
   required PartialJsonParseResult partial,
   required Map<String, BriefThreadInputMeta> threadsByRef,
+  Map<String, AiCitationSource> imageRefs = const <String, AiCitationSource>{},
   bool isDelta = false,
 }) {
   final input = partial.value;
@@ -127,6 +129,7 @@ CatchupBriefEdition? previewDailyBriefPartial({
     },
     isDelta,
     preview: true,
+    imageRefs: imageRefs,
     openLeadIndex: partial.activeTopLevelKey == 'lead_stories'
         ? partial.closedArrayCounts['lead_stories']
         : null,
@@ -1154,12 +1157,14 @@ final class ValidatedBriefResult {
 }
 
 final RegExp _briefRefRegex = RegExp(r'\[(T\d+)(?:#(\d+)楼?)?\]');
+final RegExp _briefImageRegex = RegExp(r'\[(I\d+)\]', caseSensitive: false);
 
 /// Validates unified `dailyCatchupBrief` JSON output against real `[T#]` tags
 /// and hydrated floor sets.
 ValidatedBriefResult validateDailyBriefOutput({
   required String rawText,
   required Map<String, BriefThreadInputMeta> threadsByRef,
+  Map<String, AiCitationSource> imageRefs = const <String, AiCitationSource>{},
   bool isDelta = false,
 }) {
   final parsed = parseStrictJsonObject(rawText);
@@ -1172,7 +1177,13 @@ ValidatedBriefResult validateDailyBriefOutput({
   if (_invalidDailyCopy(parsed.map!)) {
     return const ValidatedBriefResult(ok: false, error: '追平简报字段格式错误');
   }
-  return _mapBrief(parsed.map!, threadsByRef, isDelta, preview: false);
+  return _mapBrief(
+    parsed.map!,
+    threadsByRef,
+    isDelta,
+    preview: false,
+    imageRefs: imageRefs,
+  );
 }
 
 ValidatedBriefResult _mapBrief(
@@ -1180,6 +1191,7 @@ ValidatedBriefResult _mapBrief(
   Map<String, BriefThreadInputMeta> threadsByRef,
   bool isDelta, {
   required bool preview,
+  Map<String, AiCitationSource> imageRefs = const <String, AiCitationSource>{},
   int? openLeadIndex,
 }) {
   var dropped = 0;
@@ -1187,6 +1199,14 @@ ValidatedBriefResult _mapBrief(
   final warnings = <String>[];
 
   final validRefs = threadsByRef.keys.toSet();
+  final visibleTids = threadsByRef.values.map((t) => t.threadId).toSet();
+  final resolvedImageRefs = <String, AiCitationSource>{
+    for (final MapEntry(:key, :value) in imageRefs.entries)
+      if (value.isImageCitation &&
+          value.key == key &&
+          visibleTids.contains(value.threadId))
+        key: value,
+  };
   final validFloorsByRef = <String, Set<int>>{
     for (final e in threadsByRef.entries) e.key: e.value.validFloors,
   };
@@ -1194,7 +1214,14 @@ ValidatedBriefResult _mapBrief(
   String cleanRefs(String raw, String field) {
     if (raw.isEmpty) return '';
     final before = dropped;
-    final out = raw.replaceAllMapped(_briefRefRegex, (m) {
+    final withImages = raw.replaceAllMapped(_briefImageRegex, (m) {
+      final ref = m[1]!.toUpperCase();
+      if (resolvedImageRefs.containsKey(ref)) return '[$ref]';
+      dropped++;
+      reasons.add('$field 引用了不存在的图片编号 ${m[0]}');
+      return '';
+    });
+    final out = withImages.replaceAllMapped(_briefRefRegex, (m) {
       final ref = m[1]!.toUpperCase();
       final floorStr = m[2];
       if (!validRefs.contains(ref)) {
@@ -1588,6 +1615,7 @@ ValidatedBriefResult _mapBrief(
       quickScan: quickScan,
       serendipity: serendipity,
       threadRefs: resolvedThreadRefs,
+      imageRefs: Map<String, AiCitationSource>.unmodifiable(resolvedImageRefs),
       droppedClaims: dropped,
       droppedReasons: reasons,
     ),

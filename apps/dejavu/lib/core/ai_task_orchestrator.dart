@@ -2163,7 +2163,9 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         request: EditorialRequest(
           provider: provider,
           usageLedger: ref.read(usageLedgerProvider),
-          model: settings.llmModel,
+          model: settings.llmModel.isEmpty
+              ? 'gpt-6.1-terra'
+              : settings.llmModel,
           budget: settings.toBudgetConfig(),
           prompts: _buildPrompts(settings),
         ),

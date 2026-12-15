@@ -2,7 +2,12 @@ part of 'eval_driver.dart';
 
 String _outputBody(Json out) =>
     out['text'] as String? ??
-    jsonEncode(Map.of(fields(out['structured']))..remove('threadRefs'));
+    jsonEncode(
+      Map.of(fields(out['structured']))
+        ..remove('threadRefs')
+        ..remove('imageRefs')
+        ..remove('droppedReasons'),
+    );
 
 extension _Checks on _Trial {
   Set<String>? effectiveAllowedBoards(Json args) => w.forum.expandedBoards(
@@ -21,7 +26,7 @@ extension _Checks on _Trial {
     }
     if (out['workflow'] == 'daily' || out['workflow'] == 'recap') {
       for (final key in sources.keys) {
-        if (body.contains('"$key"')) refs.add(key);
+        if (!key.startsWith('I') && body.contains('"$key"')) refs.add(key);
       }
     }
     if (args['requireImageCitation'] == true) {

@@ -728,10 +728,12 @@ final class DailyCatchupPipeline {
         final cleanTitle = c.thread.title
             .replaceAll(RegExp(r'[\t\r\n]+'), ' ')
             .trim();
+        final images =
+            imageLines[c.thread.id] ?? (c.thread.hasImage ? 'has_image' : '');
         candidatesTsvBuf.writeln(
           '$ref\t${c.thread.id}\t$status\t$isHydrated\t'
           '${forum.catalog.label(c.thread.boardId)}\t'
-          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle\t${imageLines[c.thread.id] ?? ''}',
+          '${c.windowReplies ?? ''}\t${c.thread.replyCount}\t$cleanTitle\t$images',
         );
       }
 
@@ -784,6 +786,16 @@ final class DailyCatchupPipeline {
         name: 'daily_brief',
         schema: kDailyBriefJsonSchema,
       );
+      final collector = AiCitationCollector();
+      Map<String, AiCitationSource> collectBriefImageRefs() => {
+        for (final c in collector.sources)
+          if (c.isImageCitation &&
+              c.threadId != null &&
+              (candByTid.containsKey(c.threadId) ||
+                  threadsByRef.values.any((t) => t.threadId == c.threadId)))
+            c.key: c,
+      };
+
       final decoder = _dailyDecoder<CatchupBriefEdition>(
         step: 3,
         ledger: ledger,
@@ -792,6 +804,7 @@ final class DailyCatchupPipeline {
         preview: (partial) => previewDailyBriefPartial(
           partial: partial,
           threadsByRef: threadsByRef,
+          imageRefs: collectBriefImageRefs(),
           isDelta: isDeltaEdition,
         ),
         publish: (brief, section) => onEditionUpdate?.call(
@@ -812,7 +825,6 @@ final class DailyCatchupPipeline {
       String rawBriefText;
       var vfsExpandedCount = 0;
       if (useVfsAgent) {
-        final collector = AiCitationCollector();
         final overrides = await prompts.loadOverrideMap();
         final toolset = DejavuVfsToolset(
           imageService: imageService,
@@ -999,6 +1011,7 @@ final class DailyCatchupPipeline {
       final validated = validateDailyBriefOutput(
         rawText: rawBriefText,
         threadsByRef: threadsByRef,
+        imageRefs: collectBriefImageRefs(),
         isDelta: isDeltaEdition,
       );
       if (!validated.ok || validated.brief == null) {

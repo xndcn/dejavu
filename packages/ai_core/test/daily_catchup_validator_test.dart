@@ -5,6 +5,89 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'brief image evidence survives JSON and is optional in old editions',
+    () {
+      const legacy = CatchupBriefEdition(pulse: '简报');
+      expect(legacy.toJson(), isNot(contains('imageRefs')));
+      expect(CatchupBriefEdition.fromJson(legacy.toJson()).imageRefs, isEmpty);
+      expect(
+        CatchupBriefEdition.fromJson({'imageRefs': 'invalid'}).imageRefs,
+        isEmpty,
+      );
+      final source = AiCitationCollector().registerImage(
+        imageKey: 'error',
+        imageUrl: 'https://example.org/error.jpg',
+        threadId: 'a',
+        postId: 'p1',
+        floor: 1,
+        index: 1,
+        label: '截图',
+        excerpt: 'E702',
+      );
+      final brief = CatchupBriefEdition(
+        pulse: '截图 [I1]',
+        imageRefs: {'I1': source},
+      );
+      final decoded = CatchupBriefEdition.fromJson(
+        jsonDecode(jsonEncode(brief.toJson())) as Map<String, dynamic>,
+      );
+      expect(decoded.imageRefs['I1']!.toJson(), source.toJson());
+    },
+  );
+
+  test('preview and final brief only trust visible registered images', () {
+    const threads = {
+      'T1': BriefThreadInputMeta(
+        ref: 'T1',
+        threadId: 'a',
+        boardId: '2',
+        title: '求助',
+        following: false,
+        validFloors: {1},
+      ),
+    };
+    final collector = AiCitationCollector();
+    for (final (index, tid) in ['a', 'a', 'hidden'].indexed) {
+      collector.registerImage(
+        imageKey: 'img$index',
+        imageUrl: 'https://example.org/$index.jpg',
+        threadId: tid,
+        postId: 'p$tid',
+        floor: 1,
+        index: index + 1,
+        label: '图',
+        excerpt: '图文',
+      );
+    }
+    const raw =
+        '{"lead_stories":[{"threads":["T1"],"headline":"求助",'
+        '"prose":"只读[i1][I9]，截图[T1#1]","takeaway":"待核[I3]",'
+        '"sides":[{"label":"甲","view":"推测[I9]"}]}]}';
+    final result = validateDailyBriefOutput(
+      rawText: raw,
+      threadsByRef: threads,
+      imageRefs: collector.byKey,
+    );
+    final preview = previewDailyBriefPartial(
+      partial: parsePartialJsonObject(raw),
+      threadsByRef: threads,
+      imageRefs: collector.byKey,
+    )!;
+    expect(result.ok, isTrue);
+    expect(result.droppedClaims, 3);
+    for (final brief in [preview, result.brief!]) {
+      expect(brief.imageRefs.keys, ['I1', 'I2']);
+      expect(brief.leadStories.single.prose, '只读[I1]，截图[T1#1]');
+      expect(brief.droppedClaims, 3);
+      expect(brief.droppedReasons, contains('lead.prose 引用了不存在的图片编号 [I9]'));
+    }
+    expect(preview.leadStories.single.takeaway, isEmpty);
+    expect(preview.leadStories.single.sides, isEmpty);
+    expect(result.brief!.leadStories.single.takeaway, '待核');
+    expect(result.brief!.leadStories.single.sides.single.view, '推测');
+  });
+
+  test(
     'final publication rejects object-valued copy and trailing text after a fence',
     () {
       expect(
@@ -32,7 +115,15 @@ void main() {
   test(
     'preview crops unfinished citations and never substitutes for strict parsing',
     () {
-      for (final fragment in ['[', '[T', '[T1#', '[R2#7', '[M2#17楼']) {
+      for (final fragment in [
+        '[',
+        '[T',
+        '[T1#',
+        '[I',
+        '[i1',
+        '[R2#7',
+        '[M2#17楼',
+      ]) {
         expect(stripTrailingIncompleteCitation('正文[T1]$fragment'), '正文[T1]');
       }
       expect(stripTrailingIncompleteCitation('正文[T1#2]'), '正文[T1#2]');
