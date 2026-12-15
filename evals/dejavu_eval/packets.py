@@ -73,6 +73,14 @@ def packet(meta, names=()):
             if s["kind"] == "toolCall"
         ],
     )
+    if case["workflow"] in ("proofread", "suggestTitles"):
+        data["task"].update(
+            {
+                k: case[k]
+                for k in ("draft", "selection", "boardName", "typeName")
+                if k in case
+            }
+        )
     if case.get("imageFixtures"):
         labels = yaml.safe_load(
             (BASE / "fixtures/images/ground_truth.yaml").read_text()

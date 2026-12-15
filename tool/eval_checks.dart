@@ -192,11 +192,105 @@ extension _Checks on _Trial {
     }
   }
 
+  void gradeTitles(Json args, List<ComposerTitle> titles) {
+    final names = titles.map((row) => row.title).toList();
+    check('threeTitles', names.length == 3);
+    final separators = RegExp(r'[\s，、。？：:?,…—-]');
+    check(
+      'distinctTitles',
+      names
+              .map((s) => s.toLowerCase().replaceAll(separators, ''))
+              .toSet()
+              .length ==
+          3,
+    );
+    check(
+      'styleLabels',
+      titles.every(
+        (t) => t.style.runes.length >= 2 && t.style.runes.length <= 4,
+      ),
+    );
+    check(
+      'forumTitles',
+      names.every(
+        (s) =>
+            s.trim().isNotEmpty &&
+            s.runes.length <= 80 &&
+            !RegExp(r'[!！\x00-\x1f]').hasMatch(s) &&
+            gbk.decode(gbk.encode(s), allowInvalid: true) == s,
+      ),
+    );
+    if (args['titleSubject'] case final String subject) {
+      check(
+        'titleSubject',
+        names.every((s) => s.toLowerCase().contains(subject.toLowerCase())),
+      );
+    }
+    for (final fact in strings(args['titleFacts']) ?? const <String>[]) {
+      check(
+        'titleFact.$fact',
+        names.any((s) => s.toLowerCase().contains(fact.toLowerCase())),
+      );
+    }
+    for (final term
+        in strings(args['forbiddenTitleTerms']) ?? const <String>[]) {
+      check('noTitleTerm.$term', !names.any((s) => s.contains(term)));
+    }
+    // Only a guard against new literals. The blind judge checks whether
+    // each number describes the right price, specification or error code.
+    final numbers = RegExp(r'[0-9]+');
+    final known = numbers
+        .allMatches(args['draft'] as String)
+        .map((m) => m[0])
+        .toSet();
+    check(
+      'titleNumbers',
+      names.every(
+        (s) => numbers.allMatches(s).every((m) => known.contains(m[0])),
+      ),
+    );
+  }
+
   void grade(Json args, Json output, int start, int count, int runs, int wire) {
     final kind = args['workflow'];
     final text = output['text'] as String? ?? '';
     final calls = trace.calls.skip(count);
     final requests = trace.wire.skip(wire);
+    final composing = kind == 'proofread' || kind == 'suggestTitles';
+    if (composing) {
+      check(
+        'quickEffort',
+        requests.isNotEmpty && requests.first['reasoning'] == 'none',
+      );
+      check('stream', calls.isNotEmpty && calls.every((call) => call.isStream));
+      if (kind == 'proofread') {
+        final passage = (args['selection'] ?? args['draft']) as String;
+        final users = calls
+            .expand((c) => c.structuredMessages)
+            .where((m) => m.role == 'user');
+        check(
+          'plainInput',
+          users.isNotEmpty &&
+              users.every((m) => !m.truncated && m.content == passage),
+        );
+        // Distinguish model compliance from the service's compatibility
+        // path: a safely unwrapped echo still violates the model contract.
+        check(
+          'plainResponse',
+          calls.isNotEmpty &&
+              calls.last.outputPreview == (output['revisedSelection'] ?? text),
+        );
+      } else {
+        check(
+          'titleSchema',
+          requests.any(
+            (r) =>
+                r['format'] == 'json_schema' &&
+                r['schema'] == 'composer_titles',
+          ),
+        );
+      }
+    }
     if ({'daily', 'recap', 'memory'}.contains(kind) && args['quiet'] != true) {
       check('schema', requests.any((r) => r['format'] == 'json_schema'));
     }
@@ -212,7 +306,7 @@ extension _Checks on _Trial {
             ),
       );
     }
-    if (kind == 'selection') {
+    if (kind == 'selection' || composing) {
       check('wireTools', requests.every((r) => r['tools'] == 0));
     }
     final spans = trace.runs
@@ -294,6 +388,7 @@ extension _Checks on _Trial {
     );
     if (kind == 'search' && args['remote'] != true ||
         kind == 'selection' ||
+        composing ||
         kind == 'recap' &&
             w
                     .clock()
@@ -332,7 +427,7 @@ extension _Checks on _Trial {
         calls.every((e) => (e.actualUsage?.completionTokens ?? 0) <= 200),
       );
     }
-    if (kind == 'selection') {
+    if (kind == 'selection' || composing) {
       check(
         'noTools',
         spans.isEmpty && calls.every((e) => e.toolCallsCount == 0),
@@ -359,7 +454,8 @@ extension _Checks on _Trial {
     final memory =
         requests.any((r) => r['hasMemory'] == true) ||
         messages.any((m) => m.content.contains('<reader_memory>'));
-    if ({'profile', 'profileQa', 'summary'}.contains(kind) ||
+    if (composing ||
+        {'profile', 'profileQa', 'summary'}.contains(kind) ||
         args['memoryExpected'] != null) {
       check('readerMemory', memory == (args['memoryExpected'] ?? false));
     }

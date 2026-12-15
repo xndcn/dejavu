@@ -181,10 +181,15 @@
 - [格式协商](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 只依据网关报错的参数、消息和字段级 detail 判断格式支持。若 422 拒绝的是其他参数，即使 input 回显含有整份 Schema 也不改写能力缓存。[协议回归](../../packages/ai_core/test/openai_compatible_provider_test.dart) 检查错误请求次数。
 - [预览映射与终稿校验](../../packages/ai_core/lib/src/daily_catchup_validator.dart) 等待 ref 的闭合引号，避免 T10 的前缀被挂到 T1。只有当前尚未闭合的头条允许仅凭标题起排，闭合后需有正文和合法来源。终稿拒绝把嵌套对象或数组转成正文，也拒绝闭合代码围栏后附加的说明。[校验回归](../../packages/ai_core/test/daily_catchup_validator_test.dart) 同时覆盖不完整输入与错误字段类型。
 
+## AI 功能变更与评测同步
+
+新增、修改或修复任何 AI 功能，**必须在同一变更中同步 AI Eval**。按[评测契约](ai-evals.md#ai-功能变更要求)补充或更新受影响的用例、判分与必要的盲审标准。修复线上问题时保留可复现该问题的回归样本。单元测试、组件走查和固定模型回包不能替代对模型行为的评测。
+
 [生产服务评测与分层验收](ai-evals.md) 由 [Headless 工作流](../../tool/eval_workflows.dart) 复用本页的真实编排入口，保留结构化终态验证、预算、用量与追踪。模型输出和确定性断言分开保存。评测预设不改变客户端配置。
 
 ## 书写坞 AI 助手与发帖前判重
 
+- [书写坞评测](ai-evals.md#书写坞纠错与拟标题)覆盖纠错原文收发、零改动、选区采纳及求助和交易标题的事实保真。
 - [用量分类](../../packages/ai_core/lib/src/stores.dart) 新增 `AiFeature.composerAssist` 和 `AiFeature.prePostDuplicateCheck`。[EditorialRequest](../../packages/ai_core/lib/src/editorial_request.dart) 共用日月预算、截断保护、取消与用量账本。两个流程都由当前书写坞管理，均不新增表。
 - [提示词工坊](../../packages/ai_core/lib/src/prompt_registry.dart) 在单帖工作室登记 `composerProofread`、`composerSuggestTitles`、`composerCustomAssist`，在情报中心登记 `composerDuplicateCheck`。四项均可查看与覆写。[全量预览](../../packages/ai_core/lib/src/web_search_policy.dart) 中前三项直连文本模型，无工具。判重只开放站内 VFS 工具，关闭公网搜索与外链读取。
 - [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart) 通过 `stream` 报告整理与生成阶段。三项操作默认 `LlmReasoningEffort.none`，支持书写坞通过 `LlmOptions.reasoningEffort` 逐请求指定五档深度。纠错用户消息只传待校原文，提示词明确禁止附加字段。对回显单层 JSON 的兼容网关，按原始上下文核对 `text` 外的字段、值和选区，解包后再做附件、格式与零改动判断。可疑包装或截断响应不得进入校样。保留作者自己的 JSON 和自由指令明确要求的 JSON。自由指令单独携带帖子与目标楼层摘录。选区按编辑器 UTF-16 偏移截取，两种修订均按发起时的原文重组全文，核对附件令牌和出现顺序。纠错另保护 Markdown 标记、代码、链接及常用口语。标题按完整草稿与分类生成，按[结构化 Schema](../../packages/ai_core/lib/src/structured_schemas.dart) 解析，去重并检查单行、无感叹号、80 个码点以内、GBK 往返一致。合格项不足三条时提示重试。

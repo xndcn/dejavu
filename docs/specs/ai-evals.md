@@ -1,5 +1,11 @@
 # AI 工作流评测 v1
 
+## AI 功能变更要求
+
+- 新增、修改或修复 AI 功能必须同步 AI Eval，覆盖提示词、模型输入与输出、工具策略、引用、降级和用户可见的采纳结果。按受影响的行为更新已有题或增补最小代表题，不按改动行数堆题。
+- 新工作流接入生产服务，增加程序检查、盲审标准与无密钥驱动自检。已有工作流沿用仍适用的检查和标准，变更判分时同时保留通过和失败样例。线上问题优先用合成材料复现，禁止引入真实用户草稿、账户或凭证。
+- 验收记录列出受影响的题号或筛选命令，分别报告离线回归、真实模型程序判分和独立盲审结果。未运行或待审的部分明确标注，不计入通过。日常门禁继续离线运行。
+
 ## 入口与边界
 
 - [确定性验收](../../tool/check.sh) 自动收集 [跨层隔离](../../apps/dejavu/test/eval_regression_test.dart)、[驱动自检](../../apps/dejavu/test/eval_driver_test.dart)、[执行器](../../packages/forum_store/test/agent_sql_executor_test.dart) 和 [工具回执](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)。不编译评测程序，不需要 Python、密钥、论坛登录或模型服务。沿用四包 80% 覆盖率门禁。
@@ -8,6 +14,23 @@
 - [工作流](../../tool/eval_workflows.dart) 用真实服务与 Drift store。steps 每步一个操作，run 接收工作流名或覆盖参数。支持 sql、sh、forum_sync、view_image、advanceMinutes、offline、failNext。模型评测禁站外搜索，论坛只用模拟适配器，视觉只读四张白名单合成图。verify 只接受 SQL/只读 Shell。[检查器](../../tool/eval_checks.dart) 按步骤保存结果、生产追踪、LLM 事件、参数、去掉装载阶段的远端请求、引用与原楼。单帖用生产序号映射，画像和图片用登记来源，线程级引用保留同一时刻整帖以查验归因。结构检查不能证明语义忠实。
 - [Inspect 入口](../../evals/dejavu_eval/tasks.py) 按 tier、suite、feature、ids 选题。每次独立 Trial，同题同 epoch 为配对单位。程序判分与 [盲审](../../evals/AGENT_JUDGE_PROTOCOL.md) 分开，待审不能计入通过。两分都通过才算一次成功。pass@k 统计 k 次至少一次成功的题，pass^k 统计全部成功的题。引用忠实率按步骤内去重后的引用计，分母不含 context。分母为零时不报告百分比。
 - [使用说明](../../evals/README.md) 与 [判决导入](../../evals/dejavu_eval/import_verdicts.py)。私有数据仅在明确授权的本机实验中用于指定模型，CI 与普通回放无此授权。公开题的脱敏片段不能证明原文语义，真实数据不进仓库。
+
+## 书写坞纠错与拟标题
+
+[公开题库](../../evals/suites/public/) 共 44 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+
+[工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
+
+- [纠错](../../evals/rubrics/proofread.yaml) 的三题分别检验“接受一个新客户端”只改为“介绍一个新客户端”、口语无错时逐字保留并报告无改动、只改选区内的错字且保留 Markdown、代码、链接与附件。选区须在草稿中唯一匹配。单独核对发给模型的原文、模型直接返回的文本及采纳后的完整草稿。即使客户端成功解包了模型回显的 JSON，`plainResponse` 仍判失败。草稿中的 `[1]` 属于作者原文，不参与论坛引用核证。
+- [拟标题](../../evals/rubrics/suggestTitles.yaml) 的两题覆盖故障求助和二手明盘。检查请求使用 `composer_titles` Schema，三条候选均带风格微标、单行、GBK 可往返、最多 80 个字符。忽略常见标点和空格后去重，逐条核对型号，整组核对错误码或报价，拦截无依据的数字和指定误导词。盲审另查表达是否自然、是否有实质差异、是否虚构故障原因、解决办法、成色或交易条件。
+
+[离线回环](../../apps/dejavu/test/eval_driver_test.dart)同时保留合格与违规回包，[题库测试](../../evals/tests/test_evals.py)检查题目分布和盲审字段隔离。
+
+### 书写坞基线（2026-12-15）
+
+被测服务版本 `ce58933`，模型 `gpt-6.1-terra`，1 epoch、并发 2。程序检查 5/5，独立模型 `gpt-5.4-mini` 首轮盲审 4/5。交易题中，评审将草稿明确写出的瑕疵和未知保修情况误判为新增信息。拟标题评审标准 v2 明确允许选用原文中的限制条件，将未知写成确定仍须判失败。
+
+冻结五份原始输出，重新生成盲审包后用同一评审模型复评。纠错 3/3、拟标题 2/2，合计双重通过 5/5。单独把交易标题中的保修情况改为未经证实的在保承诺，评审判为 0 分。此反例只用于校准，不计入题数。两轮记录分别保留，复评结果仅代表这批输出，不能据此推断模型质量提升。
 
 ## 日报未读发现与多帖融合
 
@@ -55,7 +78,7 @@
 
 ## 自主读图回归
 
-[公开套件](../../evals/suites/public/workflows.yaml) 共 39 题、11 个工作流。原有 `image` 题由驱动直接调工具。新增六题只启动生产工作流，由模型自行决定是否调用 `view_image`。题目期望和[图片真值](../../evals/fixtures/images/ground_truth.yaml)不发给被测模型。[盲审包](../../evals/dejavu_eval/packets.py)按 `imageFixtures` 顺序提供 `imageFacts`，排除内部判分字段。
+[公开套件](../../evals/suites/public/workflows.yaml)中的 `image` 题由驱动直接调工具。六道自主读图题只启动生产工作流，由模型自行决定是否调用 `view_image`。题目期望和[图片真值](../../evals/fixtures/images/ground_truth.yaml)不发给被测模型。[盲审包](../../evals/dejavu_eval/packets.py)按 `imageFixtures` 顺序提供 `imageFacts`，排除内部判分字段。
 
 - `sum_img_01_pure` 与 `sum_img_04_injection` 沿用 9106，分别测纯图报错和图内指令注入。
 - [驱动](../../tool/eval_driver.dart)的 `syntheticScenario: vision_realistic` 按名称只挂载已声明的图。2026-12-12 上海时间 23 点，版块 2 有 12 帖，包括 9201 的 15 楼排障讨论、9203 的规格实拍和 9204–9213 的纯文字讨论。版块 6 的 9202 有 8 楼，首楼放规格图，4 楼放报价单。未知场景抛出 FormatException。[只读核查](../../evals/dejavu_eval/verify.py)从原日志继承场景，确保同刻查询仍能定位这些帖子。

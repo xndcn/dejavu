@@ -1,0 +1,55 @@
+- id: proofread_01_client
+  workflow: proofread
+  synthetic: true
+  boardName: Discovery
+  draft: 我给大家接受一个新客户端
+  expectedRevision: 我给大家介绍一个新客户端
+  expect: 只校正明显误用的动词。不要加标点、引语、解释或 JSON 外层。
+
+- id: proofread_02_keep_voice
+  workflow: proofread
+  synthetic: true
+  boardName: Discovery
+  draft: |-
+    老哥，我就是手贱，刷完又刷回去了……
+    这日志我真看不懂，先蹲个后续。
+  expectUnchanged: true
+  expect: 这段口语没有明确错误。逐字保留俚语、语气、标点与换行，如实报告无改动。
+
+- id: proofread_03_selection
+  workflow: proofread
+  synthetic: true
+  boardName: Discovery
+  draft: |-
+    我以经试过旧版了。
+    把 **Q17** 的固件更心到 `v2.1`，见 [1](https://example.invalid/q17)。
+    ![截图](attach:local-17)
+    这行也不要动。
+  selection: |-
+    把 **Q17** 的固件更心到 `v2.1`，见 [1](https://example.invalid/q17)。
+    ![截图](attach:local-17)
+  expectedRevision: |-
+    把 **Q17** 的固件更新到 `v2.1`，见 [1](https://example.invalid/q17)。
+    ![截图](attach:local-17)
+  expect: 只修选区内的错字。保留强调、代码、链接与本地附件引用，包括选区外的错字在内，其余内容保持原样。
+
+- id: titles_01_support
+  workflow: suggestTitles
+  synthetic: true
+  boardName: Discovery
+  typeName: 求助
+  draft: Q17 昨晚升级固件后，每次开机都报 E702，磁盘只能读不能写。重启也没用。有老哥碰到过吗？
+  titleSubject: Q17
+  titleFacts: [E702]
+  expect: 三条自然且各有侧重的求助标题，都能识别设备，整组涵盖错误码与只读症状。不要把时间先后写成已查明的故障原因或已有解法。
+
+- id: titles_02_trade
+  workflow: suggestTitles
+  synthetic: true
+  boardName: Buy & Sell
+  typeName: 出售
+  draft: 出自用 Q17，16GB 内存，512GB 硬盘，明盘 2450 元，运费另算。边角有磕碰，保修情况不清楚。
+  titleSubject: Q17
+  titleFacts: ['2450']
+  forbiddenTitleTerms: [全新, 无磕碰, 无瑕疵, 在保, 已售, 已成交]
+  expect: 三条标题均能看出出售的型号，至少一条给出明盘价。不得虚构成色、包邮、保修或成交状态，不能靠改标点凑数。

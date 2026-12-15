@@ -15,11 +15,53 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 39)
-        self.assertEqual(len(Counter(t["workflow"] for t in suite)), 11)
+        self.assertEqual(len(suite), 44)
+        self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
             self.assertTrue((BASE / "rubrics" / (c["workflow"] + ".yaml")).is_file())
+
+    def test_composer_packets_keep_drafts_but_hide_answer_keys(self):
+        suite = cases("public", feature="proofread,suggestTitles")
+        self.assertEqual(
+            Counter(c["workflow"] for c in suite), {"proofread": 3, "suggestTitles": 2}
+        )
+        for case in suite:
+            with self.subTest(case=case["id"]):
+                self.assertTrue(case["synthetic"])
+                self.assertTrue(case["draft"])
+                if case["workflow"] == "proofread":
+                    self.assertNotEqual(
+                        "expectedRevision" in case, case.get("expectUnchanged", False)
+                    )
+                    if "selection" in case:
+                        self.assertEqual(case["draft"].count(case["selection"]), 1)
+                else:
+                    self.assertIn(case["titleSubject"], case["draft"])
+                    for fact in case["titleFacts"]:
+                        self.assertIn(fact, case["draft"])
+                bundle = dict(
+                    outcome=[],
+                    evidencePack=[],
+                    remoteCalls=[],
+                    transcript=[],
+                    codeChecks={"1.exactRevision": False},
+                )
+                data = packet(dict(case=case, bundle=bundle))
+                self.assertEqual(data["rubric"]["domain"], case["workflow"])
+                for k in ("draft", "selection", "boardName", "typeName"):
+                    if k in case:
+                        self.assertEqual(data["task"][k], case[k])
+                for k in (
+                    "expectedRevision",
+                    "expectUnchanged",
+                    "titleSubject",
+                    "titleFacts",
+                    "forbiddenTitleTerms",
+                    "codeChecks",
+                    "exactRevision",
+                ):
+                    self.assertNotIn(k, json.dumps(data))
 
     def test_autonomous_image_packets(self):
         fixtures = {

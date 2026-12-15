@@ -4,6 +4,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'package:ai_core/ai_core.dart';
+import 'package:enough_convert/enough_convert.dart' show gbk;
 import 'package:forum_core/forum_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:forum_store/forum_store.dart';

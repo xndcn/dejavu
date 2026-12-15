@@ -1,6 +1,6 @@
 # Dejavu AI 评测
 
-在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 39 题，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
+在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 44 题、13 个工作流，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)，五题覆盖[书写坞纠错与拟标题](../docs/specs/ai-evals.md#书写坞纠错与拟标题)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
 
 ## 安装与验收
 
@@ -24,6 +24,8 @@ python -m dejavu_eval.tasks --ids sec_02_tables,sec_03_root,sec_04_image,sec_06_
 Python 3.11 的 ensurepip 可用时也可直接用 venv 创建外部环境。不要升级系统 Python 或改动 jieba 环境。依赖见 [pyproject](pyproject.toml)。AOT 产物在 tool/.eval_cache/bundle/，可执行文件依赖同一 bundle 下的 lib。CI 自检由 apps/dejavu/test/eval_driver_test.dart 自动收集。视觉样本可在装有 ImageMagick 和 Noto Sans CJK SC 的 Linux 上运行 `bash evals/fixtures/generate.sh` 重建。
 
 ## 执行与审阅
+
+修改 AI 功能时必须[同步评测](../docs/specs/ai-evals.md#ai-功能变更要求)。如只复测书写坞，在下面的公开集命令中加上 `--feature proofread,suggestTitles` 即可运行三道纠错题和两道拟标题题。
 
 ```bash
 # 不开 set -x，不传命令行密钥

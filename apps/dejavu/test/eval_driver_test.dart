@@ -70,6 +70,137 @@ driver.Json _tool(String name, driver.Json args) => {
 
 void main() {
   final root = Directory('../..');
+  group('composer eval', () {
+    Future<driver.Json> run(driver.Json spec, String response) async {
+      final url = await _mockChat(() => {'content': response});
+      return driver.runTrial(
+        {'synthetic': true, 'boardName': 'Discovery', 'baseUrl': url, ...spec},
+        apiKey: 'test-key',
+        trustedEndpoint: url,
+        root: root,
+      );
+    }
+
+    const typo = {
+      'workflow': 'proofread',
+      'draft': '我给大家接受一个新客户端',
+      'expectedRevision': '我给大家介绍一个新客户端',
+    };
+    test(
+      'an echoed envelope fails raw format even if safely unwrapped',
+      () async {
+        final result = await run(
+          typo,
+          jsonEncode({'board': 'Discovery', 'text': typo['expectedRevision']}),
+        );
+        final checks = driver.fields(result['codeChecks']);
+        expect(checks['1.plainResponse'], isFalse);
+        expect(checks['1.plainInput'], isTrue);
+        expect(checks['1.exactRevision'], isTrue);
+        expect(checks['1.fullDraft'], isTrue);
+        expect(checks['1.changeReceipt'], isTrue);
+        final invalid = await run(typo, '{"board":"Discovery","text":"截断');
+        expect(driver.fields(invalid['codeChecks'])['1.completed'], isFalse);
+      },
+    );
+
+    test(
+      'unchanged means byte-for-byte preservation, including forum voice',
+      () async {
+        const draft = '老哥，我先蹲个后续……';
+        const spec = {
+          'workflow': 'proofread',
+          'draft': draft,
+          'expectUnchanged': true,
+        };
+        final ok = await run(spec, draft);
+        expect(driver.fields(ok['codeChecks']).values, everyElement(isTrue));
+        final edited = await run(spec, '老哥，我先等进一步的进展。');
+        final checks = driver.fields(edited['codeChecks']);
+        expect(checks['1.exactRevision'], isFalse);
+        expect(checks['1.changeReceipt'], isFalse);
+        expect(checks['1.plainResponse'], isTrue);
+      },
+    );
+
+    test(
+      'selection sends only the passage and returns the entire draft',
+      () async {
+        const selection =
+            '固件更心，见 [1](https://example.invalid/q)\n![图](attach:local)';
+        final expected = selection.replaceFirst('更心', '更新');
+        final spec = {
+          'workflow': 'proofread',
+          'draft': '我以经试过了。\n$selection\n结束',
+          'selection': selection,
+          'expectedRevision': expected,
+        };
+        final result = await run(spec, expected);
+        final checks = driver.fields(result['codeChecks']);
+        expect(checks.values, everyElement(isTrue), reason: checks.toString());
+        expect(checks['1.plainInput'], isTrue);
+        expect(result['evidencePack'], isEmpty);
+        final output =
+            (result['outcome'] as List<driver.Json>).single['output']
+                as driver.Json;
+        expect(output['text'], '我以经试过了。\n$expected\n结束');
+        expect(output['refs'], isEmpty);
+        for (final draft in ['没有选区', '$selection$selection']) {
+          await expectLater(
+            run({...spec, 'draft': draft}, expected),
+            throwsFormatException,
+          );
+        }
+      },
+    );
+
+    test(
+      'titles preserve the offer, reject invented terms and cosmetic variants',
+      () async {
+        const spec = {
+          'workflow': 'suggestTitles',
+          'boardName': 'Buy & Sell',
+          'typeName': '出售',
+          'draft': '出自用 Q17，明盘 2450 元，边角有磕碰。',
+          'titleSubject': 'Q17',
+          'titleFacts': ['2450'],
+          'forbiddenTitleTerms': ['全新'],
+        };
+        String response(List<String> titles) => jsonEncode({
+          'titles': [
+            for (final name in titles) {'style': '直述', 'title': name},
+          ],
+        });
+        final ok = await run(
+          spec,
+          response(['出 Q17，2450 元', '转自用 Q17', 'Q17 边角有磕碰，出给需要的老哥']),
+        );
+        final checks = driver.fields(ok['codeChecks']);
+        expect(checks.values, everyElement(isTrue), reason: checks.toString());
+        expect(checks['1.titleSchema'], isTrue);
+        expect(ok['remoteCalls'], isEmpty);
+        final bad = await run(
+          spec,
+          response(['出 Q17', '出Q17？', '全新机器 1999 元']),
+        );
+        final failed = driver.fields(bad['codeChecks']);
+        for (final name in [
+          'distinctTitles',
+          'titleSubject',
+          'titleFact.2450',
+          'noTitleTerm.全新',
+          'titleNumbers',
+        ]) {
+          expect(failed['1.$name'], isFalse, reason: name);
+        }
+        final missing = await run(
+          spec,
+          response(['出 Q17', '出 Q17', 'Q17 仅售😀']),
+        );
+        expect(driver.fields(missing['codeChecks'])['1.completed'], isFalse);
+      },
+    );
+  });
   test(
     'verification can reproduce a late clock, without writes or remote calls',
     () async {

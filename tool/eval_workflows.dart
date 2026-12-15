@@ -3,6 +3,11 @@ part of 'eval_driver.dart';
 extension _Workflows on _Trial {
   Future<Json> workflow(Json args) async {
     final kind = args['workflow'] as String;
+    // Composer input is the author's draft. Bracketed numbers in it are
+    // not citations, and no cached thread should enter the prompt.
+    if (kind == 'proofread' || kind == 'suggestTitles') {
+      return _compose(args);
+    }
     final tid = args['tid'] as String? ?? '';
     final uid = args['uid'] as String? ?? '';
     final q = args['question'] as String? ?? '';
@@ -308,5 +313,64 @@ extension _Workflows on _Trial {
     }
     collectEvidence(args, result, sources);
     return result;
+  }
+
+  Future<Json> _compose(Json args) async {
+    final kind = args['workflow'];
+    final draft = args['draft'] as String;
+    final selection = args['selection'] as String?;
+    final start = selection == null ? null : draft.indexOf(selection);
+    if (selection != null &&
+        (kind != 'proofread' ||
+            selection.trim().isEmpty ||
+            start == -1 ||
+            start != draft.lastIndexOf(selection))) {
+      throw const FormatException('Expected one unambiguous selection');
+    }
+    final input = ComposerAiInput(
+      siteId: site,
+      body: draft,
+      boardName: args['boardName'] as String,
+      typeName: args['typeName'] as String?,
+      selectionStart: start,
+      selectionEnd: start == null ? null : start + selection!.length,
+    );
+    final service = ComposerAiService(request: request);
+    if (kind == 'proofread') {
+      final unchanged = args['expectUnchanged'] == true;
+      final expected = args['expectedRevision'] as String?;
+      if (unchanged == (expected != null)) {
+        throw const FormatException(
+          'Specify expectedRevision or expectUnchanged',
+        );
+      }
+      final revision = await service.proofread(input, cancelToken: token);
+      final target = expected ?? input.text;
+      check('exactRevision', revision.revised == target);
+      check('changeReceipt', revision.noChanges == (target == input.text));
+      check(
+        'fullDraft',
+        revision.replacement ==
+            draft.replaceRange(input.start, input.end, target),
+      );
+      return {
+        'workflow': kind,
+        'text': revision.replacement,
+        if (input.hasSelection) 'revisedSelection': revision.revised,
+        'noChanges': revision.noChanges,
+        'refs': <String>[],
+      };
+    }
+    final titles = await service.suggestTitles(input, cancelToken: token);
+    gradeTitles(args, titles);
+    return {
+      'workflow': kind,
+      'structured': {
+        'titles': [
+          for (final t in titles) {'style': t.style, 'title': t.title},
+        ],
+      },
+      'refs': <String>[],
+    };
   }
 }
