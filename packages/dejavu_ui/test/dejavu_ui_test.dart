@@ -577,6 +577,14 @@ void main() {
             ),
           );
 
+          final track = tester.getRect(find.byType(ReadingProgressHairline));
+          final fill = find.descendant(
+            of: find.byType(ReadingProgressHairline),
+            matching: find.byType(ColoredBox),
+          );
+          expect(tester.getTopLeft(fill), track.topLeft);
+          expect(tester.getSize(fill), Size(track.width * 0.45, 2));
+          expect(tester.widget<ColoredBox>(fill).color, tokens.accentPrimary);
           expect(find.text('离线模式 · 展示缓存'), findsOneWidget);
           expect(find.text('[3]'), findsOneWidget);
           expect(find.text('⌘K'), findsOneWidget);

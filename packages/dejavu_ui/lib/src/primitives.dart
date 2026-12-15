@@ -670,14 +670,12 @@ class ReadingProgressHairline extends StatelessWidget {
     return SizedBox(
       height: 2,
       width: double.infinity,
-      child: Align(
+      child: AnimatedFractionallySizedBox(
         alignment: Alignment.centerLeft,
-        child: AnimatedFractionallySizedBox(
-          duration: DejavuMotion.micro(context),
-          curve: DejavuMotion.microCurve,
-          widthFactor: clamped,
-          child: ColoredBox(color: color ?? tokens.accentPrimary),
-        ),
+        duration: DejavuMotion.micro(context),
+        curve: DejavuMotion.microCurve,
+        widthFactor: clamped,
+        child: ColoredBox(color: color ?? tokens.accentPrimary),
       ),
     );
   }

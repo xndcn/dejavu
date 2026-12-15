@@ -1,7 +1,7 @@
 # 出版级设计系统（Design System）
 
 > 状态：v4.1 15-Token 中国传统色三主题精修（素宣 / 松烟 / 玄漆，全站零原生 Material Slider/Switch，全主题 WCAG 2.2 × APCA-W3 双标门禁，桌面/移动自适应弹窗）  
-> 核对日期：2026-12-09  
+> 核对日期：2026-12-15\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md)、[`docs/interaction-spec.md`](../interaction-spec.md)、[`docs/specs/color-themes.md`](color-themes.md)
 
 ## 实现锚点
@@ -15,6 +15,7 @@
 | 论坛 HTML 原色 WCAG AA 对比度自适应 | [`color_contrast.dart`](../../packages/dejavu_ui/lib/src/color_contrast.dart) | `dejavu_ui_test.dart` |
 | Material + Forui 双主题桥接工厂（零硬编码反白字，统一使用 `inkOnAccent`） | [`theme_bridge.dart`](../../packages/dejavu_ui/lib/src/theme_bridge.dart) | `dejavu_ui_test.dart` |
 | 出版级核心原语（Surface/Skeleton/Empty/Banner/Button/Citation[含悬浮引文预览]/KeyCap/主题微混 MonogramAvatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
+| 阅读进度线 `ReadingProgressHairline` 从左缘按阅读进度插值，实际着色区域保持 2px 高，默认使用 `accentPrimary`。题头收起后进度线仍可见。 | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | [三主题填充尺寸与颜色](../../packages/dejavu_ui/test/dejavu_ui_test.dart)、[题头收展](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart) |
 | 光学精密纯图标书签原语（`EditorialBookmarkGlyph` 1.5px Lucide 描边/实心朱砂/带批注右下角墨点切口 + `EditorialBookmarkIconButton` 支持紧凑 `visualSize` 与外扩 `≥ 40dp` 命中盒的零可见文字图标触发器） | [`bookmark_glyph.dart`](../../packages/dejavu_ui/lib/src/bookmark_glyph.dart) | `dejavu_ui_test.dart` |
 | 多色朱批划线原语（`EditorialHighlightSlot` / `EditorialHighlightStyle` 严格复用 15-Token 4 支纯色画笔并守护三主题 WCAG 2.2 AAA `>= 11:1` 柔底对比度；纯划线采用 `1.8px` 单实线下划线，手写批注采用 `1.35px` 原生双下划线，AI 批注采用 `1.6px` 花青虚线，同一基线零下沉） | [`highlight_primitives.dart`](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
 | 桌面共享锚定轻弹层原语（`showEditorialAnchoredPopover` / `editorialAnchorRectFromContext`：透明遮罩 + 暗色 `borderStrong` 与顶边 `1px` 微高光 + 亮色 `borderSubtle` 与纸面落影 + `Esc` 关闭，供 `Aa` 排印、批注编辑、阅读器视角筛选与收藏筛选下拉复用） | [`anchored_popover.dart`](../../packages/dejavu_ui/lib/src/anchored_popover.dart) | `apps/dejavu/test/reader_test.dart`、`collections_test.dart` |

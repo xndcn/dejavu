@@ -1517,11 +1517,21 @@ Future<void> showHapticPageScrubberSheet(
   BuildContext context, {
   required int currentPage,
   required int totalPages,
+  Iterable<int> loadedPages = const [],
   required String? Function(int page) floorRange,
   required ValueChanged<int> onJumpToPage,
   required VoidCallback onJumpToLastPage,
 }) {
   var selectedPage = currentPage.clamp(1, totalPages);
+  final pages = loadedPages.toList()..sort();
+  final ranges = <String>[];
+  for (var i = 0; i < pages.length; i++) {
+    final start = pages[i];
+    while (i + 1 < pages.length && pages[i + 1] == pages[i] + 1) {
+      i++;
+    }
+    ranges.add(start == pages[i] ? '$start' : '$start–${pages[i]}');
+  }
 
   return showEditorialAdaptiveSheet<void>(
     context: context,
@@ -1539,7 +1549,9 @@ Future<void> showHapticPageScrubberSheet(
           child: EditorialSheetContainer(
             isDialog: isDialog,
             title: '快速跳页',
-            subtitle: '拖动刻度标尺定位目标页码',
+            subtitle: ranges.isEmpty
+                ? '拖动刻度标尺定位目标页码'
+                : '已加载第 ${ranges.join('、')} 页',
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,

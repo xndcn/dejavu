@@ -11,13 +11,17 @@ import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/content_view.dart';
 import 'package:dejavu/features/reader/post_image.dart';
+import 'package:dejavu/features/reader/thread_minimap_scrubber.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -25,7 +29,7 @@ import 'package:super_sliver_list/super_sliver_list.dart';
 
 import 'support/image_fixtures.dart';
 
-class _MultiPageAdapter implements ForumAdapter {
+class _MultiPageAdapter implements FavoriteForumAdapter {
   _MultiPageAdapter(this.pages);
 
   final Map<int, ThreadPage> pages;
@@ -35,7 +39,25 @@ class _MultiPageAdapter implements ForumAdapter {
   @override
   String get displayName => '4D4Y';
   @override
-  Set<ForumCapability> get capabilities => const <ForumCapability>{};
+  Set<ForumCapability> get capabilities => const {ForumCapability.favorites};
+  @override
+  Future<FavoriteThreadsPage> fetchFavoriteThreads({
+    int page = 1,
+    String? pagePath,
+    ForumCancellation? cancellation,
+  }) async =>
+      FavoriteThreadsPage(items: const [], page: page, totalPages: page);
+  @override
+  Future<void> addThreadFavorite(
+    String threadId, {
+    ForumCancellation? cancellation,
+  }) async {}
+  @override
+  Future<void> removeThreadFavorite(
+    String threadId, {
+    String? favId,
+    ForumCancellation? cancellation,
+  }) async {}
   @override
   Stream<SessionState> get sessionChanges => const Stream<SessionState>.empty();
   @override
@@ -80,7 +102,15 @@ class _MultiPageAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
-ThreadPage _buildSyntheticPage(int pageNum, int totalPages, int countPerPage) {
+const _longAuthor = '来自远方的读者与他的超长用户名';
+const _longTitle = '一篇横跨四页的长帖，回滚后仍能看清完整的阅读坐标';
+
+ThreadPage _buildSyntheticPage(
+  int pageNum,
+  int totalPages,
+  int countPerPage, {
+  bool withMedia = true,
+}) {
   final baseFloor = (pageNum - 1) * countPerPage + 1;
   final now = DateTime.utc(2026, 11, 27, 8, 0);
   final posts = List<Post>.generate(countPerPage, (i) {
@@ -89,7 +119,7 @@ ThreadPage _buildSyntheticPage(int pageNum, int totalPages, int countPerPage) {
       id: 'p_${pageNum}_$i',
       sortKey: floor,
       floor: floor,
-      authorName: 'member_$floor',
+      authorName: floor == 2 ? _longAuthor : 'member_$floor',
       authorId: '$floor',
       postedAt: now.add(Duration(minutes: floor)),
       rawHtml: '<p>floor $floor</p>',
@@ -101,13 +131,13 @@ ThreadPage _buildSyntheticPage(int pageNum, int totalPages, int countPerPage) {
             '本段包含多行排印文本以模拟真实社区楼层高度变化。',
           ),
         ]),
-        if (i % 5 == 0)
+        if (withMedia && i % 5 == 0)
           const ImageBlock(
             url: 'https://example.com/photo.jpg',
             width: 800,
             height: 450,
           ),
-        if (i % 7 == 0)
+        if (withMedia && i % 7 == 0)
           const EmbedBlock(
             kind: EmbedKind.video,
             platform: VideoPlatform.bilibili,
@@ -121,114 +151,455 @@ ThreadPage _buildSyntheticPage(int pageNum, int totalPages, int countPerPage) {
   return ThreadPage(
     threadId: 'perf_thread',
     boardId: '2',
-    title: '150 楼长帖连续滚动与前插锚点性能基准',
+    title: _longTitle,
     page: pageNum,
     totalPages: totalPages,
     posts: posts,
   );
 }
 
+Future<DejavuDatabase> _pumpPagedReader(
+  WidgetTester tester,
+  Map<int, ThreadPage> pages, {
+  required Size size,
+  int initialPage = 1,
+  double scale = 1,
+  bool reduceMotion = false,
+  DejavuThemeTokens tokens = DejavuThemeTokens.xuanPaper,
+}) async {
+  SharedPreferences.setMockInitialValues(<String, Object>{});
+  final prefs = await SharedPreferences.getInstance();
+  final db = DejavuDatabase(NativeDatabase.memory());
+  final tmp = Directory.systemTemp.createTempSync('dejavu_perf_test_');
+
+  final adapter = _MultiPageAdapter(pages);
+  final scheduler = RequestScheduler(
+    minSpacing: Duration.zero,
+    maxSpacing: Duration.zero,
+  );
+  final repo = ForumRepository(
+    adapter: adapter,
+    db: db,
+    scheduler: scheduler,
+    reparser: const DiscuzIsolateReparser(useIsolate: false),
+  );
+  final deps = AppDependencies(
+    adapter: adapter,
+    database: db,
+    scheduler: scheduler,
+    repository: repo,
+    prefetcher: Prefetcher(repo),
+    summaryStore: DriftSummaryStore(db),
+    hotRadarStore: DriftHotRadarStore(db),
+    dailyDigestStore: DriftDailyDigestStore(db),
+    usageLedger: DriftUsageLedger(db),
+    cacheEvictor: CacheEvictor(db),
+    historyPruner: HistoryPruner(db),
+    avatarCache: AvatarDiskCache(tmp),
+    prefs: prefs,
+    secretStore: MemorySecretStore(),
+  );
+  addTearDown(() {
+    scheduler.close();
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  tester.view.devicePixelRatio = 1;
+  tester.view.physicalSize = size;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [
+        appDependenciesProvider.overrideWithValue(deps),
+        appSettingsProvider.overrideWith(
+          () => AppSettingsController(
+            prefs: prefs,
+            initialSecretStore: deps.secretStore,
+          ),
+        ),
+      ],
+      child: Consumer(
+        builder: (context, ref, home) {
+          final settings = ref.watch(appSettingsProvider);
+          return MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              settings.themePreference == DejavuThemePreference.xuanQi
+                  ? DejavuThemeTokens.xuanQi
+                  : tokens,
+              bodyFontSize: settings.bodyFontSize,
+              readingRhythm: settings.readingRhythm,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                disableAnimations: reduceMotion,
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: child!,
+            ),
+            home: home,
+          );
+        },
+        child: Scaffold(
+          body: LayoutBuilder(
+            builder: (context, constraints) => ThreadReaderPane(
+              onBack: () {},
+              onOpenAiSummary: () {},
+              selection: ThreadSelection(
+                threadId: 'perf_thread',
+                locator: PageNumber(initialPage),
+                initialTitle: pages[initialPage]!.title,
+                boardId: '2',
+              ),
+              isWide: constraints.maxWidth >= 760,
+              imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
+                color: const Color(0xFFCCCCCC),
+                child: SizedBox(width: w, height: h),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  for (var i = 0; i < 4; i++) {
+    await tester.pump(const Duration(milliseconds: 30));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 25)),
+    );
+  }
+  await tester.pump();
+
+  return db;
+}
+
+Future<void> _closePagedReader(WidgetTester tester, DejavuDatabase db) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await tester.pump(const Duration(milliseconds: 50));
+  await tester.runAsync(db.close);
+}
+
+Map<int, ThreadPage> _fourPages() => {
+  for (var n = 1; n <= 4; n++)
+    n: _buildSyntheticPage(n, 4, 12, withMedia: false),
+};
+
 void main() {
+  final masthead = find.byKey(const Key('reader_masthead'));
+  final toolbar = find.byKey(const Key('reader_header_toolbar'));
+  final ribbon = find.byKey(const Key('reader_header_title_ribbon'));
+  final scrubber = find.byKey(const Key('reader_page_scrubber_trigger'));
+  final canvas = find.byType(CustomScrollView);
+  final progress = find.byType(ReadingProgressHairline);
+
+  testWidgets(
+    'Masthead follows pages 1–2–1 after auto-loading without replacing the canvas',
+    (tester) async {
+      final db = await _pumpPagedReader(
+        tester,
+        _fourPages(),
+        size: const Size(390, 800),
+      );
+      await tester.pumpAndSettle();
+      final controller = tester.widget<CustomScrollView>(canvas).controller!;
+      final list = tester
+          .widget<SuperSliverList>(find.byType(SuperSliverList))
+          .listController!;
+      ThreadMinimapOverlay minimap() =>
+          tester.widget(find.byType(ThreadMinimapOverlay));
+      void checkPage(int page) {
+        expect(
+          find.descendant(of: scrubber, matching: find.text('第 $page / 4 页')),
+          findsOneWidget,
+        );
+        expect(minimap().currentPage, page);
+      }
+
+      void checkInset() {
+        expect(
+          minimap().mobileTopInset,
+          closeTo(tester.getBottomLeft(progress).dy, .01),
+        );
+      }
+
+      expect(ribbon, findsNothing);
+      expect(tester.getSize(toolbar).height, 44);
+      checkPage(1);
+      checkInset();
+
+      // Cross the 200px auto-load threshold, then use only resident pages.
+      controller.jumpTo(controller.position.maxScrollExtent - 50);
+      await tester.pumpAndSettle();
+      expect(list.numberOfItems, 24);
+      checkPage(1);
+      final original = tester.widget<CustomScrollView>(canvas);
+      final before = tester.widget<ReadingProgressHairline>(progress).progress;
+      list.jumpToItem(index: 14, scrollController: controller, alignment: 0);
+      await tester.pumpAndSettle();
+      checkPage(2);
+      expect(
+        tester.widget<ReadingProgressHairline>(progress).progress,
+        greaterThan(before),
+      );
+      expect(tester.widget<CustomScrollView>(canvas), same(original));
+
+      // Hide both tiers, then scroll back across the page boundary to reveal them.
+      await tester.drag(canvas, const Offset(0, -180));
+      await tester.pumpAndSettle();
+      expect(masthead, findsNothing);
+      expect(tester.getTopLeft(canvas).dy, 2);
+      list.jumpToItem(index: 8, scrollController: controller, alignment: 0);
+      await tester.pumpAndSettle();
+      await tester.drag(canvas, const Offset(0, 110));
+      await tester.pumpAndSettle();
+      expect(controller.offset, greaterThan(130));
+      checkPage(1);
+      checkInset();
+      expect(find.textContaining('1–2'), findsNothing);
+      expect(tester.widget<CustomScrollView>(canvas), same(original));
+      expect(tester.getSize(toolbar).height, 44);
+      expect(tester.getSize(ribbon).width, 390);
+      expect(tester.getSize(ribbon).height, inInclusiveRange(27, 30));
+      expect(tester.getTopLeft(ribbon).dy, tester.getBottomLeft(toolbar).dy);
+      expect(tester.getBottomLeft(ribbon).dy, tester.getTopLeft(progress).dy);
+      expect(
+        find.descendant(
+          of: masthead,
+          matching: find.textContaining(RegExp('楼|#')),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: masthead, matching: find.byType(Wrap)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: ribbon, matching: find.byTooltip(_longTitle)),
+        findsOneWidget,
+      );
+      final title = tester.widget<Text>(
+        find.descendant(of: ribbon, matching: find.text(_longTitle)),
+      );
+      expect(title.maxLines, 1);
+      expect(title.overflow, TextOverflow.ellipsis);
+      final offset = controller.offset;
+      await tester.tap(ribbon);
+      await tester.pumpAndSettle();
+      expect(controller.offset, offset);
+
+      controller.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(ribbon, findsNothing);
+      checkInset();
+      final top = tester.getTopLeft(canvas).dy;
+      controller.jumpTo(180);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 40));
+      expect(tester.getTopLeft(canvas).dy, greaterThan(top));
+      expect(
+        tester.getTopLeft(canvas).dy,
+        lessThan(tester.getBottomLeft(ribbon).dy + 2),
+      );
+      await tester.pumpAndSettle();
+      checkInset();
+      expect(tester.widget<CustomScrollView>(canvas), same(original));
+
+      await tester.tap(find.byKey(const Key('reader_find_toggle_btn')));
+      await tester.pumpAndSettle();
+      expect(
+        minimap().mobileTopInset,
+        closeTo(tester.getTopLeft(canvas).dy, .01),
+      );
+      await tester.tap(find.byKey(const Key('reader_find_close_btn')));
+      await tester.pumpAndSettle();
+      checkInset();
+      await tester.tap(scrubber);
+      await tester.pumpAndSettle();
+      expect(find.text('已加载第 1–2 页'), findsOneWidget);
+      expect(find.text('跳至第 1 页'), findsOneWidget);
+      expect(find.text('#1 – #12 楼'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await _closePagedReader(tester, db);
+    },
+  );
+
+  for (final tokens in DejavuThemeTokens.builtInThemes) {
+    testWidgets(
+      'Masthead fits 320dp at 1.5x for all, OP and long author in ${tokens.bgCanvas}',
+      (tester) async {
+        final db = await _pumpPagedReader(
+          tester,
+          _fourPages(),
+          size: const Size(320, 900),
+          tokens: tokens,
+          scale: 1.5,
+          reduceMotion: true,
+        );
+        await tester.pumpAndSettle();
+        final controller = tester.widget<CustomScrollView>(canvas).controller!;
+        final filter = find.byKey(const Key('reader_view_filter_button'));
+        final clear = find.byKey(const Key('reader_view_filter_clear_btn'));
+        final search = find.byKey(const Key('reader_find_toggle_btn'));
+        final pageLabel = find.text('第 1 / 4 页');
+        void checkToolbar() {
+          expect(tester.getSize(toolbar).height, 44);
+          expect(tester.getRect(search).right, 310);
+          expect(tester.getSize(filter).shortestSide, greaterThanOrEqualTo(32));
+          expect(
+            find.byKey(const Key('reader_thread_favorite_btn')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('reader_typography_button')),
+            findsOneWidget,
+          );
+          expect(find.byTooltip('返回'), findsOneWidget);
+          final text = tester.widget<Text>(pageLabel);
+          expect(text.maxLines, 1);
+          expect(text.style!.fontSize, 11.5);
+          expect(text.style!.color, tokens.inkSecondary);
+          final chevron = find.descendant(
+            of: scrubber,
+            matching: find.byIcon(FLucideIcons.chevronsUpDown),
+          );
+          expect(tester.widget<Icon>(chevron).color, tokens.inkMuted);
+          expect(
+            tester.getTopLeft(chevron).dx - tester.getTopRight(pageLabel).dx,
+            closeTo(3, .1),
+          );
+          expect(tester.takeException(), isNull);
+        }
+
+        checkToolbar();
+        expect(
+          find.descendant(
+            of: filter,
+            matching: find.byIcon(FLucideIcons.listFilter),
+          ),
+          findsOneWidget,
+        );
+        controller.jumpTo(180);
+        await tester.pump();
+        expect(
+          tester.getBottomLeft(ribbon).dy + 2,
+          tester.getTopLeft(canvas).dy,
+        );
+        final title = tester.widget<Text>(
+          find.descendant(of: ribbon, matching: find.text(_longTitle)),
+        );
+        expect(title.style!.color, tokens.inkPrimary);
+        expect(
+          contrastRatio(tokens.inkPrimary, tokens.bgSurface),
+          greaterThanOrEqualTo(7),
+        );
+        for (final ink in [tokens.inkSecondary, tokens.inkMuted]) {
+          expect(
+            contrastRatio(ink, tokens.bgSurface),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+        checkToolbar();
+        // A shorter filtered list can correct the offset during layout,
+        // without issuing any user scroll notifications.
+        await tester.tap(filter);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('reader_view_filter_option_op')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: filter, matching: find.text('楼主')),
+          findsOneWidget,
+        );
+        checkToolbar();
+        expect(controller.offset, 0);
+        expect(ribbon, findsNothing);
+        await tester.tap(clear);
+        await tester.pumpAndSettle();
+        expect(controller.offset, closeTo(180, .5));
+        expect(ribbon, findsOneWidget);
+        final avatar = find.byKey(const Key('floor_avatar_p_1_1'));
+        await tester.ensureVisible(avatar);
+        await tester.pumpAndSettle();
+        await tester.tap(avatar.hitTestable().first);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('member_dossier_only_author')));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('只看 $_longAuthor'), findsOneWidget);
+        expect(clear, findsOneWidget);
+        checkToolbar();
+        await _closePagedReader(tester, db);
+      },
+    );
+  }
+
+  testWidgets('Last page footer clears the visible thumb dock and safe area', (
+    tester,
+  ) async {
+    tester.view.padding = const FakeViewPadding(bottom: 24);
+    final db = await _pumpPagedReader(
+      tester,
+      _fourPages(),
+      size: const Size(320, 720),
+      scale: 1.5,
+      initialPage: 4,
+    );
+    await tester.pumpAndSettle();
+    final scroll = tester.widget<CustomScrollView>(canvas).controller!;
+    for (var i = 0; i < 4; i++) {
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      if (scroll.position.extentAfter < .5) break;
+    }
+    expect(scroll.position.extentAfter, lessThan(.5));
+    expect(
+      tester.getBottomLeft(find.text('— 全帖完 · 共 4 页 —')).dy,
+      lessThanOrEqualTo(
+        tester.getTopLeft(find.byType(BottomChromeScrim)).dy + .5,
+      ),
+    );
+    expect(tester.getSize(toolbar).height, 44);
+    await _closePagedReader(tester, db);
+  });
+
+  testWidgets('Masthead stays on one 42px line on a landscape phone', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final db = await _pumpPagedReader(
+      tester,
+      _fourPages(),
+      size: const Size(800, 360),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      DejavuLayoutProfile.of(tester.element(canvas)).isPhoneLandscape,
+      isTrue,
+    );
+    final controller = tester.widget<CustomScrollView>(canvas).controller!;
+    controller.jumpTo(240);
+    await tester.pumpAndSettle();
+    expect(ribbon, findsNothing);
+    expect(tester.getSize(masthead).height, 42);
+    expect(tester.getTopLeft(canvas).dy, 44);
+    expect(find.text('第 1 / 4 页'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _closePagedReader(tester, db);
+  });
+
   testWidgets(
     'Prepending page 1 above anchored page 2 converges viewport anchor within <= 0.5px drift and handles 150-post fling smoothly',
     (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      final prefs = await SharedPreferences.getInstance();
-      final db = DejavuDatabase(NativeDatabase.memory());
-      final tmp = Directory.systemTemp.createTempSync('dejavu_perf_test_');
-
       final pages = <int, ThreadPage>{
         1: _buildSyntheticPage(1, 3, 50),
         2: _buildSyntheticPage(2, 3, 50),
         3: _buildSyntheticPage(3, 3, 50),
       };
-      final adapter = _MultiPageAdapter(pages);
-      final scheduler = RequestScheduler(
-        minSpacing: Duration.zero,
-        maxSpacing: Duration.zero,
+      final db = await _pumpPagedReader(
+        tester,
+        pages,
+        size: const Size(960, 800),
+        initialPage: 2,
       );
-      final repo = ForumRepository(
-        adapter: adapter,
-        db: db,
-        scheduler: scheduler,
-        reparser: const DiscuzIsolateReparser(useIsolate: false),
-      );
-      final deps = AppDependencies(
-        adapter: adapter,
-        database: db,
-        scheduler: scheduler,
-        repository: repo,
-        prefetcher: Prefetcher(repo),
-        summaryStore: DriftSummaryStore(db),
-        hotRadarStore: DriftHotRadarStore(db),
-        dailyDigestStore: DriftDailyDigestStore(db),
-        usageLedger: DriftUsageLedger(db),
-        cacheEvictor: CacheEvictor(db),
-        historyPruner: HistoryPruner(db),
-        avatarCache: AvatarDiskCache(tmp),
-        prefs: prefs,
-        secretStore: MemorySecretStore(),
-      );
-      addTearDown(() {
-        scheduler.close();
-        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-      });
-
-      await tester.binding.setSurfaceSize(const Size(960, 800));
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            appDependenciesProvider.overrideWithValue(deps),
-            appSettingsProvider.overrideWith(
-              () => AppSettingsController(
-                prefs: prefs,
-                initialSecretStore: deps.secretStore,
-              ),
-            ),
-          ],
-          child: Consumer(
-            builder: (context, ref, home) {
-              final settings = ref.watch(appSettingsProvider);
-              return MaterialApp(
-                theme: DejavuThemeFactory.materialTheme(
-                  settings.themePreference == DejavuThemePreference.xuanQi
-                      ? DejavuThemeTokens.xuanQi
-                      : DejavuThemeTokens.xuanPaper,
-                  bodyFontSize: settings.bodyFontSize,
-                  readingRhythm: settings.readingRhythm,
-                ),
-                home: home,
-              );
-            },
-            child: Scaffold(
-              body: LayoutBuilder(
-                builder: (context, constraints) => ThreadReaderPane(
-                  selection: const ThreadSelection(
-                    threadId: 'perf_thread',
-                    locator: PageNumber(2),
-                    initialTitle: '150 楼长帖连续滚动与前插锚点性能基准',
-                    boardId: '2',
-                  ),
-                  isWide: constraints.maxWidth >= 760,
-                  imageWidgetBuilder: (ctx, block, w, h) => ColoredBox(
-                    color: const Color(0xFFCCCCCC),
-                    child: SizedBox(width: w, height: h),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      for (var i = 0; i < 4; i++) {
-        await tester.pump(const Duration(milliseconds: 30));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 25)),
-        );
-      }
-      await tester.pump();
-
       // Anchor on page 2 first floor (#51)
       final anchorFinder = find.textContaining('#51');
       expect(anchorFinder, findsWidgets);
@@ -245,8 +616,8 @@ void main() {
         }
       }
 
-      // Page 1 header indicator confirms pages 1–2 loaded while #51 stayed pinned!
-      expect(find.text('第 1–2 / 3 页'), findsOneWidget);
+      // The divider preceding #51 is part of the second page.
+      expect(find.text('第 2 / 3 页'), findsOneWidget);
       final afterTop = tester.getTopLeft(anchorFinder.first).dy;
       final driftPx = (afterTop - beforeTop).abs();
       expect(
@@ -259,6 +630,11 @@ void main() {
       final canvas = find.byType(CustomScrollView);
       final controller = tester.widget<CustomScrollView>(canvas).controller!;
       final originalOffset = controller.offset;
+      final anchoredCanvas = tester.widget<CustomScrollView>(canvas);
+      controller.jumpTo(originalOffset - 80);
+      await tester.pumpAndSettle();
+      expect(find.text('第 1 / 3 页'), findsOneWidget);
+      expect(tester.widget<CustomScrollView>(canvas), same(anchoredCanvas));
       controller.jumpTo(originalOffset + 160);
       await tester.pump();
       final initialProgress = tester
@@ -295,12 +671,18 @@ void main() {
         find.byType(SuperSliverList),
       );
       final firstVisibleFloor = sliver.listController!.visibleRange!.$1 + 1;
-      expect(find.text(' · $firstVisibleFloor 楼'), findsOneWidget);
+      expect(find.text(' · $firstVisibleFloor 楼'), findsNothing);
+      expect(find.text('第 2 / 3 页'), findsOneWidget);
 
       final post = pages.values
           .expand((page) => page.posts)
           .firstWhere((post) => post.floor == firstVisibleFloor);
       final header = find.byKey(ValueKey('floor_header_${post.id}'));
+      final pinned = find.byKey(ValueKey('pinned_floor_header_${post.id}'));
+      expect(
+        find.descendant(of: pinned, matching: find.text('#$firstVisibleFloor')),
+        findsOneWidget,
+      );
       final anchorY = tester.getTopLeft(header).dy;
       await tester.tap(find.byKey(const Key('reader_typography_button')));
       await tester.pumpAndSettle();
@@ -349,6 +731,7 @@ void main() {
       final secondFloor = find.byKey(
         ValueKey('floor_header_${pages[1]!.posts[1].id}'),
       );
+      expect(find.text('第 1 / 3 页'), findsOneWidget);
       final beforeReflow = tester.getTopLeft(secondFloor).dy;
       final settings = ProviderScope.containerOf(
         tester.element(canvas),
@@ -367,7 +750,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // On phones the stepper stays under the thumb during its own scroll.
-      await tester.binding.setSurfaceSize(const Size(412, 840));
+      tester.view.physicalSize = const Size(412, 840);
       await tester.pumpAndSettle();
       final stepper = find
           .byKey(const Key('mobile_floor_stepper'))
@@ -408,10 +791,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.takeException(), isNull);
 
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(milliseconds: 50));
-      await tester.runAsync(() => db.close());
-      await tester.binding.setSurfaceSize(null);
+      await _closePagedReader(tester, db);
     },
   );
 
