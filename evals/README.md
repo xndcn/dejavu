@@ -31,7 +31,7 @@ export OPENAI_API_KEY="$(tr -d '\r\n' < "$HOME/.local/share/com.dejavu.reader.de
 run="$LAB/runs/$(date +%Y%m%d-%H%M%S)"
 python -m dejavu_eval.tasks --tier public --log-dir "$run" --concurrency 4
 python -m dejavu_eval.tasks --tier private --epochs 2 --concurrency 4
-python -m dejavu_eval.tasks --feature summary,qa --judge-mode api --judge-model openai/gpt-6.1-terra
+python -m dejavu_eval.tasks --feature summary,qa --judge-mode api --judge-model anthropic/claude-sonnet-4-5
 unset OPENAI_API_KEY
 # 将独立评审的 verdict.json 放回相应包后再运行
 python -m dejavu_eval.import_verdicts "$run" --author independent-review-panel
@@ -39,7 +39,7 @@ python -m dejavu_eval.report "$run"/*.eval
 inspect view --host 127.0.0.1 --log-dir "$run"
 ```
 
-- CLI 调用 Inspect 官方 eval。mockllm/model 仅占用 Inspect 的模型参数位，solver 不调用它。被测模型由 Dart 生产 Provider 调用，默认 gpt-6.1-terra，通用输出上限 3200。微摘要、划词与追问刷新遵循生产专用额度。程序和独立评审均通过才记为成功。API 模式由 Inspect 原生 judge 读取同一 rubric 与 schema。
+- CLI 调用 Inspect 官方 eval。mockllm/model 仅占用 Inspect 的模型参数位，solver 不调用它。被测模型由 Dart 生产 Provider 调用，默认 gpt-6.1-terra，通用输出上限 3200。微摘要、划词与追问刷新遵循生产专用额度。程序和独立评审均通过才记为成功。API 模式须显式指定异构 `--judge-model`（同模型自评默认拦截，确需调试可加 `--allow-self-judge`），由 Inspect 原生 judge 读取同一 rubric 与 schema。
 - `--suite` 接收 YAML 或目录，`--feature` 和 `--ids` 可传逗号列表。双臂比较只在 agent 模式使用 `--compare-models A,B` 或 `--compare-prompts a.yaml,b.yaml`，提示文件为提示键到附加指令的映射。不要把派发目录以外的映射、代码、日志或开发上下文交给审稿人。每个顺序单独新建无历史子 Agent，按[协议](AGENT_JUDGE_PROTOCOL.md)给分。审稿时间相同的核证命令为 `python -m dejavu_eval.verify "$packet" 1 --sql "SELECT ..."` 或 `--sh "cat /threads/.../posts.md"`。编号从 1 起。核证装载同一时刻可用的完整投影，不代表被测 Agent 已读过那些楼层。
 - 题目由 [公开 YAML](suites/public/) 示范。可指定 seed、atUtc、persona、profiles、imageFixtures、latencyMs、budget、promptOverride 和 steps。直接调用可用 `echo '{"synthetic":true,"steps":[{"sql":{"query":"SELECT COUNT(*) FROM v_posts"}}]}' | tool/.eval_cache/bundle/bin/eval_driver`。外部 snapshotPath 用绝对路径，另传 `--log-dir "$LAB/runs"`。路径拒绝退出 2。自定义 baseUrl 须另设同值 DEJAVU_EVAL_ENDPOINT，切勿向不受信的端点发送凭证。
 - 私有快照只有在明确授权的实验中可交给指定模型。检查器不会自动把原文变成可公开数据。禁止提交原始语料、题目、昵称、调试包、日志、密钥、Cookie 或虚拟环境。禁止把 inspect view 暴露到公网。不要启用 traceback-locals。

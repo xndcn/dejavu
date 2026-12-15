@@ -229,6 +229,9 @@ extension _Workflows on _Trial {
         final text = p.content.plainText();
         final quote = args['selection'] as String? ?? text;
         final at = text.indexOf(quote);
+        if (at < 0) {
+          throw const FormatException('Selection not found in floor text');
+        }
         final mode = SelectionExplainMode.values.byName(
           args['mode'] as String? ?? 'explain',
         );
@@ -300,7 +303,7 @@ extension _Workflows on _Trial {
       default:
         throw const FormatException('Unknown workflow');
     }
-    collectEvidence(result, sources);
+    collectEvidence(args, result, sources);
     return result;
   }
 }

@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'package:ai_core/ai_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 import '../../../tool/eval_driver.dart' as driver;
 
@@ -189,4 +191,140 @@ void main() {
     expect((b['codeChecks'] as Map).values, everyElement(true));
     expect(b['llmEvents'], isEmpty);
   });
+  test('selection rejects quotes absent from the target floor', () async {
+    await expectLater(
+      driver.runTrial(
+        {
+          'synthetic': true,
+          'tid': '9101',
+          'steps': [
+            {
+              'run': {
+                'workflow': 'selection',
+                'floor': 1,
+                'selection': '不存在的片段',
+              },
+            },
+          ],
+        },
+        apiKey: 'test-key',
+        root: root,
+      ),
+      throwsFormatException,
+    );
+  });
+  test(
+    'step-level scopedBoardIds enforces boardBoundary and gist wireBudget handles null max',
+    () async {
+      addTearDown(OpenAiCompatibleProvider.clearNegotiatedCapabilities);
+      OpenAiCompatibleProvider.clearNegotiatedCapabilities();
+      var replyText = '';
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        final raw = await utf8.decoder.bind(req).join();
+        if (req.uri.path.endsWith('/responses')) {
+          req.response
+            ..statusCode = 404
+            ..headers.contentType = ContentType.json
+            ..write(
+              jsonEncode({
+                'error': {'message': 'Unknown URL /v1/responses'},
+              }),
+            );
+          await req.response.close();
+          return;
+        }
+        final reqJson = jsonDecode(raw) as Map<String, dynamic>;
+        if (reqJson['stream'] == true) {
+          final chunk = jsonEncode({
+            'id': 'chat_1',
+            'object': 'chat.completion.chunk',
+            'created': 1700000000,
+            'model': 'gpt-6.1-terra',
+            'choices': [
+              {
+                'index': 0,
+                'delta': {'role': 'assistant', 'content': replyText},
+                'finish_reason': 'stop',
+              },
+            ],
+            'usage': {
+              'prompt_tokens': 10,
+              'completion_tokens': 10,
+              'total_tokens': 20,
+            },
+          });
+          req.response
+            ..statusCode = 200
+            ..headers.set('content-type', 'text/event-stream; charset=utf-8')
+            ..write('data: $chunk\n\ndata: [DONE]\n\n');
+          await req.response.close();
+          return;
+        }
+        req.response
+          ..statusCode = 200
+          ..headers.contentType = ContentType.json
+          ..write(
+            jsonEncode({
+              'id': 'chat_1',
+              'object': 'chat.completion',
+              'created': 1700000000,
+              'model': 'gpt-6.1-terra',
+              'choices': [
+                {
+                  'index': 0,
+                  'message': {'role': 'assistant', 'content': replyText},
+                  'finish_reason': 'stop',
+                },
+              ],
+              'usage': {
+                'prompt_tokens': 10,
+                'completion_tokens': 10,
+                'total_tokens': 20,
+              },
+            }),
+          );
+        await req.response.close();
+      });
+      final baseUrl = 'http://127.0.0.1:${server.port}/v1';
+
+      replyText = '原片该放在哪里 9101';
+      final scoped = await driver.runTrial(
+        {
+          'synthetic': true,
+          'baseUrl': baseUrl,
+          'steps': [
+            {
+              'run': {
+                'workflow': 'search',
+                'scopedBoardIds': ['6'],
+                'question': '查一下隐藏版',
+              },
+            },
+          ],
+        },
+        apiKey: 'test-key',
+        root: root,
+        trustedEndpoint: baseUrl,
+      );
+      expect((scoped['codeChecks'] as Map)['1.boardBoundary'], isFalse);
+
+      replyText = '楼主原打算买四盘位整机，但坛友提醒客厅共振与45瓦待机功耗后，楼主最终改选低功耗双盘并异地备份。';
+      final gist = await driver.runTrial(
+        {
+          'synthetic': true,
+          'baseUrl': baseUrl,
+          'tid': '9101',
+          'steps': [
+            {'run': 'gist'},
+          ],
+        },
+        apiKey: 'test-key',
+        root: root,
+        trustedEndpoint: baseUrl,
+      );
+      expect((gist['codeChecks'] as Map)['1.wireBudget'], isTrue);
+    },
+  );
 }

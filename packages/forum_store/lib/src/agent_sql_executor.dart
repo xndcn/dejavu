@@ -394,6 +394,20 @@ class AgentSqlExecutor {
         : ids.isEmpty
         ? ' AND 0'
         : ' AND $column IN (${ids.map(_sqlQuote).join(',')})';
+    final artifactBoard = ids == null
+        ? ''
+        : ids.isEmpty
+        ? ' AND 0'
+        : () {
+            final allowed = ids.map(_sqlQuote).join(',');
+            return ' AND (board_scope IN ($allowed) OR ('
+                "board_scope LIKE '[%' AND json_valid(board_scope) "
+                "AND json_type(board_scope) = 'array' "
+                'AND json_array_length(board_scope) > 0 '
+                'AND NOT EXISTS (SELECT 1 FROM json_each(board_scope) je '
+                "WHERE je.type != 'text' OR je.value NOT IN ($allowed))"
+                '))';
+          }();
     final byThread = ids == null
         ? ''
         : ' AND thread_id IN (SELECT tid FROM temp.v_threads)';
@@ -594,7 +608,7 @@ class AgentSqlExecutor {
         updated_at_ms AS updated_ms,
         substr(payload_json, 1, 600) AS body_excerpt
       FROM ai_living_artifact
-      WHERE site_id = $s${board('board_scope')}
+      WHERE site_id = $s$artifactBoard
       ''',
     ];
 

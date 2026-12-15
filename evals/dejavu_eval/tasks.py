@@ -9,7 +9,7 @@ from inspect_ai import Task, task, eval as inspect_eval
 from inspect_ai.dataset import Sample
 from . import BASE, ROOT, LAB, guard, safe
 from .driver import dart_driver
-from .scorers import code_grader, blind_judge
+from .scorers import code_grader, blind_judge, check_judge_model
 from .packets import export
 
 
@@ -47,8 +47,21 @@ def cases(tier, suite=None, feature=None, ids=None):
 
 
 @task
-def dejavu(data, log_dir, judge_mode="agent", judge_model="openai/gpt-6.1-terra"):
+def dejavu(
+    data,
+    log_dir,
+    judge_mode="agent",
+    judge_model=None,
+    allow_self_judge=False,
+):
     guard(log_dir)
+    if judge_mode == "api":
+        for c in data:
+            check_judge_model(
+                c.get("model") or "gpt-6.1-terra",
+                judge_model,
+                allow_self_judge=allow_self_judge,
+            )
     return Task(
         dataset=[
             Sample(
@@ -57,7 +70,7 @@ def dejavu(data, log_dir, judge_mode="agent", judge_model="openai/gpt-6.1-terra"
             for c in data
         ],
         solver=dart_driver(str(log_dir)),
-        scorer=[code_grader(), blind_judge(judge_mode, judge_model)],
+        scorer=[code_grader(), blind_judge(judge_mode, judge_model, allow_self_judge)],
     )
 
 
@@ -78,7 +91,8 @@ def main():
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--model", default="gpt-6.1-terra")
     p.add_argument("--judge-mode", choices=["agent", "api"], default="agent")
-    p.add_argument("--judge-model", default="openai/gpt-6.1-terra")
+    p.add_argument("--judge-model", default=None)
+    p.add_argument("--allow-self-judge", action="store_true")
     a = p.parse_args()
     try:
         out = guard(
@@ -105,8 +119,17 @@ def main():
             )
             if len(arms) != 2 or arms[0] == arms[1]:
                 raise ValueError("Expected two different arms")
-    except (OSError, ValueError, yaml.YAMLError, KeyError):
-        p.error("Unsafe log directory, invalid dataset or comparison")
+        if a.judge_mode == "api":
+            for m, _ in arms:
+                check_judge_model(
+                    m, a.judge_model, allow_self_judge=a.allow_self_judge
+                )
+    except (OSError, ValueError, yaml.YAMLError, KeyError) as exc:
+        p.error(
+            str(exc)
+            if isinstance(exc, ValueError) and "judge" in str(exc).lower()
+            else "Unsafe log directory, invalid dataset or comparison"
+        )
     out.mkdir(mode=0o700, parents=True, exist_ok=True)
     if any(out.iterdir()):
         p.error("Use an empty run directory")
@@ -125,7 +148,13 @@ def main():
             for c in data
         ]
         logs += inspect_eval(
-            dejavu(samples, str(out), a.judge_mode, a.judge_model),
+            dejavu(
+                samples,
+                str(out),
+                a.judge_mode,
+                a.judge_model,
+                a.allow_self_judge,
+            ),
             model="mockllm/model",
             epochs=a.epochs,
             max_samples=a.concurrency,

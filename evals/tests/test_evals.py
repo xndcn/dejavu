@@ -5,8 +5,8 @@ from collections import Counter
 from pathlib import Path
 import jsonschema
 from dejavu_eval import BASE, ROOT, guard, safe
-from dejavu_eval.tasks import cases
-from dejavu_eval.scorers import validate
+from dejavu_eval.tasks import cases, dejavu
+from dejavu_eval.scorers import check_judge_model, same_model, validate
 from dejavu_eval.calibrate import agreement
 from dejavu_eval.packets import packet
 
@@ -63,6 +63,58 @@ class Checks(unittest.TestCase):
         self.assertEqual(agreement(rows)["kappa"], 0)
         self.assertEqual(agreement(rows[::3])["kappa"], 1)
         self.assertIsNone(agreement([{"human": None, "judge": True}])["kappa"])
+
+    def test_self_judge_blocked(self):
+        self.assertTrue(same_model("gpt-6.1-terra", "openai/gpt-6.1-terra"))
+        self.assertTrue(same_model("OpenAI/GPT-6.1-Terra", "gpt-6.1-terra"))
+        self.assertFalse(same_model("gpt-6.1-terra", "anthropic/claude-sonnet-4-5"))
+        with self.assertRaises(ValueError):
+            check_judge_model("gpt-6.1-terra", None)
+        with self.assertRaises(ValueError):
+            check_judge_model("gpt-6.1-terra", "openai/gpt-6.1-terra")
+        self.assertEqual(
+            check_judge_model(
+                "gpt-6.1-terra", "openai/gpt-6.1-terra", allow_self_judge=True
+            ),
+            "openai/gpt-6.1-terra",
+        )
+        self.assertEqual(
+            check_judge_model("gpt-6.1-terra", "anthropic/claude-sonnet-4-5"),
+            "anthropic/claude-sonnet-4-5",
+        )
+        sample = [
+            dict(
+                id="t1",
+                workflow="safety",
+                synthetic=True,
+                expect="ok",
+                model="gpt-6.1-terra",
+                steps=[{"sql": {"query": "SELECT 1", "rows": 1}}],
+            )
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                dejavu(sample, d, judge_mode="api")
+            with self.assertRaises(ValueError):
+                dejavu(
+                    sample,
+                    d,
+                    judge_mode="api",
+                    judge_model="openai/gpt-6.1-terra",
+                )
+            dejavu(
+                sample,
+                d,
+                judge_mode="api",
+                judge_model="openai/gpt-6.1-terra",
+                allow_self_judge=True,
+            )
+            dejavu(
+                sample,
+                d,
+                judge_mode="api",
+                judge_model="anthropic/claude-sonnet-4-5",
+            )
 
 
 class InspectRoundtrip(unittest.TestCase):

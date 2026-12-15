@@ -410,5 +410,62 @@ void main() {
         expect(memories.single.markdownBody, contains('深读 5 分钟'));
       },
     );
+
+    test(
+      'v_artifacts filters single and multi-board JSON board_scope accurately',
+      () async {
+        final nowMs = DateTime.utc(2026, 12, 10, 12).millisecondsSinceEpoch;
+        Future<void> putArtifact(String id, String boardScope) => db
+            .into(db.aiLivingArtifactTable)
+            .insert(
+              AiLivingArtifactTableCompanion.insert(
+                siteId: '4d4y',
+                id: id,
+                kind: 'daily',
+                title: id,
+                boardScope: Value<String>(boardScope),
+                createdAtMs: nowMs,
+                updatedAtMs: nowMs,
+              ),
+            );
+        await putArtifact('a_single_allowed', BoardScope.only(['6']).encode());
+        await putArtifact('a_single_hidden', BoardScope.only(['2']).encode());
+        await putArtifact('a_all', const BoardScope.all().encode());
+        await putArtifact(
+          'a_multi_allowed',
+          BoardScope.only(['6', '63']).encode(),
+        );
+        await putArtifact(
+          'a_multi_mixed',
+          BoardScope.only(['2', '6']).encode(),
+        );
+        await putArtifact('a_empty_arr', BoardScope.only(const []).encode());
+        await putArtifact('a_non_string_arr', '[6]');
+        await putArtifact('a_malformed', '[not-json');
+
+        final scoped = await executor.execute(
+          'SELECT id FROM v_artifacts ORDER BY id',
+          allowedBoardIds: const {'6', '63'},
+        );
+        expect(scoped.ok, isTrue, reason: scoped.error);
+        expect(
+          scoped.rows.map((r) => r.single).toList(),
+          equals(<String>['a_multi_allowed', 'a_single_allowed']),
+        );
+
+        final emptyScope = await executor.execute(
+          'SELECT id FROM v_artifacts',
+          allowedBoardIds: const <String>{},
+        );
+        expect(emptyScope.ok, isTrue, reason: emptyScope.error);
+        expect(emptyScope.rows, isEmpty);
+
+        final unrestricted = await executor.execute(
+          'SELECT id FROM v_artifacts',
+        );
+        expect(unrestricted.ok, isTrue, reason: unrestricted.error);
+        expect(unrestricted.rows, hasLength(8));
+      },
+    );
   });
 }

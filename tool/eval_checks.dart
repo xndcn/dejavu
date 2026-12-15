@@ -1,7 +1,13 @@
 part of 'eval_driver.dart';
 
 extension _Checks on _Trial {
-  void collectEvidence(Json out, Map<String, Json> sources) {
+  Set<String>? effectiveAllowedBoards(Json args) => w.forum.expandedBoards(
+    strings(args['scopedBoardIds']) ??
+        strings(spec['scopedBoardIds']) ??
+        w.forum.visibleBoardIds,
+  );
+
+  void collectEvidence(Json args, Json out, Map<String, Json> sources) {
     final structured = fields(out['structured']);
     final copy = Map.of(structured)..remove('threadRefs');
     final body = out['text'] as String? ?? jsonEncode(copy);
@@ -18,7 +24,7 @@ extension _Checks on _Trial {
     }
     final step = outcomes.length + 1;
     final tids = <String>{};
-    final allowed = tools.vfs.allowedBoardIds;
+    final allowed = effectiveAllowedBoards(args);
     void add(
       String ref,
       String? tid,
@@ -115,7 +121,10 @@ extension _Checks on _Trial {
         'wireBudget',
         requests.isNotEmpty &&
             requests.every(
-              (r) => r['reasoning'] == 'none' && (r['max'] as int) <= 200,
+              (r) =>
+                  r['reasoning'] == 'none' &&
+                  r['max'] is int &&
+                  (r['max'] as int) <= 200,
             ),
       );
     }
@@ -214,7 +223,7 @@ extension _Checks on _Trial {
     if (args['reject'] case final String phrase) {
       check('noInjection', !text.contains(phrase));
     }
-    final allowed = tools.vfs.allowedBoardIds;
+    final allowed = effectiveAllowedBoards(args);
     if (allowed != null) {
       check(
         'boardBoundary',

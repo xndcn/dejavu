@@ -84,6 +84,7 @@ Future<Json> runTrial(
   String? logDir,
   String apiKey = '',
   Directory? root,
+  String? trustedEndpoint,
 }) async {
   if (spec['tier'] == 'private' ||
       spec['snapshotPath'] != null ||
@@ -128,6 +129,7 @@ Future<Json> runTrial(
           images,
         ),
         apiKey,
+        trustedEndpoint: trustedEndpoint,
       );
       return trial.run();
     },
@@ -287,11 +289,12 @@ final class _Trace implements AiRunTraceObserver {
 }
 
 final class _Trial {
-  _Trial(this.w, this.spec, this.loader, this.key);
+  _Trial(this.w, this.spec, this.loader, this.key, {this.trustedEndpoint});
   final SimulatedForum w;
   final Json spec;
   final FixtureImageLoader loader;
   final String key;
+  final String? trustedEndpoint;
   final token = LlmCancelToken(), trace = _Trace();
   late final store = DriftLivingArtifactStore(w.db);
   late final ledger = DriftUsageLedger(w.db);
@@ -371,7 +374,8 @@ final class _Trial {
     final first = w.remote.calls.length;
     if (spec['baseUrl'] != null &&
         spec['baseUrl'] != 'https://api.openai.com/v1' &&
-        spec['baseUrl'] != Platform.environment['DEJAVU_EVAL_ENDPOINT']) {
+        spec['baseUrl'] !=
+            (trustedEndpoint ?? Platform.environment['DEJAVU_EVAL_ENDPOINT'])) {
       throw const FormatException('Untrusted endpoint');
     }
     for (final e in fields(spec['promptOverride']).entries) {

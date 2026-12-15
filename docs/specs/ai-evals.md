@@ -21,11 +21,11 @@
 
 ## 分数与私有实验
 
-- [程序评分与 API 评分](../../evals/dejavu_eval/scorers.py) 共享 [题目加载器](../../evals/dejavu_eval/tasks.py) 与 [评审材料](../../evals/dejavu_eval/packets.py)。成对比较在同题同 epoch 生成两个独立匿名顺序。两票都通过才计为通过，双向均严格胜出才计为一胜。分歧和同分单独报告。
+- [程序评分与 API 评分](../../evals/dejavu_eval/scorers.py) 共享 [题目加载器](../../evals/dejavu_eval/tasks.py) 与 [评审材料](../../evals/dejavu_eval/packets.py)。API 模式须显式指定与被测模型不同的 `--judge-model`（自动剥离供应商前缀比对并拦截同模型自评，仅在显式 `--allow-self-judge` 下放行）。成对比较在同题同 epoch 生成两个独立匿名顺序。两票都通过才计为通过，双向均严格胜出才计为一胜。分歧和同分单独报告。
 - [同刻核查](../../evals/dejavu_eval/verify.py) 先核对原始评审包摘要，再读取步骤 UTC。超出采集末端的时钟先装载最后投影，再前进到记录时点。核查不复用被测会话的 /tmp，不发起论坛请求或模型请求。单帖缓存、盲审材料中的调用记录与完整可见快照是不同的证据。
 - [挖掘](../../evals/dejavu_eval/mine_cases.py) 利用楼主追补词、反对词比例、调侃词、同类交易报价、残缺页、多图、跨版成员与相邻三小时窗口生成候选，报价差为未核实提示，不能当作成交价。候选默认未选中。公开、私有题目不得混用 tid 或 uid。
 - [校准](../../evals/dejavu_eval/calibrate.py) 只合并相同 ID 和 epoch 的评审。human 字段留给人工，draft_review 是盲审标注草案。[统计](../../evals/dejavu_eval/report.py) 按领域输出分母和通过数，未完成盲审的日志不生成基线表。回归运行始终新建日志目录。
-- 新增 [FTS 隔离回归](../../packages/forum_store/test/agent_sql_executor_test.dart) 检查裸 MATCH、作用域交错与异常后物理索引恢复。语义行视图 v_posts_fts 返回当前范围的 rowid、tid、post_id、plain_text 与 author_name，全文 MATCH 使用临时 post_cache_fts。
+- 新增 [FTS 隔离回归](../../packages/forum_store/test/agent_sql_executor_test.dart) 检查裸 MATCH、作用域交错、异常后物理索引恢复以及 `v_artifacts` 对单版与多版 JSON 数组 `board_scope` 的精确作用域过滤（仅当全部版块均在允许集合内时放行，`'all'`、混含隐藏版与非法/空数组一律拦截）。语义行视图 v_posts_fts 返回当前范围的 rowid、tid、post_id、plain_text 与 author_name，全文 MATCH 使用临时 post_cache_fts。
 
 ## 调试台回流
 
