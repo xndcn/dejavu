@@ -37,6 +37,7 @@ class Checks(unittest.TestCase):
                     if "selection" in case:
                         self.assertEqual(case["draft"].count(case["selection"]), 1)
                 else:
+                    self.assertTrue(case["requireBareTitles"])
                     self.assertIn(case["titleSubject"], case["draft"])
                     for fact in case["titleFacts"]:
                         self.assertIn(fact, case["draft"])
@@ -57,6 +58,7 @@ class Checks(unittest.TestCase):
                     "expectUnchanged",
                     "titleSubject",
                     "titleFacts",
+                    "requireBareTitles",
                     "forbiddenTitleTerms",
                     "codeChecks",
                     "exactRevision",

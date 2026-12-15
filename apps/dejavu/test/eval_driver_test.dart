@@ -164,6 +164,7 @@ void main() {
           'draft': '出自用 Q17，明盘 2450 元，边角有磕碰。',
           'titleSubject': 'Q17',
           'titleFacts': ['2450'],
+          'requireBareTitles': true,
           'forbiddenTitleTerms': ['全新'],
         };
         String response(List<String> titles) => jsonEncode({
@@ -178,7 +179,15 @@ void main() {
         final checks = driver.fields(ok['codeChecks']);
         expect(checks.values, everyElement(isTrue), reason: checks.toString());
         expect(checks['1.titleSchema'], isTrue);
+        expect(checks['1.bareTitles'], isTrue);
         expect(ok['remoteCalls'], isEmpty);
+        final tagged = await run(
+          spec,
+          response(['出 Q17，2450 元', '【出售】自用 Q17', 'Q17 边角有磕碰，出给需要的老哥']),
+        );
+        final taggedChecks = driver.fields(tagged['codeChecks']);
+        expect(taggedChecks['1.bareTitles'], isFalse);
+        expect(taggedChecks['1.forumTitles'], isTrue);
         final bad = await run(
           spec,
           response(['出 Q17', '出Q17？', '全新机器 1999 元']),

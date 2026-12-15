@@ -210,6 +210,11 @@ extension _Checks on _Trial {
         (t) => t.style.runes.length >= 2 && t.style.runes.length <= 4,
       ),
     );
+    if (args['requireBareTitles'] == true) {
+      // The composer displays style separately and accepts title verbatim.
+      final badge = RegExp(r'^(?:【[^】]+】|\[[^\]]+\]|〔[^〕]+〕)');
+      check('bareTitles', !names.any(badge.hasMatch));
+    }
     check(
       'forumTitles',
       names.every(

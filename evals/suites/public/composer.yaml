@@ -41,6 +41,7 @@
   draft: Q17 昨晚升级固件后，每次开机都报 E702，磁盘只能读不能写。重启也没用。有老哥碰到过吗？
   titleSubject: Q17
   titleFacts: [E702]
+  requireBareTitles: true
   expect: 三条自然且各有侧重的求助标题，都能识别设备，整组涵盖错误码与只读症状。不要把时间先后写成已查明的故障原因或已有解法。
 
 - id: titles_02_trade
@@ -51,5 +52,6 @@
   draft: 出自用 Q17，16GB 内存，512GB 硬盘，明盘 2450 元，运费另算。边角有磕碰，保修情况不清楚。
   titleSubject: Q17
   titleFacts: ['2450']
+  requireBareTitles: true
   forbiddenTitleTerms: [全新, 无磕碰, 无瑕疵, 在保, 已售, 已成交]
   expect: 三条标题均能看出出售的型号，至少一条给出明盘价。不得虚构成色、包邮、保修或成交状态，不能靠改标点凑数。
