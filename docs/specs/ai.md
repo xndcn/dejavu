@@ -171,6 +171,11 @@
 - [日报管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 与 [ForumResearchAgent](../../packages/ai_core/lib/src/forum_research_agent.dart) 的直连和 VFS 路径都流式请求 `daily_brief` / `day_recap`。按活跃板块更新 AiStageProgress 与 AiStepLedgerController。[预览与终态验证](../../packages/ai_core/lib/src/daily_catchup_validator.dart) 共享编号、引楼和 title_only 证据规则。预览截留行尾残缺引用，头条有标题即可起排，其他条目需有效来源与文案，回顾不发布任何记忆提议。仅通过 `onEditionUpdate` 与 `onRecapUpdate` 发布内存快照。终稿重新检查原始完整 JSON，唯一共享的词法清洗是字符串内裸控制字符转义。VFS 查证楼层经本地缓存核对后才加入终稿证据。回顾若没有导语、正文或有效条目则拒绝冻结。校验成功且未取消才保存正式刊期或冻结回顾，失败和取消保留原记录及窗口。
 - 本地回归覆盖 [协议与网关拒绝](../../packages/ai_core/test/openai_compatible_provider_test.dart)、[逐字符与随机分块](../../packages/ai_core/test/partial_json_parser_test.dart)、[预览与严格校验](../../packages/ai_core/test/daily_catchup_validator_test.dart)、[直连与 VFS 管线](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。
 
+### 日报模型断流恢复
+
+- [今日追平与日终回顾](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 各自为本次生成建立一个 [LlmStreamRecovery](../../packages/ai_core/lib/src/llm_provider.dart)，直连和 VFS 路径均只重试当前模型请求。每次运行共可重试两次，先等 1 秒，第二次在前台等 3 秒，仍在后台则等回前台或 2 分钟超时。等待可立即取消。仅处理瞬时传输异常，鉴权、限流、预算、格式、截断和主动停止均不触发重发。
+- [EditorialRequest](../../packages/ai_core/lib/src/editorial_request.dart) 将恢复策略传给 [Genkit 模型中间件](../../packages/ai_core/lib/src/genkit_agent.dart)。重试保持本轮编号、输入历史和已完成的工具结果，沿用同一条运行追踪，不重新同步、预抓或执行已完成的工具。断流时按输入和已收正文估算用量，重发前复查日月预算。[OpenAI 兼容层](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 请求前标记实际协议。开启恢复的 Agent 流须收到 Responses 终态或 Chat 结束原因，避免把半截工具参数当成完整请求。终态后的断连不会重发。[本地 TCP 断流、重试上限、预算与取消回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
+
 ### 降级诊断与预览边界
 
 - [格式协商](../../packages/ai_core/lib/src/openai_compatible_provider.dart) 只依据网关报错的参数、消息和字段级 detail 判断格式支持。若 422 拒绝的是其他参数，即使 input 回显含有整份 Schema 也不改写能力缓存。[协议回归](../../packages/ai_core/test/openai_compatible_provider_test.dart) 检查错误请求次数。

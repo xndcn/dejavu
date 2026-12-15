@@ -823,6 +823,7 @@ final class OpenAiCompatibleProvider
             activeNativeVendor != NativeWebSearchVendor.none;
         final format = _resolveFormat(modelName, hasTools, requested);
         trace?.resetAttempt();
+        trace?.protocol = useResponsesApi ? 'responses' : 'chatCompletions';
         final activeClients = <http.Client>[];
 
         http.Client buildDecoratedClient() {
@@ -1003,6 +1004,14 @@ final class OpenAiCompatibleProvider
                 final u = _usage(event.usage);
                 if (u != null) usage = u;
               }
+            } catch (error) {
+              // Usage can trail the final choice. A disconnect in that gap
+              // must not cause a completed turn to be generated twice.
+              if (config['requireStreamEnd'] != true ||
+                  finishReason == null ||
+                  !_isTransientTransport(error)) {
+                rethrow;
+              }
             } finally {
               detachRace();
               unawaited(iter.cancel().catchError((Object _) {}));
@@ -1012,6 +1021,9 @@ final class OpenAiCompatibleProvider
               throw const LlmCancelledException();
             }
 
+            if (config['requireStreamEnd'] == true && finishReason == null) {
+              throw const LlmNetworkException('模型连接在返回结束标记前断开');
+            }
             final parts = <gk.Part>[];
             final reasoningText = reasoningBuf.toString();
             if (reasoningText.isNotEmpty) {
@@ -1456,6 +1468,10 @@ final class OpenAiCompatibleProvider
             default:
               break;
           }
+          if (finalResponse != null &&
+              request.config?['requireStreamEnd'] == true) {
+            break;
+          }
         }
       } finally {
         detachRace();
@@ -1466,6 +1482,10 @@ final class OpenAiCompatibleProvider
         throw const LlmCancelledException();
       }
 
+      if (finalResponse == null &&
+          request.config?['requireStreamEnd'] == true) {
+        throw const LlmNetworkException('模型连接在返回结束标记前断开');
+      }
       if (finalResponse != null) {
         if (functionCalls.isEmpty) {
           functionCalls.addAll(finalResponse.functionCalls);
@@ -2865,7 +2885,11 @@ final class OpenAiCompatibleProvider
       return LlmContextOverflow(safeMsg, statusCode: status);
     }
     if (_isNetwork(error)) {
-      return LlmNetworkException(safeMsg, statusCode: status);
+      return LlmNetworkException(
+        safeMsg,
+        statusCode: status,
+        transient: _isTransientTransport(error),
+      );
     }
     return LlmOtherException(safeMsg, statusCode: status);
   }
@@ -2891,6 +2915,13 @@ final class OpenAiCompatibleProvider
         text.contains('超出上下文') ||
         text.contains('上下文长度');
   }
+
+  bool _isTransientTransport(Object error) =>
+      error is http.ClientException ||
+      error is SocketException ||
+      error is TimeoutException ||
+      error is oai.RequestTimeoutException ||
+      (error is oai.ConnectionException && error.cause is! TlsException);
 
   bool _isNetwork(Object error) =>
       error is oai.ConnectionException ||

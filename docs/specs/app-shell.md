@@ -128,6 +128,8 @@
 
 [日报任务](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 停止后可用同一日期及版块立即重试。只有当前运行实例可更新日报阶段、步骤、内存快照与完成结果。旧实例晚到的异常或取消信号不能结束替代任务。[快速重试回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 在第一稿出字时立即停止并启动第二稿，核对预览和最终保存的内容。
 
+[任务编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在首次进入后台时创建回前台信号，重复隐藏和暂停共享同一个信号。回前台时先唤醒等待中的日报，再撤下后台服务。[ForumResearchAgent](../../packages/ai_core/lib/src/forum_research_agent.dart) 仅在日报模型连续断流后按需获取信号。正常生成在后台继续。通知栏停止沿用任务取消令牌，解锁后不会重发已取消的请求。[生命周期测试](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
+
 ## 书写坞快捷键与会话生命周期
 
 [组合根](../../apps/dejavu/lib/core/providers.dart) 按功能提供带预算和提示词工坊的请求，判重继承全局推理深度，书写助手默认极速，按当前书写坞选择的档位发送请求。[书写坞](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 在桌面用 Ctrl+J 切换并聚焦校样，Esc 先收起校样并停止在途判重，再交给[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 或弹窗处理。关闭、最小化、切换草稿、提交或卸载取消当前请求。两项即时辅助都不进入后台任务队列。[快捷键、取消及草稿回归](../../apps/dejavu/test/compose_test.dart)

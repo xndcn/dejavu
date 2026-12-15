@@ -6,12 +6,14 @@ final class AiStageProgress {
     required this.title,
     this.detail,
     this.canSkip = false,
+    this.resetPreview = false,
   });
   final int stepIndex, totalSteps;
   final double fraction;
   final String title;
   final String? detail;
   final bool canSkip;
+  final bool resetPreview;
 }
 
 typedef ProgressCallback = void Function(AiStageProgress progress);

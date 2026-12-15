@@ -1,10 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show HandshakeException;
+import 'dart:io' show HandshakeException, HttpServer, InternetAddress;
 import 'package:ai_core/ai_core.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:genkit/genkit.dart' as gk;
 import 'package:test/test.dart';
+
+class _TraceObserver implements LlmTraceObserver {
+  final events = <LlmTraceEvent>[];
+  @override
+  void onTrace(LlmTraceEvent event) => events.add(event);
+}
 
 class _MemStore implements LivingArtifactStore {
   final Map<String, LivingArtifact> items = <String, LivingArtifact>{};
@@ -2358,6 +2364,217 @@ void main() {
       createdDate: old ? yesterday : today,
       lastPostAt: afternoon,
       boardId: board,
+    );
+
+    test('Responses disconnect retries only the interrupted daily turn', () async {
+      final requests = <Map<String, dynamic>>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((req) async {
+        requests.add(
+          jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>,
+        );
+        final response = req.response;
+        response.headers.set(
+          'content-type',
+          'text/event-stream; charset=utf-8',
+        );
+        final payload = StringBuffer();
+        void event(String type, Map<String, Object> data) {
+          payload.write(
+            'event: $type\ndata: ${jsonEncode({'type': type, ...data})}\n\n',
+          );
+        }
+
+        const tool = {
+          'type': 'function_call',
+          'id': 'fc_1',
+          'call_id': 'call_1',
+          'name': 'sh',
+          'arguments': '{"command":"cat /current/candidates.tsv"}',
+        };
+        final first = requests.length == 1;
+        if (first) {
+          event('response.output_item.done', {'output_index': 0, 'item': tool});
+        } else {
+          event('response.output_text.delta', {
+            'output_index': 0,
+            'content_index': 0,
+            'delta': requests.length == 2
+                ? '{"pulse":"废稿'
+                : '{"pulse":"新稿","lead_stories":[{"headline":"实测","threads":["T1"],"prose":"进展 [T1]"}]}',
+          });
+          if (requests.length == 2) {
+            // Cut the TCP connection before the final HTTP chunk.
+            final socket = await response.detachSocket(writeHeaders: false);
+            final bytes = utf8.encode(payload.toString());
+            socket.write(
+              'HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\n'
+              'Transfer-Encoding: chunked\r\n\r\n${bytes.length.toRadixString(16)}\r\n',
+            );
+            socket.add(bytes);
+            socket.write('\r\n');
+            await socket.flush();
+            socket.destroy();
+            return;
+          }
+        }
+        event('response.completed', {
+          'response': {
+            'id': 'resp_${requests.length}',
+            'object': 'response',
+            'created_at': 1000,
+            'status': 'completed',
+            'output': [if (first) tool],
+            'usage': {
+              'input_tokens': 120,
+              'output_tokens': 30,
+              'total_tokens': 150,
+            },
+          },
+        });
+        response.write(payload);
+        await response.close();
+      });
+      final observer = _TraceObserver();
+      final provider = OpenAiCompatibleProvider(
+        apiKey: 'sk-test',
+        model: 'daily',
+        baseUrl: 'http://127.0.0.1:${server.port}/v1',
+        traceObserver: observer,
+      );
+      addTearDown(provider.close);
+      final ledger = _MemLedger();
+      final forum = _FakeForum(
+        activeThreads: [topic('101', 80)],
+        postsByTid: {'101': _makePosts('101', count: 11, baseTime: morning)},
+      );
+      final previews = <String>[];
+      final progress = <String>[];
+      final result =
+          await ForumResearchAgent(
+            request: EditorialRequest(
+              provider: provider,
+              model: 'daily',
+              usageLedger: ledger,
+            ),
+            store: _MemStore(),
+            forum: forum,
+            clock: () => now,
+          ).runDailyCatchup(
+            boardIds: ['2'],
+            onEditionUpdate: (ed) => previews.add(ed.brief!.pulse),
+            onProgress: (p) => progress.add(p.title),
+          );
+      expect(requests, hasLength(3));
+      expect(requests[1]['input'].toString(), contains('function_call_output'));
+      expect(requests[2], requests[1]);
+      expect(forum.networkSyncCalls, 1);
+      expect(forum.networkPostFetchCalls, 1);
+      expect(observer.events.map((e) => e.status), [
+        'completed',
+        'error',
+        'completed',
+      ]);
+      expect(observer.events[1].protocol, 'responses');
+      expect(observer.events[1].errorMessage, contains('Connection closed'));
+      expect(progress.any((s) => s.contains('重试')), isTrue);
+      expect(previews, containsAllInOrder(['废稿', '新稿']));
+      expect(result.payload.catchup!.editions.single.brief!.pulse, '新稿');
+      expect(ledger.records.single.totalTokens, greaterThan(300));
+    });
+
+    test(
+      'interrupted VFS turn counts against the budget before replay',
+      () async {
+        final provider = _ScriptedGenkitProvider((_, _) {
+          throw const LlmNetworkException('connection reset');
+        });
+        final ledger = _MemLedger();
+        final store = _MemStore();
+        final run = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            model: provider.defaultModel,
+            usageLedger: ledger,
+            budget: const AiBudgetConfig(dailyTokenLimit: 1),
+          ),
+          forum: _FakeForum(activeThreads: [topic('101', 80)]),
+          store: store,
+          clock: () => now,
+        ).runDailyCatchup();
+        await expectLater(run, throwsA(isA<LlmBudgetExceededException>()));
+        expect(provider.turns, 1);
+        expect(ledger.records.single.promptTokens, greaterThan(1));
+        expect(store.items, isEmpty);
+      },
+    );
+
+    test(
+      'daily retry limit spans turns and excludes non-transport errors',
+      () async {
+        final retries = <int>[];
+        final recovery = LlmStreamRecovery(
+          token: LlmCancelToken(),
+          pendingResume: () => Future<void>.value(),
+          onRetry: (n, waiting) {
+            if (!waiting) retries.add(n);
+          },
+        );
+        for (final error in [
+          const LlmNetworkException('invalid event', transient: false),
+          const LlmAuthException('unauthorized'),
+          const LlmRateLimitException('busy'),
+          const LlmCancelledException(),
+          LlmOutputLimitException(40),
+        ]) {
+          await expectLater(
+            recovery.run<void>(() async => throw error),
+            throwsA(same(error)),
+          );
+        }
+        expect(retries, isEmpty);
+        var attempts = 0;
+        Future<void> failOnce() async {
+          attempts++;
+          if (attempts.isOdd) {
+            throw const LlmNetworkException('connection reset');
+          }
+        }
+
+        await recovery.run(failOnce);
+        await recovery.run(failOnce);
+        await expectLater(
+          recovery.run(failOnce),
+          throwsA(isA<LlmNetworkException>()),
+        );
+        expect(attempts, 5);
+        expect(retries, [1, 2]);
+      },
+    );
+
+    test(
+      'cancelling during backoff interrupts the wait without replay',
+      () async {
+        final token = LlmCancelToken();
+        final waiting = Completer<void>();
+        final recovery = LlmStreamRecovery(
+          token: token,
+          onRetry: (_, _) => waiting.complete(),
+        );
+        var attempts = 0;
+        final result = recovery.run<void>(() async {
+          attempts++;
+          throw const LlmNetworkException('connection reset');
+        });
+        await waiting.future;
+        token.cancel();
+        await expectLater(
+          result.timeout(const Duration(milliseconds: 500)),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(attempts, 1);
+      },
     );
 
     Future<({String user, Map<String, List<String>> rows})> catalog(

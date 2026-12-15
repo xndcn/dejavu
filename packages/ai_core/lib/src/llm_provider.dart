@@ -230,7 +230,63 @@ final class LlmContextOverflow extends LlmException {
 }
 
 final class LlmNetworkException extends LlmException {
-  const LlmNetworkException(super.message, {super.statusCode});
+  const LlmNetworkException(
+    super.message, {
+    super.statusCode,
+    this.transient = true,
+  });
+
+  final bool transient;
+}
+
+/// Shared across the turns of one run. Only opt in if the consumer can
+/// discard the interrupted attempt's streamed deltas before replaying it.
+final class LlmStreamRecovery {
+  LlmStreamRecovery({
+    required this.token,
+    required this.onRetry,
+    this.pendingResume,
+  });
+
+  final LlmCancelToken token;
+  final void Function(int attempt, bool waitingForResume) onRetry;
+  final Future<void>? Function()? pendingResume;
+  int _retries = 0;
+
+  Future<T> run<T>(Future<T> Function() attempt) async {
+    while (true) {
+      if (token.isCancelled) throw const LlmCancelledException();
+      try {
+        return await attempt();
+      } on LlmNetworkException catch (e) {
+        if (token.isCancelled) throw const LlmCancelledException();
+        if (!e.transient || e.statusCode != null || _retries >= 2) rethrow;
+        // Give short drops a chance to recover while locked. Reserve the
+        // final attempt for resume when background networking stays blocked.
+        final resume = ++_retries == 2 ? pendingResume?.call() : null;
+        onRetry(_retries, resume != null);
+        final ready = Completer<void>();
+        void wake() {
+          if (!ready.isCompleted) ready.complete();
+        }
+
+        final detach = token.addListener(wake);
+        final timer = Timer(
+          resume != null
+              ? const Duration(minutes: 2)
+              : Duration(seconds: _retries == 1 ? 1 : 3),
+          wake,
+        );
+        try {
+          await Future.any<void>([ready.future, ?resume]);
+          if (resume != null && !token.isCancelled) onRetry(_retries, false);
+        } finally {
+          timer.cancel();
+          detach();
+        }
+      }
+    }
+  }
 }
 
 final class LlmCancelledException extends LlmException {

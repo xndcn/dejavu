@@ -144,6 +144,8 @@
 
 ## 日报渐进排版与停止恢复
 
+- [日报生成](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 在断流重试时清空分块解析器和待发布的预览，以步骤账本和 [AiStageProgress](../../packages/ai_core/lib/src/progress.dart) 提示当前重试次数或等待回前台。[任务编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 收到 `resetPreview` 后清除对应任务的临时简报、回顾和活跃板块。新预览从本轮首字重新排版，正式归档仍以完整校验成功为准。[后台恢复与停止回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
+
 - [AiManagedTask](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 以日期和版块为单位保留 `streamingCatchupEdition`、`streamingRecap`、`streamingActiveSection`。切 Tab 或折叠后，[情报中心](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 从当前任务恢复最近一次快照。阶段进度与工具台账分别更新。预览不写入数据库、草稿、已看游标或记忆档案。成功时先接入已保存的 resultArtifact 再刷新本地统计。停止、取消与失败清空内存预览，恢复旧刊、冻结回顾或未生成状态。
 - [今日追平](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 与 [混排简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 在查证期保留可停止的 EditorialLiveStepLedger。首个有效板块到达后，按气象或本窗变化、追更、头条深读、速览、破茧顺序排版。增量期静默结论待终稿才显示。流式期沿用原有 680px 阅读画布和滚动容器，不主动滚动。
 - [日终回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 优先显示当前手账标题和正文。与标题、正文不同的当日一句话紧随其后，未能定位到来源行的引用暂不绘制。随后按证据加入真正结局、安静足迹、值得补看与未完待续。流式期隐藏冻结时间、重生成菜单与做梦记忆提议，终态校验通过并保存后开放记忆操作。

@@ -45,6 +45,7 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     this.calibrationFactor = 1.0,
     this.responseFormat,
     this.onToolRound,
+    this.streamRecovery,
   });
 
   final UsageLedger usageLedger;
@@ -57,6 +58,7 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
   final double calibrationFactor;
   final LlmResponseFormat? responseFormat;
   final void Function()? onToolRound;
+  final LlmStreamRecovery? streamRecovery;
 
   LlmUsage _accumulated = const LlmUsage(promptTokens: 0, completionTokens: 0);
   int _estimatedPromptTotal = 0;
@@ -128,15 +130,14 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
     )
     next,
   ) async {
-    await checkBudgets();
-    _turns++;
+    final turn = _turns + 1;
     final estimator = TokenEstimator(calibrationFactor: calibrationFactor);
     final estPrompt = _estimatePrompt(request.messages);
-    _estimatedPromptTotal += estPrompt;
 
     final taggedConfig = <String, dynamic>{
       ...?request.config,
-      'turnIndex': _turns,
+      'turnIndex': turn,
+      if (streamRecovery != null) 'requireStreamEnd': true,
       'schemaName': ?responseFormat?.name,
     };
     final nextReq = gk.ModelRequest(
@@ -158,7 +159,35 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
       docs: request.docs,
     );
 
-    final response = await next(nextReq, ctx);
+    // Replay only this model call. Genkit owns the completed tool results
+    // in nextReq.messages and must not run the tool loop a second time.
+    final recovery = streamRecovery;
+    Future<gk.ModelResponse> attempt() async {
+      await checkBudgets();
+      ctx.cancel?.throwIfCancelled();
+      _turns = turn;
+      _estimatedPromptTotal += estPrompt;
+      if (recovery == null) return next(nextReq, ctx);
+
+      final partial = StringBuffer();
+      final tracked = ctx.copyWith(
+        sendChunk: (chunk) {
+          partial.write(chunk.text);
+          ctx.sendChunk(chunk);
+        },
+      );
+      try {
+        return await next(nextReq, tracked);
+      } on LlmNetworkException {
+        _accumulated += LlmUsage(
+          promptTokens: estPrompt,
+          completionTokens: estimator.estimateText(partial.toString()),
+        );
+        rethrow;
+      }
+    }
+
+    final response = await (recovery?.run(attempt) ?? attempt());
     if (response.toolRequests.isNotEmpty) onToolRound?.call();
     final u = response.usage;
     _lastEstimatedPrompt = estPrompt;
@@ -805,6 +834,7 @@ class GenkitAgentRunner {
     void Function(String delta)? onTextDelta,
     LlmResponseFormat? responseFormat,
     void Function()? onToolRound,
+    LlmStreamRecovery? streamRecovery,
     String? maxTurnsSynthesisPrompt,
     AiRunTraceController? runTraceController,
     String? runTitle,
@@ -855,6 +885,7 @@ class GenkitAgentRunner {
       calibrationFactor: calibration,
       responseFormat: responseFormat,
       onToolRound: onToolRound,
+      streamRecovery: streamRecovery,
     );
     try {
       await budgetMw.checkBudgets();

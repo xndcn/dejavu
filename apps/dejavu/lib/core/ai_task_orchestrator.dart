@@ -839,7 +839,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   final Map<String, _ActiveTaskRuntime> _runtimes =
       <String, _ActiveTaskRuntime>{};
   bool _disposed = false;
-  bool _isBackgrounded = false;
+  Completer<void>? _pendingResume;
+  bool get _isBackgrounded => _pendingResume != null;
   bool _fgsActive = false;
   DateTime? _lastProgressPushAt;
   DateTime? _lastDraftSaveAt;
@@ -1117,7 +1118,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   /// Idempotent across consecutive `onPause` + `onHide` lifecycle callbacks.
   Future<void> onAppBackgrounded() async {
     final alreadyBackgrounded = _isBackgrounded;
-    _isBackgrounded = true;
+    _pendingResume ??= Completer<void>();
     if (!alreadyBackgrounded) {
       _persistActiveDrafts(force: true);
     }
@@ -1135,7 +1136,8 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
 
   /// Called by `DejavuApp`'s `AppLifecycleListener` on `onResume`.
   Future<void> onAppResumed() async {
-    _isBackgrounded = false;
+    _pendingResume?.complete();
+    _pendingResume = null;
     final bridge = ref.read(aiBackgroundBridgeProvider);
     if (_fgsActive || bridge.isSupported) {
       _fgsActive = false;
@@ -1376,6 +1378,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       visibleBoardIds: effectiveVisible,
     );
     return ForumResearchAgent(
+      pendingResume: () => _pendingResume?.future,
       imageService: _images(settings, provider),
       request: EditorialRequest(
         provider: provider,
@@ -2963,6 +2966,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           ...state.tasks,
           taskId: existing.copyWith(
             stageProgress: progress,
+            clearStreamingCatchupEdition: progress.resetPreview,
             updatedAtMs: now,
             elapsedMs: elapsedMs,
           ),

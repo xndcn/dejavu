@@ -32,6 +32,7 @@ final class DailyCatchupPipeline {
   const DailyCatchupPipeline({
     required this.request,
     this.imageService,
+    this.pendingResume,
     required this.store,
     required this.forum,
     required this.prompts,
@@ -39,6 +40,7 @@ final class DailyCatchupPipeline {
   });
 
   final ImageReadingService? imageService;
+  final Future<void>? Function()? pendingResume;
   final EditorialRequest request;
   final LivingArtifactStore store;
   final AgentForumContext forum;
@@ -816,10 +818,11 @@ final class DailyCatchupPipeline {
             c.key: c,
       };
 
-      final decoder = _dailyDecoder<CatchupBriefEdition>(
+      final (decoder, recovery) = _dailyDecoder<CatchupBriefEdition>(
         step: 3,
         ledger: ledger,
         progress: onProgress,
+        pendingResume: pendingResume,
         token: token,
         preview: (partial) => previewDailyBriefPartial(
           partial: partial,
@@ -902,6 +905,7 @@ final class DailyCatchupPipeline {
             responseFormat: format,
             onDelta: decoder.add,
             onToolRound: decoder.reset,
+            streamRecovery: recovery,
             messages: <LlmMessage>[LlmMessage.user(userMsg)],
             tools: toolset.buildTools(
               webEnabled: false,
@@ -1004,21 +1008,23 @@ final class DailyCatchupPipeline {
           nowMs: briefMemoryNowMs,
         );
         final res = await decoder.track(
-          request.stream(
-            forum.siteId,
-            AiFeature.dailyChronicle,
-            <LlmMessage>[
-              LlmMessage.system(directBriefSystem),
-              LlmMessage.user(userMsg),
-            ],
-            cancelToken: token,
-            streaming: true,
-            responseFormat: format,
-            onDelta: decoder.add,
-            runTraceController: runTrace,
-            stageLabel: isDeltaEdition
-                ? 'Stage 2 · 增量简报成稿'
-                : 'Stage 2 · 总编通览简报',
+          recovery.run(
+            () => request.stream(
+              forum.siteId,
+              AiFeature.dailyChronicle,
+              <LlmMessage>[
+                LlmMessage.system(directBriefSystem),
+                LlmMessage.user(userMsg),
+              ],
+              cancelToken: token,
+              streaming: true,
+              responseFormat: format,
+              onDelta: decoder.add,
+              runTraceController: runTrace,
+              stageLabel: isDeltaEdition
+                  ? 'Stage 2 · 增量简报成稿'
+                  : 'Stage 2 · 总编通览简报',
+            ),
           ),
         );
         ledger.updateStep(synthStepId, status: AiStepStatus.done);
@@ -1867,10 +1873,11 @@ final class DailyCatchupPipeline {
         name: 'day_recap',
         schema: kDayRecapJsonSchema,
       );
-      final decoder = _dailyDecoder<DayRecap>(
+      final (decoder, recovery) = _dailyDecoder<DayRecap>(
         step: 2,
         ledger: ledger,
         progress: onProgress,
+        pendingResume: pendingResume,
         token: token,
         preview: (partial) => previewDayRecapPartial(
           partial: partial,
@@ -1931,6 +1938,7 @@ final class DailyCatchupPipeline {
             responseFormat: format,
             onDelta: decoder.add,
             onToolRound: decoder.reset,
+            streamRecovery: recovery,
             messages: <LlmMessage>[LlmMessage.user(userMsg)],
             tools: toolset.buildTools(
               webEnabled: false,
@@ -2024,19 +2032,21 @@ final class DailyCatchupPipeline {
           nowMs: recapMemoryNowMs,
         );
         final res = await decoder.track(
-          request.stream(
-            forum.siteId,
-            AiFeature.dailyRecap,
-            <LlmMessage>[
-              LlmMessage.system(directRecapSystem),
-              LlmMessage.user(userMsg),
-            ],
-            cancelToken: token,
-            streaming: true,
-            responseFormat: format,
-            onDelta: decoder.add,
-            runTraceController: runTrace,
-            stageLabel: 'Stage 1 · 日终回顾',
+          recovery.run(
+            () => request.stream(
+              forum.siteId,
+              AiFeature.dailyRecap,
+              <LlmMessage>[
+                LlmMessage.system(directRecapSystem),
+                LlmMessage.user(userMsg),
+              ],
+              cancelToken: token,
+              streaming: true,
+              responseFormat: format,
+              onDelta: decoder.add,
+              runTraceController: runTrace,
+              stageLabel: 'Stage 1 · 日终回顾',
+            ),
           ),
         );
         ledger.updateStep(synthStepId, status: AiStepStatus.done);
@@ -3116,7 +3126,9 @@ final class _SameDayPriorContext {
 
 /// A section and its ink form one snapshot. The section can change while
 /// the visible text stays the same (a closing quote removes the caret).
-StructuredJsonStreamDecoder<(T, String?)> _dailyDecoder<T>({
+(StructuredJsonStreamDecoder<(T, String?)>, LlmStreamRecovery)
+_dailyDecoder<T>({
+  required Future<void>? Function()? pendingResume,
   required T? Function(PartialJsonParseResult) preview,
   required void Function(T, String?) publish,
   required AiStepLedgerController ledger,
@@ -3125,7 +3137,7 @@ StructuredJsonStreamDecoder<(T, String?)> _dailyDecoder<T>({
   required int step,
 }) {
   String? previousTitle;
-  return StructuredJsonStreamDecoder<(T, String?)>(
+  final decoder = StructuredJsonStreamDecoder<(T, String?)>(
     preview: (partial) {
       if (token.isCancelled) return null;
       final value = preview(partial);
@@ -3192,4 +3204,35 @@ StructuredJsonStreamDecoder<(T, String?)> _dailyDecoder<T>({
       publish(value, section);
     },
   );
+  final recovery = LlmStreamRecovery(
+    token: token,
+    pendingResume: pendingResume,
+    onRetry: (attempt, waitingForResume) {
+      decoder.reset();
+      previousTitle = null;
+      final title = waitingForResume
+          ? '连接中断，等待回到前台重试'
+          : '连接中断，重试本轮（$attempt/2）';
+      final current = ledger.snapshot.activeStep;
+      if (current != null && current.phase == AiRunPhase.streaming) {
+        ledger.updateStep(current.id, title: title, detail: '');
+      }
+      final fraction = ledger.snapshot.fraction;
+      ledger.setPhase(
+        AiRunPhase.streaming,
+        headline: title,
+        fraction: fraction,
+      );
+      progress?.call(
+        AiStageProgress(
+          stepIndex: step,
+          totalSteps: step,
+          fraction: fraction,
+          title: title,
+          resetPreview: true,
+        ),
+      );
+    },
+  );
+  return (decoder, recovery);
 }

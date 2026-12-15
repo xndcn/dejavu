@@ -70,6 +70,7 @@ class ForumResearchAgent {
   ForumResearchAgent({
     required this.request,
     this.imageService,
+    this.pendingResume,
     required this.store,
     required this.forum,
     this.prompts = const PromptRegistry(),
@@ -79,6 +80,7 @@ class ForumResearchAgent {
   });
 
   final ImageReadingService? imageService;
+  final Future<void>? Function()? pendingResume;
   final EditorialRequest request;
   final LivingArtifactStore store;
   final AgentForumContext forum;
@@ -97,6 +99,7 @@ class ForumResearchAgent {
   }
 
   DailyCatchupPipeline get _catchupPipeline => DailyCatchupPipeline(
+    pendingResume: pendingResume,
     imageService: imageService,
     request: request,
     store: store,

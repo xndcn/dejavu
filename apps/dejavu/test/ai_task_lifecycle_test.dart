@@ -375,8 +375,121 @@ class _GatedVision extends _ControlledLlmProvider implements LlmVisionProvider {
   }
 }
 
+Future<String> _seedRecap(DejavuDatabase db) async {
+  final yesterday = DateTime.now().subtract(const Duration(days: 1));
+  final ms = yesterday.millisecondsSinceEpoch;
+  final day = localDateKey(yesterday);
+  await db
+      .into(db.threadMetaTable)
+      .insert(
+        ThreadMetaTableCompanion.insert(
+          siteId: '4d4y',
+          threadId: '90',
+          boardId: '2',
+          title: '测试',
+          authorName: '甲',
+          authorId: '4',
+          createdDateMs: ms,
+          replyCount: const Value(6),
+          lastPostAtMs: ms,
+          lastPosterName: '乙',
+          fetchedAtMs: ms,
+        ),
+      );
+  await db
+      .into(db.dailyReadLogTable)
+      .insert(
+        DailyReadLogTableCompanion.insert(
+          siteId: '4d4y',
+          dateKey: day,
+          threadId: '90',
+          firstOpenedAtMs: ms,
+          lastOpenedAtMs: ms,
+          activeSeconds: const Value(120),
+          lastReplyCountSeen: const Value(1),
+        ),
+      );
+  return day;
+}
+
+class _DisconnectingProvider extends _ControlledLlmProvider {
+  int attempts = 0;
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) async* {
+    if (++attempts <= 2) {
+      yield const LlmChunk(text: '{"day_line":"废稿');
+      throw const LlmNetworkException('Connection closed while receiving data');
+    }
+    yield const LlmChunk(text: '{"day_line":"新稿"}', finishReason: 'stop');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  for (final stop in [false, true]) {
+    test(
+      'daily stream waits in background then ${stop ? "stops" : "resumes"}',
+      () async {
+        final env = await _createDeps();
+        final bridge = _RecordingAiBackgroundBridge();
+        final container = await _createContainer(
+          env.deps,
+          env.prefs,
+          bridge: bridge,
+        );
+        addTearDown(() async {
+          container.dispose();
+          await env.deps.database.close();
+          env.deps.scheduler.close();
+          await env.tmp.delete(recursive: true);
+        });
+        final day = await _seedRecap(env.deps.database);
+        final orch = container.read(aiTaskOrchestratorProvider.notifier);
+        final id = AiTaskOrchestrator.dailyKey(day, boardId: '2');
+        final provider = _DisconnectingProvider();
+        final waiting = Completer<void>();
+        final done = Completer<AiManagedTask>();
+        container.listen(aiTaskOrchestratorProvider, (_, state) {
+          final task = state.tasks[id];
+          if (task == null) return;
+          if (task.stageProgress?.title.contains('等待回到前台') == true &&
+              !waiting.isCompleted) {
+            waiting.complete();
+          }
+          if (task.status.isTerminal && !done.isCompleted) done.complete(task);
+        });
+        orch.startDailyRun(
+          dateKey: day,
+          boardId: '2',
+          isToday: false,
+          providerBuilder: (_) => provider,
+        );
+        await orch.onAppBackgrounded();
+        await orch.onAppBackgrounded();
+        await waiting.future.timeout(const Duration(seconds: 5));
+        final task = container.read(aiTaskOrchestratorProvider).tasks[id]!;
+        expect(task.currentStepHeadline, contains('等待回到前台'));
+        expect(task.streamingRecap, isNull);
+        expect(provider.attempts, 2);
+        if (stop) bridge.simulateStopAction(id);
+        await orch.onAppResumed();
+        final result = await done.future.timeout(const Duration(seconds: 3));
+        expect(
+          result.status,
+          stop ? AiTaskStatus.cancelled : AiTaskStatus.completed,
+        );
+        expect(provider.attempts, stop ? 2 : 3);
+        final saved = await container
+            .read(livingArtifactStoreProvider)
+            .loadDaily('4d4y', day, boardId: '2');
+        expect(saved?.payload.catchup?.recap?.dayLine, stop ? null : '新稿');
+      },
+    );
+  }
   test(
     'cancel followed immediately by a new daily run keeps its own preview and result',
     () async {
@@ -389,39 +502,7 @@ void main() {
         env.deps.scheduler.close();
         await env.tmp.delete(recursive: true);
       });
-      final yesterday = DateTime.now().subtract(const Duration(days: 1));
-      final ms = yesterday.millisecondsSinceEpoch;
-      final day = localDateKey(yesterday);
-      await db
-          .into(db.threadMetaTable)
-          .insert(
-            ThreadMetaTableCompanion.insert(
-              siteId: '4d4y',
-              threadId: '90',
-              boardId: '2',
-              title: '测试',
-              authorName: '甲',
-              authorId: '4',
-              createdDateMs: ms,
-              replyCount: const Value(6),
-              lastPostAtMs: ms,
-              lastPosterName: '乙',
-              fetchedAtMs: ms,
-            ),
-          );
-      await db
-          .into(db.dailyReadLogTable)
-          .insert(
-            DailyReadLogTableCompanion.insert(
-              siteId: '4d4y',
-              dateKey: day,
-              threadId: '90',
-              firstOpenedAtMs: ms,
-              lastOpenedAtMs: ms,
-              activeSeconds: const Value(120),
-              lastReplyCountSeen: const Value(1),
-            ),
-          );
+      final day = await _seedRecap(db);
       final orch = container.read(aiTaskOrchestratorProvider.notifier);
       final id = AiTaskOrchestrator.dailyKey(day, boardId: '2');
       final first = Completer<void>();
