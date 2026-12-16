@@ -303,6 +303,68 @@ void main() {
     );
 
     test(
+      'daily archive projects both short columns with original titles',
+      () async {
+        final refs = {
+          for (var i = 1; i <= 4; i++)
+            'T$i': BriefThreadInputMeta(
+              ref: 'T$i',
+              threadId: 't$i',
+              boardId: '2',
+              title: '题目$i',
+              following: false,
+              isNewInWindow: i <= 2,
+              validFloors: {1, 2},
+              postIdByFloor: {2: 'p$i'},
+            ),
+        };
+        final brief = validateDailyBriefOutput(
+          threadsByRef: refs,
+          rawText:
+              '{"pulse":"今日","fresh_threads":[{"ref":"T1","threads":["T1","T2"],"gist":"首发[T1#1]与[T2#2]"}],"serendipity":[{"ref":"T3","threads":["T3","T4"],"angle":"破茧[T3#1]和[T4#2]"}]}',
+        ).brief!;
+        final store = DriftLivingArtifactStore(db);
+        await store.save(
+          LivingArtifact(
+            siteId: '4d4y',
+            id: 'daily:2026-12-10',
+            dateKey: '2026-12-10',
+            title: '日报',
+            kind: LivingArtifactKind.daily,
+            createdAtMs: 2,
+            updatedAtMs: 2,
+            payload: LivingArtifactPayload(
+              catchup: DailyCatchupPayload(
+                editions: [
+                  CatchupEdition(
+                    id: 'ed',
+                    fromMs: 1,
+                    toMs: 2,
+                    kind: 'brief',
+                    createdAtMs: 2,
+                    brief: brief,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        final saved = await store.loadDaily('4d4y', '2026-12-10');
+        final archived = saved!.payload.catchup!.editions.single.brief!;
+        expect(archived.freshThreads.single.related.single.jumpPostId, 'p2');
+        expect(archived.serendipity.single.related.single.jumpPostId, 'p4');
+        final text = (await executor.loadLivingArtifacts(
+          kind: 'daily',
+        )).single.markdownBody;
+        for (var i = 1; i <= 4; i++) {
+          expect(text, contains('[T$i] 题目$i'));
+        }
+        expect(text, contains('首发[T1#1]与[T2#2]'));
+        expect(text, contains('破茧[T3#1]和[T4#2]'));
+      },
+    );
+
+    test(
       'serializes concurrent execute() calls safely and extracts LivingArtifactPayload summaryMd & timelineEntries.markdown',
       () async {
         final nowMs = DateTime.utc(2026, 12, 10, 12, 0).millisecondsSinceEpoch;

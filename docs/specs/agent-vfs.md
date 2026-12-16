@@ -263,3 +263,5 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 ### 日报二次查证的证据范围
 
 [ForumVfsFocus.postCutoffMs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在回顾的帖子正文文件中只挂载目标日结束前的楼层。未指定截止时间的会话沿用原有可见范围。该参数仅约束正文投影，SQL 视图仍依站点、可见版块与只读白名单授权。 [回顾管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 仅将 renderedPostIds 与截止日内实际缓存楼层的交集补进可引楼集合。目录命中、元数据和同步回执不能升级证据。今日续刊重读整页同样不能重新授权旧楼。参见 [VFS 回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart) 和 [驱动回放](../../apps/dejavu/test/eval_driver_test.dart)。
+
+[历史日报正文投影](../../packages/forum_store/lib/src/agent_sql_executor.dart)包含首发 gist 与破茧 angle，合稿列出各来源标题与当期编号。旧刊编号只在该期内有效，不能直接充当本轮引用。详见[存储投影](storage.md#日报多帖短报的存储投影)。

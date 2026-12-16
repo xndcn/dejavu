@@ -942,6 +942,74 @@ void main() {
   final readPair = _tool('sh', {
     'command': 'cat /threads/9314/posts.md /threads/9315/posts.md',
   });
+  test(
+    'daily short fusion requires separate verified evidence per section',
+    () async {
+      for (final complete in [true, false]) {
+        final checks = await replay(
+          {
+            'workflow': 'daily',
+            'syntheticScenario': 'daily_short',
+            'atUtc': '2026-12-12T15:00:00Z',
+            'boardIds': ['2'],
+            'requireFreshGroups': [
+              ['9411', '9412'],
+            ],
+            'requireSerendipityGroups': [
+              ['9421', '9422'],
+            ],
+            'requireThreadIds': ['9412', '9422'],
+            'minFreshThreads': 2,
+            'forbidMultiShorts': true,
+          },
+          [
+            {
+              'content': jsonEncode({
+                'pulse': '校验与旁听',
+                'lead_stories': [
+                  {
+                    'headline': '误删后恢复',
+                    'threads': ['T1'],
+                    'prose': '靠移动盘恢复[T1#1]',
+                  },
+                ],
+                'fresh_threads': [
+                  {
+                    'ref': 'T6',
+                    'threads': ['T6', 'T5'],
+                    'gist': complete ? '拖目录[T6#1]，隐藏项[T5#1]' : '拖目录[T6#1]',
+                  },
+                ],
+                'serendipity': [
+                  {
+                    'ref': 'T8',
+                    'threads': ['T8', 'T7'],
+                    'angle': complete
+                        ? '预约[T8#2]，走东巷[T7#1]'
+                        : '预约[T8#2]，走东巷[T7#88]',
+                  },
+                ],
+              }),
+            },
+          ],
+        );
+        for (final k in [
+          'requireFreshGroups.9411.9412',
+          'requireSerendipityGroups.9421.9422',
+          'featuredTid.9412',
+          'featuredTid.9422',
+          'minFreshThreads',
+          'noDroppedClaims',
+        ]) {
+          expect(checks['1.$k'], complete, reason: checks.toString());
+        }
+        for (final field in ['freshThreads', 'serendipity']) {
+          expect(checks['1.single.$field'], !complete);
+        }
+      }
+    },
+  );
+
   test('daily checks count distinct cited threads in one cold lead', () async {
     final checks = await replay(discovery, [
       catalog,

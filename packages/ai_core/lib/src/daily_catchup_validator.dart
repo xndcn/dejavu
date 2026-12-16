@@ -110,8 +110,9 @@ CatchupBriefEdition? previewDailyBriefPartial({
   final input = partial.value;
   if (input == null) return null;
   final map = _projectPartial(partial);
-  if (partial.openStringField == 'threads' && map['lead_stories'] is List) {
-    final last = (map['lead_stories'] as List).lastOrNull;
+  if (partial.openStringField == 'threads' &&
+      map[partial.activeTopLevelKey] is List) {
+    final last = (map[partial.activeTopLevelKey] as List).lastOrNull;
     if (last is Map) {
       final refs = last['threads'];
       if (refs is List<String> && refs.isNotEmpty) refs.removeLast();
@@ -1536,16 +1537,69 @@ ValidatedBriefResult _mapBrief(
     for (final f in quietFollowRefs) f.threadId,
     for (final story in leadStories) ...story.threadIds,
   };
+  bool freshEligible(BriefThreadInputMeta m) =>
+      m.isNewInWindow && !m.previouslyCoveredToday && m.validFloors.contains(1);
+
+  // Multi-source copy cannot be safely split after the fact. Never attach
+  // someone else's claim to the anchor if a cited source fails validation.
+  List<BriefLeadPick>? relatedSources(
+    Map<dynamic, dynamic> row,
+    BriefThreadInputMeta anchor,
+    String raw, {
+    required bool fresh,
+  }) {
+    final floors = <String, int>{};
+    final refs = <String>{anchor.ref};
+    if (row['threads'] case final List<dynamic> declared) {
+      refs.addAll(declared.whereType<String>().map(_normalizeTag));
+    }
+    for (final m in _briefRefRegex.allMatches(raw)) {
+      final ref = m[1]!;
+      refs.add(ref);
+      final floor = int.tryParse(m[2] ?? '');
+      if (floor != null &&
+          threadsByRef[ref]?.validFloors.contains(floor) == true) {
+        floors.putIfAbsent(ref, () => floor);
+      } else if (floor != null) {
+        return null;
+      }
+    }
+    if (refs.length == 1) return const [];
+    if (refs.length > 3 || !refs.every(floors.containsKey)) return null;
+    final ids = <String>{};
+    final related = <BriefLeadPick>[];
+    for (final ref in refs) {
+      final m = threadsByRef[ref];
+      if (m == null ||
+          !ids.add(m.threadId) ||
+          featured.contains(m.threadId) ||
+          (fresh ? !freshEligible(m) : m.previouslyCoveredToday)) {
+        return null;
+      }
+      if (ref == anchor.ref) continue;
+      final floor = floors[ref]!;
+      related.add(
+        BriefLeadPick(
+          ref: ref,
+          threadId: m.threadId,
+          boardId: m.boardId,
+          title: m.title,
+          label: m.title,
+          jumpFloor: floor,
+          jumpPostId: m.postIdByFloor[floor],
+        ),
+      );
+    }
+    return related;
+  }
+
   final freshThreads = <BriefFreshThreadItem>[];
   if (map['fresh_threads'] case final List<dynamic> rows) {
     for (final (index, item) in rows.indexed) {
       if (item is! Map<String, dynamic>) continue;
       final ref = _normalizeTag(item['ref']?.toString() ?? '');
       final meta = threadsByRef[ref];
-      if (meta == null ||
-          !meta.isNewInWindow ||
-          meta.previouslyCoveredToday ||
-          !meta.validFloors.contains(1)) {
+      if (meta == null || !freshEligible(meta)) {
         dropped++;
         reasons.add('fresh_threads 缺少本窗新发主楼 $ref');
         continue;
@@ -1580,8 +1634,18 @@ ValidatedBriefResult _mapBrief(
         }
         warnings.add('$field 缺少本帖引楼');
       }
+      final related = relatedSources(item, meta, raw, fresh: true);
+      if (related == null) {
+        if (!preview) {
+          dropped++;
+          reasons.add('$field 缺少有效的逐帖证据');
+        }
+        continue;
+      }
       final length = prose.runes.length;
-      if (length > 45) warnings.add('$field.gist 超长($length字)');
+      if (length > (related.isEmpty ? 45 : 75)) {
+        warnings.add('$field.gist 超长($length字)');
+      }
       final jump = item['jump_floor'];
       final jf = jump is int && meta.validFloors.contains(jump) ? jump : 1;
       if (jump != null && jump != jf) {
@@ -1589,8 +1653,10 @@ ValidatedBriefResult _mapBrief(
         reasons.add('fresh_threads[$ref] jump_floor 已回退主楼');
       }
       featured.add(meta.threadId);
+      featured.addAll(related.map((p) => p.threadId));
       freshThreads.add(
         BriefFreshThreadItem(
+          related: related,
           ref: ref,
           threadId: meta.threadId,
           boardId: meta.boardId,
@@ -1632,6 +1698,7 @@ ValidatedBriefResult _mapBrief(
       if (oneLiner.isEmpty) continue;
       final tag = item['tag']?.toString().trim() ?? '讨论';
       final jf = resolveJumpFloor(meta, item['jump_floor'], oneLiner);
+      featured.add(meta.threadId);
       quickScan.add(
         BriefQuickScanItem(
           ref: ref,
@@ -1656,7 +1723,7 @@ ValidatedBriefResult _mapBrief(
       if (item is! Map) continue;
       final ref = _normalizeTag(item['ref']?.toString() ?? '');
       final meta = threadsByRef[ref];
-      if (meta == null || !seenSeren.add(ref)) {
+      if (meta == null || seenSeren.contains(ref)) {
         if (meta == null) {
           dropped++;
           reasons.add('serendipity 含未知编号 $ref');
@@ -1667,11 +1734,40 @@ ValidatedBriefResult _mapBrief(
         item['angle']?.toString().trim() ?? '',
         'serendipity[$ref]',
       );
-      if (angle.isEmpty) continue;
+      if (angle
+          .replaceAll(_briefRefRegex, '')
+          .replaceAll(_briefImageRegex, '')
+          .trim()
+          .isEmpty) {
+        continue;
+      }
+      final related = relatedSources(
+        item,
+        meta,
+        item['angle'].toString(),
+        fresh: false,
+      );
+      if (related == null) {
+        if (!preview) {
+          dropped++;
+          reasons.add('serendipity[$ref] 缺少有效的逐帖证据');
+        }
+        continue;
+      }
+      if (meta.previouslyCoveredToday ||
+          (featured.contains(meta.threadId) &&
+              (item.containsKey('threads') ||
+                  map.containsKey('fresh_threads')))) {
+        continue;
+      }
+      featured.add(meta.threadId);
+      featured.addAll(related.map((p) => p.threadId));
+      seenSeren.add(ref);
       final whyOutside = item['why_outside']?.toString().trim() ?? '';
       final jf = resolveJumpFloor(meta, item['jump_floor'], angle);
       serendipity.add(
         BriefSerendipityItem(
+          related: related,
           ref: ref,
           threadId: meta.threadId,
           boardId: meta.boardId,

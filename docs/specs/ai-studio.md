@@ -203,6 +203,10 @@
 
 [简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart)与[回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart)按引用真实目标跳转，破茧栏、惊喜条目和[速览](feed-reader.md#日报速览定位条)共用 EditorialSerendipityFootBar。卡底和正文分别响应。静音只作用于追更。[记忆档案](../../apps/dejavu/lib/features/ai_studio/reader_memory_sheet.dart)可撤销方向、降权、静音。正式刊可在流式成稿期间操作，临时稿不提供破茧反馈。关闭后未改动的自动标记依次提供 4.5 秒撤销。进入完整阅读移除对应撤销机会。[Widget 回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [双端集成](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)
 
+## 首发与破茧多帖阅读
+
+[混排简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart)的多帖首发显示标签与帖数，破茧显示话题与帖数。行内同时显示来源编号与楼层，文后逐帖给出最小 44dp 的原帖入口。点击正文空白仍开主来源，芯片和入口独立跳到各自原楼。每帖单独标记读态，全组读完才整条退墨。多帖头条的标签与眉标重复时仍保留帖数。[阅读来源](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart)让破茧组内的各帖继承同一话题，速览反馈按实际打开的 tid 记录，整条卡底操作绑定主帖。预览无反馈。[右栏](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart)按条计破茧，入选与隐藏未选列表按 tid 去重。[Widget 测试](../../apps/dejavu/test/daily_catchup_hub_test.dart)覆盖三主题 320dp、1.5 倍字号、两栏的第二入口与行内芯片及破茧归因。
+
 ### 日报栏目对齐与目录筛选
 
 [简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 和[窗内全貌](../../apps/dejavu/lib/features/ai_studio/daily_window_catalog.dart) 为单帖回数印章左侧预留 12dp 读态位，钩与印章间隔 5dp，垂直居中。续议把读态放在元信息行最右端，[右栏](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 在标题前预留状态位。破茧微标后回显对勾，[昨日回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 同步。合并条目逐来源打钩，全部追平才整体退墨，组外不再重复打钩。看点标题、楼号、入选标签随读态退墨。

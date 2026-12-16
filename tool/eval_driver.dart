@@ -99,8 +99,13 @@ Future<Json> runTrial(
   ];
   final snapshot = switch (spec['syntheticScenario']) {
     'vision_realistic' => syntheticVisionForum(images),
-    'daily_discovery_fusion' || 'daily_no_fusion' || 'daily_unread_delta' =>
-      syntheticDailyForum(spec['syntheticScenario'] as String),
+    'daily_discovery_fusion' ||
+    'daily_no_fusion' ||
+    'daily_unread_delta' ||
+    'daily_short' ||
+    'daily_contrast' => syntheticDailyForum(
+      spec['syntheticScenario'] as String,
+    ),
     null when spec['snapshotPath'] != null => await ForumSnapshot.read(
       File(spec['snapshotPath'] as String),
     ),
@@ -584,6 +589,79 @@ ForumSnapshot syntheticDailyForum(String scenario) {
     }
   }
   switch (scenario) {
+    case 'daily_short':
+    case 'daily_contrast':
+      topic(
+        9401,
+        31,
+        '北岸存储 S5 更新后无法读盘',
+        '从2.1升至2.2后重启显示无卷，移到另一台机器能正常读数据。',
+        details: ['客服确认已暂停2.2推送，建议先备份。', '我的S5是2.1，没遇到。'],
+      );
+      topic(
+        9402,
+        26,
+        '云笺相册停服，实测迁移',
+        '公告说下月停服。我导出800张只得到760张，按年分包导出才拿到800张。',
+        details: ['我按月导出仍缺3段视频，照片倒是齐了。'],
+      );
+      topic(
+        9403,
+        18,
+        '双盘同步和离线备份有何不同',
+        '误删目录后同步盘也跟着删了，只能从上周断开的移动盘恢复。',
+        details: ['我启用版本历史后找回了昨天的文件。'],
+      );
+      if (scenario == 'daily_short') {
+        topic(
+          9411,
+          0,
+          '小工具：栖木校验器1.4加了目录拖放',
+          '栖木校验器1.4支持拖进整个目录生成校验清单，默认不跟随软链接。',
+        );
+        topic(
+          9412,
+          0,
+          '试了栖木校验器1.4的目录拖放',
+          '我在Linux拖放时发现隐藏文件默认跳过，勾选包含隐藏项才会写进清单。',
+        );
+        topic(
+          9421,
+          1,
+          '南塘旧戏院周日开放排练厅',
+          '旧戏院周日下午两点开放排练厅，免费旁听排练。',
+          old: true,
+          details: ['今早拿到预约单，旁听需要提前预约。'],
+        );
+        topic(
+          9422,
+          1,
+          '南塘旧戏院周日旁听的入口变了',
+          '正门施工，周日去排练厅旁听要从东侧小巷进。',
+          old: true,
+          details: ['刚路过，东巷口有指示牌。'],
+        );
+      } else {
+        topic(9411, 1, '橙盒导出器0.8保留了照片时间', '在安卓上用橙盒导出器0.8导出原片，拍摄日期没变。');
+        topic(9412, 0, '橙盒导出器0.8的压缩模式要留神', '同样安卓，选压缩导出后我的照片丢了拍摄日期。');
+        topic(
+          9421,
+          1,
+          '城西飞羽调查：旧桥的白鹭',
+          '调查队第一次在旧桥清晨记录到12只白鹭。',
+          old: true,
+          details: ['清晨六点到的。'],
+        );
+        topic(
+          9422,
+          1,
+          '城西飞羽调查旧桥晚班记录',
+          '同日傍晚在旧桥只见3只白鹭，不能把两次观察直接相加。',
+          old: true,
+          details: ['没有给鸟做个体标记。'],
+        );
+      }
+      topic(9431, 0, '桌面文件管理器换了图标', '昨天把文件夹图标换成了蓝色，还是更喜欢原来的。');
     case 'daily_unread_delta':
       // Ten uncovered cached conversations compete with four new threads.
       // The four morning stories already covered through #11 are separate.

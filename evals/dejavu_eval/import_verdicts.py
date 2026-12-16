@@ -65,7 +65,7 @@ def report(log):
     )
 
 
-def import_all(directory, author):
+def import_all(directory, author, *, self_review=False):
     os.umask(0o077)
     root = guard(directory)
     mapping = read(root / "mapping.json")
@@ -136,7 +136,7 @@ def import_all(directory, author):
         vs = [r[3] for r in reviews]
         provenance = ProvenanceData(
             author=author,
-            reason="Independent blind review v1",
+            reason="Masked self-review v1" if self_review else "Independent blind review v1",
             metadata={
                 "packet_sha256": [r[1] for r in reviews],
                 "verdict_sha256": [r[2] for r in reviews],
@@ -178,6 +178,8 @@ def import_all(directory, author):
         ):
             raise ValueError("Missing provenance")
         stats = report(checked)
+        if self_review:
+            stats["review_mode"] = "masked_self_review"
         temp.replace(root / name)
         dump(root / (name + ".report.json"), stats)
         print(json.dumps(stats))
@@ -187,5 +189,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("directory", type=Path)
     p.add_argument("--author", required=True)
+    p.add_argument("--self-review", action="store_true", help="Label masked review by the implementer as non-independent")
     a = p.parse_args()
-    import_all(a.directory, a.author)
+    import_all(a.directory, a.author, self_review=a.self_review)

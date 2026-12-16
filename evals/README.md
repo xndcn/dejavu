@@ -1,6 +1,6 @@
 # Dejavu AI 评测
 
-在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 47 题、13 个工作流，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)，五题覆盖[书写坞纠错与拟标题](../docs/specs/ai-evals.md#书写坞纠错与拟标题)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
+在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 49 题、13 个工作流，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)，五题覆盖[书写坞纠错与拟标题](../docs/specs/ai-evals.md#书写坞纠错与拟标题)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
 
 ## 安装与验收
 
@@ -76,3 +76,5 @@ case.yaml 的 snapshotPath 定位本机子快照。移动目录后可改成相�
 ## 日报阅读与反馈
 
 [来源、回顾和显式反馈](../docs/specs/ai-evals.md#日报阅读来源) 的最小真实模型回归集使用 `--ids daily_read_01_sources,recap_read_01_protected,mem_read_01_explicit`，完整相关域用 `--feature daily,recap,memory`。工作流输出上限为 3200。先用 `cd apps/dejavu && flutter test test/eval_driver_test.dart test/eval_regression_test.dart` 离线验证。请勿在题库中存放真实论坛登录态、密钥或个人足迹。
+
+当用户指定由实现者本人审稿时，先打乱候选顺序并遮蔽版本、程序得分和判分字段，逐引用核对并锁定判决后再揭示对应关系。导入时使用 `python -m dejavu_eval.import_verdicts "$run" --author reviewer --self-review`。[导入工具](dejavu_eval/import_verdicts.py)会将这类记录标注为 masked_self_review。它保留了开发上下文，单列报告，不计作无历史独立评审。正常独立评审仍按原协议进行。

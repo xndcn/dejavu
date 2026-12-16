@@ -140,9 +140,56 @@ extension _Checks on _Trial {
         }
       }
     }
+    final fresh = <String>{};
+    final floorCitation = RegExp(r'\[(T\d+)#\d+楼?\]');
+    for (final (field, copy, requirement) in [
+      ('freshThreads', 'gist', 'requireFreshGroups'),
+      ('serendipity', 'angle', 'requireSerendipityGroups'),
+    ]) {
+      final groups = <Set<String>>[];
+      for (final row in entries(field)) {
+        final sources = [
+          row,
+          ...(row['related'] as List? ?? const []).cast<Json>(),
+        ];
+        final cited = floorCitation
+            .allMatches(row[copy] as String? ?? '')
+            .map((m) => m[1])
+            .toSet();
+        if (field == 'freshThreads') {
+          for (final source in sources) {
+            if (cited.contains(source['ref'])) {
+              fresh.add(source['threadId'] as String);
+            }
+          }
+        }
+        if (sources.length < 2) continue;
+        final ids = sources.map((s) => s['threadId'] as String).toSet();
+        featured.addAll(ids);
+        if (ids.length == sources.length &&
+            sources.every((s) => cited.contains(s['ref']))) {
+          groups.add(ids);
+        }
+      }
+      if (args['forbidMultiShorts'] == true) {
+        check(
+          'single.$field',
+          entries(
+            field,
+          ).every((r) => (r['related'] as List? ?? const []).isEmpty),
+        );
+      }
+      for (final group in args[requirement] as List? ?? const []) {
+        final ids = strings(group)!.toSet();
+        if (ids.length < 2) throw FormatException('Invalid $requirement');
+        check(
+          '$requirement.${(ids.toList()..sort()).join('.')}',
+          groups.any((g) => g.length == ids.length && g.containsAll(ids)),
+        );
+      }
+    }
     final leads = <({Set<String> ids, Set<String> cited})>[];
     final floorCitedLeads = <String>{};
-    final floorCitation = RegExp(r'\[(T\d+)#\d+楼?\]');
     for (final story in entries('leadStories')) {
       // Only the validated story's own parallel arrays map its prose to tids.
       // The edition-wide source registry also contains unreported candidates.
@@ -171,14 +218,6 @@ extension _Checks on _Trial {
     }
     // BA-3 excludes leads from freshThreads. A promoted story must cite
     // its own floor, not merely name the thread in a source array.
-    final fresh = entries('freshThreads')
-        .where(
-          (row) => floorCitation
-              .allMatches(row['gist'] as String? ?? '')
-              .any((m) => m[1] == row['ref']),
-        )
-        .map((row) => row['threadId'] as String)
-        .toSet();
     if (args['minFreshThreads'] case final int min) {
       check('minFreshThreads', fresh.length >= min);
     }

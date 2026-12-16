@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 47)
+        self.assertEqual(len(suite), 49)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -97,11 +97,12 @@ class Checks(unittest.TestCase):
                     self.assertNotIn(key, json.dumps(data))
 
     def test_daily_discovery_packets(self):
-        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge"
+        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast"
         fields = {
             "expectedActivity", "requireCatalogRead", "requireThreadIds", "requireFreshOrLeadThreadIds", "minFreshThreads", "requireSync",
             "minMultiThreadLeadStories", "maxMultiThreadLeadStories",
             "requireFusedThreadGroups", "forbidFusedThreadGroups",
+            "requireFreshGroups", "requireSerendipityGroups", "forbidMultiShorts",
         }
         checks = {"catalogRead", "featuredTid", "freshOrLead", "fusedGroup", "noForcedFusion"}
         seen = set()
@@ -276,6 +277,13 @@ class InspectRoundtrip(unittest.TestCase):
                     log.samples[1].scores["blind_judge"].history[-1].provenance.author,
                     "unit-test",
                 )
+            import_all(root, "implementer", self_review=True)
+            for f in root.glob("*.eval"):
+                log = read_eval_log(f)
+                review = log.samples[0].scores["blind_judge"].history[-1]
+                self.assertEqual(review.provenance.reason, "Masked self-review v1")
+                stats = json.loads(Path(str(f) + ".report.json").read_text())
+                self.assertEqual(stats["review_mode"], "masked_self_review")
 
 
 class Mining(unittest.TestCase):

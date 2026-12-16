@@ -185,7 +185,7 @@ class DailyRailPanel extends StatelessWidget {
               if (latestEdition!.brief!.serendipity.isNotEmpty)
                 _MetricRow(
                   label: '破茧一隅',
-                  value: '${latestEdition!.brief!.serendipity.length} 帖',
+                  value: '${latestEdition!.brief!.serendipity.length} 条',
                 ),
               if (latestEdition!.brief!.droppedClaims > 0)
                 _MetricRow(

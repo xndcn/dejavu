@@ -93,7 +93,7 @@ class DailyPeekContext {
         !selected &&
         edition.cards.every((c) => c.threadId != tid);
     final special = brief?.serendipity
-        .where((s) => s.threadId == tid)
+        .where((s) => s.threadIds.contains(tid))
         .firstOrNull;
     final tracking =
         (brief?.followUpdates.any((e) => e.threadId == tid) ?? false) ||

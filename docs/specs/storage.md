@@ -193,3 +193,7 @@
 [encodeUsageCsv](../../packages/forum_store/lib/src/ai_stores.dart) 接受可选预算配置。未传配置时保留原始列和历史 USD 估值。传入时逐条使用 AiBudgetConfig.charge 重算 estimated_cost 并追加 currency，未计价行两列留空。账本复用既有 provider 与 model 列，价格与币种不新增 Drift 列。详见[计费契约](ai.md#原生币种单价用量和护栏)。
 
 [CSV 回归](../../packages/forum_store/test/ai_stores_test.dart) 验证原始导出兼容及人民币缓存读价。[v24 断点与 v25 阅读数据迁移测试](../../packages/forum_store/test/forum_store_test.dart) 独立打开、关闭和重开文件库，不与组级内存库同时存活。
+
+### 日报多帖短报的存储投影
+
+[日报模型](../../packages/ai_core/lib/src/daily_catchup.dart)以现有 LivingArtifact JSON 可选 related 字段记录首发和破茧的其他原帖入口，无表迁移。[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)向历史日报正文投影两栏短报及合稿各来源编号和标题。单帖微摘要不采纳合稿。见[日报契约](ai.md#首发与破茧多帖短报)及[真实 Drift 回读](../../packages/forum_store/test/agent_sql_executor_test.dart)。

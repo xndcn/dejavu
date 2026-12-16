@@ -780,9 +780,9 @@ final class DailyCatchupPayload {
       if (ed.brief != null) ...<String>[
         for (final f in ed.brief!.followUpdates) f.threadId,
         for (final s in ed.brief!.leadStories) ...s.threadIds,
-        for (final f in ed.brief!.freshThreads) f.threadId,
+        for (final f in ed.brief!.freshThreads) ...f.threadIds,
         for (final q in ed.brief!.quickScan) q.threadId,
-        for (final sr in ed.brief!.serendipity) sr.threadId,
+        for (final sr in ed.brief!.serendipity) ...sr.threadIds,
       ],
     ],
   };
@@ -1320,7 +1320,46 @@ final class BriefLeadStory {
   );
 }
 
-final class BriefFreshThreadItem {
+/// Keep the original anchor for old archives and row taps. Secondary
+/// destinations come from verified in-text citations, never model titles.
+mixin BriefShortSources {
+  String get ref;
+  String get threadId;
+  String get boardId;
+  String get title;
+  int get jumpFloor;
+  String? get jumpPostId;
+  List<BriefLeadPick> get related;
+
+  Iterable<String> get threadIds sync* {
+    yield threadId;
+    for (final p in related) {
+      yield p.threadId;
+    }
+  }
+
+  Iterable<BriefLeadPick> get sources sync* {
+    yield BriefLeadPick(
+      ref: ref,
+      threadId: threadId,
+      boardId: boardId,
+      title: title,
+      label: title,
+      jumpFloor: jumpFloor,
+      jumpPostId: jumpPostId,
+    );
+    yield* related;
+  }
+}
+
+List<BriefLeadPick> _relatedSources(Map<String, dynamic> json) =>
+    (json['related'] as List?)
+        ?.whereType<Map<String, dynamic>>()
+        .map(BriefLeadPick.fromJson)
+        .toList() ??
+    const [];
+
+final class BriefFreshThreadItem with BriefShortSources {
   const BriefFreshThreadItem({
     required this.ref,
     required this.threadId,
@@ -1330,20 +1369,30 @@ final class BriefFreshThreadItem {
     required this.gist,
     this.jumpFloor = 1,
     this.replyCount = 0,
+    this.related = const [],
     this.jumpPostId,
   });
 
+  @override
+  final List<BriefLeadPick> related;
+  @override
   final String ref;
+  @override
   final String threadId;
+  @override
   final String boardId;
+  @override
   final String title;
   final String tag;
   final String gist;
+  @override
   final int jumpFloor;
   final int replyCount;
+  @override
   final String? jumpPostId;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (related.isNotEmpty) 'related': related.map((p) => p.toJson()).toList(),
     'ref': ref,
     'threadId': threadId,
     'boardId': boardId,
@@ -1357,6 +1406,7 @@ final class BriefFreshThreadItem {
 
   factory BriefFreshThreadItem.fromJson(Map<String, dynamic> json) =>
       BriefFreshThreadItem(
+        related: _relatedSources(json),
         ref: json['ref']?.toString() ?? '',
         threadId: json['threadId']?.toString() ?? '',
         boardId: json['boardId']?.toString() ?? '',
@@ -1414,7 +1464,7 @@ final class BriefQuickScanItem {
       );
 }
 
-final class BriefSerendipityItem {
+final class BriefSerendipityItem with BriefShortSources {
   const BriefSerendipityItem({
     required this.ref,
     required this.threadId,
@@ -1424,20 +1474,30 @@ final class BriefSerendipityItem {
     required this.whyOutside,
     String? topic,
     required this.jumpFloor,
+    this.related = const [],
     this.jumpPostId,
   }) : _topic = topic;
   final String? _topic;
   String get topic => shortReadTopic(_topic, title);
+  @override
+  final List<BriefLeadPick> related;
+  @override
   final String ref;
+  @override
   final String threadId;
+  @override
   final String boardId;
+  @override
   final String title;
   final String angle;
   final String whyOutside;
+  @override
   final int jumpFloor;
+  @override
   final String? jumpPostId;
 
   Map<String, Object?> toJson() => <String, Object?>{
+    if (related.isNotEmpty) 'related': related.map((p) => p.toJson()).toList(),
     'ref': ref,
     'threadId': threadId,
     'boardId': boardId,
@@ -1451,6 +1511,7 @@ final class BriefSerendipityItem {
 
   factory BriefSerendipityItem.fromJson(Map<String, dynamic> json) =>
       BriefSerendipityItem(
+        related: _relatedSources(json),
         ref: json['ref']?.toString() ?? '',
         threadId: json['threadId']?.toString() ?? '',
         boardId: json['boardId']?.toString() ?? '',
@@ -1503,9 +1564,11 @@ final class CatchupBriefEdition {
   /// Source registration alone does not mean a thread was featured.
   Map<String, String> get featuredByTid => {
     for (final item in quietFollowRefs) item.threadId: '追更',
-    for (final item in serendipity) item.threadId: '破茧',
+    for (final item in serendipity)
+      for (final id in item.threadIds) id: '破茧',
     for (final item in quickScan) item.threadId: '速览',
-    for (final item in freshThreads) item.threadId: '新帖首发',
+    for (final item in freshThreads)
+      for (final id in item.threadIds) id: '新帖首发',
     for (final item in followUpdates) item.threadId: '追更',
     for (final story in leadStories)
       for (final tid in story.threadIds) tid: '头条深读',

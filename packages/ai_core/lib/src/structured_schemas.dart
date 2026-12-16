@@ -101,6 +101,7 @@ final kDailyBriefJsonSchema = _object({
   }),
   'fresh_threads': _rows({
     'ref': _string,
+    'threads': _strings,
     'tag': _string,
     'gist': _string,
     'jump_floor': _int,
@@ -113,6 +114,7 @@ final kDailyBriefJsonSchema = _object({
   }),
   'serendipity': _rows({
     'ref': _string,
+    'threads': _strings,
     'angle': _string,
     'topic': _string,
     'why_outside': _string,

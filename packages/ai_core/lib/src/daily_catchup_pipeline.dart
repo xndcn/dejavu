@@ -3246,12 +3246,19 @@ final class DailyCatchupPipeline {
           );
         }
         for (final f in br.freshThreads) {
-          block.add('  - 新帖首发 [${f.tag}] ${f.title} (${f.threadId})：${f.gist}');
-          recordTid(
-            f.threadId,
-            floor: _maxNullableInt(refFloorByTid[f.threadId], f.jumpFloor),
-            summary: '首发已报：${f.gist}',
+          block.add(
+            '  - 新帖首发 [${f.tag}] ${f.title} (${f.threadIds.join(',')})：${f.gist}',
           );
+          for (final source in f.sources) {
+            recordTid(
+              source.threadId,
+              floor: _maxNullableInt(
+                refFloorByTid[source.threadId],
+                source.jumpFloor,
+              ),
+              summary: '首发已报：${f.gist}',
+            );
+          }
         }
         for (final q in br.quickScan) {
           block.add(
@@ -3264,12 +3271,19 @@ final class DailyCatchupPipeline {
           );
         }
         for (final sr in br.serendipity) {
-          block.add('  - 破茧 ${sr.title} (${sr.threadId})：${sr.angle}');
-          recordTid(
-            sr.threadId,
-            floor: _maxNullableInt(refFloorByTid[sr.threadId], sr.jumpFloor),
-            summary: '破茧已报：${sr.angle}',
+          block.add(
+            '  - 破茧 ${sr.title} (${sr.threadIds.join(',')})：${sr.angle}',
           );
+          for (final source in sr.sources) {
+            recordTid(
+              source.threadId,
+              floor: _maxNullableInt(
+                refFloorByTid[source.threadId],
+                source.jumpFloor,
+              ),
+              summary: '破茧已报：${sr.angle}',
+            );
+          }
         }
         editionBlocks.add(block);
       } else if (ed.cards.isNotEmpty) {

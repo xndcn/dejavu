@@ -259,3 +259,12 @@
 [提示词](../../packages/ai_core/lib/src/prompt_registry.dart) 要求各项说法分别引证直接支持的楼层。日终回顾以目标日为限，题名只能说明话题，正文不明时按阅读、收藏、划线、笔记等真实足迹叙述。搜索已有资料只列已知建议，另行推演的做法不能挂原帖引用。参见 [流水线](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)、[无新楼与静默追更](../../packages/ai_core/test/daily_catchup_validator_test.dart)、[提示预览](../../packages/ai_core/test/prompt_preview_test.dart) 和 [真实模型评测](ai-evals.md#日报阅读来源)。
 
 回顾和旧卡重新生成共用楼层表述。#1 表示主楼，后续按真实楼号表示，禁止用回复数作为楼号。读后新增数量仅表示缓存中能核对的当日回复，缓存未见时不推断没有新增，不把当前总回数倒填为历史日终数据。全站问答分开陈述个人笔记、楼内原文与工具运行状态，后两者不能互相作证。
+
+## 首发与破茧多帖短报
+
+[总编提示词](../../packages/ai_core/lib/src/prompt_registry.dart)先按具体事件和互证关系组稿，再依重要性、信息量与兴趣分栏。重大进展与复杂争议可进头条。本窗新发的小型实测与补充可合成首发，兴趣外的同题对照可合成破茧。禁止只按大类拼稿。首发上限 5 条，破茧上限 2 条，按报道计。单帖摘要仍建议 45 / 42 字，多帖短报建议 75 字，引用不计。保留施事者、转述关系和对照条件，不为补足一句话猜测操作人。
+
+- [严格结构](../../packages/ai_core/lib/src/structured_schemas.dart)在两栏保留主来源 ref 和 jump_floor，threads 列出含主来源的 1–3 个编号。独立的 quick_scan 不变。仍沿用同一轮成稿、进度、预算、账本和取消信号。
+- [校验器](../../packages/ai_core/lib/src/daily_catchup_validator.dart)对流式快照与完整稿取编号数组和正文引楼的并集，支持缺 threads 的旧回复。多帖时 gist 或 angle 必须为每帖提供实际可引用的楼层。按编号去重，拒绝同 tid 的不同编号、假楼、越过栏目范围、重复占栏或仅填数组的合稿。证据不足不将合稿转挂给单帖。首发逐帖要求本窗新发且有主楼，破茧逐帖排除今日已报。既有楼层下界不放松。
+- [刊物模型](../../packages/ai_core/lib/src/daily_catchup.dart)在主来源外可存 related，每个入口按首个已核实引用落到楼层与 postId，旧刊缺字段视为单帖。[同日台账](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)、cardSeenThreadIds、featuredByTid 逐帖登记。[旧刊过滤](../../packages/ai_core/lib/src/living_artifact.dart)要求整组合稿均在目标版块，避免跨版残文。[追问与导出](../../packages/ai_core/lib/src/forum_research_agent.dart)列出全部原帖，[单帖微摘要](../../packages/ai_core/lib/src/thread_gist_derivation.dart)跳过合稿，避免把对照结论算到某一帖上。
+- [校验、预览与归档测试](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [跨栏评测](ai-evals.md#首发与破茧多帖评测) · [阅读入口](ai-studio.md#首发与破茧多帖阅读)

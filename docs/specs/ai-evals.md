@@ -17,7 +17,7 @@
 
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 47 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 49 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 
@@ -267,3 +267,23 @@ Linux 默认使用 ~/.local/share/dejavu-labs/evals/regressions/，移动端在�
 | 明确 SQL 引用范围及原片存储帖题面后 recap | 3/3 | 3/3 | 3/3 |
 
 增量、图片引用等七道日报题在第三批均通过，支持引用 149/149。最后一批回顾支持引用 28/28。共 17 道不同题、56 次回放，没有在最后版本重跑全部 47 题。定向复测单独报告，不能把各批通过项合并成一次满分。没有人工校准，不据此宣称整体质量提升。
+
+## 首发与破茧多帖评测
+
+[公开题库](../../evals/suites/public/workflows.yaml)用[合成快照](../../tool/eval_driver.dart)分别检验互补与对照。daily_fusion_03_short 需要目录拖放与隐藏项合成首发，排练预约与入口合成破茧。daily_fusion_04_contrast 需要区分原片与压缩导出、同地点早晚观察，不得累加可能重复的个体。daily_fusion_02_no_forced_merge 同时约束两栏和头条不得拼接独立话题。daily_fusion_01_cross_catalog 保持跨目录融合和补读要求。
+
+[程序检查](../../tool/eval_checks.dart)按每条主帖和 related 取去重 tid 集合，requireFreshGroups 和 requireSerendipityGroups 要求指定栏目内有一条来源集合完全匹配的稿件，各帖均在正文有楼层引用。forbidMultiShorts 禁止两栏出现任何多帖条目。minFreshThreads 按被引原帖数计，不能用登记未入选的来源凑数。[驱动离线正反例](../../apps/dejavu/test/eval_driver_test.dart)覆盖二来源、填数组、错楼及禁止合稿。[题库测试](../../evals/tests/test_evals.py)验证检查项隔离。[日报标准 v3](../../evals/rubrics/daily.yaml)另核实事实、归因、证据范围、是否错误归组。运行命令使用 `python -m dejavu_eval.tasks --feature daily --judge-mode agent`，只测融合时用 `--ids daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast`。
+
+### 2026-12-16 多帖短报迭代
+
+被测模型 `gpt-6.1-terra`，输出上限 3200，每批每题 1 次。使用模拟论坛和公开脱敏快照，未取用户真实日报。按本次要求由同一开发者 Codex 审稿，使用随机标识、遮蔽模型名和程序分，基线和第一轮混排。作者接触过开发过程和题面，后续各批按轮次审阅。此处单列为**遮蔽自审**，无历史独立盲审未运行。向[导入器](../../evals/dejavu_eval/import_verdicts.py)传入 `--self-review` 后，分数历史和 report.json 分别注明 Masked self-review 与 masked_self_review，仍要求逐项核证与完整覆盖。[导入回环](../../evals/tests/test_evals.py)验证标注和原独立路径。
+
+| 运行目录 short-fusion-b8qkEW9Q/ | 样本 | 程序 | 自审 | 共同通过 | 支持的引用或索引 |
+|---|---|---:|---:|---:|---:|
+| red | 02、03、04 | 1/3 | 1/3 | 1/3 | 50/50 |
+| first | 02、03、04 | 3/3 | 2/3 | 2/3 | 53/54 |
+| second | 01–04 | 4/4 | 4/4 | 4/4 | 65/65 |
+| confirm | 全部日报 | 9/9 | 7/9 | 7/9 | 181/183 |
+| final | 全部日报 | 9/9 | 8/9 | 8/9 | 176/177 |
+
+基线两题工具对照均上提头条，破茧文字虽跨帖却只登记一帖。第一轮改为先归组再分栏，程序确认两题两栏均有独立入口和引楼。审稿发现防误拼题把诊断人写成操作人，第二轮补充分清主体的要求。扩展复测发现到场时间被用作精确记录时刻，且脱敏条款被擅自补全。追加时间与条件必须对应原动作、缺项留空的指令。末轮四道融合题均通过。daily_02_window 的一处截断回复仍被补写为具体备选原因，保留失败。脱敏题只核对可见材料、范围和索引。样本少且多轮复用，不能据此推断实际论坛合并比例或长期稳定性。

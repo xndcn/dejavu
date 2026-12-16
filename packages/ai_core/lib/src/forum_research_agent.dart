@@ -350,13 +350,17 @@ class ForumResearchAgent {
             parts.add('- 头条 ${s.headline}：${s.prose}');
           }
           for (final f in b.freshThreads) {
-            parts.add('- 新帖首发 ${f.title}：${f.gist}');
+            parts.add(
+              '- 新帖首发 ${f.sources.map((p) => p.title).join(" · ")}：${f.gist}',
+            );
           }
           for (final q in b.quickScan.take(6)) {
             parts.add('- 速览 ${q.title}：${q.oneLiner}');
           }
           for (final sr in b.serendipity.take(2)) {
-            parts.add('- 破茧 ${sr.title}：${sr.angle}');
+            parts.add(
+              '- 破茧 ${sr.sources.map((p) => p.title).join(" · ")}：${sr.angle}',
+            );
           }
         } else {
           parts.add('【最新追平】共 ${ed.cards.length} 张卡片');
@@ -1677,8 +1681,12 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
           if (br.freshThreads.isNotEmpty) {
             buf.writeln('### 本窗新帖首发');
             for (final f in br.freshThreads) {
-              final uri = adapter.threadWebUri(f.threadId);
-              buf.writeln('- [${f.title}]($uri) · ${f.gist}');
+              final links = f.sources
+                  .map(
+                    (p) => '[${p.title}](${adapter.threadWebUri(p.threadId)})',
+                  )
+                  .join(' · ');
+              buf.writeln('- $links · ${f.gist}');
             }
             buf.writeln();
           }
@@ -1693,8 +1701,12 @@ String exportArtifactToMarkdown(LivingArtifact artifact, ForumAdapter adapter) {
           if (br.serendipity.isNotEmpty) {
             buf.writeln('### 破茧一隅');
             for (final sr in br.serendipity) {
-              final uri = adapter.threadWebUri(sr.threadId);
-              buf.writeln('- **[${sr.title}]($uri)**：${sr.angle}');
+              final links = sr.sources
+                  .map(
+                    (p) => '[${p.title}](${adapter.threadWebUri(p.threadId)})',
+                  )
+                  .join(' · ');
+              buf.writeln('- $links · ${sr.angle}');
             }
             buf.writeln();
           }

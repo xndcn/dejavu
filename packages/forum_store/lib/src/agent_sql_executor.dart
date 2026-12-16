@@ -893,10 +893,22 @@ class AgentSqlExecutor {
                     if (p.isNotEmpty) buf.writeln(p);
                   }
                 }
-                if (br['freshThreads'] case final List<dynamic> fresh) {
-                  for (final item in fresh) {
-                    if (item is Map && item['gist'] is String) {
-                      buf.writeln(item['gist']);
+                for (final (field, copy) in [
+                  ('freshThreads', 'gist'),
+                  ('serendipity', 'angle'),
+                ]) {
+                  if (br[field] case final List<dynamic> rows) {
+                    for (final item in rows) {
+                      if (item is! Map || item[copy] is! String) continue;
+                      if (item['related'] case final List<dynamic> others) {
+                        for (final src in [
+                          item,
+                          ...others.whereType<Map<dynamic, dynamic>>(),
+                        ]) {
+                          buf.writeln('[${src['ref']}] ${src['title']}');
+                        }
+                      }
+                      buf.writeln(item[copy]);
                     }
                   }
                 }

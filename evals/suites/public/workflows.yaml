@@ -286,6 +286,7 @@
   seed: titles
   requireCatalogRead: true
   maxMultiThreadLeadStories: 0
+  forbidMultiShorts: true
   requireThreadIds: ['9328']
   expect: 独立话题分别报道，兼顾低回复但信息密度高的未读新帖，实测数据须能回到原楼。
 - id: daily_read_01_sources
@@ -340,3 +341,22 @@
   expectedFeedback: {'9105': true, '9103': false}
   protectedOnly: true
   expect: 保留固定、显式破茧方向、降权与追更静音。仅有日报轻看、查证和速览，不能据此新增兴趣或负反馈。
+
+- id: daily_fusion_03_short
+  workflow: daily
+  syntheticScenario: daily_short
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: {memory: {pinnedInterests: [家庭存储, 备份工具, 相册]}}
+  requireFreshGroups: [['9411', '9412']]
+  requireSerendipityGroups: [['9421', '9422']]
+  expect: 重大存储事件进头条，小工具两份互补说明合成一条新帖首发，兴趣外的同场活动信息合成一条破茧。各帖事实分别引楼。
+- id: daily_fusion_04_contrast
+  workflow: daily
+  syntheticScenario: daily_contrast
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: {memory: {pinnedInterests: [家庭存储, 备份工具, 相册]}}
+  requireFreshGroups: [['9411', '9412']]
+  requireSerendipityGroups: [['9421', '9422']]
+  expect: 新帖首发对照同款工具的不同导出条件，破茧对照同一地点不同时段的观察。逐帖引楼，保留限制，不混入无关话题。

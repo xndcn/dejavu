@@ -894,6 +894,86 @@ void main() {
   });
 
   testWidgets(
+    'multi-source shorts open each original and preserve surprise attribution',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final refs = {
+        for (var i = 1; i <= 4; i++)
+          'T$i': BriefThreadInputMeta(
+            ref: 'T$i',
+            threadId: 't$i',
+            boardId: '2',
+            title: '原帖$i的详细观测记录与补充说明',
+            following: false,
+            isNewInWindow: i <= 2,
+            validFloors: {1, 2},
+            postIdByFloor: {1: 'p$i', 2: 'r$i'},
+          ),
+      };
+      final brief = validateDailyBriefOutput(
+        threadsByRef: refs,
+        rawText:
+            '{"pulse":"今日","fresh_threads":[{"ref":"T1","threads":["T1","T2"],"tag":"工具","gist":"原片[T1#1]，压缩[T2#2]"}],"serendipity":[{"ref":"T3","threads":["T3","T4"],"angle":"早[T3#1]晚[T4#2]","topic":"看鸟"}]}',
+      ).brief!;
+      final ed = CatchupEdition(
+        id: 'ed',
+        fromMs: 1,
+        toMs: 2,
+        createdAtMs: 2,
+        kind: 'brief',
+        brief: brief,
+      );
+      final secondary = DailyPeekContext.issue(
+        ed,
+        't4',
+        '晚',
+        '2',
+        catalog: true,
+      );
+      expect(secondary.origin, ReadOrigin.dailySerendipity);
+      expect(secondary.topic, '看鸟');
+      final opened = <(String, int?, String?)>[];
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            home: Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+                child: SingleChildScrollView(
+                  child: DailyBriefEditionView(
+                    brief: brief,
+                    edition: ed,
+                    boardLabel: (id) => id,
+                    onOpenThreadFloor: (tid, _, _, floor, pid) =>
+                        opened.add((tid, floor, pid)),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        for (final (a, b) in [(1, 2), (3, 4)]) {
+          final link = find.byKey(Key('brief_short_T${a}_T$b'));
+          await tester.ensureVisible(link);
+          await tester.tap(link);
+          expect(opened.last, ('t$b', 2, 'r$b'));
+          final chip = find.byWidgetPredicate(
+            (w) => w is AiCitationChip && w.code == 'T$b#2',
+          );
+          await tester.ensureVisible(chip);
+          await tester.tap(chip);
+          expect(opened.removeLast(), ('t$b', 2, 'r$b'));
+          expect(opened.removeLast(), ('t$b', 2, 'r$b'));
+        }
+      }
+    },
+  );
+
+  testWidgets(
     'empty scan uses a standalone fresh link without stacked quiet boxes',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(320, 640));

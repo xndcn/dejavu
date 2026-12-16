@@ -834,13 +834,13 @@ final class LivingArtifact {
             );
           }
           final fresh = b.freshThreads
-              .where((f) => matchesBoard(f.boardId))
+              .where((s) => s.sources.every((p) => matchesBoard(p.boardId)))
               .toList(growable: false);
           final quicks = b.quickScan
               .where((q) => matchesBoard(q.boardId))
               .toList(growable: false);
           final serens = b.serendipity
-              .where((sr) => matchesBoard(sr.boardId))
+              .where((s) => s.sources.every((p) => matchesBoard(p.boardId)))
               .toList(growable: false);
           final keptThreadRefs = <String, BriefThreadRef>{
             for (final e in b.threadRefs.entries)

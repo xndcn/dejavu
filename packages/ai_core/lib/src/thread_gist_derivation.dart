@@ -95,7 +95,7 @@ List<StoredThreadGist> extractGistsFromDailyArtifact(LivingArtifact artifact) {
 
     if (brief != null) {
       for (final item in brief.freshThreads) {
-        add(item.threadId, item.gist);
+        if (item.related.isEmpty) add(item.threadId, item.gist);
       }
       for (final item in brief.quickScan) {
         add(item.threadId, item.oneLiner);
@@ -109,7 +109,7 @@ List<StoredThreadGist> extractGistsFromDailyArtifact(LivingArtifact artifact) {
         }
       }
       for (final item in brief.serendipity) {
-        add(item.threadId, item.angle);
+        if (item.related.isEmpty) add(item.threadId, item.angle);
       }
     }
     for (final card in edition.cards) {

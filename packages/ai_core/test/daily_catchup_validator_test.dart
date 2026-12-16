@@ -4,6 +4,141 @@ import 'package:ai_core/ai_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  group('multi-source shorts', () {
+    final refs = {
+      for (var i = 1; i <= 6; i++)
+        'T$i': BriefThreadInputMeta(
+          ref: 'T$i',
+          threadId: 'tid$i',
+          boardId: '2',
+          title: '主题$i',
+          following: false,
+          isNewInWindow: i <= 3,
+          previouslyCoveredToday: i == 6,
+          validFloors: {1, 2},
+          postIdByFloor: {1: 'op$i', 2: 'reply$i'},
+        ),
+    };
+    test('preview, archive, entry points and per-thread coverage agree', () {
+      final raw = jsonEncode({
+        'pulse': '工具与观察',
+        'fresh_threads': [
+          {
+            'ref': 'T1',
+            'threads': ['T1', 'T2', 'T2'],
+            'gist': '条件甲[T1#1]，条件乙[T2#2]',
+          },
+          {'ref': 'T2', 'gist': '重复[T2#1]'},
+        ],
+        'serendipity': [
+          {
+            'ref': 'T4',
+            'threads': ['T4', 'T5'],
+            'angle': '清晨[T4#1]，傍晚[T5#2]',
+            'topic': '观察',
+          },
+          {
+            'ref': 'T5',
+            'threads': ['T5'],
+            'angle': '重复[T5#2]',
+          },
+        ],
+      });
+      final result = validateDailyBriefOutput(rawText: raw, threadsByRef: refs);
+      expect(result.droppedClaims, 0);
+      final brief = result.brief!;
+      for (final b in [
+        brief,
+        previewDailyBriefPartial(
+          partial: parsePartialJsonObject(raw),
+          threadsByRef: refs,
+        )!,
+        CatchupBriefEdition.fromJson(
+          jsonDecode(jsonEncode(brief.toJson())) as Map<String, dynamic>,
+        ),
+      ]) {
+        expect(b.scanCount, 1);
+        expect(b.freshThreads.single.related.single.jumpPostId, 'reply2');
+        expect(b.serendipity.single.related.single.jumpPostId, 'reply5');
+        expect(b.featuredByTid, {
+          'tid1': '新帖首发',
+          'tid2': '新帖首发',
+          'tid4': '破茧',
+          'tid5': '破茧',
+        });
+      }
+      final catchup = DailyCatchupPayload(
+        editions: [
+          CatchupEdition(
+            id: 'ed',
+            fromMs: 1,
+            toMs: 2,
+            createdAtMs: 2,
+            kind: 'brief',
+            brief: brief,
+          ),
+        ],
+      );
+      expect(catchup.cardSeenThreadIds, brief.featuredByTid.keys.toSet());
+      expect(
+        extractGistsFromDailyArtifact(
+          LivingArtifact(
+            siteId: '4d4y',
+            id: 'daily:2026-12-12',
+            kind: LivingArtifactKind.daily,
+            title: '日报',
+            createdAtMs: 2,
+            updatedAtMs: 2,
+            payload: LivingArtifactPayload(catchup: catchup),
+          ),
+        ),
+        isEmpty,
+      );
+    });
+    test(
+      'reject padding, false floors, old fresh entries and previously covered surprises',
+      () {
+        for (final (field, key) in [
+          ('fresh_threads', 'gist'),
+          ('serendipity', 'angle'),
+        ]) {
+          for (final (other, copy) in [
+            ('T2', '只有主帖[T1#1]'),
+            ('T2', '甲[T1#1]乙[T2#99]'),
+            ('T2', '甲[T1#1]乙[T2]'),
+            ('T6', '甲[T1#1]乙[T6#1]'),
+            if (field == 'fresh_threads') ('T5', '甲[T1#1]乙[T5#1]'),
+          ]) {
+            final result = validateDailyBriefOutput(
+              rawText: jsonEncode({
+                'pulse': '暂无',
+                field: [
+                  {
+                    'ref': 'T1',
+                    'threads': ['T1', other],
+                    key: copy,
+                  },
+                ],
+              }),
+              threadsByRef: refs,
+              isDelta: true,
+            );
+            expect(result.brief!.featuredByTid, isEmpty);
+            expect(result.droppedClaims, greaterThan(0));
+          }
+        }
+      },
+    );
+    test('legacy missing array infers only verified inline references', () {
+      final b = validateDailyBriefOutput(
+        rawText:
+            '{"fresh_threads":[{"ref":"T1","gist":"主[T1#1]补[T2#1]对照[T3#2]"}]}',
+        threadsByRef: refs,
+      ).brief!;
+      expect(b.freshThreads.single.threadIds, ['tid1', 'tid2', 'tid3']);
+    });
+  });
+
   test('no eligible new floor keeps the directory but rejects stale jumps', () {
     final result = validateDailyBriefOutput(
       rawText: jsonEncode({
