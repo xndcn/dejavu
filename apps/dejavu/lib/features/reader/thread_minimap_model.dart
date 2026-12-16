@@ -670,6 +670,46 @@ final class ThreadMinimapSnapshot {
         VideoPlatform.directVideo || null => '视频',
       };
 
+  /// Highlight-independent analysis of one floor. The most expensive part of
+  /// a snapshot, so [MinimapAnalysisCache] memoizes it per [Post] instance.
+  static _PreparedPostMetrics _preparePost(
+    Post post,
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  ) {
+    final videoBadges = extractVideoBadges(
+      post.content,
+      peekResolvedVideo: peekResolvedVideo,
+    );
+    final videoCount = videoBadges.length;
+    final plain = _normalizePlainText(
+      post.content,
+      peekResolvedVideo: peekResolvedVideo,
+    );
+    final quoteChars = _quotePlainTextLength(post.content);
+    final excerpt = plain.length <= 160 ? plain : '${plain.substring(0, 160)}…';
+    final textWeight = (plain.length / 260.0).clamp(0.16, 1.0);
+    final imageCount = post.content.collectImages().length;
+    return _PreparedPostMetrics(
+      post: post,
+      plainText: plain,
+      excerpt: excerpt,
+      quoteHeader: _extractQuoteLead(post.content),
+      textWeight: textWeight,
+      imageCount: imageCount,
+      videoCount: videoCount,
+      hasLiveVideo: videoBadges.any((v) => v.isLive),
+      videoBadges: List<MinimapVideoBadge>.unmodifiable(videoBadges),
+      heightWeight: computeFloorHeightWeight(
+        floor: post.floor,
+        textWeight: textWeight,
+        imageCount: imageCount,
+        videoCount: videoCount,
+        plainTextLength: plain.length,
+        quoteTextLength: quoteChars,
+      ),
+    );
+  }
+
   factory ThreadMinimapSnapshot.build({
     required int totalPages,
     required Map<int, List<Post>> cachedPages,
@@ -686,6 +726,7 @@ final class ThreadMinimapSnapshot {
     List<LocalPostHighlight> highlights = const <LocalPostHighlight>[],
     HighlightColor? highlightColorFilter,
     ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+    MinimapAnalysisCache? analysisCache,
     DateTime? now,
   }) {
     final safeTotalPages = math.max(1, totalPages);
@@ -734,46 +775,11 @@ final class ThreadMinimapSnapshot {
         final metrics = <_PreparedPostMetrics>[];
         var pageWeight = 0.0;
         for (final post in livePosts) {
-          final videoBadges = extractVideoBadges(
-            post.content,
-            peekResolvedVideo: peekResolvedVideo,
-          );
-          final videoCount = videoBadges.length;
-          final hasLiveVideo = videoBadges.any((v) => v.isLive);
-          final plain = _normalizePlainText(
-            post.content,
-            peekResolvedVideo: peekResolvedVideo,
-          );
-          final quoteChars = _quotePlainTextLength(post.content);
-          final excerpt = plain.length <= 160
-              ? plain
-              : '${plain.substring(0, 160)}…';
-          final quoteHeader = _extractQuoteLead(post.content);
-          final textWeight = (plain.length / 260.0).clamp(0.16, 1.0);
-          final imageCount = post.content.collectImages().length;
-          final heightWeight = computeFloorHeightWeight(
-            floor: post.floor,
-            textWeight: textWeight,
-            imageCount: imageCount,
-            videoCount: videoCount,
-            plainTextLength: plain.length,
-            quoteTextLength: quoteChars,
-          );
-          metrics.add(
-            _PreparedPostMetrics(
-              post: post,
-              plainText: plain,
-              excerpt: excerpt,
-              quoteHeader: quoteHeader,
-              textWeight: textWeight,
-              imageCount: imageCount,
-              videoCount: videoCount,
-              hasLiveVideo: hasLiveVideo,
-              videoBadges: videoBadges,
-              heightWeight: heightWeight,
-            ),
-          );
-          pageWeight += heightWeight;
+          final prepared =
+              analysisCache?._metricsFor(post, peekResolvedVideo) ??
+              _preparePost(post, peekResolvedVideo);
+          metrics.add(prepared);
+          pageWeight += prepared.heightWeight;
         }
         preparedByPage[page] = metrics;
         pageWeights[page - 1] = pageWeight;
@@ -880,11 +886,19 @@ final class ThreadMinimapSnapshot {
             post.content,
             postHighlights,
           );
-          final segments = _extractContentSegments(
-            post.content,
-            postHighlights,
-            peekResolvedVideo: peekResolvedVideo,
-          );
+          final segments =
+              analysisCache?.segmentsFor(
+                post,
+                postHighlights,
+                peekResolvedVideo,
+              ) ??
+              List<MinimapContentSegment>.unmodifiable(
+                _extractContentSegments(
+                  post.content,
+                  postHighlights,
+                  peekResolvedVideo: peekResolvedVideo,
+                ),
+              );
           final hlPreviews =
               <({HighlightColor color, String excerpt, String? note})>[
                 for (final hl in postHighlights.take(2))
@@ -914,7 +928,7 @@ final class ThreadMinimapSnapshot {
             imageCount: item.imageCount,
             videoCount: item.videoCount,
             hasLiveVideo: item.hasLiveVideo,
-            videoBadges: List<MinimapVideoBadge>.unmodifiable(item.videoBadges),
+            videoBadges: item.videoBadges,
             isOp: isOp,
             isAiCited: isCited,
             matchesFilter: matchesFilter,
@@ -922,7 +936,7 @@ final class ThreadMinimapSnapshot {
             isNewRepliesStart: isNewStart,
             localPostedAt: localTime,
             dayKey: dayKey,
-            segments: List<MinimapContentSegment>.unmodifiable(segments),
+            segments: segments,
             isBookmarked: isBookmarked,
             explicitBookmark: savedNote?.explicitBookmark ?? false,
             hasNote: savedNote?.hasNote ?? false,
@@ -2176,6 +2190,79 @@ final class ThreadMinimapSnapshot {
     final cleaned = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (cleaned.runes.length <= maxChars) return cleaned;
     return '${String.fromCharCodes(cleaned.runes.take(maxChars))}…';
+  }
+}
+
+/// Per-floor analysis reused across [ThreadMinimapSnapshot.build] calls.
+///
+/// A snapshot rebuild (filter, note, highlight, summary or scroll-anchor
+/// change) only re-runs the cheap layout pass. Entries are keyed by [Post]
+/// identity: an edited or refetched floor is a new [Post] and is analyzed
+/// again. Call [invalidate] when cached video metadata changes, because video
+/// titles feed the plain text and badges.
+final class MinimapAnalysisCache {
+  Expando<_PreparedPostMetrics> _metrics = Expando<_PreparedPostMetrics>();
+  Expando<List<MinimapContentSegment>> _segments =
+      Expando<List<MinimapContentSegment>>();
+
+  void invalidate() {
+    _metrics = Expando<_PreparedPostMetrics>();
+    _segments = Expando<List<MinimapContentSegment>>();
+  }
+
+  _PreparedPostMetrics _metricsFor(
+    Post post,
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  ) => _metrics[post] ??= ThreadMinimapSnapshot._preparePost(
+    post,
+    peekResolvedVideo,
+  );
+
+  /// Segments without highlights are memoized. Highlighted floors are few and
+  /// change with every brush stroke, so they are extracted fresh.
+  List<MinimapContentSegment> segmentsFor(
+    Post post,
+    List<LocalPostHighlight> highlights,
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo,
+  ) {
+    if (highlights.isNotEmpty) {
+      return List<MinimapContentSegment>.unmodifiable(
+        ThreadMinimapSnapshot._extractContentSegments(
+          post.content,
+          highlights,
+          peekResolvedVideo: peekResolvedVideo,
+        ),
+      );
+    }
+    return _segments[post] ??= List<MinimapContentSegment>.unmodifiable(
+      ThreadMinimapSnapshot._extractContentSegments(
+        post.content,
+        const <LocalPostHighlight>[],
+        peekResolvedVideo: peekResolvedVideo,
+      ),
+    );
+  }
+
+  /// Analyzes floors from [posts], starting at [start], until [budget]
+  /// elapses. Returns the index of the first floor not yet analyzed, which
+  /// equals `posts.length` when done. Lets callers spread a large thread over
+  /// several idle slices instead of one long frame.
+  int warm(
+    List<Post> posts,
+    ResolvedVideoMedia? Function(String sourceUrl)? peekResolvedVideo, {
+    int start = 0,
+    Duration budget = const Duration(milliseconds: 6),
+  }) {
+    final watch = Stopwatch()..start();
+    var i = start;
+    while (i < posts.length) {
+      final post = posts[i++];
+      if (post.isDeleted) continue;
+      _metricsFor(post, peekResolvedVideo);
+      segmentsFor(post, const <LocalPostHighlight>[], peekResolvedVideo);
+      if (watch.elapsed >= budget) break;
+    }
+    return i;
   }
 }
 

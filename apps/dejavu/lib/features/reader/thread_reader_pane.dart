@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:flutter/foundation.dart' show precisionErrorTolerance;
+import 'package:flutter/foundation.dart'
+    show precisionErrorTolerance, setEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -18,6 +19,7 @@ import '../../core/ai_task_orchestrator.dart';
 import '../../core/avatar_cache.dart';
 import '../../core/debug/content_ir_skeleton.dart';
 import '../../core/debug/debug_hub.dart';
+import '../../core/deferred_work.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
@@ -36,6 +38,7 @@ import 'content_view.dart';
 import 'image_reading_widgets.dart';
 import 'editorial_video_widgets.dart';
 import 'highlight_widgets.dart';
+import 'minimap_outline_loader.dart';
 import 'post_attachment.dart';
 import 'post_image.dart';
 import 'post_image_menu.dart';
@@ -271,6 +274,13 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   ));
   static const _mobileScrimHeight = 68.0;
   int _minimapRevision = 0;
+
+  /// Bumped when cached video metadata changes; video titles and badges feed
+  /// the video filter and the minimap analysis.
+  int _videoCacheRevision = 0;
+  final MinimapAnalysisCache _minimapAnalysis = MinimapAnalysisCache();
+  late final MinimapOutlineLoader _minimapOutline;
+  IdleTask? _favoritesWatchTask;
   ThreadMinimapSnapshot? _minimapSnapshot;
   int _minimapSnapshotRevision = -1;
   LlmCancelToken? _minimapPrefetchCancel;
@@ -430,6 +440,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
 
   void _openFindBar() {
     _revealChrome();
+    // The find status counts cached pages, so it needs the outline now.
+    _minimapOutline.urgent(widget.selection.threadId);
     if (!_findBarOpen) {
       setState(() => _findBarOpen = true);
     }
@@ -564,7 +576,29 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     return count;
   }
 
+  Object? _visiblePostsKey;
+  List<Post> _visiblePostsMemo = const <Post>[];
+
+  /// Read on every scroll tick (minimap viewport, reading position), so the
+  /// filtered list is cached until an input changes. `_index` is rebuilt
+  /// whenever the loaded pages or the original poster change.
   List<Post> get _visiblePosts {
+    final key = (
+      _index,
+      _filterSavedOnly,
+      _filterVideoOnly,
+      _filterAuthorId,
+      _threadNotesByPostId,
+      _videoCacheRevision,
+    );
+    if (key != _visiblePostsKey) {
+      _visiblePostsMemo = _computeVisiblePosts();
+      _visiblePostsKey = key;
+    }
+    return _visiblePostsMemo;
+  }
+
+  List<Post> _computeVisiblePosts() {
     if (_filterSavedOnly) {
       return _allPosts
           .where((p) => _threadNotesByPostId.containsKey(p.id))
@@ -613,7 +647,31 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   int get _minLoadedPage => _index.firstPage;
   int get _maxLoadedPage => _index.lastPage;
 
+  Object? _newRepliesKey;
+  ({String firstPostId, String countLabel})? _newRepliesMemo;
+
+  /// Cached per input set: the minimap layer asks on every viewport tick.
   ({String firstPostId, String countLabel})? _newReplies(List<Post> posts) {
+    final key = (
+      posts,
+      _allPosts,
+      _entrySnapshot,
+      _minLoadedPage,
+      _maxLoadedPage,
+      _totalPages,
+      _filterAuthorId,
+      widget.selection.replyCount,
+    );
+    if (key != _newRepliesKey) {
+      _newRepliesMemo = _computeNewReplies(posts);
+      _newRepliesKey = key;
+    }
+    return _newRepliesMemo;
+  }
+
+  ({String firstPostId, String countLabel})? _computeNewReplies(
+    List<Post> posts,
+  ) {
     final entry = _entrySnapshot;
     if (entry == null) return null;
     String? firstPostId;
@@ -659,27 +717,27 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _scheduleReadingPositionUpdate();
   }
 
-  Future<void> _loadAllLocalCachedPagesForMinimap() async {
-    final threadId = widget.selection.threadId;
-    Map<int, List<Post>> pages;
-    try {
-      pages = await _readingRepository.loadCachedThreadPages(threadId);
-    } catch (_) {
-      return;
-    }
-    if (!mounted || widget.selection.threadId != threadId || pages.isEmpty) {
-      return;
-    }
-    var changed = false;
-    for (final entry in pages.entries) {
-      if (!_loadedPages.containsKey(entry.key)) {
-        _minimapCachedPages[entry.key] = entry.value;
-        changed = true;
-      }
-    }
-    if (changed) {
-      setState(() => _minimapRevision++);
-    }
+  /// Starts the full-thread minimap read once the first page is on screen.
+  /// Skipped while the minimap is off; enabling it schedules the read.
+  void _maybeScheduleMinimapOutline() {
+    if (!ref.read(appSettingsProvider).readerMinimapEnabled) return;
+    _minimapOutline.schedule(widget.selection.threadId);
+  }
+
+  void _mergeMinimapOutline(String threadId, Map<int, List<Post>> pages) {
+    if (!mounted || widget.selection.threadId != threadId) return;
+    // Mounted and dwell-peeked pages are at least as fresh as the outline.
+    final missing = <int, List<Post>>{
+      for (final entry in pages.entries)
+        if (!_loadedPages.containsKey(entry.key) &&
+            !_minimapCachedPages.containsKey(entry.key))
+          entry.key: entry.value,
+    };
+    if (missing.isEmpty) return;
+    setState(() {
+      _minimapCachedPages.addAll(missing);
+      _minimapRevision++;
+    });
   }
 
   ThreadMinimapSnapshot _buildMinimapSnapshot(
@@ -724,6 +782,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
       highlights: _threadHighlights,
       highlightColorFilter: _minimapColorFocus,
       peekResolvedVideo: videoResolver.peekCached,
+      analysisCache: _minimapAnalysis,
     );
     _minimapSnapshot = built;
     _minimapSnapshotRevision = versionKey;
@@ -1065,12 +1124,24 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
             unawaited(_runInThreadFind(_findQuery, jumpToFirst: false));
           }
         });
-    unawaited(_readCachedOriginalPoster());
-    if (!widget.selection.openReplies) {
-      unawaited(_loadAllLocalCachedPagesForMinimap());
-    }
+    // The page read goes first on the shared database connection. Its
+    // checkpoint read is the only query the first page waits on.
     _entryProgress = _readingRepository.loadReadProgress(
       widget.selection.threadId,
+    );
+    unawaited(_readCachedOriginalPoster());
+    _minimapOutline = MinimapOutlineLoader(
+      source: _readingRepository.loadCachedThreadOutline,
+      analysis: _minimapAnalysis,
+      peekResolvedVideo: () =>
+          ref.read(appDependenciesProvider).videoMediaResolver.peekCached,
+      onReady: _mergeMinimapOutline,
+    );
+    ref.listenManual(
+      appSettingsProvider.select((s) => s.readerMinimapEnabled),
+      (_, enabled) {
+        if (enabled && _allPosts.isNotEmpty) _maybeScheduleMinimapOutline();
+      },
     );
     _profileStats = ref.read(profileStatsStoreProvider);
     _scrollController.addListener(_onScroll);
@@ -1086,12 +1157,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _watchThreadNotes();
     _watchThreadHighlights();
     _watchThreadDraft();
-    _favIdsSub = ref
-        .read(collectionsStoreProvider)
-        .watchFavoriteThreadIds()
-        .listen((ids) {
-          if (mounted) setState(() => _favoriteThreadIds = ids);
-        });
+    // Only the toolbar star depends on favorites, which never moves layout.
+    _favoritesWatchTask = runWhenIdle(
+      _watchFavoriteThreadIds,
+      debugLabel: 'reader favorites',
+    );
     _videoCacheUnsub = ref
         .read(appDependenciesProvider)
         .videoMediaResolver
@@ -1102,7 +1172,11 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
             const Duration(milliseconds: 120),
             () {
               if (!mounted) return;
-              setState(() => _minimapRevision++);
+              _minimapAnalysis.invalidate();
+              setState(() {
+                _videoCacheRevision++;
+                _minimapRevision++;
+              });
             },
           );
         });
@@ -1118,6 +1192,16 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         if (mounted) _openReplyComposer();
       });
     }
+  }
+
+  void _watchFavoriteThreadIds() {
+    _favIdsSub = ref
+        .read(collectionsStoreProvider)
+        .watchFavoriteThreadIds()
+        .listen((ids) {
+          if (!mounted || setEquals(ids, _favoriteThreadIds)) return;
+          setState(() => _favoriteThreadIds = ids);
+        });
   }
 
   void _triggerOpenAiOnEnter() {
@@ -2153,10 +2237,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         _minimapRevision++;
         _minimapViewport.value = (start: 0.0, end: 0.1, currentPage: 1);
         _opAuthorId = null;
+        _minimapOutline.reset();
+        _minimapAnalysis.invalidate();
         unawaited(_readCachedOriginalPoster());
-        if (!widget.selection.openReplies) {
-          unawaited(_loadAllLocalCachedPagesForMinimap());
-        }
       }
       unawaited(_videoCoordinator.stop());
       _postKeys.clear();
@@ -2257,6 +2340,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _unbindKeyboardHandle();
     _anchorCancel?.cancel();
     _minimapPrefetchCancel?.cancel();
+    _minimapOutline.dispose();
+    _favoritesWatchTask?.cancel();
     unawaited(_anchorSub?.cancel());
     _prefetcher.cancelScope(_scopeKey);
     _minimapViewport.dispose();
@@ -3104,13 +3189,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         _beginReadingSession();
       }
       if (firstEmission || land) {
-        if (firstEmission && openReplies) {
-          // Keep the full-thread minimap decode off the cache preview path.
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted && gen == _generation) {
-              unawaited(_loadAllLocalCachedPagesForMinimap());
-            }
-          });
+        if (firstEmission) {
+          // The page is on screen: the full-thread read may follow, idle.
+          _maybeScheduleMinimapOutline();
         }
         firstEmission = false;
         final targetId =

@@ -241,8 +241,11 @@ final class AppDependencies {
     final cookieDir = p.join(supportDir.path, 'cookies');
     final crashRingFile = File(p.join(supportDir.path, 'crash_ring.jsonl'));
     final hub = DebugHub(crashRingFile: crashRingFile);
-    await hub.loadPersistedCrashes();
-    final prefs = await SharedPreferences.getInstance();
+    // Independent startup reads overlap instead of queueing before runApp.
+    final (_, prefs) = await (
+      hub.loadPersistedCrashes(),
+      SharedPreferences.getInstance(),
+    ).wait;
     bool tradeEnabled() => tradeExtensionPreference(prefs);
     late final Future<String?> Function(Uri) forumCookieHeader;
     final adapter = Discuz7Adapter(
@@ -290,12 +293,16 @@ final class AppDependencies {
       forumBase: adapter.baseUri,
       cookieHeader: forumCookieHeader,
     );
-    await images.initialize();
     final videoResolver = VideoMediaResolver(
       persistence: FileVideoMetadataCachePersistence(videoMetaDir),
     );
-    await videoResolver.initialize();
-    await initializeBoardDirectory(repository, prefs);
+    // Each init handles its own failures. Waiting for all of them in parallel
+    // keeps the launch wait at the slowest one rather than their sum.
+    await (
+      images.initialize(),
+      videoResolver.initialize(),
+      initializeBoardDirectory(repository, prefs),
+    ).wait;
     final deps = AppDependencies(
       debugHub: hub,
       adapter: adapter,

@@ -9,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../reader/image_reading_widgets.dart';
+import '../../core/deferred_work.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/external_ai_handoff.dart';
 import '../../core/providers.dart';
@@ -314,6 +315,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
   bool _dismissedQaLimit = false;
   int _loadedPostsCount = 0;
   int _estimatedHandoffChars = 0;
+  IdleTask? _handoffEstimateTask;
   int _highestKnownSortKey = 0;
   bool _handoffBusy = false;
   String? _handoffNotice;
@@ -643,6 +645,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     WidgetsBinding.instance.removeObserver(this);
     _copyFeedbackTimer?.cancel();
     _handoffNoticeTimer?.cancel();
+    _handoffEstimateTask?.cancel();
     _updates?.cancel();
     _syncQaBufferListener(null);
     _qaController.removeListener(_onQaTextChanged);
@@ -706,7 +709,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
             promptMode,
             variables: {'board_name': board},
           );
-    final cachedPosts = await repo.loadCachedThreadPosts(threadId);
+    // Citation chips need floor numbers before the cached summary paints,
+    // so the index stays on this path, built from the overview read: no
+    // raw HTML, no reparse, background decode.
+    final cachedPosts = await repo.loadCachedThreadOutlinePosts(threadId);
     if (!mounted ||
         version != _loadVersion ||
         threadId != widget.selection.threadId) {
@@ -723,7 +729,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
         ..addAll(nextByMode);
       _mode = resolvedMode;
       _loadedPostsCount = cachedPosts.length;
-      _estimatedHandoffChars = _estimateCachedHandoffChars(cachedPosts);
       _highestKnownSortKey = cachedPosts.isEmpty ? 0 : cachedPosts.last.sortKey;
       _postIndexById = <String, Post>{for (final p in cachedPosts) p.id: p};
       _newQaFloors = session == null
@@ -736,6 +741,19 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     if (userSwitchedDuringLoad) {
       unawaited(_inspectPrompt());
     }
+    _scheduleHandoffEstimate(cachedPosts, version);
+  }
+
+  /// The handoff size compresses every floor; only a secondary stat needs
+  /// it, so it waits for an idle moment after the summary paints.
+  void _scheduleHandoffEstimate(List<Post> posts, int version) {
+    _handoffEstimateTask?.cancel();
+    _handoffEstimateTask = runWhenIdle(() {
+      if (!mounted || version != _loadVersion) return;
+      setState(
+        () => _estimatedHandoffChars = _estimateCachedHandoffChars(posts),
+      );
+    }, debugLabel: 'handoff estimate');
   }
 
   void _showHandoffNotice(String? message) {

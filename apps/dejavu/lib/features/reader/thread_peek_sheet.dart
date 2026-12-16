@@ -507,15 +507,11 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     final repo = ref.read(forumRepositoryProvider);
     final tid = _activeTarget.threadId;
     ReadProgress? progress;
-    int? lastReadFloor = _activeCachedMeta?.lastReadFloor;
+    final lastReadFloor = _activeCachedMeta?.lastReadFloor;
     try {
+      // The landing locator depends on the checkpoint; nothing else may
+      // delay the page read.
       progress = await repo.loadReadProgress(tid);
-      if (progress?.lastReadPostId != null && lastReadFloor == null) {
-        final posts = await repo.loadCachedPostsByIds(tid, <String>[
-          progress!.lastReadPostId!,
-        ]);
-        lastReadFloor = posts[progress.lastReadPostId!]?.floor;
-      }
     } catch (_) {}
 
     if (!mounted || cancel.isCancelled || gen != _loadGen) return;
@@ -566,6 +562,33 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
             }
           },
         );
+    final lastReadPostId = progress?.lastReadPostId;
+    if (lastReadPostId != null && lastReadFloor == null) {
+      unawaited(_resolveLastReadFloor(tid, lastReadPostId, gen, cancel));
+    }
+  }
+
+  /// The floor label is secondary: it is resolved after the page read is
+  /// queued, from one column instead of a decoded post.
+  Future<void> _resolveLastReadFloor(
+    String threadId,
+    String postId,
+    int gen,
+    LlmCancelToken cancel,
+  ) async {
+    int? floor;
+    try {
+      floor = await ref
+          .read(forumRepositoryProvider)
+          .cachedPostFloor(threadId, postId);
+    } catch (_) {
+      // The badge simply stays hidden without a cached floor.
+      return;
+    }
+    if (floor == null || !mounted || cancel.isCancelled || gen != _loadGen) {
+      return;
+    }
+    setState(() => _lastReadFloor = floor);
   }
 
   String? _resolveExplicitFocusPostId(ThreadPage? page) {

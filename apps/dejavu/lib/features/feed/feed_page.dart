@@ -226,6 +226,25 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _latestSnapshots = ref.read(boardLatestSnapshotsProvider);
     _keyboard = ref.read(feedKeyboardHandleProvider);
     _scrollController.addListener(_onScroll);
+    _loadedBoardId = _effectiveBoardId;
+    _loadedMode = ref.read(activeFeedModeProvider);
+    if (widget.memberTopics == null) {
+      _lifecycle = AppLifecycleListener(onResume: _checkLatestIfDue);
+    }
+    if (widget.memberTopics == null &&
+        _loadedMode == FeedSortMode.latest &&
+        _restoreLatestSnapshot(_loadedBoardId, notify: false)) {
+      // Restored preserved `最新` state after returning from another top-level tab;
+      // keep loaded pages, scroll position, and buffered updates untouched.
+    } else {
+      unawaited(_reload(force: false, isStartup: true));
+    }
+    // Row badges subscribe after the list read so the shared database
+    // connection serves the list first.
+    _watchRowBadges();
+  }
+
+  void _watchRowBadges() {
     final collectionsStore = ref.read(collectionsStoreProvider);
     _favIdsSub = collectionsStore.watchFavoriteThreadIds().listen((ids) {
       if (mounted) setState(() => _favoriteIds = ids);
@@ -242,19 +261,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         .listen((ids) {
           if (mounted) setState(() => _draftThreadIds = ids);
         });
-    _loadedBoardId = _effectiveBoardId;
-    _loadedMode = ref.read(activeFeedModeProvider);
-    if (widget.memberTopics == null) {
-      _lifecycle = AppLifecycleListener(onResume: _checkLatestIfDue);
-    }
-    if (widget.memberTopics == null &&
-        _loadedMode == FeedSortMode.latest &&
-        _restoreLatestSnapshot(_loadedBoardId, notify: false)) {
-      // Restored preserved `最新` state after returning from another top-level tab;
-      // keep loaded pages, scroll position, and buffered updates untouched.
-    } else {
-      unawaited(_reload(force: false, isStartup: true));
-    }
   }
 
   @override
