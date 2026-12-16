@@ -48,6 +48,8 @@
 
 [DiscuzNetworkObserver 与 Cookie 元数据](../../packages/discuz7_adapter/lib/src/network_observer.dart) 接收每次请求的独立计时、线长、解压后字节、DOM 登录判定与限长预览。登录报文正文完全屏蔽，Cookie 头仅保留名称。生产解析和调试探针共用 GBK/DOM Isolate。[debugProbe 与 inspectCookies](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 支持同源 GET、列表/楼层/成员解析和只读 Cookie 体检。探针禁止自动跟随重定向，忽略响应 Cookie，避免写入会话或业务库。[协议与脱敏测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
 
+[站点配置](../../packages/forum_core/lib/src/site_boards.dart)以 `defaultVisibleRootIds` 声明初始订阅，4D4Y 仅选 Discovery（2），其他未设默认值的站点显示全部根版。目录、交易扩展绑定与允许的 AI 取材 ID 保持独立。[目录回归](../../packages/forum_core/test/forum_core_test.dart) · [订阅与扩展回归](../../apps/dejavu/test/board_decoupling_test.dart)
+
 [BoardCatalog](../../packages/forum_core/lib/src/board_catalog.dart)以站点内的版块 ID 和父 ID 表达归属。子版继承已绑定扩展与默认视角，未知版使用原 ID 作为标签。Discuz7 在列表响应中登记发现的子版，作者主题搜索使用同一目录。
 
 [BoardScope](../../packages/forum_core/lib/src/board_scope.dart)表示本站全部版块或显式选择的 ID 集合，选择一个根版或子版时仅匹配其自身。目录层级负责导航和已声明的扩展配置继承。

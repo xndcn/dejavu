@@ -1,4 +1,4 @@
-package com.dejavu.reader.dejavu
+package io.dejavu.reader
 
 import android.content.Intent
 import io.flutter.embedding.android.FlutterActivity

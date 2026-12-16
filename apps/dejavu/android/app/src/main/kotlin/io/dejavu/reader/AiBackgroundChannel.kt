@@ -1,4 +1,4 @@
-package com.dejavu.reader.dejavu
+package io.dejavu.reader
 
 import android.Manifest
 import android.app.NotificationManager

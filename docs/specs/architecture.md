@@ -8,6 +8,7 @@
 
 | 模块 | 源码入口 | 依赖边界 |
 |---|---|---|
+| 开源许可 | [MIT License](../../LICENSE) | 项目代码采用 MIT，随附字体和第三方组件遵循各自许可证。 |
 | Workspace 根配置 | [`pubspec.yaml`](../../pubspec.yaml)、[`analysis_options.yaml`](../../analysis_options.yaml) | 统一 Dart 3.10+ Workspace 与严格 Lint |
 | 质量门禁脚本 | [`tool/check.sh`](../../tool/check.sh)、[`tool/check_coverage.dart`](../../tool/check_coverage.dart) | 格式、分析、脱敏校验、全包单测与 80% 覆盖率门槛 |
 | VFS 回归基准 | [Benchmark CLI](../../tool/bench_vfs_agent.dart)、[题库](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) | 独立内存数据库与基准专用合成数据，仅由基准命令加载。[离线验证与模型模式](agent-vfs.md#63-独立的-vfs-benchmark) |

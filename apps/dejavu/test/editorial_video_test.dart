@@ -374,18 +374,36 @@ void main() {
         },
       );
 
-      await tester.pumpWidget(
-        _wrapReader(
-          PostContentView(
-            content: content,
-            postId: 'p14',
-            videoEnvironment: env,
-            onLocatePost: (_) {},
-            onOpenImage: (_, _) {},
+      Future<void> showRun(bool merge) async {
+        await tester.pumpWidget(
+          _wrapReader(
+            PostContentView(
+              content: content,
+              postId: 'p14',
+              mergeConsecutiveImages: merge,
+              videoEnvironment: env,
+              onLocatePost: (_) {},
+              onOpenImage: (_, _) {},
+            ),
           ),
-        ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await showRun(false);
+      expect(find.textContaining('已逐条展开 · 3 条视频'), findsOneWidget);
+      expect(find.byType(EditorialVideoCard), findsNWidgets(3));
+      expect(createdSessions, isEmpty);
+      await tester.tap(find.text('合并为视频组'));
+      await showRun(false);
+      expect(
+        find.byKey(const ValueKey('video_plate_video_p14_0')),
+        findsOneWidget,
       );
-      await tester.pumpAndSettle();
+      await showRun(true);
+      await showRun(false);
+      expect(find.byType(EditorialVideoCard), findsNWidgets(3));
+      await showRun(true);
 
       // Header reports mixed orientation ("2横1竖")
       expect(find.textContaining('视频组 · 3 条 · 2横1竖'), findsOneWidget);

@@ -4,6 +4,12 @@
 > 核对日期：2026-12-16
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
+## 初始设置
+
+[AppSettings](../../apps/dejavu/lib/core/settings_state.dart) 和 [引擎设置](../../apps/dejavu/lib/features/settings/settings_subpages.dart) 以 `medium`（均衡）为全局初始推理强度，缺失或无法识别的偏好回到均衡。已保存的档位优先，包括跟随模型的「默认」。任务局部覆盖和固定极速任务保持原策略。[设置回归](../../apps/dejavu/test/settings_test.dart)
+
+[排印面板](../../apps/dejavu/lib/features/settings/typography_studio_panel.dart) 的「连续多图/多视频合并排布」默认开启，[设置搜索](../../apps/dejavu/lib/features/settings/settings_page.dart) 支持按多图或多视频定位。[图组和视频组行为](feed-reader.md#b1-b-帖内原位视频卡片与横竖混排视频组)
+
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
@@ -45,7 +51,7 @@
 
 [单帖面板](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) 恢复每帖独立的问答、动态追问和楼层映射，采用非对称问题气泡、Studio Indigo 左侧回答发丝线与桌面悬浮箭头微动效，支持编辑重问横幅、重试、带瞬态「已复制」反馈的复制与自适应确认新对话。页码、分段与生成状态可见，流式正文合批显示。点按 AI 动态追问卡直接生成，长按填入输入框微调。
 
-[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认开启交易扩展时共 37 项，关闭时 36 项）呈现全部生产提示词、内部控制语与全部 6 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
+[提示词工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) 按五类功能域（单帖阅读 / AI 情报中心 / 工具与联网策略 / 内部控制语 · 高级 / 工具定义与 Schema · 高级，默认仅订阅 Discovery 时共 36 项，启用交易版及其扩展时 37 项）呈现全部生产提示词、内部控制语与全部 6 个正交 Agent 工具描述/JSON Schema（`sql` / `sh` / `forum_sync` / `web_search` / `fetch_url` / `view_image`），内置搜索框与「仅看已自定义」筛选、顶栏「查看全量拼装」总览面板（支持按运行场景与离线/端侧联网/原生联网模式拼装全部系统提示词、查看本次拼装模块链路、可选附带工具 Schema 并与出厂默认对比）、高级分组风险警示横幅、场景作用说明、未保存更改提示、变量芯片点击插入及说明图例、未知占位符实时警告、自动保护的输出格式约束折叠卡、工具 JSON Schema 二次确认解锁与实时语法/结构校验（校验失败禁用保存与预览）、变量替换预览（支持「当前草稿 / 对比出厂默认」切换与带反馈复制）、单项二次确认恢复默认及全局弹窗确认「全部恢复默认」。[设置入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart) · [情报与问答回归](../../apps/dejavu/test/ai_studio_test.dart)
 
 - 在同一次打开提示词工坊期间，重选场景保留当前输入和光标，切换场景再返回会恢复该场景的草稿。只有点击「保存」才写入自定义提示词并更新计数，确认恢复默认只清理当前场景。[工坊](../../apps/dejavu/lib/features/settings/prompt_workshop.dart) · [草稿切换回归](../../apps/dejavu/test/settings_test.dart)
 - 追问编辑栏的替换说明和账本的预算、费用数字在窄屏按可用宽度换行。[追问编辑栏](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) · [用量账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)

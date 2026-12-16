@@ -49,9 +49,7 @@ Future<void> main(List<String> args) async {
       );
     }
     final home = Platform.environment['HOME']!;
-    final dir = Directory(
-      '$home/.local/share/com.dejavu.reader.dejavu/cookies',
-    );
+    final dir = Directory('$home/.local/share/io.dejavu.reader/cookies');
     if (!await dir.exists()) throw const AuthRequiredException();
     final stored = PersistCookieJar(storage: _ReadOnlyStorage(dir.path));
     final uri = Uri.parse('https://www.4d4y.com/forum/');

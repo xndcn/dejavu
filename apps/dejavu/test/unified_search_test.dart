@@ -195,6 +195,7 @@ void main() {
   >
   createHarness() async {
     SharedPreferences.setMockInitialValues(<String, Object>{
+      'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
       'session_user_id': '1',
       'session_username': 'testuser',
       'session_site_id': '4d4y',

@@ -5,6 +5,7 @@ import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/core/wordmark.dart';
 import 'package:dejavu/features/auth/login_page.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/native.dart';
@@ -110,6 +111,10 @@ void main() {
         onRestore: () async => throw const NetworkException('offline'),
       );
       final deps = await _deps(adapter, tmp);
+      await deps.prefs.setString(
+        'enabledRootBoardsBySite',
+        '{"4d4y":["2","6"]}',
+      );
       addTearDown(() async {
         deps.scheduler.close();
         await deps.database.close();
@@ -206,6 +211,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(adapter.restoreCalls, 0);
+      expect(find.byType(DejavuWordmark), findsWidgets);
       expect(find.textContaining('登录状态已过期'), findsOneWidget);
 
       await tester.enterText(find.byKey(const Key('login_username')), 'dx3906');

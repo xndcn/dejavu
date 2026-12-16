@@ -4,6 +4,6 @@
 # R8 to retain unused Play Store deferred-components classes).
 
 # Keep Android components declared in AndroidManifest.xml / invoked via reflection.
--keep class com.dejavu.reader.dejavu.MainActivity { *; }
--keep class com.dejavu.reader.dejavu.AiRunForegroundService { *; }
--keep class com.dejavu.reader.dejavu.AttachmentFileProvider { *; }
+-keep class io.dejavu.reader.MainActivity { *; }
+-keep class io.dejavu.reader.AiRunForegroundService { *; }
+-keep class io.dejavu.reader.AttachmentFileProvider { *; }

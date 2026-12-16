@@ -8,6 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
+| 双影折页（方向 A）保留 512 单位画布与横移 −9，书脊、书页、回声、纸底分别使用 `accentPrimary`、`inkPrimary`、`accentAi`、`bgCanvas`。系统图标采用素宣，应用内跟随三主题 | [矢量图](../../apps/dejavu/linux/io.dejavu.reader.svg)、[应用字标](../../apps/dejavu/lib/core/wordmark.dart) | [登录页回归](../../apps/dejavu/test/login_page_test.dart) |
 | 打包字体家族与 CJK 回退链（12 份 OFL 资产，含内嵌中文衬线体 `DejavuSerifCJK` 子集） | [`typography_fonts.dart`](../../packages/dejavu_ui/lib/src/typography_fonts.dart)、[`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml)、[`NotoSerifSC-SemiBold.otf`](../../apps/dejavu/assets/fonts/NotoSerifSC-SemiBold.otf) | `apps/dejavu/test/font_assets_test.dart`、`packages/dejavu_ui/test/smoke_test.dart` |
 | 15-Token 统一语义色彩系统与三套中国传统色主题（素宣 `xuanPaper` / 松烟 `songYan` / 玄漆 `xuanQi`），含 `inkOnAccent` 反色前景、`softTint`/`softBorder` 衍生规则与动效节奏（详规见 [`color-themes.md`](color-themes.md)） | [`tokens.dart`](../../packages/dejavu_ui/lib/src/tokens.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
 | 统一结构底线 `borderSubtle` 用于主题列表行与楼层正文底线（取消双轨 `contentDivider` 特判），三套主题两两过渡连续插值 | [`tokens.dart`](../../packages/dejavu_ui/lib/src/tokens.dart) | [三主题对比度与两两插值断言](../../packages/dejavu_ui/test/dejavu_ui_test.dart) |

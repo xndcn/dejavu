@@ -196,7 +196,7 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
   String _presetId = 'openai';
   bool _threadSummaryEnabled = true;
   LlmApiMode _apiMode = LlmApiMode.auto;
-  LlmReasoningEffort _reasoningEffort = LlmReasoningEffort.auto;
+  LlmReasoningEffort _reasoningEffort = AppSettings.defaultReasoningEffort;
   AiWebSearchMode _webSearchMode = AiWebSearchMode.auto;
   bool _allowJinaReader = false;
   bool _obscureApiKey = true;

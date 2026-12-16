@@ -1597,6 +1597,7 @@ class EditorialVideoRun extends StatefulWidget {
   const EditorialVideoRun({
     required this.shares,
     required this.groupKey,
+    required this.mergeByDefault,
     required this.environment,
     required this.dimImagesInDarkMode,
     super.key,
@@ -1604,6 +1605,7 @@ class EditorialVideoRun extends StatefulWidget {
 
   final List<ProjectedVideoShare> shares;
   final String groupKey;
+  final bool mergeByDefault;
   final ReaderVideoEnvironment environment;
   final bool dimImagesInDarkMode;
 
@@ -1616,7 +1618,10 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
   late List<ResolvedVideoMedia?> _resolved;
   late List<bool> _metaPending;
   final List<VideoCancellationToken> _cancels = <VideoCancellationToken>[];
-  _VideoGroupDisplayMode _mode = _VideoGroupDisplayMode.foldedPlate;
+  _VideoGroupDisplayMode get _defaultMode => widget.mergeByDefault
+      ? _VideoGroupDisplayMode.foldedPlate
+      : _VideoGroupDisplayMode.expandedColumn;
+  late _VideoGroupDisplayMode _mode = _defaultMode;
   int? _dockedIndex;
   @override
   void initState() {
@@ -1627,10 +1632,13 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
   @override
   void didUpdateWidget(EditorialVideoRun oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!_sameShares(oldWidget.shares, widget.shares)) {
-      _cancelAll();
+    final sharesChanged = !_sameShares(oldWidget.shares, widget.shares);
+    if (sharesChanged || oldWidget.mergeByDefault != widget.mergeByDefault) {
       _dockedIndex = null;
-      _mode = _VideoGroupDisplayMode.foldedPlate;
+      _mode = _defaultMode;
+    }
+    if (sharesChanged) {
+      _cancelAll();
       _initAndResolve();
     }
   }
@@ -4228,7 +4236,7 @@ class _VideoGroupHeaderBar extends StatelessWidget {
         _InlineActionChip(
           key: ValueKey('video_group_collapse_$groupKey'),
           icon: FLucideIcons.layoutGrid,
-          label: '收起为视频组',
+          label: '合并为视频组',
           emphasized: true,
           onTap: onCollapseToPlate,
         )

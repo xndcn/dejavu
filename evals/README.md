@@ -29,7 +29,7 @@ Python 3.11 的 ensurepip 可用时也可直接用 venv 创建外部环境。不
 
 ```bash
 # 不开 set -x，不传命令行密钥
-export OPENAI_API_KEY="$(tr -d '\r\n' < "$HOME/.local/share/com.dejavu.reader.dejavu/llmApiKey.secret")"
+export OPENAI_API_KEY="$(tr -d '\r\n' < "$HOME/.local/share/io.dejavu.reader/llmApiKey.secret")"
 run="$LAB/runs/$(date +%Y%m%d-%H%M%S)"
 python -m dejavu_eval.tasks --tier public --log-dir "$run" --concurrency 4
 python -m dejavu_eval.tasks --tier private --epochs 2 --concurrency 4

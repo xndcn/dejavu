@@ -3401,7 +3401,7 @@ void main() {
     await tester.tap(mediaTab);
     await tester.pumpAndSettle();
     expect(find.text('微图导航'), findsOneWidget);
-    expect(find.text('多图合并'), findsOneWidget);
+    expect(find.text('图/视频合并'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

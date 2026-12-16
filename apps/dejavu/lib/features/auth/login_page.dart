@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import '../../core/window_chrome.dart';
+import '../../core/wordmark.dart';
 
 /// Quiet architectural login screen with cache-racing session restore.
 class LoginPage extends ConsumerStatefulWidget {
@@ -216,7 +217,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              Text('DÉJÀ VU', style: type.masthead.copyWith(fontSize: 30)),
+              DejavuWordmark(
+                size: 42,
+                style: type.masthead.copyWith(fontSize: 30),
+              ),
               const SizedBox(height: 16),
               const EditorialPulseSkeleton(width: 120, height: 3),
             ],
@@ -466,8 +470,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                           trailing: 'EDITION',
                                         ),
                                         const SizedBox(height: 12),
-                                        Text(
-                                          'DÉJÀ VU',
+                                        DejavuWordmark(
+                                          size: 40,
                                           style: type.masthead.copyWith(
                                             fontSize: 30,
                                             letterSpacing: 1.0,
@@ -527,8 +531,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                                   trailing: 'EDITION',
                                 ),
                                 const SizedBox(height: 16),
-                                Text(
-                                  'DÉJÀ VU',
+                                DejavuWordmark(
+                                  size: 50,
                                   style: type.masthead.copyWith(
                                     fontSize: 38,
                                     letterSpacing: 1.2,

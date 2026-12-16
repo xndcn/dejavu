@@ -13,7 +13,7 @@ class FlutterSecureStorageLinux extends FlutterSecureStoragePlatform {
     FlutterSecureStoragePlatform.instance = FlutterSecureStorageLinux();
   }
 
-  static const String _service = 'com.dejavu.reader';
+  static const String _service = 'io.dejavu.reader';
 
   @override
   Future<void> write({

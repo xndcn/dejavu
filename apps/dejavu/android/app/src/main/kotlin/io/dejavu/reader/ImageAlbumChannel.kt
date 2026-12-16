@@ -1,4 +1,4 @@
-package com.dejavu.reader.dejavu
+package io.dejavu.reader
 
 import android.content.Context
 import android.os.Build

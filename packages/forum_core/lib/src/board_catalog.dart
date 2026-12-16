@@ -8,6 +8,7 @@ class BoardCatalog {
     String? displayName,
     this.bindings = const {},
     this.defaultLenses = const {},
+    this.defaultVisibleRootIds = const [],
     List<String>? intelligenceBoardIds,
   }) : displayName = displayName ?? siteId,
        _boards = {for (final board in boards) board.id: board},
@@ -20,6 +21,9 @@ class BoardCatalog {
   final Map<String, Board> _boards;
   final Map<String, Set<String>> bindings;
   final Map<String, String> defaultLenses;
+
+  /// Initial subscriptions. An empty list leaves all roots visible.
+  final List<String> defaultVisibleRootIds;
   final List<String>? _intelligenceBoardIds;
   List<Board> get roots =>
       _boards.values.where((b) => b.parentId == null).toList();

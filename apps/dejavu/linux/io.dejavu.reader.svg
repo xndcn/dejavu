@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Déjà Vu · Editorial Fold</title>
+  <rect width="512" height="512" rx="114" fill="#F5F0E6"/>
+  <g transform="translate(-9 0)">
+    <path fill="#2F4E8C" d="M336 132 C394 156 424 202 424 256 C424 310 394 356 336 380 C366 346 380 306 380 256 C380 206 366 166 336 132 Z"/>
+    <path fill="#26211C" d="M168 112 H236 C324 112 370 166 370 256 C370 346 324 400 236 400 H168 V344 H232 C288 344 314 312 314 256 C314 200 288 168 232 168 H168 Z"/>
+    <rect x="110" y="112" width="42" height="288" rx="4" fill="#B44026"/>
+  </g>
+</svg>

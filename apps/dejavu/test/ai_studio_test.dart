@@ -428,6 +428,7 @@ final app = 'Dejavu';
     'ThreadSummaryPanel streams summary, resolves [n] citation clicks, and safely preserves cache on cancel',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
         'llmModel': 'gpt-6.1-terra',
       });
       final prefs = await SharedPreferences.getInstance();

@@ -159,6 +159,8 @@ class _TestEnv {
   }
 }
 
+const _bothBoards = {'enabledRootBoardsBySite': '{"4d4y":["2","6"]}'};
+
 Future<_TestEnv> _createEnv({
   Map<String, Object> initialPrefs = const <String, Object>{},
   Map<String, List<ThreadSummary>> threadsByBoard =
@@ -173,17 +175,7 @@ Future<_TestEnv> _createEnv({
     minSpacing: Duration.zero,
     maxSpacing: Duration.zero,
   );
-  final catalog = BoardCatalog(
-    '4d4y',
-    const <Board>[
-      Board(id: '2', name: 'Discovery', subtitle: '科技生活讨论'),
-      Board(id: '6', name: 'Buy & Sell', subtitle: '闲置二手交易'),
-    ],
-    bindings: const <String, Set<String>>{
-      TradeExtension.id: <String>{'6'},
-    },
-    intelligenceBoardIds: const <String>['2', '6'],
-  );
+  final catalog = siteBoardCatalog('4d4y');
   final repo = ForumRepository(
     adapter: adapter,
     db: db,
@@ -248,7 +240,9 @@ void main() {
         final catalog = env.container.read(boardCatalogProvider);
         final ctrl = env.container.read(appSettingsProvider.notifier);
 
-        // Default: both visible in catalog order; Trade active.
+        expect(env.container.read(visibleRootBoardIdsProvider), ['2']);
+        expect(env.container.read(tradeExtensionEffectiveProvider), isFalse);
+        expect(await ctrl.setBoardEnabled('4d4y', '6', true, catalog), isTrue);
         expect(env.container.read(visibleRootBoardIdsProvider), const <String>[
           '2',
           '6',
@@ -304,6 +298,7 @@ void main() {
         'Feed switches cleanly between dual-board tabs and single-board masthead, Popover traps single keys & Esc closes Popover first',
         (tester) async {
           final env = await _createEnv(
+            initialPrefs: _bothBoards,
             threadsByBoard: <String, List<ThreadSummary>>{
               '2': <ThreadSummary>[
                 ThreadSummary(
@@ -427,7 +422,7 @@ void main() {
       testWidgets(
         '320dp x 1.5x text scale zero-overflow across all three traditional themes (xuanPaper / songYan / xuanQi)',
         (tester) async {
-          final env = await _createEnv();
+          final env = await _createEnv(initialPrefs: _bothBoards);
           addTearDown(() async {
             await tester.pumpWidget(const SizedBox.shrink());
             await tester.pump(const Duration(milliseconds: 50));
@@ -531,7 +526,7 @@ void main() {
       testWidgets(
         'shows per-board tabs when >=2 boards enabled, switches independent cards, hides tabs when single board, and reads legacy daily compat',
         (tester) async {
-          final env = await _createEnv();
+          final env = await _createEnv(initialPrefs: _bothBoards);
           addTearDown(() async {
             await tester.pumpWidget(const SizedBox.shrink());
             await tester.pump(const Duration(milliseconds: 50));
@@ -725,7 +720,7 @@ void main() {
     testWidgets(
       'inherits active Feed board, expands to all subscribed boards on tap, and never leaks hidden board hits',
       (tester) async {
-        final env = await _createEnv();
+        final env = await _createEnv(initialPrefs: _bothBoards);
         addTearDown(() async {
           await tester.pumpWidget(const SizedBox.shrink());
           await tester.pump(const Duration(milliseconds: 50));

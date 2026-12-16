@@ -1,4 +1,4 @@
-package com.dejavu.reader.dejavu
+package io.dejavu.reader
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData

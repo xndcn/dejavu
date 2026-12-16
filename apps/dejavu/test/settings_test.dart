@@ -1055,7 +1055,9 @@ void main() {
   testWidgets(
     'SettingsPage handles libsecret fallback dialog, tests connection, exports RFC 4180 CSV, and clears cache without losing read progress',
     (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_settings_test_');
@@ -1483,7 +1485,9 @@ void main() {
   testWidgets(
     'toggling serif headings updates SettingsPage masthead and live specimen title with bundled CJK serif fallback',
     (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_serif_test_');
@@ -2067,7 +2071,9 @@ void main() {
       'member dossier opens shared author feed, retries and returns (wide=$wide)',
       (tester) async {
         final now = DateTime.now().toUtc();
-        SharedPreferences.setMockInitialValues(<String, Object>{});
+        SharedPreferences.setMockInitialValues(<String, Object>{
+          'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+        });
         final prefs = await SharedPreferences.getInstance();
         final db = DejavuDatabase(NativeDatabase.memory());
         final tmp = Directory.systemTemp.createTempSync('dejavu_member_test_');
@@ -2573,7 +2579,7 @@ void main() {
       await tester.tap(mediaDrawerTab);
       await tester.pumpAndSettle();
 
-      expect(find.text('连续多图默认合并排布'), findsOneWidget);
+      expect(find.text('连续多图/多视频合并排布'), findsOneWidget);
       final toggle = find.byKey(
         const ValueKey('merge_consecutive_images_switch'),
       );
@@ -2670,11 +2676,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Default: apiMode == auto, reasoningEffort == auto, webSearchMode == auto, allowJinaReader == false.
+      // Default: apiMode == auto, reasoningEffort == medium, webSearchMode == auto, allowJinaReader == false.
       expect(container.read(appSettingsProvider).llmApiMode, LlmApiMode.auto);
       expect(
         container.read(appSettingsProvider).llmReasoningEffort,
-        LlmReasoningEffort.auto,
+        LlmReasoningEffort.medium,
       );
       expect(
         container.read(appSettingsProvider).webSearchMode,
@@ -3333,7 +3339,9 @@ void main() {
   testWidgets(
     'PromptWorkshop passes dual-platform narrow 320px/1.5x mobile push & desktop 3-theme walkthrough with zero overflow',
     (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final adapter = _SettingsStubAdapter();
@@ -4654,7 +4662,7 @@ void main() {
       );
 
       // Open inline desktop PromptWorkshop and verify full-assembly preview slices
-      await tester.tap(find.text('提示词工坊 · 已自定义 0/37 项'));
+      await tester.tap(find.text('提示词工坊 · 已自定义 0/36 项'));
       await tester.pumpAndSettle();
       final fullBtn = find.text('查看全量拼装');
       await tester.ensureVisible(fullBtn);

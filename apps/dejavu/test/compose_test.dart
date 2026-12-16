@@ -708,6 +708,12 @@ void main() {
         offlineMode: offline,
       );
       deps = await _createDeps(adapter);
+      if (board == '6') {
+        await deps.prefs.setString(
+          'enabledRootBoardsBySite',
+          '{"4d4y":["2","6"]}',
+        );
+      }
       addTearDown(() async {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump(const Duration(milliseconds: 100));

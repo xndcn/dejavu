@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'wordmark.dart';
+
 const String _kWinWidthKey = 'dejavu.window.width';
 const String _kWinHeightKey = 'dejavu.window.height';
 const String _kWinXKey = 'dejavu.window.x';
@@ -184,22 +186,13 @@ class DejavuDesktopLoginBar extends StatelessWidget {
       child: Row(
         children: <Widget>[
           const SizedBox(width: 14),
-          Text(
-            'DÉJÀ VU',
+          DejavuWordmark(
+            size: 20,
             style: type.microCaps.copyWith(
               fontFamily: DejavuFonts.serif,
               fontSize: 12,
               letterSpacing: 2.0,
               color: tokens.inkSecondary,
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(
-              color: tokens.accentPrimary,
-              shape: BoxShape.circle,
             ),
           ),
           Expanded(child: _TitleBarDragArea(enabled: isDesktopOs)),
@@ -283,22 +276,13 @@ class DejavuDesktopTitleBar extends StatelessWidget {
         children: <Widget>[
           const SizedBox(width: 14),
           // Brand wordmark
-          Text(
-            'DÉJÀ VU',
+          DejavuWordmark(
+            size: 20,
             style: type.microCaps.copyWith(
               fontFamily: DejavuFonts.serif,
               fontSize: 12.5,
               letterSpacing: 2.0,
               color: tokens.inkPrimary,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Container(
-            width: 5,
-            height: 5,
-            decoration: BoxDecoration(
-              color: tokens.accentPrimary,
-              shape: BoxShape.circle,
             ),
           ),
           // Center draggable area + responsive Command Palette pill

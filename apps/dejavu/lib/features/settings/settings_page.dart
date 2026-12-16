@@ -128,6 +128,7 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '拼图',
       '合并',
       '多图',
+      '多视频',
       'appearance',
       'serif',
     ],

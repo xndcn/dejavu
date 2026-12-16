@@ -456,6 +456,7 @@ class PostContentView extends StatelessWidget {
       key: ValueKey('video_run_$baseKey'),
       shares: shares,
       groupKey: baseKey,
+      mergeByDefault: mergeConsecutiveImages,
       environment: env,
       dimImagesInDarkMode: dimImagesInDarkMode,
     );

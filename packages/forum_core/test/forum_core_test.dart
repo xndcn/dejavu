@@ -26,6 +26,7 @@ void main() {
     'BoardCatalog.resolveBoardId resolves canonical IDs, names, subtitles, and prefixes',
     () {
       final catalog = siteBoardCatalog('4d4y');
+      expect(catalog.defaultVisibleRootIds, ['2']);
       expect(catalog.resolveBoardId('2'), '2');
       expect(catalog.resolveBoardId('Discovery'), '2');
       expect(catalog.resolveBoardId('  discovery  '), '2');

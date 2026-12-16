@@ -7,6 +7,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'providers.dart';
+import 'wordmark.dart';
 
 /// Quiet magazine cover displayed in the desktop Reading Canvas when no thread is selected.
 class IdleEditorialCover extends ConsumerStatefulWidget {
@@ -181,8 +182,8 @@ class _IdleEditorialCoverState extends ConsumerState<IdleEditorialCover> {
                         '${ref.watch(forumAdapterProvider).displayName} EDITION',
                   ),
                   SizedBox(height: short ? 8 : 14),
-                  Text(
-                    'DÉJÀ VU',
+                  DejavuWordmark(
+                    size: short ? 34 : 44,
                     style: type.masthead.copyWith(fontSize: short ? 26 : 34),
                   ),
                   SizedBox(height: short ? 4 : 6),

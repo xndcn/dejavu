@@ -143,6 +143,7 @@ extension MonthlyBudgetPresets on PricingCurrency {
 }
 
 class AppSettings {
+  static const defaultReasoningEffort = LlmReasoningEffort.medium;
   static const defaultDailyTokens = 300000;
   static const defaultMonthlyTokens = 5000000;
   static const minimumOutputTokens = 200;
@@ -177,7 +178,7 @@ class AppSettings {
     this.llmBaseUrl = 'https://api.openai.com/v1',
     this.llmModel = '',
     this.llmApiMode = LlmApiMode.auto,
-    this.llmReasoningEffort = LlmReasoningEffort.auto,
+    this.llmReasoningEffort = defaultReasoningEffort,
     this.visionExpiry = const {},
     this.negotiatedProtocols = const <String, LlmResolvedProtocol>{},
     this.contextWindow = 128000,
@@ -301,29 +302,22 @@ class AppSettings {
   /// Resolves the ordered list of visible root boards for [siteId].
   ///
   /// Filters out unknown IDs, deduplicates while preserving user order, and
-  /// always falls back to [catalog.roots] so the returned list is never empty
-  /// when [catalog.roots] is non-empty.
+  /// uses site defaults when the saved selection has no valid roots.
   List<Board> resolveVisibleRootBoards(BoardCatalog catalog, String siteId) {
     final roots = catalog.roots;
     if (roots.isEmpty) return const <Board>[];
-    final configured = enabledRootBoardsBySite[siteId];
-    if (configured == null || configured.isEmpty) {
-      return List<Board>.unmodifiable(roots);
-    }
     final byId = <String, Board>{for (final b in roots) b.id: b};
-    final resolved = <Board>[];
-    final seen = <String>{};
-    for (final raw in configured) {
-      final id = raw.trim();
-      final board = byId[id];
-      if (board != null && seen.add(id)) {
-        resolved.add(board);
-      }
+    for (final ids in [
+      enabledRootBoardsBySite[siteId] ?? const <String>[],
+      catalog.defaultVisibleRootIds,
+    ]) {
+      final resolved = ids
+          .map((id) => byId[id.trim()])
+          .whereType<Board>()
+          .toSet();
+      if (resolved.isNotEmpty) return List<Board>.unmodifiable(resolved);
     }
-    if (resolved.isEmpty) {
-      return List<Board>.unmodifiable(roots);
-    }
-    return List<Board>.unmodifiable(resolved);
+    return List<Board>.unmodifiable(roots);
   }
 
   int? get modelsDevSyncedAtMs => modelsDevCatalogCache?.syncedAtMs;
@@ -957,7 +951,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       ),
       llmReasoningEffort: LlmReasoningEffort.values.firstWhere(
         (e) => e.name == prefs.getString('llmReasoningEffort'),
-        orElse: () => LlmReasoningEffort.auto,
+        orElse: () => AppSettings.defaultReasoningEffort,
       ),
       visionExpiry: _readVision(),
       negotiatedProtocols: readNegotiatedProtocols(prefs, now: _clock()),

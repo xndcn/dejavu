@@ -1112,10 +1112,10 @@ class _DockedTypographyDrawer extends ConsumerWidget {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: <Widget>[
-                                      Text('连续多图默认合并排布', style: type.uiLabel),
+                                      Text('连续多图/多视频合并排布', style: type.uiLabel),
                                       const SizedBox(height: 3),
                                       Text(
-                                        '连续附图按比例拼版合并，超长与超宽图独立保留，随时可在图组顶部展开',
+                                        '连续图片或连续视频分别拼版，超长图和超宽图单独显示。可在组内切换为单列。',
                                         style: type.metaMono.copyWith(
                                           fontSize: 11,
                                           color: tokens.inkSecondary,

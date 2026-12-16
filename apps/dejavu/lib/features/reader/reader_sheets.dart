@@ -606,8 +606,8 @@ class _CompactTypographyStudioBodyState
     final mergeImagesCard = _AaSwitchTile(
       tileKey: const Key('aa_merge_images_tile'),
       switchKey: const ValueKey<String>('aa_merge_images_switch'),
-      title: '多图合并',
-      subtitle: settings.mergeConsecutiveImages ? '接触印相拼版' : '单列原比例',
+      title: '图/视频合并',
+      subtitle: settings.mergeConsecutiveImages ? '接触印相拼版' : '逐项展开',
       value: settings.mergeConsecutiveImages,
       minHeight: 44,
       onChanged: (next) => ref

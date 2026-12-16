@@ -1526,7 +1526,9 @@ void main() {
   testWidgets(
     'EditorialFeedPane renders Discovery & Buy&Sell, filters stickies, handles 320px/1.5x text scale without overflow',
     (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_feed_test_');
@@ -2132,7 +2134,9 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(430, 860));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync('dejavu_feed_velocity_');
@@ -2859,7 +2863,9 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(430, 860));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync(
@@ -3163,7 +3169,9 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(1280, 820));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+      });
       final prefs = await SharedPreferences.getInstance();
       final db = DejavuDatabase(NativeDatabase.memory());
       final tmp = Directory.systemTemp.createTempSync(

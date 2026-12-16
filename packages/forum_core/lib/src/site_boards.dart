@@ -14,6 +14,7 @@ BoardCatalog siteBoardCatalog(String siteId) => siteId == '4d4y'
           Board(id: '70', name: '俄乌战争', parentId: '2', isSubforum: true),
         ],
         displayName: '4D4Y',
+        defaultVisibleRootIds: const ['2'],
         bindings: const {
           TradeExtension.id: {'6'},
         },

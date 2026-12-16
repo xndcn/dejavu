@@ -1,4 +1,4 @@
-package com.dejavu.reader.dejavu
+package io.dejavu.reader
 
 import android.app.Notification
 import android.app.NotificationChannel
@@ -143,8 +143,8 @@ class AiRunForegroundService : Service() {
         const val PROGRESS_NOTIFICATION_ID = 41001
         const val DONE_NOTIFICATION_BASE_ID = 42000
 
-        const val ACTION_START_OR_UPDATE = "com.dejavu.reader.dejavu.AI_START_OR_UPDATE"
-        const val ACTION_STOP = "com.dejavu.reader.dejavu.AI_STOP"
+        const val ACTION_START_OR_UPDATE = "io.dejavu.reader.AI_START_OR_UPDATE"
+        const val ACTION_STOP = "io.dejavu.reader.AI_STOP"
 
         const val EXTRA_TASK_ID = "ai_task_id"
         const val EXTRA_TITLE = "ai_title"
@@ -219,7 +219,7 @@ class AiRunForegroundService : Service() {
             }
 
             builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_fold)
                 .setContentTitle(title)
                 .setContentText(detail)
                 .setOngoing(true)
@@ -322,7 +322,7 @@ class AiRunForegroundService : Service() {
                 Notification.Builder(context)
             }
             val notification = builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_fold)
                 .setContentTitle(title)
                 .setContentText(summary)
                 .setAutoCancel(true)
