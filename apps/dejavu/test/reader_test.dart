@@ -50,7 +50,14 @@ ReaderImageEnvironment testImageEnvironment(
 );
 
 Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
-  final fixture = (await tester.runAsync(ImageStoreFixture.create))!;
+  final fixture = (await tester.runAsync(() async {
+    final fixture = await ImageStoreFixture.create();
+    // As in the app, where the index lands long before a reader mounts.
+    // Requests deferred on the fake clock would never reach the real I/O
+    // that `runAsync` drives; `forum_image_store_test` covers that window.
+    await fixture.store.ready;
+    return fixture;
+  }))!;
   addTearDown(fixture.close);
   return fixture;
 }

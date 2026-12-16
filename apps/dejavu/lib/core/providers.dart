@@ -6,6 +6,7 @@ import 'package:ai_core/ai_core.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:drift_flutter/drift_flutter.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -292,14 +293,17 @@ final class AppDependencies {
       imageDir,
       forumBase: adapter.baseUri,
       cookieHeader: forumCookieHeader,
+      adoptAfter: () => WidgetsBinding.instance.waitUntilFirstFrameRasterized,
     );
+    // Not awaited: the image store gates its own lookups on the index read,
+    // so the first frame does not wait for a directory scan.
+    unawaited(images.initialize());
     final videoResolver = VideoMediaResolver(
       persistence: FileVideoMetadataCachePersistence(videoMetaDir),
     );
-    // Each init handles its own failures. Waiting for all of them in parallel
-    // keeps the launch wait at the slowest one rather than their sum.
+    // Each init handles its own failures. Waiting for both in parallel keeps
+    // the launch wait at the slower one rather than their sum.
     await (
-      images.initialize(),
       videoResolver.initialize(),
       initializeBoardDirectory(repository, prefs),
     ).wait;

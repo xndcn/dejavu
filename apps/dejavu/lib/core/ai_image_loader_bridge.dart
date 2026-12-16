@@ -16,8 +16,7 @@ final class AiImageLoaderBridge implements AiImageLoader {
   final Uri Function(String) referer;
   @override
   bool isCached(ImageBlock image) =>
-      store.bestCached(ForumImageSource(image.url, thumbUrl: image.thumbUrl)) !=
-      null;
+      store.hasLocalCopy(ForumImageSource(image.url, thumbUrl: image.thumbUrl));
 
   @override
   Future<LlmImageAttachment> load(

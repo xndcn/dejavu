@@ -12,6 +12,7 @@ import 'package:forum_core/forum_core.dart'
     show forumImageKey, normalizeImageUrl, ForumCancellation;
 import 'package:path/path.dart' as p;
 
+import 'deferred_work.dart';
 import 'forum_avif.dart';
 
 enum ImageTransferPhase { idle, queued, loading, ready, failed }
@@ -84,6 +85,8 @@ final class ImageTransfer {
       phase == ImageTransferPhase.queued || phase == ImageTransferPhase.loading;
 }
 
+typedef _UnindexedFile = ({File file, FileStat stat, String? extensionHint});
+
 final class _InFlightImageTask {
   _InFlightImageTask(this.source, this.url, this.thumbnail, this.priority);
 
@@ -99,6 +102,18 @@ final class _InFlightImageTask {
 
 /// Shared disk files and download state for reader slots, darkroom pages and
 /// exports. Viewport demand owns only queued automatic requests.
+///
+/// Startup never waits for the cache. [initialize] (or the first request)
+/// reads the disk index in a background isolate, and the store becomes
+/// [isReady] when that read is merged:
+/// - Before then, synchronous lookups ([cached], [imageInfo], [watch]) report
+///   nothing, and every request, registration, trim and clear waits for
+///   [ready]. A file already on disk is therefore never downloaded again.
+///   Listenables handed out early switch to `ready` when the index lands, and
+///   [revision] ticks.
+/// - Files the index does not describe (a legacy or lost index) still need a
+///   header check and a small decode. That pass runs after [adoptAfter], one
+///   file per idle moment, and a request for such a file checks it first.
 final class ForumImageStore {
   ForumImageStore(
     this.directory, {
@@ -108,6 +123,7 @@ final class ForumImageStore {
     this.maxBytes = defaultMaxBytes,
     this.fullConcurrency = 2,
     this.thumbnailConcurrency = 4,
+    this.adoptAfter,
   }) : assert(fullConcurrency > 0 && thumbnailConcurrency > 0),
        _dio =
            dio ??
@@ -132,6 +148,11 @@ final class ForumImageStore {
   final int fullConcurrency;
   final int thumbnailConcurrency;
 
+  /// Awaited once before files missing from the index are checked, so that
+  /// work never competes with the first frame (production passes
+  /// `waitUntilFirstFrameRasterized`).
+  final Future<void> Function()? adoptAfter;
+
   final _tasks = <String, _InFlightImageTask>{};
   final _states = <String, ValueNotifier<ImageTransfer>>{};
   final _images = <String, CachedForumImage>{};
@@ -142,6 +163,8 @@ final class ForumImageStore {
   final _gallery = <String, Set<Object>>{};
   final _providers = <String, Set<ImageProvider<Object>>>{};
   final _lastTouch = <String, DateTime>{};
+  final _unindexed = <String, _UnindexedFile>{};
+  final _adopting = <String, Future<CachedForumImage?>>{};
   final _revision = ValueNotifier<int>(0);
   ValueListenable<int> get revision => _revision;
 
@@ -150,6 +173,9 @@ final class ForumImageStore {
   Future<void> _disk = Future<void>.value();
   Future<void>? _trim;
   bool _trimRequested = false;
+  late bool _isReady = directory == null;
+  Completer<void>? _readyGate;
+  Future<void>? _settled;
 
   static String normalize(String url) => normalizeImageUrl(url);
   static String fileKey(String url) => forumImageKey(url);
@@ -192,6 +218,11 @@ final class ForumImageStore {
   }
 
   void register(ForumImageSource source) {
+    if (!_isReady) {
+      // Thumbnail links are merged into the index once it has loaded.
+      unawaited(ready.then((_) => register(source)));
+      return;
+    }
     final full = normalize(source.fullUrl);
     final key = fileKey(full);
     final newOriginal = _originalKeys.add(key);
@@ -211,32 +242,128 @@ final class ForumImageStore {
     }
   }
 
-  Future<void> initialize() async {
-    final dir = directory;
-    if (dir == null) return;
+  /// Whether the disk index has been read. Until then [cached] and
+  /// [imageInfo] return null even for files on disk.
+  bool get isReady => _isReady;
+
+  /// Completes once the disk index is merged. Starts reading it if needed.
+  /// Never completes with an error: an unreadable cache starts empty.
+  Future<void> get ready {
+    if (_isReady) return Future<void>.value();
+    _start();
+    return _readyGate!.future;
+  }
+
+  /// Starts reading the disk index without blocking the caller's frame.
+  /// Completes when files missing from the index have also been checked.
+  Future<void> initialize() {
+    _start();
+    return _settled ?? Future<void>.value();
+  }
+
+  void _start() {
+    if (directory == null || _settled != null) return;
+    _readyGate = Completer<void>();
+    _settled = _load();
+  }
+
+  Future<void> _load() async {
     try {
-      final index = await compute(_readIndex, dir.path);
-      _dimensions.addAll(index.dimensions);
-      _images.addAll(index.images);
-      _originalKeys.addAll(index.originals);
-      for (final (:file, :stat, :extensionHint) in index.unindexed) {
-        try {
-          final key = p.basenameWithoutExtension(file.path);
-          final info = await _describe(
-            file,
-            file.path,
-            extensionHint: extensionHint,
-          );
-          _images[key] = CachedForumImage(file, stat.size, info);
-          _originalKeys.add(key);
-        } catch (_) {
-          await _delete(file);
+      final index = await compute(_readIndex, directory!.path);
+      if (!_closed) {
+        _dimensions.addAll(index.dimensions);
+        _images.addAll(index.images);
+        _originalKeys.addAll(index.originals);
+        for (final entry in index.unindexed) {
+          _unindexed[p.basenameWithoutExtension(entry.file.path)] = entry;
         }
       }
-      if (index.unindexed.isNotEmpty) await _onDisk(_writeIndex);
-    } on FileSystemException {
+    } catch (error) {
       // A purged or unavailable cache starts empty.
+      debugPrint('image cache index unavailable: $error');
+    } finally {
+      _isReady = true;
+      _readyGate!.complete();
     }
+    if (_closed) return;
+    // Listeners may call [watch] for new URLs, so iterate over a snapshot.
+    for (final MapEntry(:key, value: state) in _states.entries.toList()) {
+      final image = _images[key];
+      if (image != null && state.value.phase == ImageTransferPhase.idle) {
+        state.value = _ready(image);
+      }
+    }
+    if (_images.isNotEmpty) _revision.value++;
+    await _adoptUnindexed();
+  }
+
+  /// Checks files the index does not describe, one per idle moment.
+  Future<void> _adoptUnindexed() async {
+    if (_unindexed.isEmpty) return;
+    await adoptAfter?.call();
+    while (!_closed && !_clearing && _unindexed.isNotEmpty) {
+      await _idle();
+      if (_closed || _clearing || _unindexed.isEmpty) break;
+      await _adopt(_unindexed.keys.first);
+    }
+    // Requests may have checked every file already; the index still needs
+    // to record them (or drop the deleted ones).
+    if (!_closed && !_clearing) {
+      await _onDisk(_writeIndex);
+      _revision.value++;
+    }
+  }
+
+  static Future<void> _idle() {
+    final done = Completer<void>();
+    runWhenIdle(
+      done.complete,
+      maxDelay: const Duration(milliseconds: 250),
+      debugLabel: 'image cache check',
+    );
+    return done.future;
+  }
+
+  /// Validates an unindexed file from its own bytes and adds it to the
+  /// cache, or deletes it when it is not a complete image. Always removes
+  /// [key] from [_unindexed].
+  Future<CachedForumImage?> _adopt(String key) => _adopting[key] ??=
+      _onDisk(() async {
+        final entry = _unindexed[key];
+        if (entry == null || _closed) return _images[key];
+        final ForumImageInfo info;
+        try {
+          info = await _describe(
+            entry.file,
+            entry.file.path,
+            extensionHint: entry.extensionHint,
+          );
+        } catch (_) {
+          if (_unindexed.remove(key) != null) await _delete(entry.file);
+          return null;
+        }
+        // A trim or clear can forget the file while it is being checked.
+        if (_unindexed.remove(key) == null) return _images[key];
+        final image = CachedForumImage(entry.file, entry.stat.size, info);
+        _images[key] = image;
+        _originalKeys.add(key);
+        final state = _states[key];
+        if (state != null && state.value.phase == ImageTransferPhase.idle) {
+          state.value = _ready(image);
+        }
+        return image;
+      }).whenComplete(() {
+        // A block body: returning the removed future would await itself.
+        _adopting.remove(key);
+      });
+
+  /// Whether a file for [source] is on disk, including files whose check is
+  /// still pending. False before [isReady].
+  bool hasLocalCopy(ForumImageSource source) {
+    if (bestCached(source) != null) return true;
+    if (_unindexed.containsKey(fileKey(source.fullUrl))) return true;
+    final thumb = thumbnailUrl(source);
+    return thumb != null && _unindexed.containsKey(fileKey(thumb));
   }
 
   void touch(CachedForumImage image) {
@@ -319,7 +446,16 @@ final class ForumImageStore {
         return;
       }
       register(source);
-      unawaited(_request(source, url, false, priority, explicit: false));
+      unawaited(
+        _request(
+          source,
+          url,
+          false,
+          priority,
+          explicit: false,
+          stillWanted: () => demand[url]?.contains(owner) ?? false,
+        ),
+      );
       return;
     }
     final owners = demand[url];
@@ -386,7 +522,17 @@ final class ForumImageStore {
     ForumImageSource source, {
     ImagePriority priority = ImagePriority.visible,
   }) {
+    if (!_isReady) {
+      return ready.then((_) => ensureThumbnail(source, priority: priority));
+    }
     register(source);
+    final fullKey = fileKey(source.fullUrl);
+    if (_unindexed.containsKey(fullKey)) {
+      // The original may already be on disk; check it before a preview.
+      return _adopt(
+        fullKey,
+      ).then((_) => ensureThumbnail(source, priority: priority));
+    }
     final full = cached(source.fullUrl);
     if (full != null) return Future.value(full);
     final thumb = thumbnailUrl(source);
@@ -401,8 +547,16 @@ final class ForumImageStore {
     bool thumbnail,
     ImagePriority priority, {
     bool explicit = true,
+    bool Function()? stillWanted,
   }) {
     if (_closed || _clearing || directory == null) return Future.value();
+    if (!_isReady) {
+      return ready.then(
+        (_) => stillWanted?.call() ?? true
+            ? _request(source, url, thumbnail, priority, explicit: explicit)
+            : null,
+      );
+    }
     final existing = _tasks[url];
     if (existing != null) {
       if (priority.index > existing.priority.index) {
@@ -418,6 +572,15 @@ final class ForumImageStore {
     final image = cached(url);
     if (image != null) {
       return _reuseOrRequest(source, url, thumbnail, priority, explicit, image);
+    }
+    final key = fileKey(url);
+    if (_unindexed.containsKey(key)) {
+      // On disk but not checked yet: check it now instead of downloading.
+      return _adopt(key).then(
+        (_) => stillWanted?.call() ?? true
+            ? _request(source, url, thumbnail, priority, explicit: explicit)
+            : null,
+      );
     }
     final task = _InFlightImageTask(source, url, thumbnail, priority);
     if (explicit) task.explicitPriority = priority;
@@ -548,6 +711,7 @@ final class ForumImageStore {
         if (thumbnailOnly && cached(task.source.fullUrl) != null) return null;
         final file = await part.rename(p.join(dir.path, '$key.image'));
         final image = CachedForumImage(file, received, info);
+        _unindexed.remove(key);
         _images[key] = image;
         _remember(key, info);
         final fullKey = fileKey(task.source.fullUrl);
@@ -684,6 +848,7 @@ final class ForumImageStore {
 
   void _forgetFile(String key) {
     _images.remove(key);
+    _unindexed.remove(key);
     _lastTouch.remove(key);
     final cache = PaintingBinding.instance.imageCache;
     for (final provider
@@ -744,7 +909,7 @@ final class ForumImageStore {
     Map<String, ForumImageInfo> dimensions,
     Map<String, CachedForumImage> images,
     Set<String> originals,
-    List<({File file, FileStat stat, String? extensionHint})> unindexed,
+    List<_UnindexedFile> unindexed,
   })
   _readIndex(String path) {
     final dimensions = <String, ForumImageInfo>{};
@@ -752,7 +917,7 @@ final class ForumImageStore {
     final thumbnails = <String>{};
     final originals = <String>{};
     final images = <String, CachedForumImage>{};
-    final unindexed = <({File file, FileStat stat, String? extensionHint})>[];
+    final unindexed = <_UnindexedFile>[];
     var verified = false;
 
     void readInfo(Object? raw, Map<String, ForumImageInfo> target) {
@@ -822,6 +987,8 @@ final class ForumImageStore {
     _trimRequested = true;
     return _trim ??= Future.microtask(() async {
       try {
+        // Forgetting trimmed files only works on a loaded index.
+        await ready;
         while (_trimRequested && !_clearing && !_closed) {
           _trimRequested = false;
           await _onDisk(() async {
@@ -850,6 +1017,9 @@ final class ForumImageStore {
   Future<void> clearAll() async {
     final dir = directory;
     if (dir == null || _clearing || _closed) return;
+    // A late index merge would resurrect the files cleared here.
+    await ready;
+    if (_clearing || _closed) return;
     _clearing = true;
     try {
       final tasks = _tasks.values.toList();
@@ -863,6 +1033,7 @@ final class ForumImageStore {
           _forgetFile(key);
         }
         _dimensions.clear();
+        _unindexed.clear();
         _thumbs.clear();
         _originalKeys.clear();
         for (final state in _states.values) {

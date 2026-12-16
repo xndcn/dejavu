@@ -354,6 +354,8 @@ void main() {
       final fixture = await ImageStoreFixture.create();
       addTearDown(fixture.dispose);
       final bytes = await photoBytes(240, 140);
+      // Joining compares in-flight futures, which exist once the index loads.
+      await fixture.store.ready;
       final heldPreview = fixture.http.reply(preview, bytes, pauseAfter: 30);
       fixture.http.reply(original, bytes);
       final asThumbnail = fixture.store.ensureThumbnail(source);
@@ -413,6 +415,138 @@ void main() {
       expect(fixture.http.requests, isEmpty);
     },
   );
+
+  group('lazy index', () {
+    // Downloads [original] through a store that is then closed, leaving the
+    // file and a current index on disk.
+    Future<CachedForumImage> seed(ImageStoreFixture fixture) async {
+      fixture.http.reply(original, await photoBytes(120, 90));
+      final writer = ForumImageStore(fixture.directory, dio: fixture.dio);
+      try {
+        return (await writer.ensureFullImage(source))!;
+      } finally {
+        writer.dispose();
+      }
+    }
+
+    test(
+      'lookups before the index loads wait for it and reuse the disk file',
+      () async {
+        final fixture = await ImageStoreFixture.create();
+        addTearDown(fixture.dispose);
+        final seeded = await seed(fixture);
+        final store = ForumImageStore(fixture.directory, dio: fixture.dio);
+        addTearDown(store.dispose);
+
+        expect(store.isReady, isFalse);
+        expect(store.cached(original), isNull);
+        final early = store.watch(original);
+        expect(early.value.phase, ImageTransferPhase.idle);
+        final revisions = <int>[];
+        store.revision.addListener(() => revisions.add(store.revision.value));
+
+        final full = store.ensureFullImage(source);
+        final thumb = store.ensureThumbnail(source);
+        expect((await full)!.file.path, seeded.file.path);
+        expect((await thumb)!.file.path, seeded.file.path);
+        expect(store.isReady, isTrue);
+        expect(early.value.phase, ImageTransferPhase.ready);
+        expect(early.value.image?.info.dimensions, (width: 120, height: 90));
+        expect(revisions, isNotEmpty, reason: 'revision listeners refresh');
+        expect(fixture.http.requests, hasLength(1), reason: 'no re-download');
+      },
+    );
+
+    test('demand withdrawn before the index loads requests nothing', () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      await seed(fixture);
+      final store = ForumImageStore(fixture.directory, dio: fixture.dio);
+      addTearDown(store.dispose);
+      final owner = Object();
+      const missing = ForumImageSource('https://forum.test/forum/gone.jpg');
+      store.setVisible(missing, owner, true);
+      store.setVisible(missing, owner, false);
+      store.setVisible(source, owner, true);
+      await store.ready;
+      await waitImageState(
+        store,
+        original,
+        (state) => state.phase == ImageTransferPhase.ready,
+      );
+      expect(store.watch(missing.fullUrl).value.phase, ImageTransferPhase.idle);
+      expect(fixture.http.requests, hasLength(1));
+      store.setVisible(source, owner, false);
+    });
+
+    test('an unindexed file is checked on demand before any download', () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final bytes = await photoBytes(64, 48);
+      final fullFile = File(
+        '${fixture.directory.path}/${ForumImageStore.fileKey(original)}.image',
+      );
+      await fullFile.writeAsBytes(bytes);
+      final other = File(
+        '${fixture.directory.path}/${ForumImageStore.fileKey(preview)}.image',
+      );
+      await other.writeAsBytes(bytes);
+      // The background pass stays parked, so only demand can adopt.
+      final parked = Completer<void>();
+      final store = ForumImageStore(
+        fixture.directory,
+        dio: fixture.dio,
+        adoptAfter: () => parked.future,
+      );
+      addTearDown(store.dispose);
+      unawaited(store.initialize());
+      await store.ready;
+
+      expect(store.cached(original), isNull);
+      expect(store.hasLocalCopy(source), isTrue);
+      final thumb = (await store.ensureThumbnail(source))!;
+      expect(thumb.file.path, fullFile.path, reason: 'the original wins');
+      expect(store.watch(original).value.phase, ImageTransferPhase.ready);
+      expect(store.cached(preview), isNull, reason: 'not checked yet');
+      expect(fixture.http.requests, isEmpty);
+
+      parked.complete();
+      await store.initialize();
+      expect(store.cached(preview)?.info.dimensions, (width: 64, height: 48));
+      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      addTearDown(reopened.dispose);
+      await reopened.ready;
+      expect(reopened.cached(preview), isNotNull, reason: 'index rewritten');
+    });
+
+    test(
+      'clear and trim issued before the index loads see its files',
+      () async {
+        final fixture = await ImageStoreFixture.create();
+        addTearDown(fixture.dispose);
+        final seeded = await seed(fixture);
+        final trimmed = ForumImageStore(
+          fixture.directory,
+          dio: fixture.dio,
+          maxBytes: 1,
+        );
+        addTearDown(trimmed.dispose);
+        final early = trimmed.watch(original);
+        await trimmed.enforceCap();
+        expect(await seeded.file.exists(), isFalse);
+        expect(trimmed.cached(original), isNull);
+        expect(early.value.phase, ImageTransferPhase.idle);
+
+        final again = await seed(fixture);
+        final cleared = ForumImageStore(fixture.directory, dio: fixture.dio);
+        addTearDown(cleared.dispose);
+        await cleared.clearAll();
+        expect(await again.file.exists(), isFalse);
+        expect(cleared.cached(original), isNull);
+        expect(await cleared.inspectStats(), (totalBytes: 0, fileCount: 0));
+      },
+    );
+  });
 
   test('incomplete response never becomes a cache file', () async {
     final fixture = await ImageStoreFixture.create();
