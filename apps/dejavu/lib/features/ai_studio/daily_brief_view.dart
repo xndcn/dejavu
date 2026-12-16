@@ -54,6 +54,7 @@ class DailyBriefEditionView extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
+    final showFreshLink = unfeaturedFresh > 0 && onShowFresh != null;
     Widget band(String text, bool fresh) => ColoredBox(
       color: tokens.bgSubtle,
       child: Padding(
@@ -248,7 +249,7 @@ class DailyBriefEditionView extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 24),
         ],
 
         // 3. Lead Stories (Plan A + C hybrid: cross-thread narrative + takeaway + sides + picks)
@@ -266,7 +267,7 @@ class DailyBriefEditionView extends StatelessWidget {
         ],
 
         // 4. Both tracks share one section and a single card.
-        if (brief.scanCount > 0 || unfeaturedFresh > 0) ...<Widget>[
+        if (brief.scanCount > 0) ...<Widget>[
           _BriefHeading('速览电报', count: brief.scanCount),
           DailyInk(
             active: _writing('quick_scan') || _writing('fresh_threads'),
@@ -305,49 +306,15 @@ class DailyBriefEditionView extends StatelessWidget {
                       ),
                     _buildQuickScanRow(type, brief.quickScan[i]),
                   ],
-                  if (unfeaturedFresh > 0 && onShowFresh != null)
-                    Ink(
-                      decoration: BoxDecoration(
-                        color: tokens.bgSubtle,
-                        border: Border(
-                          top: BorderSide(color: tokens.borderSubtle),
-                        ),
-                      ),
-                      child: InkWell(
-                        onTap: onShowFresh,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 16,
-                            vertical: 12,
-                          ),
-                          child: Wrap(
-                            spacing: 8,
-                            runSpacing: 5,
-                            alignment: WrapAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '还有 $unfeaturedFresh 篇本窗新发表未入选简报',
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  color: tokens.inkSecondary,
-                                ),
-                              ),
-                              Text(
-                                '切至「窗内全貌」查看 →',
-                                style: type.uiLabel.copyWith(
-                                  fontSize: 12,
-                                  color: tokens.accentPrimary,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
+                  if (showFreshLink)
+                    _freshLink(tokens, type, standalone: false),
                 ],
               ),
             ),
           ),
+          const SizedBox(height: 24),
+        ] else if (showFreshLink) ...[
+          _freshLink(tokens, type, standalone: true),
           const SizedBox(height: 24),
         ],
 
@@ -366,6 +333,7 @@ class DailyBriefEditionView extends StatelessWidget {
         ],
         if (isStreaming) const DailyContinuation(),
         if (!isStreaming &&
+            !showFreshLink &&
             brief.isDelta &&
             brief.followUpdates.isEmpty &&
             brief.quietFollowRefs.isEmpty &&
@@ -391,6 +359,74 @@ class DailyBriefEditionView extends StatelessWidget {
           const SizedBox(height: 8),
         ],
       ],
+    );
+  }
+
+  Widget _freshLink(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required bool standalone,
+  }) {
+    final label = type.uiLabel.copyWith(fontSize: 12);
+    final link = InkWell(
+      onTap: onShowFresh,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            if (standalone) ...[
+              const DailySpine(true),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final compact =
+                      box.maxWidth <
+                      MediaQuery.textScalerOf(context).scale(12) * 16;
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 5,
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        compact
+                            ? '本窗还有 $unfeaturedFresh 篇新帖未入选'
+                            : '还有 $unfeaturedFresh 篇本窗新发表未入选简报',
+                        style: label.copyWith(color: tokens.inkSecondary),
+                      ),
+                      Text(
+                        '切至「窗内全貌」查看 →',
+                        style: label.copyWith(color: tokens.accentPrimary),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    final border = BorderSide(color: tokens.borderSubtle);
+    if (!standalone) {
+      return Ink(
+        decoration: BoxDecoration(
+          color: tokens.bgSubtle,
+          border: Border(top: border),
+        ),
+        child: link,
+      );
+    }
+    return Material(
+      key: const Key('daily_brief_fresh_link'),
+      color: tokens.bgSurface,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        side: border,
+      ),
+      child: link,
     );
   }
 
@@ -594,17 +630,20 @@ class DailyBriefEditionView extends StatelessWidget {
                               ),
                             ),
                             const SizedBox(width: 5),
-                            if (src.isNewInWindow)
-                              const DailyStamp('新发')
-                            else if (src.windowReplies != null)
-                              Text(
-                                '+${src.windowReplies}回',
-                                style: type.metaMono.copyWith(
-                                  fontSize: 10,
-                                  color: tokens.inkSecondary,
+                            if (src.isNewInWindow ||
+                                src.windowReplies != null) ...[
+                              if (src.isNewInWindow)
+                                const DailyStamp('新发')
+                              else
+                                Text(
+                                  '+${src.windowReplies}回',
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10,
+                                    color: tokens.inkSecondary,
+                                  ),
                                 ),
-                              ),
-                            const SizedBox(width: 5),
+                              const SizedBox(width: 5),
+                            ],
                             Flexible(
                               child: Text(
                                 src.title,
@@ -972,13 +1011,15 @@ class DailyBriefEditionView extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               if (brief.threadRefs[item.ref] case final source?
-                  when source.isNewInWindow)
+                  when source.isNewInWindow) ...[
                 Align(
                   alignment: Alignment.centerLeft,
                   child: DailyStamp(
                     '新发 · ${source.totalReplies ?? source.windowReplies ?? 0}回',
                   ),
                 ),
+                const SizedBox(height: 6),
+              ],
               Row(
                 children: <Widget>[
                   Expanded(

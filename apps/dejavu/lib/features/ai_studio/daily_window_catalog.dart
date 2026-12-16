@@ -3,6 +3,11 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+String dailyHourMinute(int ms) {
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
+  return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
+}
+
 /// Includes the unnumbered tail beyond the agent's TSV, and deduplicates
 /// older archives where unused hydrated sources also appeared in rest.
 class DailyWindowCatalog {
@@ -202,6 +207,10 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
       final n = isNew ? r.totalReplies : r.windowReplies;
       final featured = catalog.featured[r.threadId];
       final info = [
+        if (isNew && r.lastPostAtMs > 0)
+          r.totalReplies == 0
+              ? dailyHourMinute(r.lastPostAtMs)
+              : '最后活跃 ${dailyHourMinute(r.lastPostAtMs)}',
         if (isNew && r.authorName?.isNotEmpty == true) r.authorName!,
         if (!isNew && r.createdDateKey != null) r.createdDateKey!,
         if (!isNew && r.totalReplies != null) '共 ${r.totalReplies} 回',
@@ -286,6 +295,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
             Semantics(
               checked: hide,
               child: InkWell(
+                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
                 onTap: () => setState(() => hide = !hide),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(

@@ -2455,6 +2455,7 @@ class ForumRepository {
   /// When [allowLaterActivity] is true, includes threads with
   /// `lastPostAtMs > fromMs` and `createdAtMs <= toMs` so past-day recaps do
   /// not lose threads that also received replies on subsequent days.
+  /// A non-positive [limit] includes all matching threads.
   Future<List<ThreadSummary>> loadThreadsActiveInWindow({
     required List<String> boardIds,
     required int fromMs,
@@ -2462,26 +2463,25 @@ class ForumRepository {
     bool allowLaterActivity = false,
     int limit = 300,
   }) async {
-    final rows =
-        await (db.select(db.threadMetaTable)
-              ..where((t) {
-                Expression<bool> expr =
-                    t.siteId.equals(siteId) &
-                    t.isSticky.equals(false) &
-                    t.lastPostAtMs.isBiggerThanValue(fromMs);
-                if (allowLaterActivity) {
-                  expr = expr & t.createdDateMs.isSmallerOrEqualValue(toMs);
-                } else {
-                  expr = expr & t.lastPostAtMs.isSmallerOrEqualValue(toMs);
-                }
-                if (boardIds.isNotEmpty) {
-                  expr = expr & t.boardId.isIn(boardIds);
-                }
-                return expr;
-              })
-              ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)])
-              ..limit(limit))
-            .get();
+    final query = db.select(db.threadMetaTable)
+      ..where((t) {
+        Expression<bool> expr =
+            t.siteId.equals(siteId) &
+            t.isSticky.equals(false) &
+            t.lastPostAtMs.isBiggerThanValue(fromMs);
+        if (allowLaterActivity) {
+          expr = expr & t.createdDateMs.isSmallerOrEqualValue(toMs);
+        } else {
+          expr = expr & t.lastPostAtMs.isSmallerOrEqualValue(toMs);
+        }
+        if (boardIds.isNotEmpty) {
+          expr = expr & t.boardId.isIn(boardIds);
+        }
+        return expr;
+      })
+      ..orderBy([(t) => OrderingTerm.desc(t.lastPostAtMs)]);
+    if (limit > 0) query.limit(limit);
+    final rows = await query.get();
     return rows.map(_metaRowToSummary).toList();
   }
 
@@ -2543,7 +2543,7 @@ class ForumRepository {
       boardIds: boardIds,
       fromMs: fromMs,
       toMs: toMs,
-      limit: -1,
+      limit: 0,
     );
     final stats = await loadCatchupCacheStats(
       threads.map((t) => t.id).toList(),

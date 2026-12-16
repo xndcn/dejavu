@@ -1535,27 +1535,37 @@ ValidatedBriefResult _mapBrief(
         continue;
       }
       if (featured.contains(meta.threadId)) continue;
-      final gist = cleanRefs(
-        item['gist'] is String ? item['gist'] as String : '',
-        'fresh_threads[$ref]',
-      );
-      if (gist.isEmpty) continue;
+      final field = 'fresh_threads[$ref]';
+      final raw = item['gist'] is String ? item['gist'] as String : '';
+      final gist = cleanRefs(raw, field);
+      final prose = gist
+          .replaceAll(_briefRefRegex, '')
+          .replaceAll(_briefImageRegex, '')
+          .trim();
+      final inProgress = preview && openFreshIndex == index;
+      if (prose.isEmpty) {
+        if (!inProgress) {
+          dropped++;
+          reasons.add('$field 缺少摘要正文');
+        }
+        continue;
+      }
+      // A missing chip can fall back to the verified OP. A nonexistent
+      // floor downgraded to [Tn] by cleanRefs is not an original [Tn].
+      final refs = _briefRefRegex.allMatches(raw);
       final cited = _briefRefRegex
           .allMatches(gist)
           .any((m) => m[1] == ref && m[2] != null);
-      final inProgress = preview && openFreshIndex == index;
-      if (gist.runes.length > 45 ||
-          (!inProgress &&
-              (!cited ||
-                  gist
-                      .replaceAll(_briefRefRegex, '')
-                      .replaceAll(_briefImageRegex, '')
-                      .trim()
-                      .isEmpty))) {
-        dropped++;
-        reasons.add('fresh_threads[$ref] 超长或缺少本帖引楼');
-        continue;
+      if (!inProgress && !cited) {
+        if (refs.isNotEmpty && !refs.any((m) => m[1] == ref && m[2] == null)) {
+          dropped++;
+          reasons.add('$field 引用与本帖有效楼层不符');
+          continue;
+        }
+        warnings.add('$field 缺少本帖引楼');
       }
+      final length = prose.runes.length;
+      if (length > 45) warnings.add('$field.gist 超长($length字)');
       final jump = item['jump_floor'];
       final jf = jump is int && meta.validFloors.contains(jump) ? jump : 1;
       if (jump != null && jump != jf) {

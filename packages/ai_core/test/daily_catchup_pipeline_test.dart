@@ -6,7 +6,15 @@ import 'package:forum_core/forum_core.dart';
 import 'package:genkit/genkit.dart' as gk;
 import 'package:test/test.dart';
 
-class _TraceObserver implements LlmTraceObserver {
+class _TraceObserver implements AiRunTraceObserver {
+  final spans = <AiTraceSpan>[];
+  @override
+  void onRunStart(AiRunTrace run) {}
+  @override
+  void onRunSpan(String runId, AiTraceSpan span) => spans.add(span);
+  @override
+  void onRunFinish(AiRunTrace run) {}
+
   final events = <LlmTraceEvent>[];
   @override
   void onTrace(LlmTraceEvent event) => events.add(event);
@@ -208,7 +216,7 @@ class _ScriptedGenkitProvider
   AiWebSearchConfig get webSearchConfig => const AiWebSearchConfig();
 
   @override
-  LlmTraceObserver? get traceObserver => null;
+  LlmTraceObserver? traceObserver;
 
   @override
   bool supportsNativeWebSearchFor({
@@ -2610,6 +2618,8 @@ void main() {
       _FakeForum forum, {
       List<String>? syncedBoards,
       int? prevTid,
+      LlmTraceObserver? observer,
+      AiBudgetConfig budget = const AiBudgetConfig(),
     }) async {
       final store = _MemStore();
       if (syncedBoards != null) {
@@ -2699,9 +2709,11 @@ void main() {
           ),
         );
       });
+      provider.traceObserver = observer;
       await ForumResearchAgent(
         request: EditorialRequest(
           provider: provider,
+          budget: budget,
           model: provider.defaultModel,
           usageLedger: _MemLedger(),
           clock: () => now,
@@ -2787,10 +2799,62 @@ void main() {
               ),
           },
         );
-        final result = await catalog(dense);
+        final trace = _TraceObserver();
+        final result = await catalog(dense, observer: trace);
         expect(dense.networkPostFetchCalls, 24);
+        final metrics = trace.spans
+            .singleWhere((s) => s.metrics.containsKey('replyBodyRuneLimit'))
+            .metrics;
+        expect(metrics['inputTargetTokens'], 20000);
+        expect(metrics['estimatedInputBeforeClip'], greaterThan(20000));
+        expect(metrics['estimatedInputAfterClip'], lessThanOrEqualTo(20000));
+        final limit = metrics['replyBodyRuneLimit']! as int;
+        expect(limit, greaterThanOrEqualTo(40));
+        final narrowTrace = _TraceObserver();
+        final narrow = await catalog(
+          dense,
+          observer: narrowTrace,
+          budget: const AiBudgetConfig(contextWindow: 32768),
+        );
+        final narrowMetrics = narrowTrace.spans
+            .singleWhere((s) => s.metrics.containsKey('replyBodyRuneLimit'))
+            .metrics;
+        expect(narrowMetrics['inputTargetTokens'], 16000);
+        expect(narrowMetrics['replyBodyRuneLimit'], lessThan(limit));
         expect(
-          const TokenEstimator().estimateText(result.user),
+          narrowMetrics['longThreadOpRuneLimit'],
+          greaterThanOrEqualTo(40),
+        );
+        expect(
+          narrowMetrics['estimatedInputAfterClip'],
+          lessThanOrEqualTo(16000),
+        );
+        final smallTrace = _TraceObserver();
+        await expectLater(
+          catalog(
+            dense,
+            observer: smallTrace,
+            budget: const AiBudgetConfig(contextWindow: 8192),
+          ),
+          throwsA(isA<LlmContextOverflow>()),
+        );
+        expect(
+          smallTrace.spans
+              .singleWhere((s) => s.metrics.containsKey('replyBodyRuneLimit'))
+              .status,
+          'error',
+        );
+        final replies = RegExp(
+          r'^  #\d+ \d\d:\d\d(?:【楼主】)?：(.+)…(.+)$',
+          multiLine: true,
+        ).allMatches(narrow.user);
+        expect(replies, hasLength(180));
+        for (final line in replies) {
+          expect(line[1]!.runes.length, greaterThanOrEqualTo(30));
+          expect(line[2]!.runes.length, greaterThanOrEqualTo(10));
+        }
+        expect(
+          const TokenEstimator().estimateText(narrow.user),
           lessThan(16000),
         );
         expect(result.user, contains('${"中文实测" * 45}…${"中文实测" * 15}'));

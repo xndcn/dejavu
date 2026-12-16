@@ -620,6 +620,22 @@ String formatCatchupFloorLine({
   String? opAuthorId,
   Map<String, int> floorByPostId = const <String, int>{},
 }) {
+  final line = formatCatchupFloorParts(
+    floor: floor,
+    post: post,
+    opAuthorId: opAuthorId,
+    floorByPostId: floorByPostId,
+  );
+  return '${line.prefix}${line.body}';
+}
+
+/// Keep the floor, time and author marker outside the reply text budget.
+({String prefix, String body}) formatCatchupFloorParts({
+  required int floor,
+  required Post post,
+  String? opAuthorId,
+  Map<String, int> floorByPostId = const <String, int>{},
+}) {
   final local = post.postedAt.toLocal();
   final hh = local.hour.toString().padLeft(2, '0');
   final mm = local.minute.toString().padLeft(2, '0');
@@ -629,7 +645,7 @@ String formatCatchupFloorLine({
       post.authorId == opAuthorId;
   final opTag = isOp ? '【楼主】' : '';
   final body = formatCatchupPostBody(post, floorByPostId: floorByPostId);
-  return '#$floor $hh:$mm$opTag：$body';
+  return (prefix: '#$floor $hh:$mm$opTag：', body: body);
 }
 
 /// Computes deterministic sha256 cache key for a catchup card (§3.5):

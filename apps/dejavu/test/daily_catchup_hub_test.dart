@@ -315,6 +315,55 @@ void main() {
     expect(opened, [('9201', '备份求助', '2', 4, 'p4')]);
   });
 
+  testWidgets(
+    'empty scan uses a standalone fresh link without stacked quiet boxes',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(320, 640));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var opens = 0;
+      for (final theme in DejavuThemeTokens.builtInThemes) {
+        for (final count in [0, 2]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(theme),
+              home: Scaffold(
+                body: MediaQuery(
+                  data: const MediaQueryData(
+                    textScaler: TextScaler.linear(1.5),
+                  ),
+                  child: DailyBriefEditionView(
+                    brief: const CatchupBriefEdition(
+                      pulse: '暂无头条',
+                      isDelta: true,
+                    ),
+                    unfeaturedFresh: count,
+                    onShowFresh: () => opens++,
+                    boardLabel: (id) => id,
+                    onOpenThreadFloor: (_, _, _, _, _) {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('速览电报'), findsNothing);
+          expect(find.byKey(const Key('daily_brief_quick_scan')), findsNothing);
+          expect(
+            find.byKey(const Key('daily_brief_delta_quiet_note')),
+            count == 0 ? findsOneWidget : findsNothing,
+          );
+          if (count > 0) {
+            expect(find.text('本窗还有 2 篇新帖未入选'), findsOneWidget);
+            final before = opens;
+            await tester.tap(find.text('切至「窗内全貌」查看 →'));
+            expect(opens, before + 1);
+          }
+          expect(tester.takeException(), isNull);
+        }
+      }
+    },
+  );
+
   testWidgets('structured daily pages keep saved issues readable while streaming', (
     tester,
   ) async {
@@ -1485,12 +1534,19 @@ void main() {
                   repliedThreadCount: 4,
                   hydratedCount: 5,
                   candidateCount: 6,
-                  rest: const [
+                  rest: [
                     CatchupRestRow(
                       threadId: '103',
                       title: '刚发表的遗珠',
                       boardId: '2',
-                      lastPostAtMs: 123,
+                      lastPostAtMs: DateTime(
+                        2026,
+                        12,
+                        16,
+                        17,
+                        48,
+                      ).millisecondsSinceEpoch,
+                      authorName: '晚风',
                       isNewInWindow: true,
                       totalReplies: 0,
                     ),
@@ -1764,6 +1820,7 @@ void main() {
       }
 
       await choose('切至「窗内全貌」查看 →');
+      expect(find.text('17:48 · 晚风'), findsOneWidget);
       expect(find.text('✦ 新帖首发'), findsOneWidget);
       expect(find.byKey(const Key('window_thread_t_q3')), findsNothing);
       expect(

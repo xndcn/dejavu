@@ -130,7 +130,15 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _anchors[edition.id]?.currentContext;
-      if (mounted && target != null) Scrollable.ensureVisible(target);
+      if (!mounted || target == null) return;
+      Scrollable.ensureVisible(
+        target,
+        alignment: 0.08,
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : DejavuMotion.standard(context),
+        curve: DejavuMotion.standardCurve,
+      );
     });
   }
 
@@ -146,11 +154,6 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     } else {
       widget.onOpenThread(r.threadId, r.title, r.boardId);
     }
-  }
-
-  static String _hm(int ms) {
-    final dt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true).toLocal();
-    return '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
   }
 
   @override
@@ -347,7 +350,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
           child: Text(
-            '上次来访 ${_hm(widget.preOpenSeenUpToMs)}',
+            '上次来访 ${dailyHourMinute(widget.preOpenSeenUpToMs)}',
             style: type.metaMono.copyWith(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -402,7 +405,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_hm(edition.toMs)} 期',
+                    '${dailyHourMinute(edition.toMs)} 期',
                     style: type.metaMono.copyWith(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
@@ -506,7 +509,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
           children: <Widget>[
             Text(
               edition.statusLine ??
-                  '${_hm(edition.fromMs)}–${_hm(edition.toMs)} · 情报版块无新回复',
+                  '${dailyHourMinute(edition.fromMs)}–${dailyHourMinute(edition.toMs)} · 情报版块无新动态',
               style: type.metaMono.copyWith(
                 fontSize: 12,
                 color: tokens.inkMuted,
@@ -579,8 +582,8 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         : edition.cards.length + edition.rest.length;
 
     final headerSummary = edition.brief != null
-        ? '${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
-        : '${_hm(edition.toMs)} · 覆盖 ${_hm(edition.fromMs)}–${_hm(edition.toMs)}'
+        ? '${dailyHourMinute(edition.fromMs)}–${dailyHourMinute(edition.toMs)}'
+        : '${dailyHourMinute(edition.toMs)} · 覆盖 ${dailyHourMinute(edition.fromMs)}–${dailyHourMinute(edition.toMs)}'
               ' · $totalActive 帖有新回复 · AI 精读 ${edition.cards.length} 帖';
     // Partition cards into: following, topics, standalone (for legacy card editions).
     final cardByTid = <String, CatchupCard>{
@@ -612,7 +615,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
       children: <Widget>[
         if (edition.brief != null)
           Text(
-            '${_hm(edition.toMs)} 期',
+            '${dailyHourMinute(edition.toMs)} 期',
             style: type.metaMono.copyWith(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -1002,7 +1005,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         // Edition footer
         if (!isLiveStreaming)
           Text(
-            '已追平到 ${_hm(edition.toMs)}',
+            '已追平到 ${dailyHourMinute(edition.toMs)}',
             style: type.metaMono.copyWith(fontSize: 11, color: tokens.inkMuted),
           ),
       ],
@@ -1307,7 +1310,7 @@ class DailyActivityText extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final last = lastEditionToMs;
-    final hm = last == null ? '今天 00:00' : _DailyTodayViewState._hm(last);
+    final hm = last == null ? '今天 00:00' : dailyHourMinute(last);
     final prefix = '自 $hm${last == null ? "" : " 上次追平"} · ';
     final style = type.uiLabel.copyWith(
       fontSize: 12.5,
@@ -1317,7 +1320,7 @@ class DailyActivityText extends StatelessWidget {
       return Text(
         last != null && nowMs >= last && nowMs - last < 60000
             ? '已是最新（$hm）'
-            : '$prefix点击同步最新回复',
+            : '$prefix点击同步最新动态',
         style: style,
       );
     }

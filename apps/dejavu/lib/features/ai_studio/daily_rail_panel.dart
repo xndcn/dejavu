@@ -229,6 +229,7 @@ class DailyRailPanel extends StatelessWidget {
                     ),
                   ),
                   InkWell(
+                    borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
                     onTap: onShowFresh,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -246,6 +247,7 @@ class DailyRailPanel extends StatelessWidget {
               for (final row in catalog.fresh.take(6))
                 InkWell(
                   key: Key('rail_fresh_${row.threadId}'),
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
                   onTap: () => onOpenFresh?.call(row),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),

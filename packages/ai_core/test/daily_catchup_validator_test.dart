@@ -5,6 +5,67 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'fresh prose survives long copy and missing inline chips, never invented evidence',
+    () {
+      const metas = {
+        'T14': BriefThreadInputMeta(
+          ref: 'T14',
+          threadId: '14',
+          boardId: '2',
+          title: '新帖',
+          following: false,
+          isNewInWindow: true,
+          validFloors: {1},
+          fallbackJumpFloor: 1,
+          postIdByFloor: {1: 'op'},
+        ),
+      };
+      for (final (gist, warn) in [
+        ('${'甲' * 45} [T14#1]', false),
+        ('${'乙' * 46} [T14#1]', true),
+        ('主楼摘要 [T14]', true),
+        ('主楼摘要', true),
+      ]) {
+        final raw = jsonEncode({
+          'fresh_threads': [
+            {'ref': 'T14', 'gist': gist},
+          ],
+        });
+        final result = validateDailyBriefOutput(
+          rawText: raw,
+          threadsByRef: metas,
+        );
+        expect(result.droppedClaims, 0, reason: gist);
+        expect(result.lengthWarnings.isNotEmpty, warn);
+        final item = result.brief!.freshThreads.single;
+        expect(item.gist, gist);
+        expect(item.jumpFloor, 1);
+        expect(item.jumpPostId, 'op');
+        expect(
+          previewDailyBriefPartial(
+            partial: parsePartialJsonObject(raw),
+            threadsByRef: metas,
+          )!.freshThreads.single.gist,
+          gist,
+        );
+      }
+      for (final gist in ['[T14#1]', '冒用 [T99#1]', '错楼 [T14#4]']) {
+        final result = validateDailyBriefOutput(
+          rawText: jsonEncode({
+            'pulse': '今日',
+            'fresh_threads': [
+              {'ref': 'T14', 'gist': gist},
+            ],
+          }),
+          threadsByRef: metas,
+        );
+        expect(result.brief?.freshThreads ?? [], isEmpty);
+        expect(result.droppedClaims, greaterThan(0));
+      }
+    },
+  );
+
+  test(
     'fresh summaries validate OP evidence, slots, jumps and progressive refs',
     () {
       final metas = {
@@ -72,7 +133,12 @@ void main() {
         threadsByRef: metas,
       );
       expect(preview('{"fresh_threads":[{"gist":"工具","ref":"T1'), isNull);
-      expect(preview('{"fresh_threads":[{"ref":"T4","gist":"无引用"}]}'), isNull);
+      expect(
+        preview(
+          '{"fresh_threads":[{"ref":"T4","gist":"无引用"}]}',
+        )!.freshThreads.single.gist,
+        '无引用',
+      );
       expect(
         validateDailyBriefOutput(
           rawText: '{"pulse":"续刊","fresh_threads":"坏数组"}',

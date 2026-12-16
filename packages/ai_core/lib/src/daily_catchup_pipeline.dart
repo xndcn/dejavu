@@ -521,7 +521,14 @@ final class DailyCatchupPipeline {
       final imageLines = <String, String>{};
       final imageSequences = <String, Map<int, String>>{};
       final hydratedBlocks =
-          <({String header, List<String> lines, String? images})>[];
+          <
+            ({
+              String header,
+              String? longThreadOp,
+              List<({String prefix, String body})> lines,
+              String? images,
+            })
+          >[];
       final unreadCount = candidates.where((c) => c.isUnreadUnreported).length;
       final unreadTargetCount = briefTargets
           .where((c) => c.isUnreadUnreported)
@@ -653,6 +660,7 @@ final class DailyCatchupPipeline {
           ..writeln(
             '[$ref] tid=${cand.thread.id} | $statusLabel$priorTag | ${forum.catalog.label(cand.thread.boardId)} | $origin | ${cand.thread.title}',
           );
+        String? longThreadOp;
         if (priorRec != null) {
           // Compact anchor instead of re-feeding full OP text on already-covered threads.
           if (priorRec.priorSummary.isNotEmpty) {
@@ -668,13 +676,21 @@ final class DailyCatchupPipeline {
             );
           }
         } else if (opEntry != null) {
-          buf.writeln(
-            '  #1【楼主】：${formatCatchupPostBody(opEntry.post, floorByPostId: floorByPostId, headRunes: 180, tailRunes: 60)}',
+          final op = formatCatchupPostBody(
+            opEntry.post,
+            floorByPostId: floorByPostId,
+            headRunes: 180,
+            tailRunes: 60,
           );
+          if (cand.thread.replyCount <= 5) {
+            buf.writeln('  #1【楼主】：$op');
+          } else {
+            longThreadOp = op;
+          }
         }
         final replies = [
           for (final e in sampled)
-            formatCatchupFloorLine(
+            formatCatchupFloorParts(
               floor: e.floor,
               post: e.post,
               opAuthorId: opAuthorId,
@@ -701,6 +717,7 @@ final class DailyCatchupPipeline {
         }
         hydratedBlocks.add((
           header: buf.toString().trimRight(),
+          longThreadOp: longThreadOp,
           lines: replies,
           images: imageLines[cand.thread.id],
         ));
@@ -825,42 +842,91 @@ final class DailyCatchupPipeline {
         '=== 已预抓正文的核心活跃帖 ===',
       ].join('\n');
 
-      // Keep every sampled floor number and OP excerpt. Only shorten long
-      // replies when the first turn exceeds the estimated input target.
+      // Preserve all sampled floors and the full OP excerpt for 0–5 replies.
       String composeBrief(String system) {
         const estimator = TokenEstimator();
-        final available =
-            math.min(
-              16000,
-              TokenEstimator.availableInputBudget(
-                contextWindow: request.budget.contextWindow,
-                maxOutputTokens: request.budget.maxOutputTokens,
-              ),
-            ) -
-            estimator.estimateText(system) -
-            16;
-        String render(int limit) => [
+        final budget = request.budget;
+        final available = TokenEstimator.availableInputBudget(
+          contextWindow: budget.contextWindow,
+          maxOutputTokens: budget.maxOutputTokens,
+        );
+        final target = math.min(
+          budget.contextWindow >= 64000 ? 20000 : 16000,
+          available,
+        );
+        final overhead = estimator.estimateText(system) + 16;
+        int estimate(String input) => overhead + estimator.estimateText(input);
+        String excerpt(String body, int? limit) => limit == null
+            ? body
+            : clipCatchupText(
+                body,
+                headRunes: limit - limit ~/ 4,
+                tailRunes: limit ~/ 4,
+              );
+        String render({int? replyLimit, int? opLimit}) => [
           introduction,
           for (final block in hydratedBlocks)
             [
               block.header,
+              if (block.longThreadOp case final op?)
+                '  #1【楼主】：${excerpt(op, opLimit)}',
               for (final line in block.lines)
-                '  ${limit == 0 ? line : clipCatchupText(line, headRunes: limit - limit ~/ 4, tailRunes: limit ~/ 4)}',
+                '  ${line.prefix}${excerpt(line.body, replyLimit)}',
               ?block.images,
             ].join('\n'),
         ].join('\n\n');
-        final text = render(0);
-        if (estimator.estimateText(text) <= available) return text;
-        var low = 24, high = kCardHeadRunes + kCardTailRunes + 24;
-        while (low < high) {
-          final mid = (low + high + 1) ~/ 2;
-          if (estimator.estimateText(render(mid)) <= available) {
-            low = mid;
-          } else {
-            high = mid - 1;
+        final text = render();
+        final before = estimate(text);
+        if (before <= target) return text;
+        final clipWatch = Stopwatch()..start();
+        int fit(int low, int high, String Function(int) build) {
+          while (low < high) {
+            final mid = (low + high + 1) ~/ 2;
+            if (estimate(build(mid)) <= target) {
+              low = mid;
+            } else {
+              high = mid - 1;
+            }
           }
+          return low;
         }
-        return render(low);
+
+        // Keep 30 leading and 10 trailing runes even with long floor labels.
+        // Only then shorten OP excerpts of busy threads in a crowded window.
+        final replyLimit = fit(
+          40,
+          kCardHeadRunes + kCardTailRunes,
+          (n) => render(replyLimit: n),
+        );
+        var clipped = render(replyLimit: replyLimit);
+        int? opLimit;
+        if (estimate(clipped) > target &&
+            hydratedBlocks.any((b) => b.longThreadOp != null)) {
+          opLimit = fit(
+            40,
+            240,
+            (n) => render(replyLimit: replyLimit, opLimit: n),
+          );
+          clipped = render(replyLimit: replyLimit, opLimit: opLimit);
+        }
+        final after = estimate(clipped);
+        runTrace.recordStage(
+          name: '首轮输入裁剪',
+          durationMs: clipWatch.elapsedMilliseconds,
+          status: after > available ? 'error' : 'ok',
+          summary: '估算 $before → $after tokens · 回复正文上限 $replyLimit 字',
+          metrics: {
+            'longThreadOpRuneLimit': ?opLimit,
+            'inputTargetTokens': target,
+            'estimatedInputBeforeClip': before,
+            'estimatedInputAfterClip': after,
+            'replyBodyRuneLimit': replyLimit,
+          },
+        );
+        if (after > available) {
+          throw const LlmContextOverflow('日报素材超出上下文预算，请增大窗口或缩短指令');
+        }
+        return clipped;
       }
 
       final format = LlmResponseFormat.jsonSchema(

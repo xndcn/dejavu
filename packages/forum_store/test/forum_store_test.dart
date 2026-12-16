@@ -426,6 +426,15 @@ void main() {
             prevMaxTid: 100,
           );
           expect(counts, (newCount: 2, repliedCount: 2));
+          for (final limit in [-1, 0, 2]) {
+            final active = await repo.loadThreadsActiveInWindow(
+              boardIds: ['2'],
+              fromMs: from.millisecondsSinceEpoch,
+              toMs: now.millisecondsSinceEpoch,
+              limit: limit,
+            );
+            expect(active, hasLength(limit > 0 ? limit : 4));
+          }
           expect((adapter.listCalls, adapter.pageCalls), before);
         },
       );
