@@ -18,10 +18,14 @@ fi
 MODE="apk"
 TARGET_PLATFORM="android-arm64,android-arm"
 APP_VERSION="$(awk '/^version:/ {print $2; exit}' "$APP_DIR/pubspec.yaml" | tr -d '\r')"
+EXTRA_ARGS=()
+if [[ -n "${DEJAVU_BUILD_NUMBER:-}" ]]; then
+  EXTRA_ARGS+=("--build-number=$DEJAVU_BUILD_NUMBER")
+  APP_VERSION="${APP_VERSION%+*}+$DEJAVU_BUILD_NUMBER"
+fi
 GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
 BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 SYMBOLS_DIR="$APP_DIR/build/app/outputs/symbols/v${APP_VERSION}-${GIT_SHA}"
-EXTRA_ARGS=()
 usage() {
   cat <<'EOF'
 Usage: ./tool/build_android_release.sh [options] [-- <extra flutter args>]
@@ -34,7 +38,7 @@ Options:
   --target-platform <list>     Comma-separated platforms for APK mode
                                (default: android-arm64,android-arm)
   --symbols-dir <dir>          Directory for split Dart debug symbols
-                               (default: apps/dejavu/build/app/outputs/symbols/release)
+                               (default: apps/dejavu/build/app/outputs/symbols/v<version>-<sha>/)
   -h, --help                   Show this help message
 EOF
 }

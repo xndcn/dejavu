@@ -27,7 +27,7 @@
 
 ## 约束
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。
-- 仓库 `.gitignore` 严格忽略 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。
+- 仓库 [`.gitignore`](../../.gitignore) 严格忽略签名密钥、口令文件、age 私钥、Dart 符号、 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。
 
 调试传输层和存储检查器继续使用纯 Dart。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
 
@@ -57,3 +57,21 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 [私信排版样本说明](../../packages/discuz7_adapter/test/fixtures/README.md)补充新建工具栏与会话排版回读。私信组共 11 份，均经 [SHA-256 登记](../../tool/scrub_fixture.dart)及 GBK 校验，图片及链接替换为保留域 example.invalid，测试不联网。
 
 [Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 的 pm.php 和 notice.php 请求跳过 HTTP 调试跟踪并拒绝直接调试探针。正文不出现在诊断样本或错误提示，[离线回放](../../packages/discuz7_adapter/test/inbox_test.dart) 校验收件人、认证与跟踪边界。
+
+## GitHub Actions 与 Android 预发布
+
+[下载与开发说明](../../README.md)链接预发布版本。[CI](../../.github/workflows/ci.yml) 在 PR、推送 main 及手动运行时固定 Flutter 3.50.1，按锁文件解析依赖，缓存 Flutter、Pub 和 Android 构建用的 Gradle 依赖。重复推送同一个 PR 会取消旧检查。[本地门禁](../../tool/check.sh) 无参数时仍跑全量，CI 按 static、dart、ui 和 app 三个分片并行执行。纯 Dart 四包各自执行 80% 覆盖率门禁。
+
+只有 main 的推送和手动运行同时调用[打包脚本](../../tool/build_android_release.sh)构建 arm64-v8a。应用版本名取自 pubspec，构建号由 CI 运行序号注入，Android 拆包另加 ABI 偏移。例：第 12 次运行的预发布标签为 `v1.0.0-main.12`，应用诊断标识为 `v1.0.0+12-<sha>`。[Gradle](../../apps/dejavu/android/app/build.gradle.kts) 在 `DEJAVU_UNSIGNED_APK=true` 时输出未签名包，本地默认保留调试签名。
+
+检查和构建全部成功后，独立发布作业下载本次构建的中间产物，使用仅限 main 的 `android-release` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 dejavu）和 `ANDROID_KEYSTORE_PASSWORD` 签名，校验签名证书、应用 ID 与 ABI，发布 APK、加密符号包及 SHA256SUMS。仅发布作业有 contents 写权限，且不检出源码。保持签名密钥与证书指纹稳定，调试版与发布版签名不同，无法直接覆盖安装。
+
+Dart 混淆符号和 R8 的 mapping.txt 必须与 APK 同次生成。构建作业使用 age 公钥加密后才上传，解密私钥由维护者在仓库外保管。下载同版附件到仓库根目录后，可用以下命令恢复。Java/Kotlin 堆栈使用解出的 mapping.txt 配合 retrace。
+
+```sh
+sha256sum -c SHA256SUMS
+mkdir -p apps/dejavu/build/app/outputs/symbols
+age -d -i "$SYMBOLS_IDENTITY" "$SYMBOLS_ARCHIVE" |
+  tar -xz -C apps/dejavu/build/app/outputs/symbols
+./tool/symbolize_report.sh "$REPORT"
+```

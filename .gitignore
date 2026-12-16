@@ -20,6 +20,12 @@ coverage/
 research/
 *.secret
 *.key
+*.p12
+*.pass
+*.agekey
+*.jks
+*.keystore
+*.symbols
 *.cookies
 .env
 .env.*

@@ -16,32 +16,45 @@ else
 fi
 DART="$(dirname "$FLUTTER")/dart"
 
-mapfile -t DART_FILES < <(
-  find packages apps tool -type f -name '*.dart' \
-    -not -path '*/build/*' \
-    -not -path '*/.dart_tool/*' \
-    -not -path '*/linux/flutter/ephemeral/*' \
-    -not -path '*/android/.gradle/*' | sort
-)
-"$DART" format --output=none --set-exit-if-changed "${DART_FILES[@]}"
-"$FLUTTER" analyze
-"$DART" run tool/scrub_fixture.dart --verify
+# CI runs the same gates in separate jobs. No arguments runs all gates locally.
+group="${1:-all}"
+case "$group" in
+  all|static|dart|ui|app) ;;
+  *) echo "usage: $0 [static|dart|ui|app [shard-index shard-count]]" >&2; exit 2 ;;
+esac
 
-for package in forum_core discuz7_adapter ai_core forum_store; do
-  (
-    cd "packages/$package"
-    "$DART" run coverage:test_with_coverage
+if [[ "$group" == all || "$group" == static ]]; then
+  mapfile -t DART_FILES < <(
+    find packages apps tool -type f -name '*.dart' \
+      -not -path '*/build/*' \
+      -not -path '*/.dart_tool/*' \
+      -not -path '*/linux/flutter/ephemeral/*' \
+      -not -path '*/android/.gradle/*' | sort
   )
-done
+  "$DART" format --output=none --set-exit-if-changed "${DART_FILES[@]}"
+  "$FLUTTER" analyze
+  "$DART" run tool/scrub_fixture.dart --verify
+fi
 
-(
-  cd packages/dejavu_ui
-  "$FLUTTER" test --coverage
-)
+if [[ "$group" == all || "$group" == dart ]]; then
+  for package in forum_core discuz7_adapter ai_core forum_store; do
+    (
+      cd "packages/$package"
+      "$DART" run coverage:test_with_coverage
+    )
+  done
 
-(
-  cd apps/dejavu
-  "$FLUTTER" test --coverage
-)
+  "$DART" run tool/check_coverage.dart
+fi
 
-"$DART" run tool/check_coverage.dart
+if [[ "$group" == all || "$group" == ui ]]; then
+  (cd packages/dejavu_ui && "$FLUTTER" test --coverage)
+fi
+
+if [[ "$group" == all || "$group" == app ]]; then
+  shard=()
+  if [[ $# -gt 1 ]]; then
+    shard=(--shard-index "$2" --total-shards "$3")
+  fi
+  (cd apps/dejavu && "$FLUTTER" test --coverage "${shard[@]}")
+fi
