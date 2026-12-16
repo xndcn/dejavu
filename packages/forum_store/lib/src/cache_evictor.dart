@@ -25,9 +25,33 @@ class CacheEvictor {
     return postBytes + pageCount * 64;
   }
 
+  /// Cheap upper bound on [computeLogicalCacheBytes]: the bytes SQLite has
+  /// in use for the whole database, from page accounting alone.
+  ///
+  /// Every logical byte of `post_cache` is stored in some used page, so this
+  /// is never below the logical size (the `thread_page` allowance is added
+  /// separately to keep the bound strict). It reads three pragmas and an index
+  /// count instead of every row's text, which on a large cache means hundreds
+  /// of megabytes of overflow pages.
+  Future<int> estimateCacheBytesUpperBound() async {
+    final row = await _db
+        .customSelect(
+          'SELECT (p.page_count - f.freelist_count) * s.page_size AS used, '
+          '(SELECT COUNT(*) FROM thread_page) AS pages '
+          'FROM pragma_page_count() p, pragma_freelist_count() f, '
+          'pragma_page_size() s',
+        )
+        .getSingle();
+    return row.read<int>('used') + row.read<int>('pages') * 64;
+  }
+
   /// Evicts entire threads (least-recently opened first; unread threads first)
   /// until cache drops to or below [maxBytes]. Returns count of evicted threads.
+  ///
+  /// Checks [estimateCacheBytesUpperBound] first, so the common under-cap
+  /// launch never runs the full-table byte count.
   Future<int> evictIfNeeded() async {
+    if (await estimateCacheBytesUpperBound() <= maxBytes) return 0;
     var currentBytes = await computeLogicalCacheBytes();
     if (currentBytes <= maxBytes) return 0;
 

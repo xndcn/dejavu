@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:ai_core/ai_core.dart'
     show
@@ -225,6 +226,7 @@ class ForumRepository {
     this.tradeEnabled,
     this.reparser,
     this.policy = const RevalidationPolicy(),
+    this.backgroundDecodeThreshold = 300,
     DateTime Function()? clock,
   }) : catalog =
            catalog ??
@@ -280,6 +282,11 @@ class ForumRepository {
   final RequestScheduler scheduler;
   final RawHtmlReparser? reparser;
   final RevalidationPolicy policy;
+
+  /// Overview reads ([loadCachedThreadOutline]) of at least this many floors
+  /// decode content in a background isolate. Smaller reads decode inline,
+  /// where an isolate hop would cost more than it saves.
+  final int backgroundDecodeThreshold;
   final DateTime Function() _clock;
 
   final Map<String, int> _listWriteGeneration = <String, int>{};
@@ -785,6 +792,39 @@ class ForumRepository {
     return result;
   }
 
+  /// Brings one thread page up to date without reading it: the
+  /// prefetcher's entry point.
+  ///
+  /// Applies the same cache policy as [watchThreadPage], but decides from the
+  /// cached page's index rows and last floor only, so a fresh page costs two
+  /// small queries and no body decode on the main isolate. A stale or missing
+  /// page joins the shared flight like [watchThreadPage] does.
+  Future<void> warmThreadPage(
+    String threadId,
+    PageLocator locator, {
+    RequestPriority priority = RequestPriority.prefetch,
+    String? scope,
+    ForumCancellation? cancellation,
+  }) async {
+    final meta = await _readThreadMeta(threadId);
+    _rememberTotalPages(threadId, meta?.totalPages);
+    final head = await _readCachedPageHead(threadId, locator, meta);
+    if (cancellation?.isCancelled == true ||
+        !_needsRevalidation(locator, meta, head, force: false)) {
+      return;
+    }
+    await ForumRequestContext.run(
+      () => refreshThreadPage(
+        threadId,
+        locator,
+        scope: scope,
+        priority: priority,
+        cancellation: cancellation,
+      ),
+      revalidation: head != null,
+    );
+  }
+
   /// SWR stream for a thread page.
   Stream<ThreadPage> watchThreadPage(
     String threadId,
@@ -795,38 +835,28 @@ class ForumRepository {
     ForumCancellation? cancellation,
     void Function()? onRefresh,
   }) async* {
-    final cached = await _readCachedThreadPage(threadId, locator);
+    // One meta read serves both the cached page and the revalidation check.
+    final meta = await _readThreadMeta(threadId);
+    final cached = await _readCachedThreadPage(threadId, locator, meta: meta);
     if (cancellation?.isCancelled == true) return;
     if (cached != null) {
       yield cached.page;
     }
 
-    final meta = await _readThreadMeta(threadId);
     _rememberTotalPages(threadId, meta?.totalPages);
-    final isLastPage =
-        locator is LastPage ||
-        (cached != null &&
-            meta?.totalPages != null &&
-            cached.page.page >= meta!.totalPages!);
-
-    final cachedLastFloor = cached?.page.posts.isNotEmpty == true
-        ? cached!.page.posts.last.floor
-        : null;
-    final cachedLastPostAt = cached?.page.posts.isNotEmpty == true
-        ? cached!.page.posts.last.postedAt
-        : null;
-
-    final shouldFetch = policy.shouldRevalidateThreadPage(
-      isLastPage: isLastPage,
-      cachedAt: cached?.fetchedAt,
-      now: _clock(),
+    final lastPost = cached?.page.posts.lastOrNull;
+    final shouldFetch = _needsRevalidation(
+      locator,
+      meta,
+      cached == null
+          ? null
+          : (
+              page: cached.page.page,
+              fetchedAt: cached.fetchedAt,
+              lastFloor: lastPost?.floor,
+              lastPostAt: lastPost?.postedAt,
+            ),
       force: force,
-      listReplyCount: meta?.replyCount,
-      cachedLastFloor: cachedLastFloor,
-      listLastPostAt: meta != null
-          ? DateTime.fromMillisecondsSinceEpoch(meta.lastPostAtMs, isUtc: true)
-          : null,
-      cachedLastPostAt: cachedLastPostAt,
     );
     if (!shouldFetch || cancellation?.isCancelled == true) return;
 
@@ -1313,12 +1343,7 @@ class ForumRepository {
         return includeDeleted ? base : base & t.isDeleted.equals(false);
       })
       ..orderBy([(t) => OrderingTerm.asc(t.sortKey)]);
-    final rows = await query.get();
-    final posts = <Post>[];
-    for (final row in rows) {
-      posts.add(await _rowToPost(row));
-    }
-    return posts;
+    return _rowsToPosts(await query.get());
   }
 
   /// Loads all locally cached pages of [threadId] grouped by page number in
@@ -1335,6 +1360,123 @@ class ForumRepository {
       includeDeleted: includeDeleted,
     );
     return groupCachedThreadPages(threadId, posts);
+  }
+
+  /// Every cached live floor of [threadId] grouped by page, for overview UIs
+  /// such as the reader minimap. No network I/O.
+  ///
+  /// Built to run beside the visible page without slowing it down. It skips
+  /// `raw_html`, author previews and edit metadata, and never reparses or
+  /// writes: an older parser's content is good enough for an overview, and the
+  /// page read reparses the floors it shows. Rows arrive in keyset chunks of
+  /// [outlineChunkSize]; a chunk of at least [backgroundDecodeThreshold] floors
+  /// decodes in a background isolate.
+  ///
+  /// The returned posts have an empty `rawHtml`. Do not use them for editing,
+  /// quoting, export or AI input; use [loadCachedThreadPages] there.
+  Future<Map<int, List<Post>>> loadCachedThreadOutline(String threadId) async {
+    final posts = await loadCachedThreadOutlinePosts(threadId);
+    if (posts.isEmpty) return const <int, List<Post>>{};
+    return groupCachedThreadPages(threadId, posts);
+  }
+
+  /// [loadCachedThreadOutline] without page grouping: every cached live floor
+  /// in `sort_key` order, including floors no `thread_page` row covers. For
+  /// counts and floor indexes. Same restrictions on the returned posts.
+  Future<List<Post>> loadCachedThreadOutlinePosts(String threadId) async {
+    final posts = <Post>[];
+    ({int sortKey, String postId})? after;
+    while (true) {
+      final chunk = await _readOutlineChunk(threadId, after);
+      posts.addAll(chunk);
+      if (chunk.length < outlineChunkSize) break;
+      after = (sortKey: chunk.last.sortKey, postId: chunk.last.id);
+    }
+    return posts;
+  }
+
+  /// Rows per [loadCachedThreadOutline] query. Keyset pages bound how long
+  /// the main isolate spends materializing one result.
+  static const int outlineChunkSize = 400;
+
+  /// Keyset on `(sort_key, post_id)`: `sort_key` alone is not declared
+  /// unique, and an offset scan would grow slower with every chunk.
+  Future<List<Post>> _readOutlineChunk(
+    String threadId,
+    ({int sortKey, String postId})? after,
+  ) async {
+    final t = db.postCacheTable;
+    var filter =
+        t.siteId.equals(siteId) &
+        t.threadId.equals(threadId) &
+        t.isDeleted.equals(false);
+    if (after != null) {
+      filter =
+          filter &
+          (t.sortKey.isBiggerThanValue(after.sortKey) |
+              (t.sortKey.equals(after.sortKey) &
+                  t.postId.isBiggerThanValue(after.postId)));
+    }
+    final query = db.selectOnly(t)
+      ..addColumns(<Expression<Object>>[
+        t.postId,
+        t.sortKey,
+        t.floor,
+        t.authorName,
+        t.authorId,
+        t.postedAtMs,
+        t.contentJson,
+        t.contentHash,
+      ])
+      ..where(filter)
+      ..orderBy(<OrderingTerm>[
+        OrderingTerm.asc(t.sortKey),
+        OrderingTerm.asc(t.postId),
+      ])
+      ..limit(outlineChunkSize);
+    final rows = await query.get();
+    if (rows.isEmpty) return const <Post>[];
+    final json = <String>[for (final row in rows) row.read(t.contentJson)!];
+    final contents = rows.length >= backgroundDecodeThreshold
+        ? await _decodeContentsInBackground(json)
+        : _decodeContents(json);
+    return <Post>[
+      for (var i = 0; i < rows.length; i++)
+        Post(
+          id: rows[i].read(t.postId)!,
+          sortKey: rows[i].read(t.sortKey)!,
+          floor: rows[i].read(t.floor),
+          authorName: rows[i].read(t.authorName)!,
+          authorId: rows[i].read(t.authorId)!,
+          postedAt: DateTime.fromMillisecondsSinceEpoch(
+            rows[i].read(t.postedAtMs)!,
+            isUtc: true,
+          ),
+          content: contents[i],
+          rawHtml: '',
+          contentHash: rows[i].read(t.contentHash)!,
+        ),
+    ];
+  }
+
+  /// Kept static so the isolate closure captures only [json], never `this`.
+  static Future<List<Content>> _decodeContentsInBackground(List<String> json) =>
+      Isolate.run(() => _decodeContents(json));
+
+  /// A malformed row renders as an empty floor instead of failing the whole
+  /// overview.
+  static List<Content> _decodeContents(List<String> json) => <Content>[
+    for (final source in json) _tryDecodeContent(source),
+  ];
+
+  static Content _tryDecodeContent(String source) {
+    try {
+      return ContentCodec.decode(source);
+    } on FormatException {
+      return Content(const <Block>[]);
+    } on TypeError {
+      return Content(const <Block>[]);
+    }
   }
 
   /// Reuse already decoded posts. Sparse pages keep their actual page numbers.
@@ -1380,6 +1522,21 @@ class ForumRepository {
     return {for (final n in pages.keys.toList()..sort()) n: pages[n]!};
   }
 
+  /// The cached floor number of [postId], from one column. No body decode.
+  Future<int?> cachedPostFloor(String threadId, String postId) async {
+    final posts = db.postCacheTable;
+    final row =
+        await (db.selectOnly(posts)
+              ..addColumns(<Expression<Object>>[posts.floor])
+              ..where(
+                posts.siteId.equals(siteId) &
+                    posts.threadId.equals(threadId) &
+                    posts.postId.equals(postId),
+              ))
+            .getSingleOrNull();
+    return row?.read(posts.floor);
+  }
+
   /// Reads individual cached floors, including deletion markers, without network I/O.
   Future<Map<String, Post>> loadCachedPostsByIds(
     String threadId,
@@ -1398,8 +1555,8 @@ class ForumRepository {
                     t.postId.isIn(ids.skip(offset).take(batchSize)),
               ))
               .get();
-      for (final row in rows) {
-        posts[row.postId] = await _rowToPost(row);
+      for (final post in await _rowsToPosts(rows)) {
+        posts[post.id] = post;
       }
     }
     return posts;
@@ -2674,11 +2831,15 @@ class ForumRepository {
     return null;
   }
 
-  Future<({ThreadPage page, DateTime fetchedAt})?> _readCachedThreadPage(
+  /// Finds the cached `thread_page` interval for [locator] and the strictly
+  /// fresher overlapping intervals whose floors it must not claim. Reads only
+  /// small index rows, never post bodies.
+  Future<({ThreadPageRow target, List<ThreadPageRow> fresher})?>
+  _locateCachedPage(
     String threadId,
     PageLocator locator,
+    ThreadMetaRow? meta,
   ) async {
-    final meta = await _readThreadMeta(threadId);
     final allPages =
         await (db.select(db.threadPageTable)..where(
               (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
@@ -2689,48 +2850,59 @@ class ForumRepository {
     ThreadPageRow? targetPage;
     switch (locator) {
       case PageNumber(:final page):
-        for (final row in allPages) {
-          if (row.page == page) {
-            targetPage = row;
-            break;
-          }
-        }
+        targetPage = allPages.where((row) => row.page == page).firstOrNull;
       case LastPage():
         final total = meta?.totalPages;
         if (total != null) {
-          for (final row in allPages) {
-            if (row.page == total) {
-              targetPage = row;
-              break;
-            }
-          }
+          targetPage = allPages.where((row) => row.page == total).firstOrNull;
         }
       case ContainingPost(:final postId):
-        final postRow =
-            await (db.select(db.postCacheTable)..where(
-                  (t) =>
-                      t.siteId.equals(siteId) &
-                      t.threadId.equals(threadId) &
-                      t.postId.equals(postId),
-                ))
+        final posts = db.postCacheTable;
+        final sortKeyRow =
+            await (db.selectOnly(posts)
+                  ..addColumns(<Expression<Object>>[posts.sortKey])
+                  ..where(
+                    posts.siteId.equals(siteId) &
+                        posts.threadId.equals(threadId) &
+                        posts.postId.equals(postId),
+                  ))
                 .getSingleOrNull();
-        if (postRow != null) {
+        final sortKey = sortKeyRow?.read(posts.sortKey);
+        if (sortKey != null) {
           final covering =
               allPages
                   .where(
                     (p) =>
-                        p.firstSortKey <= postRow.sortKey &&
-                        postRow.sortKey <= p.lastSortKey,
+                        p.firstSortKey <= sortKey && sortKey <= p.lastSortKey,
                   )
                   .toList()
                 ..sort((a, b) => b.fetchedAtMs.compareTo(a.fetchedAtMs));
-          if (covering.isNotEmpty) {
-            targetPage = covering.first;
-          }
+          targetPage = covering.firstOrNull;
         }
     }
-
     if (targetPage == null) return null;
+    final target = targetPage;
+    return (
+      target: target,
+      fresher: <ThreadPageRow>[
+        for (final p in allPages)
+          if (p.page != target.page && p.fetchedAtMs > target.fetchedAtMs) p,
+      ],
+    );
+  }
+
+  static bool _ownedByFresherPage(int sortKey, List<ThreadPageRow> fresher) =>
+      fresher.any((p) => p.firstSortKey <= sortKey && sortKey <= p.lastSortKey);
+
+  Future<({ThreadPage page, DateTime fetchedAt})?> _readCachedThreadPage(
+    String threadId,
+    PageLocator locator, {
+    ThreadMetaRow? meta,
+  }) async {
+    meta ??= await _readThreadMeta(threadId);
+    final located = await _locateCachedPage(threadId, locator, meta);
+    if (located == null) return null;
+    final targetPage = located.target;
 
     final postRows =
         await (db.select(db.postCacheTable)
@@ -2739,7 +2911,7 @@ class ForumRepository {
                     t.siteId.equals(siteId) &
                     t.threadId.equals(threadId) &
                     t.sortKey.isBetweenValues(
-                      targetPage!.firstSortKey,
+                      targetPage.firstSortKey,
                       targetPage.lastSortKey,
                     ),
               )
@@ -2747,22 +2919,10 @@ class ForumRepository {
             .get();
 
     // Suppress posts already owned by a strictly fresher overlapping page.
-    final fresherPages = allPages
-        .where(
-          (p) =>
-              p.page != targetPage!.page &&
-              p.fetchedAtMs > targetPage.fetchedAtMs,
-        )
-        .toList();
-
-    final posts = <Post>[];
-    for (final row in postRows) {
-      final superseded = fresherPages.any(
-        (p) => p.firstSortKey <= row.sortKey && row.sortKey <= p.lastSortKey,
-      );
-      if (superseded) continue;
-      posts.add(await _rowToPost(row));
-    }
+    final posts = await _rowsToPosts(<PostCacheRow>[
+      for (final row in postRows)
+        if (!_ownedByFresherPage(row.sortKey, located.fresher)) row,
+    ]);
 
     if (posts.isEmpty) return null;
 
@@ -2780,6 +2940,78 @@ class ForumRepository {
         targetPage.fetchedAtMs,
         isUtc: true,
       ),
+    );
+  }
+
+  /// What the revalidation policy needs from a cached page: same page choice
+  /// and fresher-page rules as [_readCachedThreadPage], but only integer
+  /// columns of the page's last floor are read. No body decode.
+  Future<_CachedPageHead?> _readCachedPageHead(
+    String threadId,
+    PageLocator locator,
+    ThreadMetaRow? meta,
+  ) async {
+    final located = await _locateCachedPage(threadId, locator, meta);
+    if (located == null) return null;
+    final target = located.target;
+    final posts = db.postCacheTable;
+    final rows =
+        await (db.selectOnly(posts)
+              ..addColumns(<Expression<Object>>[
+                posts.sortKey,
+                posts.floor,
+                posts.postedAtMs,
+              ])
+              ..where(
+                posts.siteId.equals(siteId) &
+                    posts.threadId.equals(threadId) &
+                    posts.sortKey.isBetweenValues(
+                      target.firstSortKey,
+                      target.lastSortKey,
+                    ),
+              )
+              ..orderBy(<OrderingTerm>[OrderingTerm.desc(posts.sortKey)]))
+            .get();
+    for (final row in rows) {
+      if (_ownedByFresherPage(row.read(posts.sortKey)!, located.fresher)) {
+        continue;
+      }
+      return (
+        page: target.page,
+        fetchedAt: DateTime.fromMillisecondsSinceEpoch(
+          target.fetchedAtMs,
+          isUtc: true,
+        ),
+        lastFloor: row.read(posts.floor),
+        lastPostAt: DateTime.fromMillisecondsSinceEpoch(
+          row.read(posts.postedAtMs)!,
+          isUtc: true,
+        ),
+      );
+    }
+    return null;
+  }
+
+  bool _needsRevalidation(
+    PageLocator locator,
+    ThreadMetaRow? meta,
+    _CachedPageHead? cached, {
+    required bool force,
+  }) {
+    final total = meta?.totalPages;
+    return policy.shouldRevalidateThreadPage(
+      isLastPage:
+          locator is LastPage ||
+          (cached != null && total != null && cached.page >= total),
+      cachedAt: cached?.fetchedAt,
+      now: _clock(),
+      force: force,
+      listReplyCount: meta?.replyCount,
+      cachedLastFloor: cached?.lastFloor,
+      listLastPostAt: meta != null
+          ? DateTime.fromMillisecondsSinceEpoch(meta.lastPostAtMs, isUtc: true)
+          : null,
+      cachedLastPostAt: cached?.lastPostAt,
     );
   }
 
@@ -3097,67 +3329,84 @@ class ForumRepository {
         .getSingleOrNull();
   }
 
-  Future<Post> _rowToPost(PostCacheRow row) async {
+  /// Decodes cached rows. Rows written by an older parser are reparsed as one
+  /// batch: a single isolate hop and a single write transaction per call,
+  /// instead of one of each per floor on the reader's open path.
+  Future<List<Post>> _rowsToPosts(List<PostCacheRow> rows) async {
+    final activeReparser = reparser;
+    final stale = activeReparser == null
+        ? const <PostCacheRow>[]
+        : <PostCacheRow>[
+            for (final row in rows)
+              if (row.parserVersion < activeReparser.currentParserVersion) row,
+          ];
+    final reparsedById = stale.isEmpty
+        ? const <String, ReparsedPost>{}
+        : await _reparseStaleRows(activeReparser!, stale);
+    return <Post>[
+      for (final row in rows) _decodeRow(row, reparsedById[row.postId]),
+    ];
+  }
+
+  Future<Map<String, ReparsedPost>> _reparseStaleRows(
+    RawHtmlReparser activeReparser,
+    List<PostCacheRow> rows,
+  ) async {
+    final List<ReparsedPost> results;
+    if (activeReparser is BatchRawHtmlReparser) {
+      results = await activeReparser.reparseAll(<String>[
+        for (final row in rows) row.rawHtml,
+      ]);
+      if (results.length != rows.length) {
+        throw StateError('reparseAll returned ${results.length} results');
+      }
+    } else {
+      results = <ReparsedPost>[
+        for (final row in rows) await activeReparser.reparse(row.rawHtml),
+      ];
+    }
+    final version = activeReparser.currentParserVersion;
+    await db.transaction(() async {
+      for (var i = 0; i < rows.length; i++) {
+        final row = rows[i];
+        final reparsed = results[i];
+        // Guarded on raw_html and version: a concurrent page write wins.
+        await (db.update(db.postCacheTable)..where(
+              (t) =>
+                  t.siteId.equals(row.siteId) &
+                  t.threadId.equals(row.threadId) &
+                  t.postId.equals(row.postId) &
+                  t.rawHtml.equals(row.rawHtml) &
+                  t.parserVersion.equals(row.parserVersion),
+            ))
+            .write(
+              PostCacheTableCompanion(
+                contentJson: Value<String>(
+                  ContentCodec.encode(reparsed.content),
+                ),
+                plainText: Value<String>(reparsed.content.plainText()),
+                contentHash: Value<String>(reparsed.contentHash),
+                parserVersion: Value<int>(version),
+                editedAtMs: Value<int?>(
+                  reparsed.editedAt?.toUtc().millisecondsSinceEpoch,
+                ),
+                editNote: Value<String?>(reparsed.editNote),
+                clientTag: Value<String?>(reparsed.clientTag),
+                clientTagUrl: Value<String?>(reparsed.clientTagUrl),
+              ),
+            );
+      }
+    });
+    return <String, ReparsedPost>{
+      for (var i = 0; i < rows.length; i++) rows[i].postId: results[i],
+    };
+  }
+
+  Post _decodeRow(PostCacheRow row, ReparsedPost? reparsed) {
     final json = row.authorPreviewJson;
     final preview = json == null
         ? null
         : AuthorPreview.fromJson(jsonDecode(json) as Map<String, Object?>);
-    final activeReparser = reparser;
-    if (activeReparser != null &&
-        row.parserVersion < activeReparser.currentParserVersion) {
-      final reparsed = await activeReparser.reparse(row.rawHtml);
-      final encoded = ContentCodec.encode(reparsed.content);
-      await (db.update(db.postCacheTable)..where(
-            (t) =>
-                t.siteId.equals(row.siteId) &
-                t.threadId.equals(row.threadId) &
-                t.postId.equals(row.postId) &
-                t.rawHtml.equals(row.rawHtml) &
-                t.parserVersion.equals(row.parserVersion),
-          ))
-          .write(
-            PostCacheTableCompanion(
-              contentJson: Value<String>(encoded),
-              plainText: Value<String>(reparsed.content.plainText()),
-              contentHash: Value<String>(reparsed.contentHash),
-              parserVersion: Value<int>(activeReparser.currentParserVersion),
-              editedAtMs: Value<int?>(
-                reparsed.editedAt?.toUtc().millisecondsSinceEpoch,
-              ),
-              editNote: Value<String?>(reparsed.editNote),
-              clientTag: Value<String?>(reparsed.clientTag),
-              clientTagUrl: Value<String?>(reparsed.clientTagUrl),
-            ),
-          );
-      return Post(
-        id: row.postId,
-        sortKey: row.sortKey,
-        floor: row.floor,
-        authorName: row.authorName,
-        authorId: row.authorId,
-        authorPreview: preview,
-        postedAt: DateTime.fromMillisecondsSinceEpoch(
-          row.postedAtMs,
-          isUtc: true,
-        ),
-        editedAt: reparsed.editedAt,
-        editNote: reparsed.editNote,
-        content: reparsed.content,
-        clientTag: reparsed.clientTag,
-        clientTagUrl: reparsed.clientTagUrl,
-        rawHtml: row.rawHtml,
-        contentHash: reparsed.contentHash,
-        changedAt: row.changedAtMs == null
-            ? null
-            : DateTime.fromMillisecondsSinceEpoch(
-                row.changedAtMs!,
-                isUtc: true,
-              ),
-        isDeleted: row.isDeleted,
-        canEdit: row.canEdit,
-      );
-    }
-
     return Post(
       id: row.postId,
       sortKey: row.sortKey,
@@ -3169,15 +3418,17 @@ class ForumRepository {
         row.postedAtMs,
         isUtc: true,
       ),
-      editedAt: row.editedAtMs == null
+      editedAt: reparsed != null
+          ? reparsed.editedAt
+          : row.editedAtMs == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.editedAtMs!, isUtc: true),
-      editNote: row.editNote,
-      content: ContentCodec.decode(row.contentJson),
-      clientTag: row.clientTag,
-      clientTagUrl: row.clientTagUrl,
+      editNote: reparsed != null ? reparsed.editNote : row.editNote,
+      content: reparsed?.content ?? ContentCodec.decode(row.contentJson),
+      clientTag: reparsed != null ? reparsed.clientTag : row.clientTag,
+      clientTagUrl: reparsed != null ? reparsed.clientTagUrl : row.clientTagUrl,
       rawHtml: row.rawHtml,
-      contentHash: row.contentHash,
+      contentHash: reparsed?.contentHash ?? row.contentHash,
       changedAt: row.changedAtMs == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(row.changedAtMs!, isUtc: true),
@@ -3216,3 +3467,10 @@ class ForumRepository {
     );
   }
 }
+
+typedef _CachedPageHead = ({
+  int page,
+  DateTime fetchedAt,
+  int? lastFloor,
+  DateTime? lastPostAt,
+});

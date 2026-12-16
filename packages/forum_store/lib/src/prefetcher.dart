@@ -22,7 +22,8 @@ class Prefetcher {
 
   /// Warms one thread page through the same SWR policy as the reader.
   ///
-  /// A fresh local page costs zero requests. A stale or missing page joins the
+  /// A fresh local page costs zero requests and no body decode
+  /// ([ForumRepository.warmThreadPage]). A stale or missing page joins the
   /// repository's single flight at prefetch priority, so a reader that asks
   /// for the same page while it is queued promotes it instead of downloading
   /// it twice.
@@ -39,14 +40,12 @@ class Prefetcher {
     final key = 'thread:$threadId:$locatorKey';
     return _dedupe(
       key,
-      () => _repository
-          .watchThreadPage(
-            threadId,
-            locator,
-            priority: RequestPriority.prefetch,
-            scope: scope,
-          )
-          .drain<void>(),
+      () => _repository.warmThreadPage(
+        threadId,
+        locator,
+        priority: RequestPriority.prefetch,
+        scope: scope,
+      ),
     );
   }
 

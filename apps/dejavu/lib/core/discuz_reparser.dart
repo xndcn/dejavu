@@ -4,7 +4,7 @@ import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_store/forum_store.dart';
 
 /// Production [RawHtmlReparser] offloading Discuz HTML parsing into an Isolate.
-class DiscuzIsolateReparser implements RawHtmlReparser {
+class DiscuzIsolateReparser implements BatchRawHtmlReparser {
   const DiscuzIsolateReparser({this.useIsolate = true});
 
   final bool useIsolate;
@@ -18,6 +18,17 @@ class DiscuzIsolateReparser implements RawHtmlReparser {
         ? Isolate.run(() => _parseSync(rawHtml))
         : Future<ReparsedPost>.value(_parseSync(rawHtml));
   }
+
+  @override
+  Future<List<ReparsedPost>> reparseAll(List<String> rawHtml) {
+    if (rawHtml.isEmpty) return Future<List<ReparsedPost>>.value(const []);
+    return useIsolate
+        ? Isolate.run(() => _parseAllSync(rawHtml))
+        : Future<List<ReparsedPost>>.value(_parseAllSync(rawHtml));
+  }
+
+  static List<ReparsedPost> _parseAllSync(List<String> rawHtml) =>
+      <ReparsedPost>[for (final html in rawHtml) _parseSync(html)];
 
   static ReparsedPost _parseSync(String rawHtml) {
     final parsed = DiscuzContentParser.parseRawHtml(rawHtml);
