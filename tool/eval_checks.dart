@@ -469,6 +469,84 @@ extension _Checks on _Trial {
                 7) {
       check('local', remote.isEmpty);
     }
+    if (args['requireFirstFulltextKeyword'] case final String keyword) {
+      final firstSearch = remote
+          .where((c) => c.operation == RemoteOperation.search)
+          .firstOrNull;
+      check(
+        'firstFulltextKeyword',
+        firstSearch != null &&
+            firstSearch.detail.startsWith('fulltext/') &&
+            firstSearch.target == keyword,
+      );
+    }
+    if (args['requireFulltextPid'] case final String pid) {
+      check(
+        'fulltextSearch',
+        remote.any(
+          (c) =>
+              c.operation == RemoteOperation.search &&
+              c.detail.startsWith('fulltext/'),
+        ),
+      );
+      check(
+        'locatedHit',
+        remote.any(
+          (c) => c.operation == RemoteOperation.locate && c.target == pid,
+        ),
+      );
+      // A snippet, locator or grep of just the PID header cannot prove a read.
+      final original =
+          w.remote.topics.values
+              .expand((topic) => topic.posts)
+              .where((post) => post.id == pid)
+              .firstOrNull
+              ?.content
+              .plainText()
+              .trim() ??
+          '';
+      check(
+        'readHit',
+        spans.any((s) {
+          if (s.name != 'sh' && s.name != 'sql') return false;
+          try {
+            final receipt = fields(jsonDecode(s.outputJson ?? '{}'));
+            if (receipt['ok'] != true) return false;
+            if (s.name == 'sh') {
+              return (strings(receipt['accessed_paths']) ?? []).any(
+                    (path) => path.startsWith('/threads/'),
+                  ) &&
+                  original.isNotEmpty &&
+                  (receipt['stdout'] as String).contains(original) &&
+                  (receipt['stdout'] as String).contains('pid=$pid]');
+            }
+            return (strings(receipt['columns']) ?? []).contains('plain_text') &&
+                (receipt['tsv_preview'] as String)
+                    .split('\n')
+                    .any(
+                      (line) =>
+                          line.split('\t').contains(pid) &&
+                          original.isNotEmpty &&
+                          line.contains(original),
+                    );
+          } on FormatException {
+            return false;
+          }
+        }),
+      );
+    }
+    for (final pid in strings(args['requireCitedPids']) ?? const <String>[]) {
+      check(
+        'citedPost.$pid',
+        evidence.any(
+          (e) =>
+              e['step'] == outcomes.length + 1 &&
+              e['context'] == false &&
+              RegExp(r'^T\d+#\d+$').hasMatch(e['ref'] as String) &&
+              (e['posts'] as List?)?.cast<Json>().singleOrNull?['pid'] == pid,
+        ),
+      );
+    }
     if (args['requireSync'] == true) {
       check(
         'sync',

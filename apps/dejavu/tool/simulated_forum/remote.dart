@@ -221,12 +221,9 @@ final class SimulatedRemote
     await _request(
       RemoteOperation.search,
       query.keyword,
-      '${query.boardId ?? "all"}/$page',
+      '${query.searchType.name}/${query.boardId ?? "all"}/$page',
       cancellation,
     );
-    if (query.searchType != ForumSearchType.title) {
-      throw const ForbiddenException('模拟论坛仅支持标题搜索');
-    }
     final pattern = query.keyword.trim().toLowerCase();
     final rows =
         _list(
@@ -235,11 +232,49 @@ final class SimulatedRemote
           age: query.days > 0 ? Duration(days: query.days) : null,
         )..removeWhere(
           (t) =>
-              !t.title.toLowerCase().contains(pattern) ||
-              (query.authorName != null && t.authorName != query.authorName) ||
               (query.filter == ForumSearchFilter.digest && !t.isDigest) ||
               (query.filter == ForumSearchFilter.top && !t.isSticky),
         );
+    if (query.searchType == ForumSearchType.fulltext) {
+      // Like gotopost.php cards, a hit need not expose the tid or floor.
+      final hits = <ForumSearchPostHit>[];
+      for (final t in rows) {
+        for (final post in topics[t.id]!.posts) {
+          if (post.isDeleted ||
+              query.authorName != null && post.authorName != query.authorName) {
+            continue;
+          }
+          final body = post.content.plainText();
+          if (!body.toLowerCase().contains(pattern)) continue;
+          hits.add(
+            ForumSearchPostHit(
+              postId: post.id,
+              title: t.title,
+              snippet: body,
+              boardId: t.boardId,
+              boardName: catalog.label(t.boardId),
+              authorName: post.authorName,
+              authorId: post.authorId,
+              replyCount: t.replyCount,
+              viewCount: t.viewCount,
+              lastPostAt: t.lastPostAt,
+            ),
+          );
+        }
+      }
+      return ForumSearchPage(
+        searchType: query.searchType,
+        items: const [],
+        postHits: _slice(hits, page),
+        totalCount: hits.length,
+        nextPagePath: _next(page, hits.length),
+      );
+    }
+    rows.removeWhere(
+      (t) =>
+          !t.title.toLowerCase().contains(pattern) ||
+          (query.authorName != null && t.authorName != query.authorName),
+    );
     return ForumSearchPage(
       items: _slice(rows, page),
       totalCount: rows.length,

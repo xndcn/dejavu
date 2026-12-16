@@ -4,6 +4,22 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'forum_sync advertises optional title/fulltext and PID lookup',
+    () async {
+      final spec = await const PromptRegistry().resolveToolSpec(
+        AiPromptKey.toolForumSync,
+      );
+      final properties = spec!.schema['properties'] as Map<String, dynamic>;
+      expect((properties['search_type'] as Map<String, dynamic>)['enum'], [
+        'title',
+        'fulltext',
+      ]);
+      expect((properties['post_id'] as Map<String, dynamic>)['type'], 'string');
+      expect(spec.schema['required'], ['action']);
+    },
+  );
+
+  test(
     'search and single-thread prompts distinguish evidence and next steps',
     () async {
       const registry = PromptRegistry();

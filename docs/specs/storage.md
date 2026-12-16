@@ -44,6 +44,8 @@
 
 正文页单飞、列表与搜索合并、本地优先读取、各缓存有效期与新增取数入口检查清单统一见 [`cache.md`](cache.md)。本文件只描述表结构与落盘语义。
 
+[ForumRepository.cachedFloorExcerpt](../../packages/forum_store/lib/src/forum_repository.dart) 仅在 AI 搜索点选具体楼层后查询。限定站点、主题、正楼号与未删除行，最多取两行判断唯一性，只投影 `plain_text` 的前 240 个字符。零网络，不解析 HTML 或全帖，缺失或冲突时返回空串。[读取回归](../../packages/forum_store/test/read_path_test.dart)
+
 ## Schema v5 与用户资产
 
 - v4 已使用 12 张表。v5 新增 `daily_read_log`、`ai_thread_qa_session`、`ai_prompt_override`、`ai_watchlist_topic`、`ai_daily_recap`、`ai_topic_broadsheet`、`ai_watchlist_briefing`，为 `ai_summary` 增加默认空串的 `prompt_hash`。升级保留每帖最近一次旧断点能证明的本地日期。此前被覆盖的打开时间无法重建。[迁移](../../packages/forum_store/lib/src/database.dart)

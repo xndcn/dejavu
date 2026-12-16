@@ -464,7 +464,9 @@ class ForumResearchAgent {
         : '';
     final scopeGuard = includeRemoteForum
         ? '\n\n【当前检索范围：本地知识库 + 4D4Y 全站远端】\n'
-              '本地缓存不足时允许调用 `forum_sync(action="search_remote"|"fetch_thread"|"fetch_author")` 向 4D4Y 站点补充检索与抽读原帖。$boardScopeHint'
+              '本地不足或用户要求站内查证时用 forum_sync。找主题用 search_remote 默认标题搜索。'
+              '找正文原话、回帖、故障码或标题可能不含的细节，直接用 forum_sync(action="search_remote", search_type="fulltext", query="关键短语")，避免先搜标题触发冷却。'
+              '全文摘要仅供筛选。用 forum_sync(action="fetch_thread", post_id="命中的pid") 定位，再用 sh 读返回路径，按原楼标 [T1#4] 等。失败或未命中不能推断全站没有。$boardScopeHint'
         : '\n\n【当前检索范围：仅本地缓存与个人笔记（不远端同步帖子）】\n'
               '本轮未开放 `forum_sync` 工具，请使用 `sql` 与 `sh` 检索本地缓存正文/主题、`/me/` 朱批划线/笔记/收藏/足迹、历史日报与单帖摘要。严禁编造未检索到的远端帖子；若本地资料不足以完整回答，请在结尾如实说明本地覆盖范围，并提示用户可勾选「含 4D4Y 全站搜索」补充查证。$boardScopeHint';
     final messages = <LlmMessage>[];

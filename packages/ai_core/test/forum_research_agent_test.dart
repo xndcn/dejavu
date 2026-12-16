@@ -298,6 +298,7 @@ class _RichAgentForumContext extends AgentForumContext {
   Future<AgentRemoteSearchResult> searchForumRemote({
     required String query,
     String? boardId,
+    ForumSearchType searchType = ForumSearchType.title,
     int days = 90,
     ThreadListSort sort = ThreadListSort.lastPost,
     String? pagePath,

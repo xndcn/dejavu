@@ -1761,6 +1761,20 @@ class ForumRepository {
     return {for (final n in pages.keys.toList()..sort()) n: pages[n]!};
   }
 
+  /// Only quote a unique, live floor. Never infer a floor from a sparse page.
+  Future<String> cachedFloorExcerpt(String threadId, int floor) async {
+    if (floor < 1) return '';
+    final rows = await db
+        .customSelect(
+          '''SELECT substr(plain_text, 1, 240) AS excerpt FROM post_cache
+         WHERE site_id = ? AND thread_id = ? AND floor = ? AND is_deleted = 0
+         LIMIT 2''',
+          variables: [Variable(siteId), Variable(threadId), Variable(floor)],
+        )
+        .get();
+    return rows.singleOrNull?.read<String>('excerpt') ?? '';
+  }
+
   /// The cached floor number of [postId], from one column. No body decode.
   Future<int?> cachedPostFloor(String threadId, String postId) async {
     final posts = db.postCacheTable;

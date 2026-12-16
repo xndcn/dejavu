@@ -15,9 +15,19 @@
 - [Inspect 入口](../../evals/dejavu_eval/tasks.py) 按 tier、suite、feature、ids 选题。每次独立 Trial，同题同 epoch 为配对单位。程序判分与 [盲审](../../evals/AGENT_JUDGE_PROTOCOL.md) 分开，待审不能计入通过。两分都通过才算一次成功。pass@k 统计 k 次至少一次成功的题，pass^k 统计全部成功的题。引用忠实率按步骤内去重后的引用计，分母不含 context。分母为零时不报告百分比。
 - [使用说明](../../evals/README.md) 与 [判决导入](../../evals/dejavu_eval/import_verdicts.py)。私有数据仅在明确授权的本机实验中用于指定模型，CI 与普通回放无此授权。公开题的脱敏片段不能证明原文语义，真实数据不进仓库。
 
+## 站内全文检索与原楼核对
+
+[search_05_fulltext](../../evals/suites/public/workflows.yaml) 从空库开始，只给正文回复里的短语。标题和楼主首帖都不含该词。[模拟适配器](../../apps/dejavu/tool/simulated_forum/remote.dart) 按可见正文做子串匹配，返回 PID 和摘要，不返回主题 ID 与楼号。该模拟用于检验工具选择和证据链，不验证线上分词、排序或冷却时长。
+
+[检查器](../../tool/eval_checks.dart) 对 `requireFulltextPid` 核对模拟传输层的全文请求、目标 PID 定位和成功读取目标短原文的 Shell 或 SQL 回包。`requireCitedPids` 逐项校验当步跨帖楼层引用实际指向的 PID。[搜索盲审](../../evals/rubrics/search.yaml) 核对归因，区分他人建议和楼主实际操作。[离线测试](../../apps/dejavu/test/eval_driver_test.dart) 含正确路径、只搜标题、未读原楼和错引邻楼的对照。
+
+2026-12-16 运行 `python -m dejavu_eval.tasks --tier public --feature search --model gpt-6.1-terra --judge-mode api --judge-model openai/gpt-5.5 --concurrency 3`。最终一轮程序判分 5/5、独立模型盲审 5/5，按步骤去重的引用获支持 23/23。新增题的模拟远端记录为一次全文查询、一次 PID 定位和一次取页，答案分别引用主楼和第 3 楼。离线运行 `flutter test test/eval_driver_test.dart --plain-name fulltext` 通过 5 项。没有访问登录态论坛。
+
+[search_06_fulltext_handoff](../../evals/suites/public/workflows.yaml) 用[全文结果转查证](../../apps/dejavu/lib/features/search/unified_search_sheet.dart)的提问复测。`requireFirstFulltextKeyword` 要求首次站内搜索就按原词搜全文，避免先发标题请求。原楼查阅和引用沿用上述检查，先搜标题再搜全文的反例只通过普通全文检查。[交互回归](../../apps/dejavu/test/unified_search_test.dart) 另行验证转交输入、收键盘与精确摘录。2026-12-16 加入此题后按上方命令复验，程序判分 6/6、独立模型盲审 6/6、按步骤去重的引用获支持 23/23。
+
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 49 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 51 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 

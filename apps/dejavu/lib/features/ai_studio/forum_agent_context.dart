@@ -475,9 +475,32 @@ class ForumAgentContext extends AgentForumContext {
   }
 
   @override
+  Future<ThreadPage?> readSearchPost(
+    String postId, {
+    LlmCancelToken? cancelToken,
+  }) async {
+    cancelToken?.check();
+    final location = await repository.resolveRemotePostLocation(
+      postId,
+      cancellation: cancelToken,
+    );
+    cancelToken?.check();
+    if (location == null) return null;
+    final number = location.page;
+    return _page(
+      location.threadId,
+      number != null && number > 0
+          ? PageNumber(number)
+          : ContainingPost(postId),
+      cancelToken,
+    );
+  }
+
+  @override
   Future<AgentRemoteSearchResult> searchForumRemote({
     required String query,
     String? boardId,
+    ForumSearchType searchType = ForumSearchType.title,
     int days = 90,
     ThreadListSort sort = ThreadListSort.lastPost,
     String? pagePath,
@@ -488,15 +511,34 @@ class ForumAgentContext extends AgentForumContext {
     final resolvedBoard = trimmed == null || trimmed.isEmpty
         ? null
         : (catalog.resolveBoardId(trimmed) ?? trimmed);
+    final request = ForumSearchQuery(
+      keyword: query,
+      boardId: resolvedBoard,
+      days: days,
+      searchType: searchType,
+      sort: sort,
+      pagePath: pagePath,
+    );
     try {
+      if (searchType == ForumSearchType.fulltext) {
+        // The title path merges local thread summaries, losing PID-only hits.
+        final page = await repository.searchForumRemoteOnly(
+          request,
+          cancellation: cancelToken,
+        );
+        cancelToken?.check();
+        if (page.searchType != searchType || page.items.isNotEmpty) {
+          return const AgentRemoteSearchResult(note: '论坛未返回全文搜索结果页。');
+        }
+        return AgentRemoteSearchResult(
+          postHits: page.postHits,
+          totalCount: page.totalCount,
+          nextPagePath: page.nextPagePath,
+          remoteUsed: true,
+        );
+      }
       final res = await repository.searchRemoteThreads(
-        ForumSearchQuery(
-          keyword: query,
-          boardId: resolvedBoard,
-          days: days,
-          sort: sort,
-          pagePath: pagePath,
-        ),
+        request,
         cancellation: cancelToken,
       );
       return AgentRemoteSearchResult(
@@ -508,12 +550,18 @@ class ForumAgentContext extends AgentForumContext {
       );
     } on RateLimitedException catch (e) {
       cancelToken?.check();
+      final secs = e.retryAfter?.inSeconds ?? 30;
+      if (searchType == ForumSearchType.fulltext) {
+        return AgentRemoteSearchResult(
+          cooldownSeconds: secs,
+          note: '论坛搜索冷却中，需等待 $secs 秒。请先查本地缓存。',
+        );
+      }
       final local = await repository.searchCachedThreads(
         query: query,
         boardId: resolvedBoard,
         limit: 15,
       );
-      final secs = e.retryAfter?.inSeconds ?? 30;
       return AgentRemoteSearchResult(
         items: local,
         totalCount: local.length,
@@ -523,6 +571,9 @@ class ForumAgentContext extends AgentForumContext {
       );
     } on ForumException catch (e) {
       cancelToken?.check();
+      if (searchType == ForumSearchType.fulltext) {
+        return AgentRemoteSearchResult(note: '远端全文搜索受限（${e.message}），请改查本地缓存。');
+      }
       final local = await repository.searchCachedThreads(
         query: query,
         boardId: resolvedBoard,

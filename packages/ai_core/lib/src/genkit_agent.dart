@@ -668,6 +668,9 @@ defaultToolStartMeta(String toolName, Object? input) {
     ),
     'forum_sync' => (
       runningTitle: switch (map['action']?.toString()) {
+        'search_remote' when map['search_type'] == 'fulltext' =>
+          '正在站内全文检索「${map['query'] ?? ''}」',
+        'fetch_thread' when map['post_id'] != null => '正在定位全文命中的原楼',
         'search_remote' => '正在远端检索「${map['query'] ?? ''}」',
         'fetch_author' => '正在同步作者 #${map['user_id'] ?? ''} 主题列表',
         'board_delta' => '正在同步版块最新增量目录',
