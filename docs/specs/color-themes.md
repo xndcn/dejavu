@@ -36,13 +36,13 @@ Dejavu 的色彩系统服务于 **Digital Broadsheet meets Precision Studio（�
 |---|---|---|
 | **纸面阶梯 (4)** | `bgCanvas` | 全局主背景、680px 阅读画布底色 |
 | | `bgSurface` | 列表区、侧边栏、卡片、浮层与弹窗底色 |
-| | `bgSubtle` | 引用块、代码块、输入框、次要按钮、1–99 常规回复徽标、Hover 轻态 |
+| | `bgSubtle` | 引用块、代码块、输入框、次要按钮、1–99 常规回复徽标、已追平回复徽标淡底、Hover 轻态 |
 | | `bgActive` | 桌面选中帖背景、导航激活态、按下态 |
 | **建筑线框 (2)** | `borderSubtle` | 通用发丝边框、栏间竖线、零回复描边、**列表行与楼层底线**（取消双轨 `contentDivider` 特判） |
 | | `borderStrong` | 输入框聚焦框、键帽描边、普通引用左竖线、按钮边框、逐日眉带刻痕 |
 | **墨色体系 (4)** | `inkPrimary` | 主正文、未读/有新回标题、核心数值、1–99 回复计数 |
 | | `inkSecondary` | 作者署名、引用正文、**有新回复书脊**、**已追平/已出标题**、次要图标 |
-| | `inkMuted` | 时间戳、楼层号、**已追平署名与裸回复数**、占位符、客户端小尾巴、已删除楼层 |
+| | `inkMuted` | 时间戳、楼层号、**已追平署名与回复数**、占位符、客户端小尾巴、已删除楼层 |
 | | `inkOnAccent` | 实心主按钮 / AI 按钮 / 高危按钮前景色（素宣为宣白 `#FAF7F0`，松烟/玄漆为浓漆反墨） |
 | **主题双声道 (2)** | `accentPrimary` | 社区原声与主题主色：未读书脊、主操作按钮、楼主印章、精华「精」、**百楼热帖 `100+`**、选中右缘、新回复夹页线、可定位引用左线、相关帖引文 `[¶ T#]` |
 | | `accentAi` | AI 情报声道：AI 实心按钮、AI 进度轨、楼层溯源芯片 `[#n]`、AI 已解析星标、情报局高亮 |
@@ -62,8 +62,8 @@ Dejavu 的色彩系统服务于 **Digital Broadsheet meets Precision Studio（�
 |---|---|---|
 | **左缘未读书脊**（`feed_row.dart`） | `3×24px` 零圆角实心矩形，`accentPrimary` | 旧 `accentEditorial` |
 | **左缘有新回复书脊**（`feed_row.dart`） | `3×24px` 零圆角实心矩形，`inkSecondary`（中性淡墨） | 移除 `_newRepliesSpineColor` 的 `Color.lerp` |
-| **已追平 / 已出标题与署名**（`feed_row.dart`） | 标题 `inkSecondary` w400；署名与裸回复数 `inkMuted` w400 | 移除 `_mutedTitleColor` / `_caughtUpMetadataColor` |
-| **右轨回复数徽标**（`feed_row.dart`） | `0` 透明+`borderSubtle`+`inkMuted`；`1–99` `bgSubtle`+`borderSubtle`+`inkPrimary` w600；`100+` **`accentPrimary` 轻底/细框/w700**；已追平无框 `inkMuted` w400 | 移除 `_regularReplyBackground` 混合；百楼热帖与 `semanticWarning` 解耦 |
+| **已追平 / 已出标题与署名**（`feed_row.dart`） | 标题 `inkSecondary` w400；署名与回复数 `inkMuted` w400 | 移除 `_mutedTitleColor` / `_caughtUpMetadataColor` |
+| **右轨回复数徽标**（`feed_row.dart`） | `0` 透明+`borderSubtle`+`inkMuted`；`1–99` `bgSubtle`+`borderSubtle`+`inkPrimary` w600；`100+` **`accentPrimary` 轻底/细框/w700**；已追平时所有计数均使用 `bgSubtle` 以 65% 不透明度与 `bgSurface` 预混的圆角淡底，无描边，`inkMuted` w400 | 移除 `_regularReplyBackground` 混合；百楼热帖与 `semanticWarning` 解耦 |
 | **列表行与楼层底线**（`feed_row.dart` / `thread_reader_pane.dart`） | 全主题统一使用 `borderSubtle` | 移除 `contentDivider` 双轨特判 |
 | **实心按钮体系**（`primitives.dart` / `theme_bridge.dart`） | `primary`: `accentPrimary` + `inkOnAccent`；`ai`: `accentAi` + `inkOnAccent`；`subtle`: `bgSubtle` + `inkPrimary` + `borderSubtle`；`ghost`: 透明 + `inkSecondary` | 彻底移除 `accentEditorialFilled`、`accentAiFilled`、`editorialFilledInk` 及全部硬编码 `#FCFBF8`/`#0A0A0C` |
 | **楼主（OP）与精华「精」印章** | 印章规范：`accentPrimarySoft` + `accentPrimaryBorder`（`rXs=4px`）+ `accentPrimary` w600/w700 | 原无细框印章 |

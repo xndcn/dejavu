@@ -1357,16 +1357,23 @@ void main() {
           }
 
           for (final label in ['发帖人', poster, if (caughtUp) '5']) {
-            final color = tester
-                .widget<Text>(inside(find.text(label)))
-                .style!
-                .color!;
+            final text = inside(find.text(label));
+            final color = tester.widget<Text>(text).style!.color!;
             expect(color, caughtUp ? tokens.inkMuted : tokens.inkSecondary);
             if (caughtUp) {
               final renderedColor = Color(color.toARGB32());
-              final rowContrast = contrastRatio(renderedColor, surface);
+              final isCount = label == '5';
+              var background = surface;
+              if (isCount) {
+                final badge = tester
+                    .element(text)
+                    .findAncestorWidgetOfExactType<DecoratedBox>()!;
+                final fill = (badge.decoration as BoxDecoration).color!;
+                background = Color.alphaBlend(fill, surface);
+              }
+              final rowContrast = contrastRatio(renderedColor, background);
               expect(rowContrast, lessThan(titleContrast));
-              if (index == 2) {
+              if (index == 2 || isCount) {
                 expect(rowContrast, greaterThanOrEqualTo(4.5));
               }
             }
@@ -1376,7 +1383,7 @@ void main() {
     );
 
     testWidgets(
-      'reply badges preserve accentPrimary heat and shed the caught-up shell in $themeName',
+      'reply badges keep rounded fills and mute caught-up counts in $themeName',
       (tester) async {
         final cases = [
           (
@@ -1419,11 +1426,14 @@ void main() {
             tokens.accentPrimaryBorder,
             FontWeight.w700,
           ),
-          for (final count in [0, 5, 102])
+          for (final count in [0, 5, 37, 102])
             (
               count,
               ThreadReadVisualState.caughtUp,
-              Colors.transparent,
+              Color.alphaBlend(
+                tokens.bgSubtle.withValues(alpha: 0.65),
+                tokens.bgSurface,
+              ),
               tokens.inkMuted,
               null,
               FontWeight.w400,
@@ -1447,15 +1457,12 @@ void main() {
             decoration.border,
             border == null ? null : Border.all(color: border),
           );
-          expect(tester.getSize(badge).height, 20);
-          final right = tester.getRect(_replyRail()).right;
-          expect(tester.getRect(badge).right, right);
-          if (state == ThreadReadVisualState.caughtUp) {
-            expect(tester.getRect(number).right, right);
-            expect(tester.getSize(badge).width, lessThan(34));
-          } else {
-            expect(tester.getSize(badge).width, greaterThanOrEqualTo(34));
-          }
+          expect(decoration.borderRadius, BorderRadius.circular(5));
+          final rect = tester.getRect(badge);
+          expect(rect.height, 20);
+          expect(rect.width, greaterThanOrEqualTo(34));
+          expect(rect.right, tester.getRect(_replyRail()).right);
+          expect(tester.getCenter(number).dx, closeTo(rect.center.dx, 0.01));
         }
         expect(
           contrastRatio(tokens.inkPrimary, tokens.bgSubtle),
