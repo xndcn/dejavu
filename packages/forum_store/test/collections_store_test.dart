@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:ai_core/ai_core.dart'
+    show ReaderMemoryEdits, ReaderMemoryProfile;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -285,7 +287,7 @@ void main() {
 
       final v12 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v12.close);
-      expect(v12.schemaVersion, 25);
+      expect(v12.schemaVersion, 27);
 
       final tables = await v12
           .customSelect(
@@ -398,7 +400,28 @@ void main() {
             ),
           );
 
+      final memory = DriftLivingArtifactStore(db);
+      final ms = now.millisecondsSinceEpoch;
+      Future<ReaderMemoryProfile> profile() async => (await memory.load(
+        '4d4y',
+        ReaderMemoryProfile.artifactId,
+      ))!.payload.readerMemory!;
+      await Future.wait([
+        memory.editMemory(
+          '4d4y',
+          ms,
+          (p) => p.setMuted('100', '已收藏', ms, true),
+        ),
+        memory.editMemory('4d4y', ms, (p) => p.setMuted('300', '新帖', ms, true)),
+        memory.editMemory(
+          '4d4y',
+          ms,
+          (p) => p.setFeedback('100', '相机', '夜拍', true),
+        ),
+      ]);
       final syncResult = await store.syncRemoteFavorites();
+      expect((await profile()).muted('100', ms), isTrue);
+      expect((await profile()).feedback('100'), isTrue);
       expect(syncResult.totalSynced, 2);
       expect(syncResult.pagesFetched, 2);
       expect(syncResult.addedCount, 2);
@@ -442,10 +465,13 @@ void main() {
         throwsA(isA<NetworkException>()),
       );
 
+      expect((await profile()).muted('300', ms), isTrue);
       // Optimistic add succeeds
       adapter.failAdd = false;
       await store.addFavoriteThread(threadId: '300', title: '新帖', boardId: '2');
       expect(await store.watchFavoriteThreadIds().first, contains('300'));
+      expect((await profile()).muted('300', ms), isFalse);
+      expect((await profile()).muted('100', ms), isTrue);
 
       // Optimistic remove rollback on failure
       adapter.failRemove = true;
@@ -858,7 +884,7 @@ void main() {
 
       final v14 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v14.close);
-      expect(v14.schemaVersion, 25);
+      expect(v14.schemaVersion, 27);
 
       final store = CollectionsStore(db: v14, adapter: _StubFavoriteAdapter());
       final legacy = await store.loadPostNote('p_old');

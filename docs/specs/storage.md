@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v25（阅读记录保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v24 无损升级）
+> 状态：Schema v27（历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v24 无损升级）
 > 核对日期：2026-12-16
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 30 表定义与数据库（Schema v25，支持 v1–v24 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 30 表定义与数据库（Schema v27，支持 v1–v26 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 从上次已知末页按打开时间找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -174,3 +174,16 @@
 ## 稀疏正文分页复用
 
 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的 `cachedThreadPageCount` 读取已知总页数。`groupCachedThreadPages` 复用已解码正文，从较新的页区间开始，按排序键二分定位并消除重叠。`_saveThreadPage` 仅取新页排序区间及本页 ID 对应的旧记录参与校正，保留跨区间编辑识别和严格开区间删楼规则。`loadThreadPage` 等待 SWR 最终结果，显式允许时可在网络错误后保留缓存，取消不转为缓存成功。`watchThreadPage` 的 `onRefresh` 在启动复核时通知调用者。[存储回归](../../packages/forum_store/test/forum_store_test.dart) · [AI 取页回归](../../apps/dejavu/test/forum_agent_context_test.dart)
+
+## Schema v27 · 保留真实阅读的未读标记
+
+[ReadStateTable.markedUnread](../../packages/forum_store/lib/src/tables.dart) 为 read_state 新增默认 false 的 marked_unread。[升级与重开](../../packages/forum_store/lib/src/database.dart) 对 v26 及更早版本补列，并在缺列时自动修复。日足迹不新增该字段。它与站点、帖子和读态同行，清理范围不变。
+
+[markThreadUnread](../../packages/forum_store/lib/src/forum_repository.dart) 在事务内比较站点、版本、打开时间、断点、末页和原有标记，历史已读转未读仅设置该位并推进版本。旧窗口撤销凭据随之失效。读态时间、游标、分来源时长、日足迹与兴趣证据保留。主动标已读和完整阅读保存清除此位，本次标记的快照撤销还原该位。页面预取、后台校验和缓存淘汰不清标记。[升级、重启、监听与并发回归](../../packages/forum_store/test/forum_store_test.dart)
+
+## Schema v26 · 日报阅读与撤销
+
+- [表](../../packages/forum_store/lib/src/tables.dart)和[迁移](../../packages/forum_store/lib/src/database.dart)在 read_state、daily_read_log 添加 origin（默认 feed）、full_seconds（默认空串）、read_version（默认 0）。升级与重开均补缺表、缺列，保留 v25 两个可空末页字段。无需回填虚构的历史来源。[生成文件](../../packages/forum_store/lib/src/database.g.dart)在 forum_store 运行 `dart run build_runner build`。
+- [ForumRepository._writeRead](../../packages/forum_store/lib/src/forum_repository.dart)以站点、本地日期、tid 读取当日行，按来源合并，单笔有效秒数限制 0–7200。active_seconds 分别保留历史总量与日合计。full_seconds 为该日本帖各入口完整阅读增量的 JSON 映射，read_state 镜像最近打开日，跨日重新开始。空串兼容旧时长，空对象表示仅消未读。普通速览写 peek，目录和破茧保留来源，均不增加阅读秒数或 reading_activity。两表用 Drift 类型化 upsert 同事务通知，旧库无日行时按原本地日回退。
+- markPeekRead 比较进入版本与元数据，在事务内保留两张表的完整可空前像和写后行。覆盖不明时只更新读态、最后打开及已见回复数，保留楼层 ID、排序键、末页与末楼。restoreReadSnapshot 按凭据站点、帖号、写入日核对两张写后行，原行不存在则删除，否则逐字段 replace，重复撤销无副作用。新写入冲突拒绝回滚。独立收藏、显式反馈和破茧线索不在撤销范围内。
+- [删除足迹](../../packages/forum_store/lib/src/profile_stats_store.dart)按站点与 tid 清理对应读态、日记录与破茧阅读线索。缓存淘汰不清阅读资产。[事务、迁移、跨日、并发和大批次回归](../../packages/forum_store/test/forum_store_test.dart)

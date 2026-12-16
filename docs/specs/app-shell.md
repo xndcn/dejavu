@@ -135,3 +135,5 @@
 [组合根](../../apps/dejavu/lib/core/providers.dart) 按功能提供带预算和提示词工坊的请求，判重继承全局推理深度，书写助手默认极速，按当前书写坞选择的档位发送请求。[书写坞](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 在桌面用 Ctrl+J 切换并聚焦校样，Esc 先收起校样并停止在途判重，再交给[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 或弹窗处理。关闭、最小化、切换草稿、提交或卸载取消当前请求。两项即时辅助都不进入后台任务队列。[快捷键、取消及草稿回归](../../apps/dejavu/test/compose_test.dart)
 
 桌面点击「净稿」或「校样」后焦点回到指令框。Enter 发送有内容的指令，Shift+Enter 换行，输入法组字时不抢 Enter。空指令时 Enter 可采纳已核验的纠错。移动端打开校样或运行判重时焦点移到书写坞内的非输入区域，释放键盘占用的空间并保留正文选区。
+
+[ThreadSelection](../../apps/dejavu/lib/core/providers.dart)默认 feed。readOrigin 与 readTopic 跟随完整阅读、切帖前保存、历史与旋屏快照，returnToDaily 只控制返回。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

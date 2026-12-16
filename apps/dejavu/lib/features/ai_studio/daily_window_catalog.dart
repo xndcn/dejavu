@@ -1,6 +1,7 @@
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
+import 'daily_reading.dart';
 import 'package:material_ui/material_ui.dart';
 
 String dailyHourMinute(int ms) {
@@ -60,7 +61,8 @@ class DailyWindowCatalog {
 }
 
 class DailySpine extends StatelessWidget {
-  const DailySpine(this.fresh, {super.key});
+  const DailySpine(this.fresh, {this.read = false, super.key});
+  final bool read;
   final bool fresh;
   @override
   Widget build(BuildContext context) {
@@ -68,7 +70,11 @@ class DailySpine extends StatelessWidget {
     return Container(
       width: 3,
       height: 22,
-      color: fresh ? t.accentPrimary : t.inkSecondary,
+      color: read
+          ? t.borderSubtle
+          : fresh
+          ? t.accentPrimary
+          : t.inkSecondary,
     );
   }
 }
@@ -116,14 +122,27 @@ class DailyStamp extends StatelessWidget {
 }
 
 class DailyReplyBadge extends StatelessWidget {
-  const DailyReplyBadge(this.count, {this.fresh = true, super.key});
+  const DailyReplyBadge(
+    this.count, {
+    this.read = false,
+    this.fresh = true,
+    super.key,
+  });
+  final bool read;
   final int count;
   final bool fresh;
   @override
-  Widget build(BuildContext context) => DailyStamp(
-    '${fresh ? "" : "+"}$count 回',
-    emphasis: fresh ? count > 0 : count >= 30,
-    muted: fresh && count == 0,
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      DailyReadSlot(read),
+      const SizedBox(width: 5),
+      DailyStamp(
+        '${fresh ? "" : "+"}$count 回',
+        emphasis: !read && (fresh ? count > 0 : count >= 30),
+        muted: read || fresh && count == 0,
+      ),
+    ],
   );
 }
 
@@ -134,32 +153,50 @@ class DailyWindowCatalogView extends StatefulWidget {
     required this.catalog,
     required this.onOpen,
     required this.initialFilter,
+    this.initialHide = false,
+    this.onChanged,
     super.key,
   });
   final DailyWindowCatalog catalog;
   final ValueChanged<CatchupRestRow> onOpen;
   final DailyWindowFilter initialFilter;
+  final bool initialHide;
+  final void Function(DailyWindowFilter, bool)? onChanged;
   @override
   State<DailyWindowCatalogView> createState() => _DailyWindowCatalogViewState();
 }
 
 class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
   late DailyWindowFilter filter = widget.initialFilter;
-  bool hide = false;
+  late bool hide = widget.initialHide;
+  void change(DailyWindowFilter next, bool hidden) {
+    setState(() {
+      filter = next;
+      hide = hidden;
+    });
+    widget.onChanged?.call(next, hidden);
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final catalog = widget.catalog;
     final meta = type.metaMono;
-    Widget choice(DailyWindowFilter key, String title) {
+    Widget choice(
+      DailyWindowFilter key,
+      String title,
+      TextStyle style,
+      double padding,
+    ) {
       final active = filter == key;
       return Semantics(
         selected: active,
         button: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-          onTap: () => setState(() => filter = key),
+          key: Key('daily_filter_${key.name}'),
+          onTap: () => change(key, hide),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 44),
             child: Center(
@@ -172,10 +209,11 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
                   color: active ? t.accentPrimarySoft : null,
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
                 ),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                padding: EdgeInsets.symmetric(horizontal: padding, vertical: 5),
                 child: Text(
                   title,
-                  style: meta.copyWith(
+                  softWrap: false,
+                  style: style.copyWith(
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     color: active ? t.accentPrimary : t.inkSecondary,
                   ),
@@ -184,6 +222,118 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
             ),
           ),
         ),
+      );
+    }
+
+    Widget filters(BuildContext context, BoxConstraints bounds) {
+      final mobile = MediaQuery.sizeOf(context).width < 760;
+      final scaler = MediaQuery.textScalerOf(context);
+      final counts = [
+        catalog.count,
+        if (catalog.split) ...[catalog.fresh.length, catalog.replies.length],
+      ];
+      final style = meta.copyWith(fontSize: 11.5);
+      final bold = style.copyWith(fontWeight: FontWeight.w700);
+      final measure = TextPainter(
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      );
+      double width(String label) {
+        measure.text = TextSpan(text: label, style: bold);
+        measure.layout();
+        return measure.width.ceilToDouble();
+      }
+
+      // Measure the actual digits, including large editions, at the user's scale.
+      // Use the bold width for every choice so the row doesn't reflow on taps.
+      final variants = [
+        if (!mobile) (['全部', '新发表', '新回复'], '隐藏已入选简报', 8.0, true),
+        (['全部', '新发表', '新回复'], '隐藏已入选', 6.0, false),
+        (['全部', '新帖', '续议'], '隐藏已入选', 4.0, false),
+        (['全部', '新帖', '续议'], '隐藏入选', 3.0, false),
+      ];
+      late List<String> labels;
+      late String toggle;
+      late double pad;
+      late bool fits;
+      for (final (names, caption, padding, full) in variants) {
+        labels = [
+          for (final (i, n) in counts.indexed)
+            full ? '${names[i]} ($n)' : '${names[i]} $n',
+        ];
+        toggle = caption;
+        pad = padding;
+        final needed =
+            labels.fold<double>(
+              0,
+              (sum, label) => sum + width(label) + pad * 2,
+            ) +
+            4 * (labels.length - 1) +
+            19 +
+            8 +
+            width(toggle) +
+            6;
+        fits = needed <= bounds.maxWidth;
+        if (fits) break;
+      }
+      measure.dispose();
+
+      final choices = Wrap(
+        spacing: 4,
+        children: [
+          for (final (i, label) in labels.indexed)
+            choice(DailyWindowFilter.values[i], label, style, pad),
+        ],
+      );
+      final control = Tooltip(
+        message: '隐藏已入选简报',
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: '隐藏已入选简报',
+          checked: hide,
+          child: InkWell(
+            key: const Key('daily_hide_featured'),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+            onTap: () => change(filter, !hide),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    hide ? FLucideIcons.squareCheck : FLucideIcons.square,
+                    size: 14,
+                    color: hide ? t.accentAi : t.inkSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                  ExcludeSemantics(
+                    child: Text(
+                      toggle,
+                      softWrap: false,
+                      style: style.copyWith(
+                        color: hide ? t.accentAi : t.inkSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      if (!fits) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            choices,
+            Align(alignment: Alignment.centerRight, child: control),
+          ],
+        );
+      }
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [choices, control],
       );
     }
 
@@ -203,6 +353,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
         .toList();
 
     Widget row(CatchupRestRow r) {
+      final read = DailyReads.caught(context, r.threadId);
       final isNew = r.isNewInWindow;
       final n = isNew ? r.totalReplies : r.windowReplies;
       final featured = catalog.featured[r.threadId];
@@ -224,7 +375,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              DailySpine(isNew),
+              DailySpine(isNew, read: read),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
@@ -233,8 +384,10 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
                     Text(
                       r.title,
                       style: type.feedTitle.copyWith(
-                        fontWeight: isNew ? FontWeight.w600 : FontWeight.w500,
-                        color: t.inkPrimary,
+                        fontWeight: !read && isNew
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: read ? t.inkSecondary : t.inkPrimary,
                       ),
                     ),
                     if (info.isNotEmpty || featured != null) ...[
@@ -249,7 +402,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
                             Text(
                               '✦ $featured',
                               style: meta.copyWith(
-                                color: t.accentAi,
+                                color: read ? t.inkMuted : t.accentAi,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -261,8 +414,9 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
               ),
               if (n != null) ...[
                 const SizedBox(width: 8),
-                DailyReplyBadge(n, fresh: isNew),
+                DailyReplyBadge(n, fresh: isNew, read: read),
               ],
+              if (n == null) DailyReadSlot(read),
             ],
           ),
         ),
@@ -272,58 +426,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Wrap(
-              spacing: 4,
-              children: [
-                choice(DailyWindowFilter.all, '全部 (${catalog.count})'),
-                if (catalog.split) ...[
-                  choice(
-                    DailyWindowFilter.fresh,
-                    '新发表 (${catalog.fresh.length})',
-                  ),
-                  choice(
-                    DailyWindowFilter.replies,
-                    '新回复 (${catalog.replies.length})',
-                  ),
-                ],
-              ],
-            ),
-            Semantics(
-              checked: hide,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
-                onTap: () => setState(() => hide = !hide),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 14,
-                    horizontal: 4,
-                  ),
-                  child: Wrap(
-                    spacing: 5,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Icon(
-                        hide ? FLucideIcons.squareCheck : FLucideIcons.square,
-                        size: 14,
-                        color: hide ? t.accentAi : t.inkSecondary,
-                      ),
-                      Text(
-                        '隐藏已入选简报',
-                        style: meta.copyWith(
-                          color: hide ? t.accentAi : t.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
+        LayoutBuilder(builder: filters),
         if (fresh.isEmpty && replies.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 24),
@@ -341,7 +444,7 @@ class _DailyWindowCatalogViewState extends State<DailyWindowCatalogView> {
                 ),
                 if (hide)
                   InkWell(
-                    onTap: () => setState(() => hide = false),
+                    onTap: () => change(filter, false),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Text(

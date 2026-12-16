@@ -3,6 +3,10 @@ import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/ai_task_orchestrator.dart';
+import 'package:dejavu/features/reader/thread_peek_sheet.dart';
+import 'package:dejavu/features/ai_studio/daily_window_catalog.dart';
+import 'package:dejavu/features/feed/feed_row.dart';
+import 'package:dejavu/features/ai_studio/daily_reading.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/keyboard_shortcuts.dart';
@@ -205,6 +209,580 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  test(
+    'catalog attribution uses the selected edition, not T numbers, board, date, or rest membership',
+    () {
+      const ref = BriefThreadRef(
+        ref: 'T1',
+        threadId: '1',
+        boardId: '2',
+        title: '同帖',
+      );
+      const issue = CatchupEdition(
+        id: 'board-2-20261210',
+        fromMs: 1,
+        toMs: 2,
+        createdAtMs: 2,
+        kind: 'brief',
+        newThreadCount: 1,
+        brief: CatchupBriefEdition(pulse: '', threadRefs: {'T1': ref}),
+        rest: [
+          CatchupRestRow(
+            threadId: '1',
+            title: '同帖',
+            boardId: '2',
+            windowReplies: 0,
+            lastPostAtMs: 1,
+            isNewInWindow: true,
+          ),
+        ],
+      );
+      final newer = issue.copyWith(
+        id: 'board-2-20261211',
+        brief: const CatchupBriefEdition(
+          pulse: '新刊',
+          threadRefs: {'T1': ref},
+          serendipity: [
+            BriefSerendipityItem(
+              ref: 'T1',
+              threadId: '1',
+              boardId: '2',
+              title: '同帖',
+              angle: '角度',
+              whyOutside: '跨界',
+              jumpFloor: 1,
+            ),
+          ],
+        ),
+      );
+      final old = DailyPeekContext.issue(issue, '1', '同帖', '2', catalog: true);
+      expect(
+        [old.edition, old.board, old.origin],
+        [issue.id, '2', ReadOrigin.dailyCatalog],
+      );
+      expect(
+        DailyPeekContext.issue(newer, '1', '同帖', '2', catalog: true).origin,
+        ReadOrigin.dailySerendipity,
+      );
+      expect(
+        DailyPeekContext.issue(newer, '1', '同帖', '2', surprise: false).origin,
+        ReadOrigin.dailyBrief,
+      );
+      expect(
+        DailyPeekContext.issue(
+          issue.copyWith(newThreadCount: 0),
+          '1',
+          '同帖',
+          '2',
+          catalog: true,
+        ).origin,
+        ReadOrigin.dailyBrief,
+      );
+      expect(
+        DailyPeekContext.issue(newer, '2', '其他帖', '6').origin,
+        ReadOrigin.dailyBrief,
+      );
+    },
+  );
+
+  test(
+    'preview requires actual contiguous live IDs, including the increment',
+    () {
+      final posts = List.generate(
+        6,
+        (i) => Post(
+          id: 'p$i',
+          sortKey: i + 1,
+          floor: i + 1,
+          authorName: 'a',
+          authorId: 'u',
+          postedAt: DateTime(2026),
+          rawHtml: '',
+          content: Content([]),
+          contentHash: 'h',
+        ),
+      );
+      ThreadPage page(List<Post> data, {int n = 1}) => ThreadPage(
+        threadId: '7',
+        title: 'test',
+        page: n,
+        totalPages: n,
+        posts: data,
+      );
+      final five = posts.take(5).toList();
+      expect(coveredPeekTail(page(five), five, 4, null), five.last);
+      expect(coveredPeekTail(page(posts), five, 5, null), isNull);
+      expect(
+        coveredPeekTail(page(five), five.skip(1).toList(), 4, null),
+        isNull,
+      );
+      expect(coveredPeekTail(page(five), five, 6, null), isNull);
+      expect(coveredPeekTail(page(five, n: 2), five, 4, null), isNull);
+      final entry = ReadProgress(
+        siteId: '4d4y',
+        threadId: '7',
+        lastOpenedAt: DateTime(2026),
+        lastReadPostId: 'p3',
+        lastReadSortKey: 4,
+      );
+      expect(
+        coveredPeekTail(page(posts), posts.skip(4).toList(), 5, entry),
+        posts.last,
+      );
+      expect(coveredPeekTail(page(posts), [posts.last], 5, entry), isNull);
+      expect(
+        coveredPeekTail(
+          page([...posts.take(4), posts.last]),
+          [posts.last],
+          5,
+          entry,
+        ),
+        isNull,
+      );
+      expect(
+        coveredPeekTail(
+          page([posts.first.copyWith(isDeleted: true)]),
+          [posts.first],
+          0,
+          null,
+        ),
+        isNull,
+      );
+    },
+  );
+
+  testWidgets(
+    'catalog keeps three-digit filters inline and ticks clear of the title',
+    (tester) async {
+      final catalog = DailyWindowCatalog(
+        CatchupEdition(
+          id: 'layout',
+          kind: 'brief',
+          fromMs: 1,
+          toMs: 2,
+          createdAtMs: 2,
+          newThreadCount: 35,
+          repliedThreadCount: 89,
+          rest: [
+            for (var i = 1; i <= 124; i++)
+              CatchupRestRow(
+                threadId: '$i',
+                boardId: '2',
+                title: '第$i篇值得细看的长标题，比较标记前后标题宽度',
+                isNewInWindow: i <= 35,
+                lastPostAtMs: 1,
+                totalReplies: 0,
+                windowReplies: 3,
+              ),
+          ],
+        ),
+      );
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      for (final width in [320.0, 390.0, 412.0, 440.0, 680.0]) {
+        tester.view.physicalSize = Size(width, 800);
+        Future<void> show(bool read) async {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: DejavuThemeFactory.materialTheme(
+                DejavuThemeTokens.xuanPaper,
+              ),
+              home: Scaffold(
+                body: DailyReads(
+                  read: read ? {'35'} : {},
+                  open: (_, _, _) {},
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    child: DailyWindowCatalogView(
+                      catalog: catalog,
+                      initialFilter: DailyWindowFilter.all,
+                      onOpen: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.takeException(), isNull);
+        }
+
+        await show(false);
+        final control = find.byKey(const Key('daily_hide_featured'));
+        final center = tester.getCenter(control).dy;
+        for (final f in DailyWindowFilter.values) {
+          expect(
+            tester.getCenter(find.byKey(Key('daily_filter_${f.name}'))).dy,
+            closeTo(center, 1),
+            reason: 'width $width',
+          );
+        }
+        if (width >= 390) {
+          final text = tester.widget<Text>(
+            find.descendant(of: control, matching: find.byType(Text)),
+          );
+          expect(text.data, '隐藏已入选', reason: 'width $width');
+        }
+        final row = find.byKey(const Key('window_thread_35'));
+        final title = find.descendant(
+          of: row,
+          matching: find.textContaining('第35篇'),
+        );
+        final before = tester.getRect(title);
+        await show(true);
+        expect(tester.getRect(title).width, before.width);
+        final tick = tester.getRect(
+          find.descendant(of: row, matching: find.byType(ReadCheck)),
+        );
+        final badge = tester.getRect(
+          find.descendant(of: row, matching: find.byType(DailyStamp)),
+        );
+        expect(tick.center.dy, closeTo(badge.center.dy, 0.1));
+        expect(badge.left - tick.right, closeTo(5, 0.1));
+      }
+    },
+  );
+
+  for (final scenario in [
+    'history',
+    'phone',
+    'dismiss',
+    'expiry',
+    'barrier',
+    'quick',
+    'manual',
+    'surprise',
+    'scroll',
+  ]) {
+    testWidgets('daily preview exact timer and storage · $scenario', (
+      tester,
+    ) async {
+      final env = await _setupEnv();
+      final repo = env.deps.repository;
+      final isSurprise = scenario == 'surprise';
+      final mobile = scenario == 'manual' || isSurprise;
+      final phone = scenario == 'phone' || scenario == 'history';
+      final size = mobile
+          ? const Size(320, 740)
+          : phone
+          ? const Size(390, 844)
+          : const Size(1280, 880);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(() async {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        env.deps.scheduler.close();
+        await tester.runAsync(env.db.close);
+        env.tmp.deleteSync(recursive: true);
+      });
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(env.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: env.prefs,
+              initialSecretStore: env.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final posted = DateTime.now().subtract(const Duration(hours: 1));
+      const tid = '620';
+      if (scenario == 'history') {
+        await repo.saveReadProgress(
+          threadId: tid,
+          lastReadPostId: 'op',
+          lastReadSortKey: 1,
+          lastReadReplyCount: 0,
+          activeSecondsDelta: 38,
+          origin: ReadOrigin.dailyCatalog,
+        );
+      }
+      final body = scenario == 'scroll' ? '下滑阅读。' * 800 : '阴天的街角，等一束光。';
+      env.adapter.threadPages[tid] = ThreadPage(
+        threadId: tid,
+        title: '街角的光',
+        boardId: '2',
+        page: 1,
+        totalPages: isSurprise ? 3 : 1,
+        posts: [
+          Post(
+            id: 'op',
+            floor: 1,
+            sortKey: 1,
+            authorName: '光',
+            authorId: '1',
+            postedAt: posted,
+            rawHtml: body,
+            contentHash: 'x',
+            content: Content([
+              TextBlock([TextRun(body)]),
+            ]),
+          ),
+        ],
+      );
+      final key = GlobalKey<DailyReadingLayerState>();
+      final target = DailyPeekContext(
+        tid,
+        '街角的光',
+        '2',
+        origin: isSurprise
+            ? ReadOrigin.dailySerendipity
+            : ReadOrigin.dailyBrief,
+        replies: isSurprise ? 120 : 0,
+      );
+      final theme = mobile
+          ? (isSurprise ? DejavuThemeTokens.xuanQi : DejavuThemeTokens.songYan)
+          : DejavuThemeTokens.xuanPaper;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(theme),
+            builder: (ctx, child) => MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(
+                disableAnimations: true,
+                textScaler: TextScaler.linear(mobile ? 1.5 : 1),
+              ),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: DailyReadingLayer(
+                key: key,
+                payload: null,
+                open: (t, f, p) {},
+                child: Builder(
+                  builder: (ctx) => Center(
+                    child: InkWell(
+                      onTap: () => showThreadPeekSheet(
+                        ctx,
+                        target: ThreadLinkTarget(
+                          threadId: tid,
+                          canonicalUri: env.adapter.threadWebUri(tid),
+                        ),
+                        targetFloor: 1,
+                        daily: target,
+                        onPeekUndo: (receipt, title) =>
+                            key.currentState!.offer(receipt, title),
+                        onEnterFullThread: (_) {},
+                      ),
+                      child: const Text('打开速览'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开速览'));
+      // Finish the bottom sheet animation before starting the timed interval.
+      // No body has had a visible frame yet.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      for (
+        var i = 0;
+        i < 60 &&
+            find
+                .textContaining('全帖仅主楼', findRichText: true)
+                .evaluate()
+                .isEmpty &&
+            find.text('✦ 对味').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(env.adapter.networkCalls, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      if (scenario == 'history') {
+        final before = await env.db.select(env.db.readStateTable).getSingle();
+        final log = await env.db.select(env.db.dailyReadLogTable).getSingle();
+        expect(find.text('已读'), findsOneWidget);
+        final readButton = find.byKey(const Key('daily_peek_read'));
+        expect(
+          tester.getCenter(find.text('已读')).dy,
+          tester.getCenter(find.text('撤销')).dy,
+        );
+        await tester.tap(find.text('已读'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(find.text('标已读'), findsOneWidget);
+        expect(
+          find.textContaining('本次不再自动已读', findRichText: true),
+          findsOneWidget,
+        );
+        expect(
+          await env.db.select(env.db.readStateTable).getSingle(),
+          before.copyWith(
+            markedUnread: true,
+            readVersion: before.readVersion + 1,
+          ),
+        );
+        expect(await env.db.select(env.db.dailyReadLogTable).getSingle(), log);
+        expect(
+          readVisualStateAt(
+            posted.millisecondsSinceEpoch,
+            await repo.loadReadProgress(tid),
+          ),
+          ThreadReadVisualState.neverRead,
+        );
+        await tester.tap(readButton);
+        await tester.pump();
+        await tester.pump();
+        expect((await repo.loadReadProgress(tid))!.markedUnread, isFalse);
+        await tester.tap(find.text('撤销'));
+        await tester.pump();
+        expect((await repo.loadReadProgress(tid))!.markedUnread, isTrue);
+      } else if (scenario == 'quick') {
+        await tester.pump(const Duration(seconds: 2));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 10));
+        expect(await repo.loadReadProgress(tid), isNull);
+      } else if (isSurprise) {
+        expect(find.text('✦ 对味'), findsOneWidget);
+        await tester.pump(const Duration(seconds: 19));
+        final store = DriftLivingArtifactStore(env.db);
+        expect(
+          await store.load('4d4y', ReaderMemoryProfile.artifactId),
+          isNull,
+        );
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pump();
+        expect(
+          (await store.load(
+            '4d4y',
+            ReaderMemoryProfile.artifactId,
+          ))!.payload.readerMemory!.discoveries.single.threadId,
+          tid,
+        );
+        await tester.tap(find.text('✦ 对味'));
+        await tester.pump();
+        await tester.pump();
+        expect(
+          (await store.load(
+            '4d4y',
+            ReaderMemoryProfile.artifactId,
+          ))!.payload.readerMemory!.feedback(tid),
+          isTrue,
+        );
+        expect(await repo.loadReadProgress(tid), isNull);
+      } else {
+        expect(
+          find.textContaining('全帖仅主楼', findRichText: true),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('thread_peek_enter_full_btn')),
+            matching: find.text('完整阅读 →'),
+          ),
+          findsOneWidget,
+        );
+        final mark = find.byKey(const Key('daily_peek_read'));
+        final location = find.byKey(const Key('daily_peek_location'));
+        final strip = find.byKey(const Key('daily_peek_strip'));
+        final sizeBefore = tester.getSize(strip);
+        final right = tester.getRect(mark).right;
+        expect(
+          tester.getCenter(mark).dy,
+          closeTo(tester.getCenter(location).dy, 1),
+        );
+        expect(find.textContaining('6s', findRichText: true), findsWidgets);
+        if (scenario == 'scroll') {
+          final ctrl = tester
+              .widget<SingleChildScrollView>(
+                find.byKey(const Key('thread_peek_scroll_view')),
+              )
+              .controller!;
+          expect(ctrl.position.maxScrollExtent, greaterThan(0));
+          await tester.drag(
+            find.byKey(const Key('thread_peek_scroll_view')),
+            Offset(0, -ctrl.position.maxScrollExtent - 100),
+          );
+          await tester.pump();
+        }
+        if (scenario == 'manual') {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          await tester.pump(const Duration(seconds: 10));
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+        }
+        await tester.pump(
+          Duration(milliseconds: scenario == 'scroll' ? 2990 : 5990),
+        );
+        expect(await repo.loadReadProgress(tid), isNull);
+        expect(find.textContaining('1s', findRichText: true), findsWidgets);
+        await tester.pump(const Duration(milliseconds: 10));
+        await tester.pump();
+        expect(find.text('自动已读'), findsOneWidget);
+        expect(tester.getRect(mark).right, right);
+        expect(
+          tester.getCenter(find.text('自动已读')).dy,
+          tester.getCenter(find.text('撤销')).dy,
+        );
+        if (phone) expect(tester.getSize(strip), sizeBefore);
+        final state = await repo.loadReadProgress(tid);
+        expect(
+          [state?.origin, state?.lastReadPostId, state?.readVersion],
+          [ReadOrigin.peek, 'op', 1],
+        );
+        expect(
+          (await env.db.select(env.db.dailyReadLogTable).getSingle())
+              .activeSeconds,
+          0,
+        );
+        if (const {'dismiss', 'expiry', 'barrier'}.contains(scenario)) {
+          if (scenario == 'expiry') {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          } else if (scenario == 'barrier') {
+            await tester.tapAt(const Offset(42, 180));
+          } else {
+            await tester.tap(find.byKey(const Key('thread_peek_close_btn')));
+          }
+          await tester.pumpAndSettle();
+          await tester.pump(const Duration(milliseconds: 4000));
+          expect(find.textContaining('已自动标为已读'), findsOneWidget);
+        }
+        if (scenario == 'expiry') {
+          await tester.pump(const Duration(milliseconds: 501));
+          expect(find.textContaining('已自动标为已读'), findsNothing);
+          expect((await repo.loadReadProgress(tid))?.origin, ReadOrigin.peek);
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 10));
+          return;
+        }
+        await tester.tap(find.text('撤销'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 10));
+        expect(await repo.loadReadProgress(tid), isNull);
+        expect(await env.db.select(env.db.dailyReadLogTable).get(), isEmpty);
+        if (scenario == 'manual') {
+          await tester.tap(find.text('标已读'));
+          await tester.pump();
+          expect((await repo.loadReadProgress(tid))?.origin, ReadOrigin.peek);
+        }
+      }
+      expect(env.adapter.networkCalls, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
+    });
+  }
+
   testWidgets('saved daily image chip opens its own thread, floor and post', (
     tester,
   ) async {
@@ -1206,6 +1784,7 @@ void main() {
 
       // Compact 320px + 1.5x across 素宣 / 松烟 / 玄漆: zero overflow!
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
       await tester.binding.setSurfaceSize(const Size(320, 640));
       for (final themeTokens in DejavuThemeTokens.builtInThemes) {
@@ -1235,6 +1814,7 @@ void main() {
         expect(tester.takeException(), isNull);
       }
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
     },
   );
@@ -1458,6 +2038,8 @@ void main() {
       await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
       await _settle(tester);
       expect(opened?.threadId, 't_op_read');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
     },
   );
 
@@ -1820,7 +2402,15 @@ void main() {
       }
 
       await choose('切至「窗内全貌」查看 →');
-      expect(find.text('17:48 · 晚风'), findsOneWidget);
+      for (final key in ['window_thread_103', 'rail_fresh_103']) {
+        expect(
+          find.descendant(
+            of: find.byKey(Key(key)),
+            matching: find.text('17:48 · 晚风'),
+          ),
+          findsOneWidget,
+        );
+      }
       expect(find.text('✦ 新帖首发'), findsOneWidget);
       expect(find.byKey(const Key('window_thread_t_q3')), findsNothing);
       expect(
@@ -1833,12 +2423,18 @@ void main() {
       expect(find.byKey(const Key('window_thread_103')), findsOneWidget);
       expect(find.byKey(const Key('window_thread_102')), findsNothing);
       await choose('✦ 总编简报');
+      await choose('窗内全貌');
+      expect(find.byKey(const Key('window_thread_102')), findsNothing);
+      expect(find.byKey(const Key('window_thread_t_q3')), findsNothing);
+      await choose('隐藏已入选简报');
+      await choose('✦ 总编简报');
       await choose('展开全貌 →');
       expect(find.text('✦ 新帖首发'), findsOneWidget);
       await choose('新回复 (4)');
       expect(find.byKey(const Key('window_thread_t_q3')), findsOneWidget);
       await choose('✦ 总编简报');
       await choose('窗内全貌');
+      expect(find.byKey(const Key('window_thread_103')), findsNothing);
       expect(find.text('✦ 速览'), findsOneWidget);
       await choose('✦ 总编简报');
       expect(env.adapter.networkCalls, beforeCalls);
@@ -2019,6 +2615,8 @@ void main() {
       expect(find.text('✦ 阅读记忆档案'), findsOneWidget);
       expect(find.byTooltip('关闭 (Esc)'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
     },
   );
 
@@ -2369,6 +2967,8 @@ void main() {
       expect(opened?.locator, const ContainingPost('pid_nested_9'));
       expect(opened?.replyCount, 42);
       expect(opened?.boardId, '6');
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 10));
     },
   );
 
@@ -2717,6 +3317,7 @@ void main() {
       // Dual-platform × 3-theme walkthrough (素宣 / 松烟 / 玄漆) on Mobile 320px×1.5x & Desktop 900px/1280px.
       for (final theme in DejavuThemeTokens.builtInThemes) {
         await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 1));
         await tester.pump();
         await pumpHub(const Size(320, 700), textScale: 1.5, theme: theme);
         expect(tester.takeException(), isNull);
@@ -2745,6 +3346,7 @@ void main() {
       expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
 
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
       await pumpHub(const Size(1280, 820), theme: DejavuThemeTokens.songYan);
       expect(tester.takeException(), isNull);
@@ -2768,6 +3370,7 @@ void main() {
             ),
           );
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
       container
           .read(selectedHubDateProvider.notifier)
@@ -2780,6 +3383,7 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
     },
   );
@@ -3126,6 +3730,7 @@ void main() {
       //    - Clicking floor link with null jumpPostId resolves targetFloor (#3) in mobile
       //      DraggableScrollableSheet and scrolls to the focused floor.
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
 
       // Seed an edition with a missing jumpPostId to verify targetFloor fallback + mobile scroll.
@@ -3373,7 +3978,7 @@ void main() {
         mobileFocusRect.bottom,
         lessThanOrEqualTo(mobileViewportRect.bottom + 2),
       );
-      expect(find.text('定位 #3 →'), findsOneWidget);
+      expect(find.text('完整阅读 →'), findsOneWidget);
 
       // Promote to full thread -> passes resolved ContainingPost('pid_scroll_3').
       await tester.tap(find.byKey(const Key('thread_peek_enter_full_btn')));
@@ -3384,6 +3989,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 1));
       await tester.pump();
     },
   );

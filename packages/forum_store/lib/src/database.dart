@@ -44,7 +44,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 25;
+  int get schemaVersion => 27;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -374,6 +374,7 @@ class DejavuDatabase extends _$DejavuDatabase {
           'last_tail_post_id',
         );
       }
+      if (from < 27) await _ensureReadOrigins(m);
     },
     beforeOpen: (details) async {
       await _ensureImageSearch();
@@ -385,6 +386,7 @@ class DejavuDatabase extends _$DejavuDatabase {
           "SELECT name FROM sqlite_master WHERE type = 'table'",
         ).get()).map((r) => r.read<String>('name')).toSet();
         final m = createMigrator();
+        await _ensureReadOrigins(m);
         if (!existing.contains('forum_favorite_thread')) {
           await m.createTable(forumFavoriteThreadTable);
           await m.createIndex(forumFavoriteThreadOrderIdx);
@@ -593,6 +595,64 @@ class DejavuDatabase extends _$DejavuDatabase {
       FROM _ai_summary_old_v18
     ''');
     await customStatement('DROP TABLE _ai_summary_old_v18');
+  }
+
+  Future<void> _ensureReadOrigins(Migrator m) async {
+    final state = readStateTable;
+    final log = dailyReadLogTable;
+    await _createTableIfMissing(m, 'read_state', state);
+    await _createTableIfMissing(m, 'daily_read_log', log);
+    await _addColumnIfMissing(
+      m,
+      'read_state',
+      state,
+      state.lastTailPage,
+      'last_tail_page',
+    );
+    await _addColumnIfMissing(
+      m,
+      'read_state',
+      state,
+      state.lastTailPostId,
+      'last_tail_post_id',
+    );
+    await _addColumnIfMissing(
+      m,
+      'read_state',
+      state,
+      state.markedUnread,
+      'marked_unread',
+    );
+    await _addColumnIfMissing(m, 'read_state', state, state.origin, 'origin');
+    await _addColumnIfMissing(
+      m,
+      'read_state',
+      state,
+      state.fullSeconds,
+      'full_seconds',
+    );
+    await _addColumnIfMissing(
+      m,
+      'read_state',
+      state,
+      state.readVersion,
+      'read_version',
+    );
+    await _addColumnIfMissing(m, 'daily_read_log', log, log.origin, 'origin');
+    await _addColumnIfMissing(
+      m,
+      'daily_read_log',
+      log,
+      log.fullSeconds,
+      'full_seconds',
+    );
+    await _addColumnIfMissing(
+      m,
+      'daily_read_log',
+      log,
+      log.readVersion,
+      'read_version',
+    );
   }
 
   Future<void> _addColumnIfMissing(

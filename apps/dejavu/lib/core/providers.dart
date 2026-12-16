@@ -55,6 +55,8 @@ final class ThreadSelection {
     this.openComposerOnEnter = false,
     this.returnToCollections = false,
     this.returnToDaily = false,
+    this.readOrigin = ReadOrigin.feed,
+    this.readTopic,
     this.spotlightOnEnter = false,
     this.spotlightIsAi = false,
   });
@@ -70,6 +72,8 @@ final class ThreadSelection {
   final bool openComposerOnEnter;
   final bool returnToCollections;
   final bool returnToDaily;
+  final ReadOrigin readOrigin;
+  final String? readTopic;
   final bool spotlightOnEnter;
   final bool spotlightIsAi;
 }

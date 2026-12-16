@@ -1,6 +1,8 @@
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'package:ai_core/ai_core.dart' show ReaderMemoryEdits;
+import 'ai_stores.dart';
 import 'database.dart';
 import 'reparser.dart';
 import 'request_scheduler.dart';
@@ -888,6 +890,15 @@ class CollectionsStore {
         }
       });
       rethrow;
+    }
+    if (existing == null) {
+      await DriftLivingArtifactStore(db).editMemory(
+        siteId,
+        nowMs,
+        (p) => p.muted(threadId, nowMs)
+            ? p.setMuted(threadId, title, nowMs, false)
+            : p,
+      );
     }
   }
 

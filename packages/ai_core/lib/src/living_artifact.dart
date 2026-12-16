@@ -1019,3 +1019,42 @@ List<AiStepEntry> _decodeStepsList(Object? raw) {
       if (item is Map) AiStepEntry.fromJson(item.cast<String, dynamic>()),
   ];
 }
+
+abstract interface class MemoryTransaction {
+  Future<T> inMemoryTransaction<T>(Future<T> Function() action);
+}
+
+extension ReaderMemoryEdits on LivingArtifactStore {
+  Future<ReaderMemoryProfile> editMemory(
+    String siteId,
+    int nowMs,
+    ReaderMemoryProfile Function(ReaderMemoryProfile) edit,
+  ) {
+    Future<ReaderMemoryProfile> apply() async {
+      final old = await load(siteId, ReaderMemoryProfile.artifactId);
+      final current = old?.payload.readerMemory ?? const ReaderMemoryProfile();
+      final next = edit(current.pruneExpired(nowMs));
+      if (identical(current, next)) return current;
+      await save(
+        LivingArtifact(
+          siteId: siteId,
+          id: ReaderMemoryProfile.artifactId,
+          kind: LivingArtifactKind.readerMemory,
+          title: '阅读记忆档案',
+          brief: next.summaryLine,
+          payload: (old?.payload ?? const LivingArtifactPayload()).copyWith(
+            readerMemory: next,
+          ),
+          createdAtMs: old?.createdAtMs ?? nowMs,
+          updatedAtMs: nowMs,
+        ),
+      );
+      return next;
+    }
+
+    final store = this;
+    return store is MemoryTransaction
+        ? (store as MemoryTransaction).inMemoryTransaction(apply)
+        : apply();
+  }
+}

@@ -4,6 +4,40 @@ import 'package:ai_core/ai_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('no eligible new floor keeps the directory but rejects stale jumps', () {
+    final result = validateDailyBriefOutput(
+      rawText: jsonEncode({
+        'pulse': '暂无新进展',
+        'follow_updates': [
+          {'ref': 'T1', 'update': '重复 [T1#18]', 'jump_floor': 18},
+        ],
+        'quiet_follows': ['T1'],
+        'quick_scan': [
+          {'ref': 'T2', 'one_liner': '重复 [T2#19]', 'jump_floor': 19},
+        ],
+      }),
+      threadsByRef: {
+        for (final id in ['T1', 'T2'])
+          id: BriefThreadInputMeta(
+            ref: id,
+            threadId: id,
+            boardId: '2',
+            title: '旧话题',
+            following: id == 'T1',
+            previouslyCoveredToday: true,
+            coveredMaxFloor: 19,
+            fallbackJumpFloor: 19,
+          ),
+      },
+      isDelta: true,
+    );
+    expect(result.brief!.followUpdates, isEmpty);
+    expect(result.brief!.quickScan, isEmpty);
+    expect(result.brief!.quietFollowRefs.single.ref, 'T1');
+    expect(result.brief!.threadRefs, hasLength(2));
+    expect(result.droppedClaims, greaterThan(0));
+  });
+
   test(
     'fresh prose survives long copy and missing inline chips, never invented evidence',
     () {

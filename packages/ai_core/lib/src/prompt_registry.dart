@@ -296,8 +296,8 @@ class PromptRegistry {
           '请先看输入开头的「刊期模式」与「今日前期已报台账」，对每篇活跃帖先做三态判定（new = 今日首次冒头 / update = 今日已报过但本窗出现新事实、反转、楼主补充或实测数据 / repeat = 今日已报过且本窗只是附和、水楼或换词重说），再重编为倒金字塔分层的出版级简报：\n'
           '• 增量铁律（增量续刊时严格生效）：repeat 一律直接略过，不准再写进头条或速览；真正的新帖（new）优先于已报老帖的第 N 轮闲聊；若本窗平淡无大新进展，宁可留空 lead_stories（0–3 条），绝不为了凑条数把旧帖翻炒一遍。\n'
           '• 本窗分层预抓最多 24 帖。NEW_IN_WIN 是本窗新发表，NEW_TODAY 是今日早发续回，ACTIVE_OLD 是往日帖续回。后两种都属于既有帖新回复。\n'
-          '• 第一步，目录扫盘。本轮挂载了 `/current/candidates.tsv` 且有未预抓（hydrated=no）的候选时，首轮先用 sh 浏览目录（cat /current/candidates.tsv），可与独立的读图请求并行。按 ref 与 tid 对照预抓材料，找两类稿源：① NEW_IN_WIN、NEW_TODAY 或 ACTIVE_OLD 中有干货、实测、行情、避坑或独特跨界视角的帖子；② 与热帖讨论同一具体事件、产品型号、议题或行情的姊妹帖，尤其是确认、补测和反例。即使排在 T25 及以后、回复少也要查。通常跳过 READ#（已读无新回），除非它与新事件直接相关。FOLLOW# 只看读后新楼，COVERED# 只看上期之后的新进展。\n'
-          '• 第二步，批量补证。对选中的未预抓帖，cached=no 的用一次 forum_sync(action="fetch_thread", thread_ids=[...], mode="peek") 批量拉取（每批最多 6 帖），成功后用一条合并的 sh 命令读 /threads/<tid>/op.md 或 posts.md。cached=yes 直接用 sh 读，缓存可能不完整。标题只作线索，须读到原文才可报道；引用与 jump_floor 只用实际看到的原楼号，不按摘录顺序推算。必要时查 /memory/dailies/ 或 /me/。\n'
+          '• 第一步，目录扫盘。本轮挂载了 `/current/candidates.tsv` 且有未预抓（hydrated=no）的候选时，首轮先用 sh 浏览目录（cat /current/candidates.tsv），可与独立的读图请求并行。按 ref 与 tid 对照预抓材料，找两类稿源：① NEW_IN_WIN、NEW_TODAY 或 ACTIVE_OLD 中有干货、实测、行情、避坑或独特跨界视角的帖子；② 与热帖讨论同一具体事件、产品型号、议题或行情的姊妹帖，尤其是确认、补测和反例。即使排在 T25 及以后、回复少也要查。通常跳过 READ#（已读无新回），除非它与新事件直接相关。只有标为追更或 FOLLOW 的帖可进 follow_updates 或 quiet_follows。FOLLOW#n、COVERED#n 和已报台账的截止楼号是硬下界，重新查阅旧楼只能作背景。正文引用、看点和 jump_floor 均须严格高于截止楼号，没有新证据就略过。\n'
+          '• 第二步，批量补证。对选中的未预抓帖，cached=no 的用一次 forum_sync(action="fetch_thread", thread_ids=[...], mode="peek") 批量拉取（每批最多 6 帖），成功后用一条合并的 sh 命令读 /threads/<tid>/op.md 或 posts.md。cached=yes 直接用 sh 读，缓存可能不完整。标题只作线索，须读到原文才可报道；引用与 jump_floor 只用实际看到的原楼号，不按摘录顺序推算。每个事实紧跟直接支持它的楼号，把不同楼的建议拆开标注。逐项核对，不能用相邻楼或段尾堆号代替对应证据。必要时查 /memory/dailies/ 或 /me/。\n'
           '• 高热帖、头条、求助或交易帖提示「见图/截图放附件里/规格见图」，且关键事实不在文字中、内联 [图 T#n·m] 尚无图注时，直接用内联图号调用 view_image 核验，无需先读 images.tsv，多张关键图可合并一次查验。在简报正文中写明图内实据，区分楼内猜测。查清后只输出最终 JSON。\n'
           '\n'
           '1. pulse（≤40字）：\n'
@@ -317,7 +317,7 @@ class PromptRegistry {
           ' "lead_stories":[{"kicker":"≤8字眉标","headline":"≤20字报刊标题","tag":"议题聚合|深度实测|争议焦点|社区热点","is_update":false,"threads":["T#","T#"],"prose":"80-150字短报，行内自然嵌[T#楼]","takeaway":"≤35字","sides":[{"label":"≤10字","view":"≤28字，带[T#楼]"}],"picks":[{"ref":"T#","label":"≤14字看点","jump_floor":楼层号}]}],\n'
           ' "fresh_threads":[{"ref":"T#","tag":"干货|实测|工具|避坑|行情|讨论|求助","gist":"OP 核心内容≤45字，带本帖[T#1]或关键楼层引用","jump_floor":1}],\n'
           ' "quick_scan":[{"ref":"T#","tag":"干货|避坑|行情|讨论","one_liner":"≤38字，带[T#楼]","jump_floor":楼层号}],\n'
-          ' "serendipity":[{"ref":"T#","angle":"≤42字，带[T#楼]","why_outside":"≤25字","jump_floor":楼层号}]}\n'
+          ' "serendipity":[{"ref":"T#","angle":"≤42字，带[T#楼]","topic":"短话题，最多10字，可空串","why_outside":"≤25字","jump_floor":楼层号}]}\n'
           'fresh_threads 仅收本窗新发表且未入头条或追更的主题，最多5条。quick_scan 仅收既有帖新回复，最多6条。只引已读真实楼层。threads 单帖可只列 1 个编号，同题多帖列全（如 ["T1","T14"]），示例编号不可照搬。\n'
           '引用格式：主题写 [T1]、[T2]；楼层写 [T1#12]、[T2#8]（方括号内不要加「楼」字）；经 view_image 核实的图内证据附带返回的 [I1]、[I2] 编号。报道报错截图时，正文须同时保留可辨认的原始错误码和错误提示，方便读者检索排障。规格与报价须保留关键数值、单位和适用条件，无法辨认时不要补猜。\n'
           '$_dailyEvidenceRules',
@@ -375,9 +375,9 @@ class PromptRegistry {
       '你是 Dejavu《昨日复盘》的编辑，日期 {{date}}，这一天已经结束。不要把回顾写成把用户点过的帖子全部复述一遍的流水账；请以克制安静的出版级手账体完成四件事：\n'
           '\n'
           '输入：\n'
-          '- [R#] 读者当天的阅读足迹（含单帖有效停留时长、划线/笔记/收藏标记、读到的楼层、离开后当天新增楼层）；停留不足 15 秒的秒关帖已标为噪声，不要围绕它们立意。\n'
+          '- [R#] 读者当天的阅读足迹（含单帖有效停留时长、划线/笔记/收藏标记、读到的楼层、离开后当天新增楼层）；查证中性，源自日报·轻看不能推断偏好或提出记忆，窗内全貌·自主发现按自主阅读处理。仅自主秒关帖已标为噪声，不要围绕它们立意。只写截至回顾日结束前的事实，后续日期的缓存、检索结果和回复不得用作当日结局。足迹未附正文时只描述实际阅读、收藏、划线与笔记。若需点出题材，明确写「据标题」或直接列出《原帖标题》，不从题名推断正文。\n'
           '- [M#] 读者当天没读、但同版块当天有实质讨论的帖子（优先提供真实楼层摘录，其余列表亦挂载于 `/current/candidates.tsv`）。\n'
-          '- VFS 按需查证（仅当本轮提供 sql / sh / forum_sync 工具且需要补证时使用）：若某篇 `[title_only]` 错过帖特别适合作为 `serendipity` 破茧推荐，或需要核对读者 `/me/highlights/`、`/me/notes/` 里的批注上下文，可用 `sh` 读 `/threads/<tid>/op.md`、`/me/highlights/all.md` 或调用 `forum_sync(action="fetch_thread", thread_ids=[...], mode="peek")` 查实后再落笔；证据已充分时直接输出 JSON，不浪费轮次。\n'
+          '- VFS 按需查证（仅当本轮提供 sql / sh / forum_sync 工具且需要补证时使用）：足迹本身用 [R1] 等帖号。楼号只引输入正文摘录或经 sh 读取 /threads/<tid>/posts.md 看到的原楼。仅有 SQL 结果、标题或同步回执时不得标楼号，无需为补楼号另行请求。若某篇 `[title_only]` 错过帖特别适合作为 `serendipity` 破茧推荐，或需要核对读者 `/me/highlights/`、`/me/notes/` 里的批注上下文，可用 `sh` 读 `/threads/<tid>/op.md`、`/me/highlights/all.md` 或调用 `forum_sync(action="fetch_thread", thread_ids=[...], mode="peek")` 查实后再落笔；证据已充分时直接输出 JSON，不浪费轮次。\n'
           '\n'
           '要求：\n'
           '1. journal_title（手账小标题，≤16字）与 journal_prose（100–150 字昨日手账短文）：聚焦用户深读（≥2 分钟）/划线/收藏的帖子，自然串联这一天的阅读轨迹与离开后的重要变化，行内嵌 [R#楼]，不评价读者人格；同时给一句精炼 day_line（≤45字）。\n'
@@ -406,7 +406,7 @@ class PromptRegistry {
       '你是 Dejavu 客户端的「阅读记忆整理器」（Dreaming / Memory Consolidation），日期 {{date}}。请审视读者的近期真实行为证据（用户置顶偏好、收藏、个人回帖、划线笔记、单帖有效阅读时长），沉淀一份极度克制、透明可审阅、防信息茧房的本地阅读档案。\n'
           '\n'
           '【整理原则】\n'
-          '1. 信号加权：用户置顶偏好（由客户端独立保留、永不覆写，仅作为高权重锚点参考） > 划线/笔记/主动回帖 > 收藏/深度精读（≥2分钟） > 普通浏览；停留不足 15 秒的「秒关」视为噪声，写入 mute_signals 或直接丢弃，绝不写入兴趣。\n'
+          '1. 信号加权：用户置顶偏好（由客户端独立保留、永不覆写，仅作为高权重锚点参考） > 划线/笔记/主动回帖 > 收藏/深度精读（≥2分钟） > 普通浏览；查证与源自日报·轻看均不得写入兴趣或降权。仅标为「秒关」的自主快退视为噪声，写入 mute_signals 或直接丢弃，绝不写入兴趣。\n'
           '2. 区分稳定性：stable_interests（3–5 条长期稳定关注）、active_quests（1–3 条近期具体课题，带 ttl_days=7）、exploration_edges（2–3 条从现有兴趣邻接地带出发的破茧方向，用于在日报中打破信息茧房）、mute_signals（0–3 条明显秒关噪声）。\n'
           '3. 每条记忆必须附带简短 evidence（指出源于哪类信号/帖子），严禁猜测真实身份、收入、心理或使用 MBTI/星座标签。',
       '只输出一个合法 JSON 对象：\n'
@@ -425,7 +425,7 @@ class PromptRegistry {
       AiPromptKey.forumGlobalQa,
       'AI 搜索与全站问答',
       '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；仅当本轮开放了 forum_sync 工具且本地缓存不足时调用 forum_sync 远端查证；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。',
-      '每个事实或观点须标注 [T#]（精确到具体楼层时写 [T#楼号]，如 [T1#4]，严禁拆成 [T1][4] 或使用无帖号的裸数字 [4] / [#4]）、[P#]、[I#] 或 [W#] 来源编号。信息不足时如实披露。\n$followupProtocolSuffix',
+      '只给资料直接支持的事实或观点标注 [T#]（精确到具体楼层时写 [T#楼号]，如 [T1#4]，严禁拆成 [T1][4] 或使用无帖号的裸数字 [4] / [#4]）、[P#]、[I#] 或 [W#] 来源编号。每条引文紧跟对应事实。个人笔记、划线与原帖内容分句写明，笔记内容不挂原文楼号。离线、同步失败或缺页属于查询状态，另起一句说明，不附论坛引用。用户询问本地已有建议时，仅列资料里的做法。若明确要求你另提建议，单独标明「延伸建议」，不得在自行推演的做法后挂原帖引用。信息不足时如实披露。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '全局统一搜索「AI 搜索」与日报追问：跨缓存帖子、个人笔记/收藏、历史日报及可选远端/联网查证。',
       variables: {'date': '当前日期'},

@@ -6,6 +6,8 @@ import 'dart:isolate';
 import 'package:ai_core/ai_core.dart'
     show
         ThreadGistInput,
+        ReaderMemoryEdits,
+        SerendipityRead,
         CatchupWindow,
         CatchupCacheStats,
         dayWindowMsForDateKey,
@@ -14,6 +16,7 @@ import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
 import 'database.dart';
+import 'ai_stores.dart';
 import 'page_reconciler.dart';
 import 'profile_stats_store.dart';
 import 'reparser.dart';
@@ -21,6 +24,17 @@ import 'request_scheduler.dart';
 import 'memory_cache.dart';
 import 'single_flight.dart';
 import 'revalidation_policy.dart';
+
+/// Only the issuing repository can construct an undo receipt.
+final class PeekReadReceipt {
+  PeekReadReceipt._(this.before, this.dayBefore, this.after, this.dayAfter);
+  final ReadStateRow? before;
+  final DailyReadLogRow? dayBefore;
+  final ReadStateRow after;
+  final DailyReadLogRow dayAfter;
+  String get threadId => after.threadId;
+  bool _restored = false;
+}
 
 final class ReadProgress {
   const ReadProgress({
@@ -32,6 +46,9 @@ final class ReadProgress {
     this.lastReadReplyCount,
     this.lastTailPage,
     this.lastTailPostId,
+    this.origin = ReadOrigin.feed,
+    this.readVersion = 0,
+    this.markedUnread = false,
   });
 
   final String siteId;
@@ -44,6 +61,12 @@ final class ReadProgress {
   // Thread extent at the last read, independent of the visible floor.
   final int? lastTailPage;
   final String? lastTailPostId;
+  final ReadOrigin origin;
+  final int readVersion;
+  final bool markedUnread;
+
+  bool caughtUpAt(int lastMs) =>
+      !markedUnread && lastOpenedAt.millisecondsSinceEpoch >= lastMs;
 
   factory ReadProgress._fromRow(ReadStateRow row) => ReadProgress(
     siteId: row.siteId,
@@ -57,6 +80,9 @@ final class ReadProgress {
     lastReadReplyCount: row.lastReadReplyCount,
     lastTailPage: row.lastTailPage,
     lastTailPostId: row.lastTailPostId,
+    origin: ReadOrigin.fromWire(row.origin),
+    readVersion: row.readVersion,
+    markedUnread: row.markedUnread,
   );
 
   // A read-time hint only. 4D4Y counts replies without the original post,
@@ -1562,12 +1588,44 @@ class ForumRepository {
     return posts;
   }
 
+  Stream<Map<String, int>> watchThreadActivity(List<String> ids) {
+    return db
+        .customSelect('SELECT 1 AS activity', readsFrom: {db.threadMetaTable})
+        .watch()
+        .asyncMap((_) async {
+          final result = <String, int>{};
+          final table = db.threadMetaTable;
+          for (var i = 0; i < ids.length; i += 800) {
+            final part = ids.sublist(i, (i + 800).clamp(0, ids.length));
+            final query = db.selectOnly(table)
+              ..addColumns([table.threadId, table.lastPostAtMs])
+              ..where(table.siteId.equals(siteId) & table.threadId.isIn(part));
+            for (final row in await query.get()) {
+              result[row.read(table.threadId)!] = row.read(table.lastPostAtMs)!;
+            }
+          }
+          return result;
+        });
+  }
+
   /// Reactive stream of read states for live cross-pane synchronization.
   Stream<Map<String, ReadProgress>> watchReadStates(List<String> threadIds) {
     if (threadIds.isEmpty) {
       return Stream<Map<String, ReadProgress>>.value(
         const <String, ReadProgress>{},
       );
+    }
+    if (threadIds.length > 800) {
+      return db
+          .customSelect('SELECT 1', readsFrom: {db.readStateTable})
+          .watch()
+          .asyncMap((_) async {
+            final rows = await loadReadStatesForThreads(threadIds);
+            return {
+              for (final e in rows.entries)
+                e.key: ReadProgress._fromRow(e.value),
+            };
+          });
     }
     final query = db.select(db.readStateTable)
       ..where((t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds));
@@ -1579,15 +1637,14 @@ class ForumRepository {
   }
 
   Future<ReadProgress?> loadReadProgress(String threadId) async {
-    final row =
-        await (db.select(db.readStateTable)..where(
-              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
-            ))
-            .getSingleOrNull();
+    final row = await _readRow(threadId);
     return row == null ? null : ReadProgress._fromRow(row);
   }
 
-  Future<void> markThreadRead(ThreadSummary topic) => db.transaction(() async {
+  Future<void> markThreadRead(
+    ThreadSummary topic, {
+    ReadOrigin origin = ReadOrigin.feed,
+  }) => db.transaction(() async {
     // Search and hot/digest results can be marked before a board or reader
     // has ever cached this topic. Keep list-page membership owned by the board.
     await db
@@ -1617,6 +1674,7 @@ class ForumRepository {
     await saveReadProgress(
       threadId: topic.id,
       lastReadReplyCount: topic.replyCount,
+      origin: origin,
     );
   });
 
@@ -1626,8 +1684,170 @@ class ForumRepository {
     int? lastReadSortKey,
     int? lastReadReplyCount,
     int activeSecondsDelta = 0,
+    ReadOrigin origin = ReadOrigin.feed,
+    String? topic,
   }) => db.transaction(() async {
-    final now = _clock().toLocal();
+    final saved = await _writeRead(
+      threadId: threadId,
+      origin: origin,
+      now: _clock().toLocal(),
+      lastReadPostId: lastReadPostId,
+      lastReadSortKey: lastReadSortKey,
+      lastReadReplyCount: lastReadReplyCount,
+      activeSecondsDelta: activeSecondsDelta,
+    );
+    if (origin == ReadOrigin.dailySerendipity &&
+        classifyRead(
+          origin: origin,
+          fullSeconds: saved.dayAfter.fullSeconds,
+        ).serendipityHit) {
+      final meta = await _readThreadMeta(threadId);
+      if (meta != null) {
+        final read = SerendipityRead(
+          saved.dayAfter.dateKey,
+          threadId,
+          meta.boardId,
+          shortReadTopic(topic, meta.title),
+          '完整阅读满 45 秒',
+        );
+        await DriftLivingArtifactStore(db).editMemory(
+          siteId,
+          saved.after.lastOpenedAtMs,
+          (p) => p.recordDiscovery(read),
+        );
+      }
+    }
+  });
+
+  Future<ReadStateRow?> _readRow(String tid) =>
+      (db.select(db.readStateTable)
+            ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(tid)))
+          .getSingleOrNull();
+  Future<DailyReadLogRow?> _dayRow(String tid, String day) =>
+      (db.select(db.dailyReadLogTable)..where(
+            (t) =>
+                t.siteId.equals(siteId) &
+                t.threadId.equals(tid) &
+                t.dateKey.equals(day),
+          ))
+          .getSingleOrNull();
+
+  bool _checkpointMatches(
+    String tid,
+    ReadStateRow? row,
+    ReadProgress? expected,
+  ) {
+    if (row == null || expected == null) return row == null && expected == null;
+    return expected.siteId == siteId &&
+        expected.threadId == tid &&
+        row.readVersion == expected.readVersion &&
+        row.markedUnread == expected.markedUnread &&
+        row.lastOpenedAtMs == expected.lastOpenedAt.millisecondsSinceEpoch &&
+        row.lastReadPostId == expected.lastReadPostId &&
+        row.lastReadSortKey == expected.lastReadSortKey &&
+        row.lastReadReplyCount == expected.lastReadReplyCount &&
+        row.lastTailPage == expected.lastTailPage &&
+        row.lastTailPostId == expected.lastTailPostId;
+  }
+
+  /// A historical read has no live receipt. Keep the real visit, day log and
+  /// resume position intact, and invalidate pending undo in other windows.
+  Future<bool> markThreadUnread(ReadProgress expected) =>
+      db.transaction(() async {
+        final id = expected.threadId;
+        final row = await _readRow(id);
+        if (row == null || !_checkpointMatches(id, row, expected)) return false;
+        if (row.markedUnread) return true;
+        final changed =
+            await (db.update(db.readStateTable)..where(
+                  (t) =>
+                      t.siteId.equals(siteId) &
+                      t.threadId.equals(id) &
+                      t.readVersion.equals(expected.readVersion),
+                ))
+                .write(
+                  ReadStateTableCompanion(
+                    markedUnread: const Value(true),
+                    readVersion: Value(row.readVersion + 1),
+                  ),
+                );
+        return changed == 1;
+      });
+
+  Future<PeekReadReceipt?> markPeekRead({
+    required String threadId,
+    required ReadProgress? expected,
+    required int replyCount,
+    ReadOrigin origin = ReadOrigin.peek,
+    Post? coveredTail,
+    int? lastActivityMs,
+  }) => db.transaction(() async {
+    final state = await _readRow(threadId);
+    if (!_checkpointMatches(threadId, state, expected) ||
+        lastActivityMs != null &&
+            expected?.caughtUpAt(lastActivityMs) == true) {
+      return null;
+    }
+    final meta = await _readThreadMeta(threadId);
+    if (replyCount < 0 ||
+        (meta != null &&
+            (meta.replyCount > replyCount ||
+                lastActivityMs != null &&
+                    meta.lastPostAtMs > lastActivityMs))) {
+      return null;
+    }
+    if (coveredTail != null &&
+        (coveredTail.isDeleted || coveredTail.floor != replyCount + 1)) {
+      return null;
+    }
+    return _writeRead(
+      threadId: threadId,
+      origin: origin.preview,
+      now: _clock().toLocal(),
+      preview: true,
+      lastReadReplyCount: replyCount,
+      lastReadPostId: coveredTail?.id,
+      lastReadSortKey: coveredTail?.sortKey,
+    );
+  });
+
+  Future<bool> restoreReadSnapshot(PeekReadReceipt receipt) => db
+      .transaction(() async {
+        if (receipt.after.siteId != siteId) return false;
+        if (receipt._restored) return true;
+        final id = receipt.threadId;
+        final day = receipt.dayAfter.dateKey;
+        if (await _readRow(id) != receipt.after ||
+            await _dayRow(id, day) != receipt.dayAfter) {
+          return false;
+        }
+        if (receipt.before case final row?) {
+          await db.update(db.readStateTable).replace(row);
+        } else {
+          await db.delete(db.readStateTable).delete(receipt.after);
+        }
+        if (receipt.dayBefore case final row?) {
+          await db.update(db.dailyReadLogTable).replace(row);
+        } else {
+          await db.delete(db.dailyReadLogTable).delete(receipt.dayAfter);
+        }
+        return true;
+      })
+      .then((ok) {
+        if (ok) receipt._restored = true;
+        return ok;
+      });
+
+  Future<PeekReadReceipt> _writeRead({
+    required String threadId,
+    required ReadOrigin origin,
+    required DateTime now,
+    bool preview = false,
+    String? lastReadPostId,
+    int? lastReadSortKey,
+    int? lastReadReplyCount,
+    int activeSecondsDelta = 0,
+  }) async {
     final nowMs = now.millisecondsSinceEpoch;
     final safeDelta = activeSecondsDelta.clamp(0, 7200);
     // Freeze the known extent only on a read. A later prefetch may advance
@@ -1648,48 +1868,67 @@ class ForumRepository {
         )
         .getSingleOrNull();
     final seen = lastReadReplyCount ?? tail?.read<int>('reply_count');
-    final existingState =
-        await (db.select(db.readStateTable)..where(
-              (t) => t.siteId.equals(siteId) & t.threadId.equals(threadId),
-            ))
-            .getSingleOrNull();
-    final nextActiveSeconds = (existingState?.activeSeconds ?? 0) + safeDelta;
+    final existing = await _readRow(threadId);
+    final date = now.toIso8601String().substring(0, 10);
+    final daily = await _dayRow(threadId, date);
+    final previous = daily == null ? null : ReadOrigin.fromWire(daily.origin);
+    final merged = previous?.mergeHigherIntent(origin) ?? origin;
+    final times = daily == null
+        ? <String, int>{}
+        : fullReadSeconds(daily.fullSeconds, previous!, daily.activeSeconds);
+    if (!preview && origin != ReadOrigin.peek) {
+      times.update(
+        origin.wire,
+        (n) => n + safeDelta,
+        ifAbsent: () => safeDelta,
+      );
+    }
+    final evidence = jsonEncode(times);
+    final version = (existing?.readVersion ?? 0) + 1;
+    final freeze = preview && lastReadPostId == null;
+    final state = ReadStateRow(
+      siteId: siteId,
+      threadId: threadId,
+      origin: merged.wire,
+      fullSeconds: evidence,
+      readVersion: version,
+      markedUnread: false,
+      lastReadPostId: lastReadPostId ?? existing?.lastReadPostId,
+      lastReadSortKey: lastReadSortKey ?? existing?.lastReadSortKey,
+      lastOpenedAtMs: nowMs,
+      lastReadReplyCount: seen ?? existing?.lastReadReplyCount,
+      lastTailPage: freeze
+          ? existing?.lastTailPage
+          : tail?.readNullable<int>('total_pages'),
+      lastTailPostId: freeze
+          ? existing?.lastTailPostId
+          : preview
+          ? lastReadPostId
+          : tail?.readNullable<String>('post_id'),
+      activeSeconds: (existing?.activeSeconds ?? 0) + safeDelta,
+    );
+    final log = DailyReadLogRow(
+      siteId: siteId,
+      threadId: threadId,
+      dateKey: date,
+      origin: merged.wire,
+      fullSeconds: evidence,
+      readVersion: version,
+      firstOpenedAtMs: daily?.firstOpenedAtMs ?? nowMs,
+      lastOpenedAtMs: nowMs,
+      lastReplyCountSeen: state.lastReadReplyCount,
+      lastReadPostId: state.lastReadPostId,
+      activeSeconds: (daily?.activeSeconds ?? 0) + safeDelta,
+    );
+    // Typed writes notify both Drift streams, including on rollback/restore.
     await db
         .into(db.readStateTable)
-        .insertOnConflictUpdate(
-          ReadStateTableCompanion.insert(
-            siteId: siteId,
-            threadId: threadId,
-            lastReadPostId: Value.absentIfNull(lastReadPostId),
-            lastReadSortKey: Value.absentIfNull(lastReadSortKey),
-            lastOpenedAtMs: nowMs,
-            lastReadReplyCount: Value.absentIfNull(seen),
-            lastTailPage: Value(tail?.readNullable<int>('total_pages')),
-            lastTailPostId: Value(tail?.readNullable<String>('post_id')),
-            activeSeconds: Value(nextActiveSeconds),
-          ),
-        );
-
-    await db.customStatement(
-      '''
-      INSERT INTO daily_read_log(site_id,date_key,thread_id,first_opened_at_ms,last_opened_at_ms,last_reply_count_seen,last_read_post_id,active_seconds)
-      SELECT site_id, ?, thread_id, ?, last_opened_at_ms, last_read_reply_count, last_read_post_id, ?
-      FROM read_state WHERE site_id = ? AND thread_id = ?
-      ON CONFLICT(site_id,date_key,thread_id) DO UPDATE SET
-        last_opened_at_ms = excluded.last_opened_at_ms,
-        last_reply_count_seen = excluded.last_reply_count_seen,
-        last_read_post_id = excluded.last_read_post_id,
-        active_seconds = daily_read_log.active_seconds + excluded.active_seconds
-    ''',
-      [
-        now.toIso8601String().substring(0, 10),
-        nowMs,
-        safeDelta,
-        siteId,
-        threadId,
-      ],
-    );
-  });
+        .insertOnConflictUpdate(state.toCompanion(false));
+    await db
+        .into(db.dailyReadLogTable)
+        .insertOnConflictUpdate(log.toCompanion(false));
+    return PeekReadReceipt._(existing, daily, state, log);
+  }
 
   Future<List<DailyReadLogRow>> loadDailyReads(String dateKey) async {
     final rows = await (db.select(
@@ -1715,6 +1954,9 @@ class ForumRepository {
           dateKey: dateKey,
           threadId: row.threadId,
           firstOpenedAtMs: row.lastOpenedAtMs,
+          origin: row.origin,
+          fullSeconds: row.fullSeconds,
+          readVersion: row.readVersion,
           lastOpenedAtMs: row.lastOpenedAtMs,
           lastReplyCountSeen: row.lastReadReplyCount,
           lastReadPostId: row.lastReadPostId,
@@ -2586,11 +2828,83 @@ class ForumRepository {
     return row.read(countExpr) ?? 0;
   }
 
+  /// Footprint labels never need a post body or a full thread summary.
+  Future<Map<String, ({String title, String boardId, int replyCount})>>
+  footprintMetadata(Iterable<String> ids) async {
+    final result = <String, ({String title, String boardId, int replyCount})>{};
+    final keys = ids.toSet().toList();
+    final table = db.threadMetaTable;
+    for (var i = 0; i < keys.length; i += 800) {
+      final part = keys.sublist(i, (i + 800).clamp(0, keys.length));
+      final query = db.selectOnly(table)
+        ..addColumns([
+          table.threadId,
+          table.boardId,
+          table.title,
+          table.replyCount,
+        ])
+        ..where(table.siteId.equals(siteId) & table.threadId.isIn(part));
+      for (final row in await query.get()) {
+        result[row.read(table.threadId)!] = (
+          title: row.read(table.title)!,
+          boardId: row.read(table.boardId)!,
+          replyCount: row.read(table.replyCount)!,
+        );
+      }
+    }
+    return result;
+  }
+
+  Future<Set<String>> interactedThreads(Iterable<String> ids) async {
+    final result = <String>{};
+    final all = ids.toSet().toList();
+    for (var i = 0; i < all.length; i += 150) {
+      final part = all.sublist(i, (i + 150).clamp(0, all.length));
+      const tables = [
+        'forum_favorite_thread',
+        'local_post_note',
+        'local_post_highlight',
+        'my_post_mirror',
+        'authored_post_source',
+      ];
+      final placeholders = List.filled(part.length, '?').join(',');
+      final rows = await db
+          .customSelect(
+            tables
+                .map(
+                  (name) =>
+                      'SELECT thread_id FROM $name WHERE site_id=? AND thread_id IN ($placeholders)',
+                )
+                .join(' UNION '),
+            variables: [
+              for (final _ in tables) ...[
+                Variable(siteId),
+                for (final id in part) Variable(id),
+              ],
+            ],
+          )
+          .get();
+      result.addAll(rows.map((row) => row.read<String>('thread_id')));
+    }
+    return result;
+  }
+
   /// Pure-local batch lookup of `read_state` rows for [threadIds].
   Future<Map<String, ReadStateRow>> loadReadStatesForThreads(
     List<String> threadIds,
   ) async {
     if (threadIds.isEmpty) return const <String, ReadStateRow>{};
+    if (threadIds.length > 800) {
+      final result = <String, ReadStateRow>{};
+      for (var i = 0; i < threadIds.length; i += 800) {
+        result.addAll(
+          await loadReadStatesForThreads(
+            threadIds.sublist(i, (i + 800).clamp(0, threadIds.length)),
+          ),
+        );
+      }
+      return result;
+    }
     final rows =
         await (db.select(db.readStateTable)..where(
               (t) => t.siteId.equals(siteId) & t.threadId.isIn(threadIds),

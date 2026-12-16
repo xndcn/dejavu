@@ -962,7 +962,11 @@ class DriftWatchlistBriefingStore implements WatchlistBriefingStore {
   }
 }
 
-class DriftLivingArtifactStore implements LivingArtifactStore {
+class DriftLivingArtifactStore
+    implements LivingArtifactStore, MemoryTransaction {
+  @override
+  Future<T> inMemoryTransaction<T>(Future<T> Function() action) =>
+      _db.transaction(action);
   DriftLivingArtifactStore(this._db);
 
   final DejavuDatabase _db;

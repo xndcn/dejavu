@@ -4,6 +4,7 @@ import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'daily_reading.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Structured per-thread catchup card (§8.2).
@@ -200,7 +201,9 @@ class _DailyCatchupCardState extends State<DailyCatchupCard> {
                   style: type.feedTitle.copyWith(
                     fontSize: 16,
                     height: 1.35,
-                    color: tokens.inkPrimary,
+                    color: DailyReads.caught(context, card.threadId)
+                        ? tokens.inkSecondary
+                        : tokens.inkPrimary,
                   ),
                 ),
               ),

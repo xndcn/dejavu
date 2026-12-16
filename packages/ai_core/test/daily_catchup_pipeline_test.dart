@@ -619,6 +619,54 @@ ImageReadingService _vision(
 );
 
 void main() {
+  test(
+    'long discovery alone yields a local scoped recap without synthesis or a fabricated read',
+    () async {
+      const day = '2026-12-11';
+      final store = _MemStore();
+      final forum = _FakeForum();
+      final provider = _FakeProvider(
+        (_, _) async => throw StateError('unexpected request'),
+      );
+      final agent = ForumResearchAgent(
+        request: EditorialRequest(
+          provider: provider,
+          usageLedger: _MemLedger(),
+          model: 'test-model',
+        ),
+        store: store,
+        forum: forum,
+        clock: () => DateTime(2026, 12, 12, 18),
+      );
+      await agent.saveReaderMemoryProfile(
+        const ReaderMemoryProfile(
+          discoveries: [
+            SerendipityRead(day, 'a', '2', '街拍', '速览满 20 秒'),
+            SerendipityRead(day, 'b', '6', '镜头', '速览满 20 秒'),
+          ],
+        ),
+      );
+      final result = await agent.runDayRecap(dateKey: day, boardIds: ['2']);
+      final recap = result.payload.catchup!.recap!;
+      expect(recap.totalReadCount, 0);
+      expect(recap.dreamProposals.single.label, '街拍');
+      await agent.resolveDreamProposal(
+        dateKey: day,
+        boardId: '2',
+        proposalId: recap.dreamProposals.single.id,
+        accept: false,
+      );
+      expect((await agent.loadReaderMemoryProfile()).explorationEdges, isEmpty);
+      await expectLater(
+        agent.runDayRecap(dateKey: day, boardIds: ['2']),
+        throwsStateError,
+      );
+      expect(forum.networkPostFetchCalls, 0);
+      expect(forum.networkSyncCalls, 0);
+      expect(provider.callCount, 0);
+    },
+  );
+
   group('Image delegation', () {
     const image = ImageBlock(
       url: 'https://img.example/1.jpg',
@@ -1458,7 +1506,7 @@ void main() {
               title: '标题党水帖',
               firstOpenedAtMs: dayWin.startMs + 4200000,
               lastOpenedAtMs: dayWin.startMs + 4210000,
-              lastReplyCountSeen: 1,
+              lastReplyCountSeen: 0,
               currentReplyCount: 15,
               activeSeconds: 9,
             ),
@@ -1517,6 +1565,9 @@ void main() {
               }),
             );
           }
+          expect(msgs.last.content, contains('读到主楼（#1）'));
+          expect(msgs.last.content, contains('读到 #2 楼'));
+          expect(msgs.last.content, isNot(contains('第0回')));
           return LlmChunk(
             text: jsonEncode(<String, Object?>{
               'journal_title': '本地工具的深度一天',
@@ -1829,6 +1880,7 @@ void main() {
         final provider = _FakeProvider((messages, cancel) async {
           if (failNext) throw StateError('simulated upstream error');
           final promptText = messages.last.content;
+          expect(promptText, contains('缓存未见当日读后回复，不能断言没有新增'));
           // Verify D4: board 6 thread and sticky are absent from prompt
           expect(promptText, isNot(contains('其他版块热帖')));
           expect(promptText, isNot(contains('置顶公告')));
@@ -2771,6 +2823,14 @@ void main() {
             for (var i = 0; i < 10; i++) topic('${100 + i}', i % 4),
             for (var i = 0; i < 30; i++) topic('old$i', 1000 + i, old: true),
           ],
+          postsByTid: {
+            for (var i = 0; i < 8; i++)
+              'f$i': _makePosts(
+                'f$i',
+                count: 3,
+                baseTime: morning,
+              ).skip(1).toList(),
+          },
           readCursors: {
             for (var i = 0; i < 8; i++)
               'f$i': ThreadReadCursor(

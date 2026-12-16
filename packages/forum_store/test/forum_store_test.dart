@@ -823,6 +823,236 @@ void main() {
       );
 
       test(
+        'v25 read migration and v26 missing column repair are idempotent',
+        () async {
+          final dir = await Directory.systemTemp.createTemp('daily26');
+          addTearDown(() => dir.delete(recursive: true));
+          final file = File('${dir.path}/db');
+          final seed = DejavuDatabase(NativeDatabase(file));
+          for (final table in ['read_state', 'daily_read_log']) {
+            for (final col in ['origin', 'full_seconds', 'read_version']) {
+              await seed.customStatement('ALTER TABLE $table DROP COLUMN $col');
+            }
+          }
+          await seed.customStatement(
+            "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms,last_tail_page,last_tail_post_id,active_seconds) VALUES('4d4y','a',1,2,'51',100)",
+          );
+          await seed.customStatement(
+            "INSERT INTO daily_read_log(site_id,thread_id,date_key,first_opened_at_ms,last_opened_at_ms,active_seconds) VALUES('4d4y','a','2026-11-26',1,2,88)",
+          );
+          await seed.customStatement('PRAGMA user_version=25');
+          await seed.close();
+          for (var i = 0; i < 3; i++) {
+            final fresh = DejavuDatabase(NativeDatabase(file));
+            final state = await fresh.select(fresh.readStateTable).getSingle();
+            final log = await fresh.select(fresh.dailyReadLogTable).getSingle();
+            expect(
+              [
+                state.origin,
+                state.lastTailPage,
+                state.lastTailPostId,
+                state.activeSeconds,
+                state.lastReadPostId,
+              ],
+              ['feed', 2, '51', 100, null],
+            );
+            expect(
+              [log.origin, log.activeSeconds, log.fullSeconds],
+              ['feed', 88, ''],
+            );
+            if (i == 0) {
+              await fresh.customStatement(
+                'ALTER TABLE daily_read_log DROP COLUMN origin',
+              );
+              await fresh.customStatement(
+                'ALTER TABLE read_state DROP COLUMN full_seconds',
+              );
+            }
+            await fresh.close();
+          }
+        },
+      );
+      test(
+        'same day merge, day reset and reversible preview preserve both images and versions',
+        () async {
+          const id = '501';
+          now = DateTime(2026, 11, 26, 23, 58);
+          await repo.saveReadProgress(
+            threadId: id,
+            lastReadPostId: '50',
+            lastReadSortKey: 50,
+            lastReadReplyCount: 49,
+            activeSecondsDelta: 38,
+            origin: ReadOrigin.dailyBrief,
+          );
+          await db.customStatement(
+            "UPDATE read_state SET last_tail_page=2,last_tail_post_id='51'",
+          );
+          final old = await db.select(db.readStateTable).getSingle();
+          final day = await db.select(db.dailyReadLogTable).getSingle();
+          final checkpoint = await repo.loadReadProgress(id);
+          now = now.add(const Duration(minutes: 1));
+          final receipt = (await repo.markPeekRead(
+            threadId: id,
+            expected: checkpoint,
+            replyCount: 50,
+            origin: ReadOrigin.dailyCatalog,
+          ))!;
+          expect(
+            await repo.markPeekRead(
+              threadId: id,
+              expected: checkpoint,
+              replyCount: 50,
+            ),
+            isNull,
+          );
+          final seen = (await repo.loadReadProgress(id))!;
+          expect(
+            [
+              seen.lastTailPage,
+              seen.lastTailPostId,
+              seen.lastReadPostId,
+              seen.lastReadSortKey,
+              seen.origin,
+            ],
+            [2, '51', '50', 50, ReadOrigin.dailyCatalog],
+          );
+          final result = await AgentSqlExecutor(
+            db,
+            siteId: repo.siteId,
+            catalog: repo.catalog,
+          ).execute('SELECT tid,origin,active_seconds FROM v_reading_log');
+          expect(result.rows.single, [id, 'daily_catalog', 38]);
+          now = now.add(const Duration(minutes: 2));
+          expect(await repo.restoreReadSnapshot(receipt), isTrue);
+          expect(await repo.restoreReadSnapshot(receipt), isTrue);
+          expect(await db.select(db.readStateTable).getSingle(), old);
+          expect(await db.select(db.dailyReadLogTable).getSingle(), day);
+          final next = (await repo.markPeekRead(
+            threadId: id,
+            expected: checkpoint,
+            replyCount: 50,
+          ))!;
+          expect(next.after.origin, 'peek');
+          expect(next.dayAfter.activeSeconds, 0);
+          await repo.saveReadProgress(
+            threadId: id,
+            origin: ReadOrigin.dailyCatalog,
+            activeSecondsDelta: 9,
+          );
+          await repo.saveReadProgress(
+            threadId: id,
+            origin: ReadOrigin.dailyBrief,
+            activeSecondsDelta: 38,
+          );
+          expect(await repo.restoreReadSnapshot(next), isFalse);
+          final rows = await repo.loadReadStatesForThreads([
+            id,
+            for (var i = 0; i < 2100; i++) 'x$i',
+          ]);
+          final row = rows[id]!;
+          expect(row.activeSeconds, 85);
+          expect(row.origin, 'daily_catalog');
+          expect(
+            classifyRead(
+              origin: ReadOrigin.dailyCatalog,
+              seconds: row.activeSeconds,
+              fullSeconds: row.fullSeconds,
+            ).canFollow,
+            isFalse,
+          );
+          expect(
+            (await repo.watchReadStates([
+              id,
+              for (var i = 0; i < 2100; i++) 'x$i',
+            ]).first)[id]!.origin,
+            ReadOrigin.dailyCatalog,
+          );
+          final other = ForumRepository(
+            adapter: _FakeAdapter(siteId: 'elsewhere'),
+            db: db,
+            scheduler: scheduler,
+          );
+          expect(await other.restoreReadSnapshot(next), isFalse);
+          expect(await other.loadReadProgress(id), isNull);
+          expect(adapter.pageCalls, 0);
+        },
+      );
+      test(
+        'historical unread keeps the checkpoint and signals and invalidates stale undo',
+        () async {
+          const id = 'long';
+          await repo.saveReadProgress(
+            threadId: id,
+            lastReadPostId: '86',
+            lastReadSortKey: 86,
+            lastReadReplyCount: 95,
+            activeSecondsDelta: 38,
+            origin: ReadOrigin.dailyCatalog,
+          );
+          await db.customStatement(
+            "UPDATE read_state SET last_tail_page=2,last_tail_post_id='96'",
+          );
+          final receipt = (await repo.markPeekRead(
+            threadId: id,
+            expected: await repo.loadReadProgress(id),
+            replyCount: 96,
+          ))!;
+          final old = (await repo.loadReadProgress(id))!;
+          expect(await repo.markThreadUnread(old), isTrue);
+          expect(await repo.restoreReadSnapshot(receipt), isFalse);
+          final after = await db.select(db.readStateTable).getSingle();
+          expect(
+            after,
+            receipt.after.copyWith(
+              markedUnread: true,
+              readVersion: old.readVersion + 1,
+            ),
+          );
+          expect(
+            await db.select(db.dailyReadLogTable).getSingle(),
+            receipt.dayAfter,
+          );
+          final unread = (await repo.watchReadStates([id]).first)[id]!;
+          expect(unread.markedUnread, isTrue);
+          expect(await repo.markThreadUnread(unread), isTrue);
+          expect(await repo.markThreadUnread(old), isFalse);
+          final redo = (await repo.markPeekRead(
+            threadId: id,
+            expected: unread,
+            replyCount: 96,
+            lastActivityMs: old.lastOpenedAt.millisecondsSinceEpoch,
+          ))!;
+          expect(redo.after.markedUnread, isFalse);
+          expect(await repo.restoreReadSnapshot(redo), isTrue);
+          expect(await db.select(db.readStateTable).getSingle(), after);
+          await repo.saveReadProgress(threadId: id, lastReadPostId: '87');
+          expect(await repo.markThreadUnread(unread), isFalse);
+          final actual = (await repo.loadReadProgress(id))!;
+          expect(actual.markedUnread, isFalse);
+          expect(actual.lastReadPostId, '87');
+          expect(adapter.pageCalls, 0);
+        },
+      );
+      test(
+        'preview insert undo deletes both rows and never records active seconds',
+        () async {
+          final receipt = (await repo.markPeekRead(
+            threadId: 'a',
+            expected: null,
+            replyCount: 0,
+          ))!;
+          expect(receipt.dayAfter.fullSeconds, '{}');
+          expect(
+            (await repo.loadDailyReads(receipt.dayAfter.dateKey)).single.origin,
+            'peek',
+          );
+          expect(await repo.restoreReadSnapshot(receipt), isTrue);
+          expect(await repo.loadReadProgress('a'), isNull);
+          expect(await repo.loadDailyReads(receipt.dayAfter.dateKey), isEmpty);
+        },
+      );
+      test(
         'v24 read_state migration keeps the bookmark without guessing a historical tail',
         () async {
           final dir = await Directory.systemTemp.createTemp(
@@ -2251,6 +2481,42 @@ void main() {
       );
     },
   );
+  test(
+    'v26 upgrade and partial v27 repair preserve the original checkpoint',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('unread27');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/db');
+      DejavuDatabase open() => DejavuDatabase(NativeDatabase(file));
+      final seed = open();
+      await seed.customStatement(
+        "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms,last_tail_page,active_seconds,origin,read_version) VALUES ('4d4y','a',12,2,38,'daily_catalog',5)",
+      );
+      final original = await seed.select(seed.readStateTable).getSingle();
+      await seed.customStatement(
+        'ALTER TABLE read_state DROP COLUMN marked_unread',
+      );
+      await seed.customStatement('PRAGMA user_version=26');
+      await seed.close();
+      for (var i = 0; i < 2; i++) {
+        final db = open();
+        expect(await db.select(db.readStateTable).getSingle(), original);
+        await db.customStatement(
+          i == 0
+              ? 'ALTER TABLE read_state DROP COLUMN marked_unread'
+              : 'UPDATE read_state SET marked_unread=1',
+        );
+        await db.close();
+      }
+      final restart = open();
+      expect(
+        await restart.select(restart.readStateTable).getSingle(),
+        original.copyWith(markedUnread: true),
+      );
+      await restart.close();
+    },
+  );
+
   group('Board list snapshot migrations', () {
     test(
       'v20 to v21 migration backfills board_list_page_cache so immediate AI sync never scrambles migrated latest cache',
@@ -2306,7 +2572,7 @@ void main() {
 
         final upgraded = DejavuDatabase(NativeDatabase(file));
         addTearDown(upgraded.close);
-        expect(upgraded.schemaVersion, 25);
+        expect(upgraded.schemaVersion, 27);
         final upgradedRepo = ForumRepository(
           adapter: adapter,
           db: upgraded,

@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/features/ai_studio/daily_streaming.dart';
+import 'package:dejavu/features/ai_studio/daily_reading.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -100,7 +101,7 @@ class _Forum implements ForumAdapter {
     pages.add(threadId);
     return ThreadPage(
       threadId: threadId,
-      title: _title,
+      title: threadId == '103' ? '零回复的测光笔记' : _title,
       page: 1,
       totalPages: 1,
       boardId: '2',
@@ -671,17 +672,65 @@ void main() {
     await snap('04a-fresh');
     expect(key('window_thread_103'), findsOneWidget);
     expect(key('window_thread_101'), findsNothing);
-    await tester.tap(find.text('隐藏已入选简报'));
+    await tester.tap(key('daily_hide_featured'));
     await snap('04b-hidden');
     expect(key('window_thread_102'), findsNothing);
-    await tester.tap(find.text('全部 (4)'));
-    await tester.tap(find.text('隐藏已入选简报'));
+    await tester.tap(key('daily_filter_all'));
+    await tester.tap(key('daily_hide_featured'));
     await snap('04c-all');
     await settings.updateAppearance(
       themePreference: DejavuThemePreference.xuanQi,
     );
     await snap('04c-lacquer');
     expect(key('window_thread_101'), findsOneWidget);
+    // Promoting an unfeatured zero-reply source to read must be reversible
+    // without changing the issue, reading durations or the forum request count.
+    await tester.ensureVisible(key('window_thread_103'));
+    await settle();
+    await tap('window_thread_103');
+    await waitFor(
+      () => find
+          .textContaining('全帖仅主楼', findRichText: true)
+          .evaluate()
+          .isNotEmpty,
+      'preview-ready',
+    );
+    await snap('04c-preview');
+    final stripHeight = tester.getSize(key('daily_peek_strip')).height;
+    final action = tester.getRect(key('daily_peek_read'));
+    expect(
+      action.center.dy,
+      closeTo(tester.getCenter(key('daily_peek_location')).dy, 1),
+    );
+    await tester.tap(find.text('标已读').last);
+    await waitFor(
+      () => find.text('撤销').hitTestable().evaluate().isNotEmpty,
+      'read-receipt',
+    );
+    await snap('04c-marked');
+    expect(tester.getSize(key('daily_peek_strip')).height, stripHeight);
+    expect(tester.getRect(key('daily_peek_read')).right, action.right);
+    final row = key('window_thread_103');
+    final tick = find.descendant(of: row, matching: find.byType(ReadCheck));
+    final replies = find.descendant(of: row, matching: find.text('0 回'));
+    expect(tester.getCenter(tick).dx, lessThan(tester.getCenter(replies).dx));
+    expect(tester.getCenter(tick).dy, closeTo(tester.getCenter(replies).dy, 1));
+    final marked = await repo.loadReadProgress('103');
+    expect(marked?.origin, ReadOrigin.dailyCatalog);
+    expect(marked?.lastReadPostId, '103_1');
+    expect(
+      find.descendant(
+        of: key('window_thread_103'),
+        matching: find.byType(ReadCheck),
+      ),
+      findsWidgets,
+    );
+    await tester.tap(key('daily_peek_read'));
+    await settle();
+    expect(await readingState(), readsBefore);
+    await tap('thread_peek_close_btn');
+    await tester.ensureVisible(key('daily_editor_${edition.id}'));
+    await settle();
     await tap('daily_editor_${edition.id}');
     if (Platform.isLinux) {
       await tester.tap(find.text('展开全貌 →'));

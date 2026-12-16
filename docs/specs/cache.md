@@ -97,3 +97,5 @@
 - `ContainingPost` 在响应返回前不知道落在哪一页，仍按楼层 ID 单独请求；它与同页请求的落盘顺序仍受第 9 条保护。
 - 共享请求在发起者的 Zone 中运行，`ForumRequestContext.isRevalidation` 反映的是发起者。若任务在调度间隔等待期间被升级，诊断标签可能仍是 `prefetch`。两者都只影响诊断。
 - 升级后不降级：唯一的用户调用方离开后，任务仍留在用户队列。
+
+[日报速览](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart)只复用目标页 SWR。断点检查、目录与反馈限本地，禁止为自动已读补抓其他页。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

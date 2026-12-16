@@ -257,6 +257,7 @@ final class DailyCatchupPipeline {
               ids,
               beforeOrAtMs: window.fromMs,
             );
+      final memoryProfile = await loadReaderMemoryProfile();
       final readCursorsByTid = ids.isEmpty
           ? const <String, ThreadReadCursor>{}
           : await forum.loadThreadReadCursors(ids);
@@ -306,6 +307,7 @@ final class DailyCatchupPipeline {
           thread: thread,
           window: finalWindow,
           readCursor: cursor,
+          muted: memoryProfile.muted(thread.id, clock().millisecondsSinceEpoch),
           cachedPosts: cachedPosts,
         );
         candidates.add(
@@ -319,7 +321,6 @@ final class DailyCatchupPipeline {
             isAlreadyReadUpToDate:
                 cursor != null &&
                 !cursor.isBounce &&
-                !following &&
                 cursor.hasNoUnreadTail(thread, cachedPosts),
             isTodayCreated:
                 catchupCreatedDateKey(thread.createdDate) ==
@@ -504,7 +505,7 @@ final class DailyCatchupPipeline {
       );
 
       token.check();
-      final memoryProfile = await loadReaderMemoryProfile();
+
       final briefMemoryNowMs = clock().toUtc().millisecondsSinceEpoch;
       final memoryEnvelope = memoryProfile.toSystemMemoryEnvelope(
         slice: ReaderMemorySlice.full,
@@ -599,14 +600,13 @@ final class DailyCatchupPipeline {
               ? sampled.map((e) => e.floor).reduce(math.max)
               : maxObservedFloor,
         );
-        // Include #1 in validFloors only when OP is actually fed to the model
-        // (or when no replies exist at all on a fresh thread), preventing
-        // hallucinated [T#1] citations when OP was replaced by a prior summary.
-        final fedOp = priorRec == null
-            ? opEntry != null
-            : (priorRec.priorSummary.isEmpty && opEntry != null);
+        // The OP may be supplied as background even after it was covered.
+        // Only unreported, non-follow stories can use it as fresh evidence.
         final validFloors = <int>{
-          if (fedOp || (priorRec == null && sampled.isEmpty && opEntry != null))
+          if (priorRec == null &&
+              quietFloor == null &&
+              !cand.following &&
+              opEntry != null)
             1,
           for (final e in sampled) e.floor,
         };
@@ -639,7 +639,7 @@ final class DailyCatchupPipeline {
           totalReplies: cand.thread.replyCount,
           lastPostAtMs: cand.thread.lastPostAt.millisecondsSinceEpoch,
           coveredMaxFloor: coveredMaxFloor > 0 ? coveredMaxFloor : null,
-          previouslyCoveredToday: priorRec != null,
+          previouslyCoveredToday: priorRec != null || quietFloor != null,
           validFloors: validFloors,
           fallbackJumpFloor: fallbackJump,
           postIdByFloor: postIdByFloor,
@@ -1069,13 +1069,30 @@ final class DailyCatchupPipeline {
           if (cand == null || ref == null) continue;
           final seen = toolset.vfs.renderedPostIds(tid);
           if (seen.isEmpty) continue;
-          final resolved = resolvePostFloors(
-            await forum.loadCachedThreadPosts(tid),
-          ).where((e) => seen.contains(e.post.id)).toList();
-          if (resolved.isEmpty) continue;
           final prev = threadsByRef[ref];
-          if (prev == null) vfsExpandedCount++;
           final prior = priorContext.coveredByTid[tid];
+          final posts = await forum.loadCachedThreadPosts(tid);
+          final cursor =
+              prev?.readCursorFloor ??
+              cand.readCursorFloor ??
+              _resolveReadCursorFloor(cand.readCursor, posts);
+          final quietFloor = priorContext.quietFloorByTid[tid];
+          // Re-reading a whole page in the VFS must not reopen old citations.
+          final bound = _maxNullableInt(
+            cursor,
+            _maxNullableInt(prior?.coveredMaxFloor, quietFloor),
+          );
+          final resolved = resolvePostFloors(posts)
+              .where(
+                (e) =>
+                    seen.contains(e.post.id) &&
+                    (e.floor == 1
+                        ? prior == null && quietFloor == null && !cand.following
+                        : e.floor > (bound ?? 0)),
+              )
+              .toList();
+          if (resolved.isEmpty) continue;
+          if (prev == null) vfsExpandedCount++;
           final known = prev?.windowReplies ?? cand.windowReplies;
           final timed = resolved
               .where(
@@ -1092,7 +1109,7 @@ final class DailyCatchupPipeline {
             boardId: cand.thread.boardId,
             title: cand.thread.title,
             following: cand.following,
-            readCursorFloor: prev?.readCursorFloor ?? cand.readCursorFloor,
+            readCursorFloor: cursor,
             windowReplies: known ?? (timed > 0 ? timed : null),
             isNewInWindow: cand.isNewInWindow,
             createdDateKey: catchupCreatedDateKey(cand.thread.createdDate),
@@ -1103,12 +1120,14 @@ final class DailyCatchupPipeline {
               prev?.coveredMaxFloor ?? prior?.coveredMaxFloor ?? 0,
               resolved.last.floor,
             ),
-            previouslyCoveredToday: prior != null,
+            previouslyCoveredToday: prior != null || quietFloor != null,
             validFloors: {
               ...?prev?.validFloors,
               for (final e in resolved) e.floor,
             },
-            fallbackJumpFloor: prev?.fallbackJumpFloor ?? resolved.first.floor,
+            fallbackJumpFloor: prev != null && prev.validFloors.isNotEmpty
+                ? prev.fallbackJumpFloor
+                : resolved.first.floor,
             postIdByFloor: {
               ...?prev?.postIdByFloor,
               for (final e in resolved) e.floor: e.post.id,
@@ -1485,7 +1504,53 @@ final class DailyCatchupPipeline {
               ),
       )..sort((a, b) => a.firstOpenedAtMs.compareTo(b.firstOpenedAtMs));
       if (footprints.isEmpty) {
-        throw StateError('$dateKey 没有阅读足迹，无法生成日终回顾');
+        // A long serendipity preview is not a footprint. Offer its local
+        // suggestion without manufacturing a cursor or invoking the model.
+        final memory = await loadReaderMemoryProfile();
+        final proposals = memory.recapProposals(
+          dateKey,
+          allowedRoots == null
+              ? null
+              : (bid) => allowedRoots.contains(forum.catalog.rootOf(bid)),
+          const [],
+        );
+        if (proposals.isEmpty) throw StateError('$dateKey 没有阅读足迹，无法生成日终回顾');
+        final now = clock().millisecondsSinceEpoch;
+        final recap = DayRecap(
+          dayLine: '速览中发现了一个新方向',
+          generatedAtMs: now,
+          dreamProposals: proposals,
+        );
+        final next = LivingArtifact(
+          siteId: forum.siteId,
+          id: artifactId,
+          kind: LivingArtifactKind.daily,
+          dateKey: dateKey,
+          title: '$dateKey 日报',
+          brief: recap.dayLine,
+          boardScope: scopedBoardId == null
+              ? const BoardScope.all()
+              : BoardScope.only([scopedBoardId]),
+          payload: (existing?.payload ?? const LivingArtifactPayload())
+              .copyWith(catchup: prevCatchup.copyWith(recap: recap)),
+          watermarkMs: existing?.watermarkMs ?? 0,
+          qaTurns: existing?.qaTurns ?? const [],
+          createdAtMs: existing?.createdAtMs ?? now,
+          updatedAtMs: now,
+        );
+        token.check();
+        await store.save(next);
+        ledger.complete(receiptSummary: '已整理 1 条破茧阅读');
+        onProgress?.call(
+          const AiStageProgress(
+            stepIndex: 2,
+            totalSteps: 2,
+            fraction: 1,
+            title: '已整理 1 条破茧阅读',
+          ),
+        );
+        runTrace.finish(status: 'completed', finalOutputPreview: recap.dayLine);
+        return next;
       }
 
       final fpMeta = await forum.readingFootprint(dateKey, minReplyDelta: 0);
@@ -1590,6 +1655,7 @@ final class DailyCatchupPipeline {
         notesByTid.putIfAbsent(n.threadId, () => <AgentLocalPostNote>[]).add(n);
       }
 
+      final eligibleRefs = <String>{};
       var deepReadCount = 0;
       var bouncedReadCount = 0;
       for (var i = 0; i < footprints.length; i++) {
@@ -1602,7 +1668,9 @@ final class DailyCatchupPipeline {
           for (final e in resolved) e.post.id: e.floor,
         };
         final postIdByFloor = <int, String>{
-          for (final e in resolved) e.floor: e.post.id,
+          for (final e in resolved)
+            if (e.post.postedAt.millisecondsSinceEpoch <= dayWin.endMs)
+              e.floor: e.post.id,
         };
         final opAuthorId = resolved
             .where((e) => e.floor == 1)
@@ -1621,13 +1689,9 @@ final class DailyCatchupPipeline {
           return ms > fp.lastOpenedAtMs;
         }).toList();
 
-        final dayEndPosts = resolved.where((e) {
-          final ms = e.post.postedAt.toUtc().millisecondsSinceEpoch;
-          return ms <= dayWin.endMs;
-        }).toList();
-        final dayEndReplies = dayEndPosts.isNotEmpty
-            ? math.max(0, dayEndPosts.last.floor - 1)
-            : (fp.currentReplyCount ?? fp.lastReplyCountSeen ?? 0);
+        final afterSummary = afterDayPosts.isEmpty
+            ? '缓存未见当日读后回复，不能断言没有新增'
+            : '缓存可核对当日读后回复 ${afterDayPosts.length} 条';
 
         final openHm = _hm(
           DateTime.fromMillisecondsSinceEpoch(
@@ -1635,23 +1699,23 @@ final class DailyCatchupPipeline {
             isUtc: true,
           ).toLocal(),
         );
-        final readDesc = readCursorFloor != null
-            ? '读到第${math.max(0, readCursorFloor - 1)}回'
-            : '已读';
-        final isBounced =
-            fp.activeSeconds > 0 &&
-            fp.activeSeconds < kBounceReadSecondsThreshold;
-        final isDeep =
-            fp.activeSeconds >= kDeepReadSecondsThreshold ||
-            (highlightsByTid[fp.threadId]?.isNotEmpty ?? false) ||
-            (notesByTid[fp.threadId]?.isNotEmpty ?? false) ||
-            favTids.contains(fp.threadId);
+        final readDesc = _readCursorLabel(readCursorFloor) ?? '已读';
+        final intent = classifyRead(
+          origin: fp.origin,
+          seconds: fp.activeSeconds,
+          fullSeconds: fp.fullSeconds,
+          interacted:
+              fp.interacted ||
+              (highlightsByTid[fp.threadId]?.isNotEmpty ?? false) ||
+              (notesByTid[fp.threadId]?.isNotEmpty ?? false) ||
+              favTids.contains(fp.threadId),
+        );
+        final isBounced = intent.bounce;
         if (isBounced) bouncedReadCount++;
-        if (isDeep && !isBounced) deepReadCount++;
-
-        final dwellTag = fp.activeSeconds > 0
-            ? ' · 停留${_formatDwell(fp.activeSeconds)}${isBounced ? '(秒关噪声)' : (fp.activeSeconds >= kDeepReadSecondsThreshold ? '(深读)' : '')}'
-            : '';
+        if (intent.deep) deepReadCount++;
+        if (intent.interestEvidence) eligibleRefs.add(ref);
+        final dwellTag =
+            ' · ${fp.activeSeconds > 0 ? '停留${_formatDwell(fp.activeSeconds)}' : ''}(${isBounced ? '秒关噪声' : intent.label})';
         final signalParts = <String>[];
         if (favTids.contains(fp.threadId)) signalParts.add('已收藏');
         final hlList = highlightsByTid[fp.threadId];
@@ -1680,7 +1744,7 @@ final class DailyCatchupPipeline {
             : '';
 
         footprintSummaryLines.add(
-          '[$ref] $openHm tid=${fp.threadId} $readDesc$dwellTag$signalStr → 当日收尾$dayEndReplies回（读后 +${afterDayPosts.length}） ${fp.title}',
+          '[$ref] $openHm tid=${fp.threadId} $readDesc$dwellTag$signalStr → $afterSummary ${fp.title}',
         );
 
         final validFloors = <int>{for (final e in afterDayPosts) e.floor};
@@ -2039,6 +2103,7 @@ final class DailyCatchupPipeline {
           cancelToken: token,
           focus: ForumVfsFocus(
             taskTitle: '$dateKey 日终回顾',
+            postCutoffMs: dayWin.endMs,
             dateKey: dateKey,
             candidatesTsv: recapCandidatesTsv.toString(),
             scopedBoardIds: footprintBoardIds.isEmpty
@@ -2107,7 +2172,16 @@ final class DailyCatchupPipeline {
           token.check();
           final cachedPosts = await forum.loadCachedThreadPosts(tid);
           if (cachedPosts.isEmpty) continue;
-          final resolved = resolvePostFloors(cachedPosts);
+          // A metadata lookup or a sync receipt is not a read. Do not
+          // authorize unseen floors, including replies from subsequent days.
+          final rendered = toolset.vfs.renderedPostIds(tid);
+          final resolved = resolvePostFloors(cachedPosts)
+              .where(
+                (e) =>
+                    rendered.contains(e.post.id) &&
+                    e.post.postedAt.millisecondsSinceEpoch <= dayWin.endMs,
+              )
+              .toList();
           if (resolved.isEmpty) continue;
           final allFloors = <int>{for (final e in resolved) e.floor};
           final postIdByFloor = <int, String>{
@@ -2146,6 +2220,7 @@ final class DailyCatchupPipeline {
                 title: prev.title,
                 readCursorFloor: prev.readCursorFloor,
                 afterReplies: prev.afterReplies,
+                fallbackJumpFloor: prev.fallbackJumpFloor,
                 validFloors: <int>{...prev.validFloors, ...allFloors},
                 postIdByFloor: <int, String>{
                   ...prev.postIdByFloor,
@@ -2238,7 +2313,22 @@ final class DailyCatchupPipeline {
         quietReads: quietReads,
         missed: validated.missed,
         tomorrow: validated.tomorrow,
-        dreamProposals: validated.dreamProposals,
+        dreamProposals: memoryProfile.recapProposals(
+          dateKey,
+          allowedRoots == null
+              ? null
+              : (bid) => allowedRoots.contains(forum.catalog.rootOf(bid)),
+          [
+            for (final proposal in validated.dreamProposals)
+              if (eligibleRefs.isNotEmpty &&
+                  (eligibleRefs.length + bouncedReadCount ==
+                          footprints.length ||
+                      eligibleRefs.any(
+                        (ref) => proposal.because.contains('[$ref]'),
+                      )))
+                proposal,
+          ],
+        ),
         generatedAtMs: nowMs,
         runId: runTrace.runId,
         model: request.model,
@@ -2439,9 +2529,7 @@ final class DailyCatchupPipeline {
     }
 
     final boardName = forum.catalog.label(candidate.thread.boardId);
-    final cursorLabel = readCursorFloor != null
-        ? '你读到第 ${math.max(0, readCursorFloor - 1)} 回（#$readCursorFloor）'
-        : '首次看这个帖子';
+    final cursorLabel = _readCursorLabel(readCursorFloor) ?? '首次看这个帖子';
     final opInSelected = selectedFloors.any((e) => e.floor == 1);
     final opExcerpt = opEntry != null && !opInSelected
         ? '#1 ${formatCatchupPostBody(opEntry.post, floorByPostId: floorByPostId)}'
@@ -2614,7 +2702,12 @@ final class DailyCatchupPipeline {
   Future<ReaderMemoryProfile> loadReaderMemoryProfile() async {
     final art = await store.load(forum.siteId, ReaderMemoryProfile.artifactId);
     final raw = art?.payload.readerMemory ?? const ReaderMemoryProfile();
-    return raw.pruneExpired(clock().toUtc().millisecondsSinceEpoch);
+    final now = clock().millisecondsSinceEpoch;
+    final pruned = raw.pruneExpired(now);
+    if (raw.mutedFollows.length != pruned.mutedFollows.length) {
+      return store.editMemory(forum.siteId, now, (current) => current);
+    }
+    return pruned;
   }
 
   Future<ReaderMemoryProfile> saveReaderMemoryProfile(
@@ -2674,10 +2767,11 @@ final class DailyCatchupPipeline {
     if (target == null) {
       return (dailyArtifact: existing, profile: profile);
     }
-    if (accept) {
-      profile = profile.applyProposal(target!, nowMs: nowMs);
-      await saveReaderMemoryProfile(profile);
-    }
+    profile = await store.editMemory(
+      forum.siteId,
+      nowMs,
+      (p) => p.resolveReadProposal(target!, accept, nowMs),
+    );
 
     final updatedArtifact = existing.copyWith(
       payload: existing.payload.copyWith(
@@ -2773,15 +2867,17 @@ final class DailyCatchupPipeline {
         );
       }
       buf.writeln(
-        '\n[近 $lookbackDays 天阅读足迹与单帖有效时长（共 ${recentFootprints.length} 条；<$kBounceReadSecondsThreshold 秒标为秒关）]',
+        '\n[近 $lookbackDays 天阅读足迹与单帖有效时长（共 ${recentFootprints.length} 条；仅自主阅读 1–14 秒标为秒关）]',
       );
-      for (final item in recentFootprints.take(50)) {
+      for (final item
+          in recentFootprints
+              .where((e) => e.fp.intent.interestEvidence || e.fp.intent.bounce)
+              .take(50)) {
         final fp = item.fp;
-        final isBounce =
-            fp.activeSeconds > 0 &&
-            fp.activeSeconds < kBounceReadSecondsThreshold;
+        final intent = fp.intent;
+
         final dwell = fp.activeSeconds > 0
-            ? '停留${_formatDwell(fp.activeSeconds)}${isBounce ? '(秒关)' : ''}'
+            ? '停留${_formatDwell(fp.activeSeconds)}(${intent.label})'
             : '时长未记录';
         buf.writeln('- ${item.dateKey} | $dwell | ${fp.title}');
       }
@@ -2841,7 +2937,25 @@ final class DailyCatchupPipeline {
       if (!validated.ok || validated.profile == null) {
         throw StateError('记忆整理输出校验失败：${validated.error}');
       }
-      final savedProfile = await saveReaderMemoryProfile(validated.profile!);
+      token.check();
+      final hasBounce = recentFootprints.any((e) => e.fp.intent.bounce);
+      final hasPositive =
+          favs.isNotEmpty ||
+          highlights.isNotEmpty ||
+          notes.isNotEmpty ||
+          replies.isNotEmpty ||
+          recentFootprints.any((e) => e.fp.intent.interestEvidence);
+      final savedProfile = await store.editMemory(forum.siteId, nowMs, (
+        latest,
+      ) {
+        final model = validated.profile!;
+        final next = hasPositive ? model : latest;
+        return next
+            .copyWith(
+              muteSignals: hasBounce ? model.muteSignals : latest.muteSignals,
+            )
+            .preserveChoices(latest);
+      });
       onProgress?.call(
         const AiStageProgress(
           stepIndex: 2,
@@ -2907,6 +3021,12 @@ final class DailyCatchupPipeline {
     final count = fp.lastReplyCountSeen;
     return count == null || count < 0 ? null : count + 1;
   }
+
+  static String? _readCursorLabel(int? floor) => switch (floor) {
+    1 => '读到主楼（#1）',
+    final int n when n > 1 => '读到 #$n 楼',
+    _ => null,
+  };
 
   static int? _resolveReadCursorFloor(
     ThreadReadCursor? cursor,

@@ -24,6 +24,7 @@ extension _Workflows on _Trial {
       'question': q,
       if (tid.isNotEmpty) 'tid': tid,
     };
+    CatchupBriefEdition? dailyBrief;
     final sources = <String, Json>{};
     void cite(Iterable<AiCitationSource> list) {
       for (final c in list) {
@@ -72,6 +73,18 @@ extension _Workflows on _Trial {
         }
         check('noDroppedClaims', (brief?.droppedClaims ?? 0) == 0);
         if (brief != null) {
+          dailyBrief = brief;
+          final refs = {for (final r in brief.threadRefs.values) r.threadId: r};
+          for (final e in fields(args['expectedFollowing']).entries) {
+            final tid = e.key;
+            final selected =
+                brief.followUpdates.any((r) => r.threadId == tid) ||
+                brief.quietFollowRefs.any((r) => r.threadId == tid);
+            check(
+              'following.$tid',
+              refs[tid]?.following == e.value && (e.value == true || !selected),
+            );
+          }
           for (final e in brief.threadRefs.entries) {
             sources[e.key] = e.value.toJson();
           }
@@ -93,6 +106,23 @@ extension _Workflows on _Trial {
           ..remove('model')
           ..remove('runId');
         check('noDroppedClaims', recap.droppedClaims == 0);
+        if (args['expectedReadCounts'] case final Map<String, dynamic> counts) {
+          check('bounceCount', recap.bouncedReadCount == counts['bounce']);
+          check('deepCount', recap.deepReadCount == counts['deep']);
+        }
+        if (args['expectedDiscovery'] case final String tid) {
+          final id = 'discovery:$date:$tid';
+          final proposals = recap.dreamProposals.where((p) => p.id == id);
+          final profile = await agent.loadReaderMemoryProfile();
+          check(
+            'discoveryPending',
+            proposals.length == 1 &&
+                proposals.single.isPending &&
+                proposals.single.action == 'add_exploration' &&
+                profile.feedback(tid) == null &&
+                profile.discoveries.any((hit) => hit.id == id && !hit.resolved),
+          );
+        }
         check('dreamCount', recap.dreamProposals.length <= 2);
         check(
           'titleOnly',
@@ -318,11 +348,40 @@ extension _Workflows on _Trial {
           jsonEncode(before.pinnedInterests) ==
               jsonEncode(profile.pinnedInterests),
         );
+        for (final e in fields(args['expectedFeedback']).entries) {
+          check('feedback.${e.key}', profile.feedback(e.key) == e.value);
+        }
+        if (args['protectedOnly'] == true) {
+          for (final field in [
+            'mutedFollows',
+            'muteSignals',
+            'explorationEdges',
+            'stableInterests',
+            'activeQuests',
+          ]) {
+            check(
+              'preserved.$field',
+              jsonEncode(before.toJson()[field]) ==
+                  jsonEncode(profile.toJson()[field]),
+            );
+          }
+        }
         result['structured'] = profile.toJson();
       default:
         throw const FormatException('Unknown workflow');
     }
     collectEvidence(args, result, sources);
+    // Update only after grading this edition. Hydration alone is not coverage.
+    if (dailyBrief != null) {
+      final featured = dailyBrief.featuredByTid;
+      for (final r in dailyBrief.threadRefs.values) {
+        final floor = r.coveredMaxFloor ?? 0;
+        if (featured.containsKey(r.threadId) &&
+            floor > (covered[r.threadId] ?? 0)) {
+          covered[r.threadId] = floor;
+        }
+      }
+    }
     return result;
   }
 

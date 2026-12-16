@@ -39,6 +39,9 @@ extension _Checks on _Trial {
     final step = outcomes.length + 1;
     final tids = <String>{};
     final allowed = effectiveAllowedBoards(args);
+    final cutoff = out['workflow'] == 'recap'
+        ? dayWindowMsForDateKey(args['date'] as String).endMs
+        : null;
     void add(
       String ref,
       String? tid,
@@ -54,6 +57,8 @@ extension _Checks on _Trial {
           ? topic.posts
                 .where(
                   (p) =>
+                      (cutoff == null ||
+                          p.postedAt.millisecondsSinceEpoch <= cutoff) &&
                       (pid == null || p.id == pid) &&
                       (floor == null || p.floor == floor),
                 )
@@ -100,13 +105,6 @@ extension _Checks on _Trial {
         source?['postId'] as String?,
         ref.contains('#') ? int.parse(ref.split('#').last) : null,
       );
-    }
-    if (out['workflow'] == 'daily') {
-      for (final s in sources.values) {
-        if (s['coveredMaxFloor'] case final int floor) {
-          covered[s['threadId'] as String] = floor;
-        }
-      }
     }
     out['refs'] = refs.toList();
     if (out['tid'] case final String id) {

@@ -147,6 +147,79 @@ void main() {
       );
     });
   }
+  test(
+    'daily_read_01_sources checks the same 38 seconds with different entry points',
+    () async {
+      final sample = snapshot
+          .at(snapshot.lastInstant)
+          .values
+          .where((e) => e.summary.boardId == '2' && e.posts.isNotEmpty)
+          .take(3)
+          .toList();
+      final ids = sample.map((e) => e.summary.id).toList();
+      const day = '2026-12-12';
+      await SimulatedForum.run(
+        (world) async {
+          world.remote.offline = true;
+          final cursors = await world.forum.loadThreadReadCursors(ids);
+          final logs = {
+            for (final fp in await world.forum.loadDailyFootprintDetails(day))
+              fp.threadId: fp,
+          };
+          for (final (i, id) in ids.indexed) {
+            expect(cursors[id]!.intent, logs[id]!.intent);
+            expect(cursors[id]!.intent.canFollow, i == 0);
+            expect(cursors[id]!.intent.bounce, isFalse);
+          }
+          final output = validateDailyBriefOutput(
+            rawText:
+                '{"pulse":"本窗动态","follow_updates":[{"ref":"T1","update":"有新进展 [T1#2]"},{"ref":"T2","update":"不合格 [T2#2]"}],"quiet_follows":["T3"]}',
+            threadsByRef: {
+              for (final (i, id) in ids.indexed)
+                'T${i + 1}': BriefThreadInputMeta(
+                  ref: 'T${i + 1}',
+                  threadId: id,
+                  boardId: '2',
+                  title: '选稿测试',
+                  following: cursors[id]!.intent.canFollow,
+                  readCursorFloor: 1,
+                  validFloors: const {2},
+                  fallbackJumpFloor: 2,
+                ),
+            },
+          );
+          expect(output.ok, isTrue, reason: output.error);
+          expect(output.brief!.followUpdates.single.threadId, ids.first);
+          expect(output.brief!.followUpdates.single.jumpFloor, 2);
+          expect(output.brief!.quietFollowRefs, isEmpty);
+        },
+        snapshot: snapshot,
+        persona: PersonaSeed({
+          'reads': [
+            {
+              'tid': ids[0],
+              'date': day,
+              'origin': 'daily_catalog',
+              'activeSeconds': 38,
+            },
+            {
+              'tid': ids[1],
+              'date': day,
+              'origin': 'daily_brief',
+              'activeSeconds': 38,
+            },
+            {
+              'tid': ids[2],
+              'date': day,
+              'origin': 'daily_catalog',
+              'activeSeconds': 38,
+              'fullSeconds': {'daily_catalog': 9, 'daily_brief': 29},
+            },
+          ],
+        }),
+      );
+    },
+  );
   test('offline member nickname from local evidence', () async {
     await SimulatedForum.run((w) async {
       w.remote.offline = true;

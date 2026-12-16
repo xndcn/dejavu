@@ -430,6 +430,9 @@ final class AgentDailyFootprintDetail {
     this.lastReadPostId,
     this.currentReplyCount,
     this.activeSeconds = 0,
+    this.origin = ReadOrigin.feed,
+    this.fullSeconds = '',
+    this.interacted = false,
   });
 
   final String threadId;
@@ -441,6 +444,15 @@ final class AgentDailyFootprintDetail {
   final String? lastReadPostId;
   final int? currentReplyCount;
   final int activeSeconds;
+  final ReadOrigin origin;
+  final String fullSeconds;
+  final bool interacted;
+  ReadIntent get intent => classifyRead(
+    origin: origin,
+    seconds: activeSeconds,
+    fullSeconds: fullSeconds,
+    interacted: interacted,
+  );
 }
 
 abstract class AgentForumContext {
@@ -813,6 +825,10 @@ abstract class AgentForumContext {
           lastOpenedAtMs: openedMs,
           lastReplyCountSeen: r.repliesSeen,
           lastReadPostId: r.source.lastReadPostId,
+          origin: r.source.origin,
+          activeSeconds: r.source.activeSeconds,
+          fullSeconds: r.source.fullSeconds,
+          interacted: r.source.interacted,
           currentReplyCount: meta?.replyCount,
         ),
       );

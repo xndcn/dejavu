@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
+import 'package:ai_core/ai_core.dart' show ReaderMemoryEdits;
+import 'ai_stores.dart';
 import 'collections_store.dart';
 import 'database.dart';
 import 'request_scheduler.dart';
@@ -773,11 +775,28 @@ class ProfileStatsStore {
     return out;
   }
 
-  Future<void> deleteFootprintEntry(String siteId, String threadId) async {
+  Future<void> deleteFootprintEntry(
+    String siteId,
+    String threadId,
+  ) => _db.transaction(() async {
+    await (_db.delete(_db.dailyReadLogTable)
+          ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
+        .go();
+    await DriftLivingArtifactStore(_db).editMemory(
+      siteId,
+      DateTime.now().millisecondsSinceEpoch,
+      (profile) => profile.discoveries.any((e) => e.threadId == threadId)
+          ? profile.copyWith(
+              discoveries: profile.discoveries
+                  .where((e) => e.threadId != threadId)
+                  .toList(),
+            )
+          : profile,
+    );
     await (_db.delete(_db.readStateTable)
           ..where((t) => t.siteId.equals(siteId) & t.threadId.equals(threadId)))
         .go();
-  }
+  });
 
   /// Queries local cache for threads authored by [userId] that I read or cached, plus Buy & Sell signals.
   Future<LocalUserIntersection> loadLocalUserIntersection(

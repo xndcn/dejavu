@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 44)
+        self.assertEqual(len(suite), 47)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -116,6 +116,17 @@ class Checks(unittest.TestCase):
                 for key in fields | checks | {"codeChecks", "syntheticScenario", "cachedThreadIds"}:
                     self.assertNotIn(key, blind)
         self.assertEqual(seen, fields)
+
+    def test_read_intent_packets(self):
+        ids = "daily_read_01_sources,recap_read_01_protected,mem_read_01_explicit"
+        for case in cases("public", ids=ids):
+            with self.subTest(case=case["id"]):
+                bundle = dict(outcome=[], evidencePack=[], remoteCalls=[], transcript=[])
+                data = packet(dict(case=case, bundle=bundle))
+                self.assertEqual(data["task"]["persona"], case["persona"])
+                for key in ("expectedFollowing", "expectedReadCounts", "expectedDiscovery",
+                            "protectedOnly", "expectedFeedback"):
+                    self.assertNotIn(key, json.dumps(data))
 
     def test_guard(self):
         with self.assertRaises(ValueError):

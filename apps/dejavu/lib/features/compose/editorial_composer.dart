@@ -1486,6 +1486,25 @@ class EditorialComposerWorkspaceState
         );
       }
 
+      if (!isNewThread && !isEditPost && mounted) {
+        final tid = widget.threadId ?? result.threadId;
+        final now = ref
+            .read(forumRepositoryProvider)
+            .now
+            .millisecondsSinceEpoch;
+        try {
+          await ref
+              .read(livingArtifactStoreProvider)
+              .editMemory(
+                _siteId,
+                now,
+                (p) => p.muted(tid, now) ? p.setMuted(tid, '', now, false) : p,
+              );
+          if (mounted) ref.read(readerMemoryRevisionProvider.notifier).bump();
+        } catch (_) {
+          /* The remote reply has already succeeded. */
+        }
+      }
       // Persist local Markdown source for lossless future re-editing.
       final activityStore = ref.read(myActivityStoreProvider);
       final savedPid = isEditPost ? _effectiveEditPostId : result.postId;

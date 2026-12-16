@@ -440,11 +440,25 @@ class EditionSource {
     this.excerpt = '',
     this.cached = false,
     this.deltaReplies = 0,
+    this.origin = ReadOrigin.feed,
+    this.fullSeconds = '',
+    this.interacted = false,
+    this.activeSeconds = 0,
     this.lastReadPostId,
   });
   final String threadId, boardId, title, excerpt;
   final bool cached;
   final int deltaReplies;
+  final int activeSeconds;
+  final ReadOrigin origin;
+  final String fullSeconds;
+  final bool interacted;
+  ReadIntent get intent => classifyRead(
+    origin: origin,
+    seconds: activeSeconds,
+    fullSeconds: fullSeconds,
+    interacted: interacted,
+  );
   final String? lastReadPostId;
   Map<String, Object?> toJson() => {
     'id': threadId,
@@ -453,6 +467,10 @@ class EditionSource {
     'excerpt': excerpt,
     'cached': cached,
     'delta': deltaReplies,
+    'origin': origin.wire,
+    'fullSeconds': fullSeconds,
+    'activeSeconds': activeSeconds,
+    'interacted': interacted,
     'post': lastReadPostId,
   };
   factory EditionSource.fromJson(Map<String, dynamic> j) => EditionSource(
@@ -462,6 +480,10 @@ class EditionSource {
     excerpt: j['excerpt'] as String,
     cached: j['cached'] as bool,
     deltaReplies: j['delta'] as int,
+    origin: ReadOrigin.fromWire(j['origin']?.toString()),
+    activeSeconds: (j['activeSeconds'] as num?)?.toInt() ?? 0,
+    fullSeconds: j['fullSeconds']?.toString() ?? '',
+    interacted: j['interacted'] == true,
     lastReadPostId: j['post'] as String?,
   );
 }

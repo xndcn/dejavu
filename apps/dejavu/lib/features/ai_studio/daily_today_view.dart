@@ -11,6 +11,7 @@ import 'daily_streaming.dart';
 import 'daily_window_catalog.dart';
 import 'daily_catchup_card.dart';
 import 'daily_topic_group.dart';
+import 'daily_reading.dart';
 import 'markdown_editorial_view.dart';
 
 /// Renders Today's Catchup view (and read-only editions list for past days' "当天追平" tab, §8.1).
@@ -111,8 +112,27 @@ class _DailyTodayViewState extends State<DailyTodayView> {
   final Set<String> _expandedRestEditions = <String>{};
   final Set<String> _expandedOlderEditions = <String>{};
   bool _legacyExpanded = false;
-  final _catalogs = <String, DailyWindowFilter>{};
+  final _openCatalogs = <String>{};
+  final _savedFilters = <String, ({DailyWindowFilter filter, bool hide})>{};
   final _anchors = <String, GlobalKey>{};
+
+  DailyWindowFilter? _activeFilter(String id) => _openCatalogs.contains(id)
+      ? _savedFilters[id]?.filter ?? DailyWindowFilter.all
+      : null;
+
+  Widget _catalog(
+    CatchupEdition edition,
+    DailyWindowCatalog catalog,
+    DailyWindowFilter initial,
+  ) => DailyWindowCatalogView(
+    key: ValueKey((edition.id, initial, widget.showFreshRequest)),
+    catalog: catalog,
+    initialFilter: initial,
+    initialHide: _savedFilters[edition.id]?.hide ?? false,
+    onChanged: (filter, hide) =>
+        _savedFilters[edition.id] = (filter: filter, hide: hide),
+    onOpen: (r) => _peekRow(edition, r),
+  );
 
   @override
   void didUpdateWidget(DailyTodayView oldWidget) {
@@ -126,7 +146,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
   void _showFresh(CatchupEdition edition) {
     setState(() {
       _expandedOlderEditions.add(edition.id);
-      _catalogs[edition.id] = DailyWindowFilter.fresh;
+      _openCatalogs.add(edition.id);
+      _savedFilters[edition.id] = (
+        filter: DailyWindowFilter.fresh,
+        hide: _savedFilters[edition.id]?.hide ?? false,
+      );
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final target = _anchors[edition.id]?.currentContext;
@@ -142,7 +166,22 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     });
   }
 
-  void _peekRow(CatchupRestRow r) {
+  void _peekRow(CatchupEdition edition, CatchupRestRow r) {
+    final reads = DailyReads.of(context);
+    if (reads != null) {
+      reads.open(
+        DailyPeekContext.issue(
+          edition,
+          r.threadId,
+          r.title,
+          r.boardId,
+          catalog: true,
+        ),
+        r.isNewInWindow ? 1 : null,
+        null,
+      );
+      return;
+    }
     if (widget.onOpenThreadFloor != null) {
       widget.onOpenThreadFloor!(
         r.threadId,
@@ -495,7 +534,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     bool canCollapse = false,
   }) {
     if (edition.isQuiet) {
-      final filter = _catalogs[edition.id];
+      final filter = _activeFilter(edition.id);
       return Container(
         key: Key('catchup_edition_quiet_${edition.id}'),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -523,9 +562,9 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                   key: Key('catchup_rest_toggle_${edition.id}'),
                   onTap: () => setState(() {
                     if (filter == null) {
-                      _catalogs[edition.id] = DailyWindowFilter.all;
+                      _openCatalogs.add(edition.id);
                     } else {
-                      _catalogs.remove(edition.id);
+                      _openCatalogs.remove(edition.id);
                     }
                   }),
                   child: Padding(
@@ -543,12 +582,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 ),
               ),
               if (filter != null)
-                DailyWindowCatalogView(
-                  key: ValueKey((edition.id, filter, widget.showFreshRequest)),
-                  catalog: DailyWindowCatalog(edition),
-                  initialFilter: filter,
-                  onOpen: _peekRow,
-                ),
+                _catalog(edition, DailyWindowCatalog(edition), filter),
             ],
             if (edition.steps.isNotEmpty) ...<Widget>[
               const SizedBox(height: 8),
@@ -607,7 +641,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     final catalog = edition.brief != null && !isLiveStreaming
         ? DailyWindowCatalog(edition)
         : null;
-    final active = _catalogs[edition.id];
+    final active = _activeFilter(edition.id);
     final header = Wrap(
       spacing: 8,
       runSpacing: 4,
@@ -710,12 +744,9 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 selected: active != null,
                 onChange: (show) => setState(() {
                   if (show) {
-                    _catalogs.putIfAbsent(
-                      edition.id,
-                      () => DailyWindowFilter.all,
-                    );
+                    _openCatalogs.add(edition.id);
                   } else {
-                    _catalogs.remove(edition.id);
+                    _openCatalogs.remove(edition.id);
                   }
                 }),
               );
@@ -790,21 +821,28 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         ],
         const SizedBox(height: 12),
         if (active != null && catalog != null)
-          DailyWindowCatalogView(
-            key: ValueKey((edition.id, active, widget.showFreshRequest)),
-            catalog: catalog,
-            initialFilter: active,
-            onOpen: _peekRow,
-          )
+          _catalog(edition, catalog, active)
         else if (edition.brief != null)
           DailyBriefEditionView(
             unfeaturedFresh: catalog?.unfeaturedFresh ?? 0,
             onShowFresh: () => _showFresh(edition),
             brief: edition.brief!,
+            edition: edition,
             isStreaming: isLiveStreaming,
             activeStreamingSection: edition.streamingActiveSection,
             boardLabel: widget.boardLabel,
             onOpenThreadFloor: (tid, title, bid, floor, pid) {
+              final reads = DailyReads.of(context);
+              if (reads != null) {
+                reads.open(
+                  isLiveStreaming
+                      ? DailyPeekContext(tid, title, bid, transient: true)
+                      : DailyPeekContext.issue(edition, tid, title, bid),
+                  floor,
+                  pid,
+                );
+                return;
+              }
               if (widget.onOpenThreadFloor != null) {
                 widget.onOpenThreadFloor!(tid, title, bid, floor, pid);
               } else {

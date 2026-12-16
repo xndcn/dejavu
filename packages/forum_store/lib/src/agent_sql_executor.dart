@@ -556,6 +556,7 @@ class AgentSqlExecutor {
         COALESCE(tm.board_id, '') AS board_id,
         datetime(d.first_opened_at_ms / 1000, 'unixepoch', 'localtime') AS first_opened_at,
         datetime(d.last_opened_at_ms / 1000, 'unixepoch', 'localtime') AS last_opened_at,
+        d.origin AS origin,
         COALESCE(d.active_seconds, 0) AS active_seconds,
         COALESCE(d.last_reply_count_seen, 0) AS last_seen_replies,
         COALESCE(tm.reply_count, 0) AS current_replies,

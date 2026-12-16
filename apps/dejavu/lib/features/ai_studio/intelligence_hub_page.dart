@@ -24,6 +24,7 @@ import 'ai_task_companion_widgets.dart';
 import 'daily_rail_panel.dart';
 import 'daily_recap_view.dart';
 import 'daily_today_view.dart';
+import 'daily_reading.dart';
 import 'reader_memory_sheet.dart';
 
 enum _PastDayTab { recap, catchup }
@@ -68,6 +69,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   ];
 
   _PastDayTab _pastDayTab = _PastDayTab.recap;
+  final Set<String> _discoveryDates = {};
   final Set<String> _datesWithFootprint = <String>{};
   final Map<String, int> _footprintCountByDate = <String, int>{};
   final Set<String> _datesWithRecap = <String>{};
@@ -104,6 +106,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   String? _focusedCardId;
   IntelligenceHubKeyboardHandle? _hubHandle;
 
+  final _readLayer = GlobalKey<DailyReadingLayerState>();
   final ScrollController _bodyScrollController = ScrollController();
   bool _compactChromeCollapsed = false;
   double _lastScrollOffset = 0;
@@ -309,6 +312,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final store = ref.read(livingArtifactStoreProvider);
     final catalog = ref.read(boardCatalogProvider);
     final targetRoot = boardId.isEmpty ? '' : catalog.rootOf(boardId);
+    final memory = (await store.load(
+      repo.siteId,
+      ReaderMemoryProfile.artifactId,
+    ))?.payload.readerMemory;
+    final discoveries = <String>{
+      for (final hit in memory?.discoveries ?? const <SerendipityRead>[])
+        if (!hit.resolved &&
+            memory?.feedback(hit.threadId) == null &&
+            (targetRoot.isEmpty || catalog.rootOf(hit.boardId) == targetRoot))
+          hit.dateKey,
+    };
     final footprintDates = <String>{};
     final footprintCountByDate = <String, int>{};
     final datesWithRecap = <String>{};
@@ -319,9 +333,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     for (final d in _dates.skip(1)) {
       final isYesterday = d == _yesterdayDateKey;
       final reads = await repo.loadDailyReads(d);
+      final metadata = await repo.footprintMetadata(
+        reads.map((r) => r.threadId),
+      );
       var count = 0;
       for (final r in reads) {
-        final meta = await repo.cachedThread(r.threadId);
+        final meta = metadata[r.threadId];
         final bid = meta?.boardId ?? '';
         if (targetRoot.isNotEmpty &&
             (bid.isEmpty || catalog.rootOf(bid) != targetRoot)) {
@@ -360,6 +377,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final dismissed = _readYesterdaySlipDismissed(boardId);
     if (!mounted || epoch != _footprintLoadEpoch) return;
     setState(() {
+      _discoveryDates
+        ..clear()
+        ..addAll(discoveries);
       _datesWithFootprint
         ..clear()
         ..addAll(footprintDates);
@@ -478,11 +498,17 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           : catalog.rootOf(activeBoardId);
       final readRows = await repo.loadDailyReads(dateKey);
       final footprints = <AgentDailyFootprintDetail>[];
+      final interacted = await repo.interactedThreads(
+        readRows.map((e) => e.threadId),
+      );
       final boardIds = <String>{};
       final readTids = <String>{};
       var afterActive = 0;
+      final metadata = await repo.footprintMetadata(
+        readRows.map((r) => r.threadId),
+      );
       for (final row in readRows) {
-        final meta = await repo.cachedThread(row.threadId);
+        final meta = metadata[row.threadId];
         final bid = meta?.boardId ?? '';
         if (targetRoot.isNotEmpty &&
             (bid.isEmpty || catalog.rootOf(bid) != targetRoot)) {
@@ -504,6 +530,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             lastOpenedAtMs: row.lastOpenedAtMs,
             lastReplyCountSeen: row.lastReplyCountSeen,
             lastReadPostId: row.lastReadPostId,
+            origin: ReadOrigin.fromWire(row.origin),
+            fullSeconds: row.fullSeconds,
+            interacted: interacted.contains(row.threadId),
+            activeSeconds: row.activeSeconds,
             currentReplyCount: meta?.replyCount,
           ),
         );
@@ -581,7 +611,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
     if (!mounted || epoch != _loadEpoch) return;
 
-    final hasFootprint = pastStats.footprints.isNotEmpty;
+    final hasFootprint =
+        pastStats.footprints.isNotEmpty ||
+        _discoveryDates.contains(dateKey) ||
+        catchup?.recap != null;
     final hasEditions = (catchup?.editions.isNotEmpty ?? false);
 
     setState(() {
@@ -859,6 +892,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       floor: floor,
       postId: postId,
       sourceLabel: '追平卡 #$floor',
+      daily: DailyPeekContext(
+        card.threadId,
+        card.title,
+        card.boardId,
+        follow: card.following,
+      ),
     );
   }
 
@@ -869,6 +908,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     int? floor,
     String? postId,
     String sourceLabel = 'AI 日报',
+    DailyPeekContext? daily,
   }) {
     unawaited(HapticFeedback.selectionClick());
     unawaited(
@@ -878,6 +918,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         boardId: boardId,
         floor: floor,
         postId: postId,
+        daily: daily,
         sourceLabel: sourceLabel,
       ),
     );
@@ -890,25 +931,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     int? floor,
     String? postId,
     String sourceLabel = 'AI 日报',
+    DailyPeekContext? daily,
   }) async {
-    String? cleanPostId = postId?.trim().isNotEmpty == true
+    final cleanPostId = postId?.trim().isNotEmpty == true
         ? postId!.trim()
         : null;
-    if (cleanPostId == null && floor != null && floor > 0) {
-      try {
-        final cached = await ref
-            .read(forumRepositoryProvider)
-            .loadCachedThreadPosts(threadId);
-        if (cached.isNotEmpty) {
-          for (final resolved in resolvePostFloors(cached)) {
-            if (resolved.floor == floor) {
-              cleanPostId = resolved.post.id;
-              break;
-            }
-          }
-        }
-      } catch (_) {}
-    }
     if (!mounted) return;
     final uri = ref
         .read(forumAdapterProvider)
@@ -931,6 +958,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       context,
       target: target,
       targetFloor: floor,
+      daily: daily ?? DailyPeekContext(threadId, title ?? '', boardId ?? ''),
+      onPeekUndo: (receipt, title) =>
+          _readLayer.currentState?.offer(receipt, title),
       sourceLabel: floor != null ? '$sourceLabel · #$floor' : sourceLabel,
       cachedMeta: realMeta,
       onOpenNestedUrl: (sheetCtx, url, dismissPeek) async {
@@ -949,6 +979,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           mode: ForumLinkOpenMode.peek,
           sourceLabel: '日报速览',
           onOpenThreadOverride: (selection) {
+            if (!mounted) return;
+            _readLayer.currentState?.invalidate(selection.threadId);
             widget.onOpenThread(
               ThreadSelection(
                 threadId: selection.threadId,
@@ -957,6 +989,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 boardId: selection.boardId,
                 replyCount: selection.replyCount,
                 filterAuthorId: selection.filterAuthorId,
+                readOrigin: ReadOrigin.dailyBrief,
                 returnToDaily: true,
                 spotlightOnEnter: selection.spotlightOnEnter,
                 spotlightIsAi: false,
@@ -966,7 +999,9 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         );
       },
       onEnterFullThread: (selection) {
+        if (!mounted) return;
         final isOriginalThread = selection.threadId == threadId;
+        _readLayer.currentState?.invalidate(selection.threadId);
         widget.onOpenThread(
           ThreadSelection(
             threadId: selection.threadId,
@@ -976,6 +1011,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             boardId: selection.boardId ?? (isOriginalThread ? boardId : null),
             replyCount: selection.replyCount,
             filterAuthorId: selection.filterAuthorId,
+            readOrigin: selection.readOrigin,
+            readTopic: selection.readTopic,
             returnToDaily: true,
             spotlightOnEnter: selection.spotlightOnEnter,
             spotlightIsAi: false,
@@ -1039,6 +1076,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     _resolvingDreamProposalIds.add(proposalId);
     final op = _dreamMutationQueue.then((_) async {
       try {
+        if (!mounted) return;
         final currentArtifact = _dailyArtifact;
         if (currentArtifact == null) return;
         final store = ref.read(livingArtifactStoreProvider);
@@ -1062,29 +1100,13 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         ];
         if (target == null) return;
 
-        if (accept) {
-          final memArt = await store.load(
-            _siteId,
-            ReaderMemoryProfile.artifactId,
-          );
-          final prev =
-              memArt?.payload.readerMemory ?? const ReaderMemoryProfile();
-          final nextProfile = prev.applyProposal(target!, nowMs: nowMs);
-          await store.save(
-            LivingArtifact(
-              siteId: _siteId,
-              id: ReaderMemoryProfile.artifactId,
-              kind: LivingArtifactKind.readerMemory,
-              title: '阅读记忆档案',
-              brief: nextProfile.summaryLine,
-              payload: (memArt?.payload ?? const LivingArtifactPayload())
-                  .copyWith(readerMemory: nextProfile),
-              createdAtMs: memArt?.createdAtMs ?? nowMs,
-              updatedAtMs: nowMs,
-            ),
-          );
-          ref.read(readerMemoryRevisionProvider.notifier).bump();
-        }
+        await store.editMemory(
+          _siteId,
+          nowMs,
+          (p) => p.resolveReadProposal(target!, accept, nowMs),
+        );
+        if (!mounted) return;
+        ref.read(readerMemoryRevisionProvider.notifier).bump();
         final updatedRaw = base.copyWith(
           payload: base.payload.copyWith(
             catchup: catchup.copyWith(
@@ -1095,6 +1117,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         );
         await store.save(updatedRaw);
         if (!mounted) return;
+        if (_dailyArtifact?.id != base.id) return;
         final displayArtifact =
             _showingLegacyCompat && _selectedBoardId.isNotEmpty
             ? (updatedRaw.filterLegacyDailyForBoard(
@@ -1293,341 +1316,370 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         (isToday || _pastDayTab == _PastDayTab.recap || editions.isEmpty);
     final showBoardTabs = visibleRoots.length >= 2;
     final effectiveLastEditionToMs = catchup?.lastEditionToMs;
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final profile = DejavuLayoutProfile.of(context);
-        final width = constraints.maxWidth;
-        final isPhoneLandscape = profile.isPhoneLandscape;
-        final isExpanded = width >= 1200 && !isPhoneLandscape;
-        final isCompact = !profile.usesMasterDetail;
-        final hairlinePhase = running
-            ? mapAiRunPhase(dailyTask?.ledger?.phase ?? AiRunPhase.tooling)
-            : (isToday && yesterdayRunning)
-            ? mapAiRunPhase(yesterdayTask?.ledger?.phase ?? AiRunPhase.tooling)
-            : switch (dailyTask?.status) {
-                AiTaskStatus.completed => EditorialAiProgressPhase.completed,
-                AiTaskStatus.failed => EditorialAiProgressPhase.failed,
-                AiTaskStatus.cancelled => EditorialAiProgressPhase.cancelled,
-                _ => EditorialAiProgressPhase.idle,
-              };
-
-        return ColoredBox(
-          color: tokens.bgCanvas,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (isPhoneLandscape)
-                _buildPhoneLandscapeMasthead(
-                  tokens,
-                  type,
-                  roots: visibleRoots,
-                  showBoardTabs: showBoardTabs,
-                  selectedBoardId: selectedBoardId,
-                  selectedDate: selectedDate,
-                  orchestratorState: orchestratorState,
-                  hairlinePhase: hairlinePhase,
-                  running: running,
-                  isToday: isToday,
-                  yesterdayRunning: yesterdayRunning,
-                  dailyTaskId: dailyTaskId,
+    return DailyReadingLayer(
+      key: _readLayer,
+      payload: catchup,
+      footprints: _pastDayLocalStats.footprints,
+      open: (t, floor, pid) => _peekDailyThread(
+        t.tid,
+        title: t.title,
+        boardId: t.board,
+        floor: floor,
+        postId: pid,
+        daily: t,
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final profile = DejavuLayoutProfile.of(context);
+          final width = constraints.maxWidth;
+          final isPhoneLandscape = profile.isPhoneLandscape;
+          final isExpanded = width >= 1200 && !isPhoneLandscape;
+          final isCompact = !profile.usesMasterDetail;
+          final hairlinePhase = running
+              ? mapAiRunPhase(dailyTask?.ledger?.phase ?? AiRunPhase.tooling)
+              : (isToday && yesterdayRunning)
+              ? mapAiRunPhase(
+                  yesterdayTask?.ledger?.phase ?? AiRunPhase.tooling,
                 )
-              else ...<Widget>[
-                _buildMasthead(
-                  tokens,
-                  type,
-                  isCompact: isCompact,
-                  isExpanded: isExpanded,
-                  hairlinePhase: hairlinePhase,
-                  aiSearchRunning: aiSearchTask?.isRunning ?? false,
-                  aiSearchUnread: aiSearchTask?.unreadCompleted ?? false,
-                  latestEdition: livePage ? null : latestEdition,
-                  recap: livePage ? null : dayRecap,
-                ),
-                if (showBoardTabs)
-                  _buildBoardEyebrowStrip(
+              : switch (dailyTask?.status) {
+                  AiTaskStatus.completed => EditorialAiProgressPhase.completed,
+                  AiTaskStatus.failed => EditorialAiProgressPhase.failed,
+                  AiTaskStatus.cancelled => EditorialAiProgressPhase.cancelled,
+                  _ => EditorialAiProgressPhase.idle,
+                };
+
+          return ColoredBox(
+            color: tokens.bgCanvas,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (isPhoneLandscape)
+                  _buildPhoneLandscapeMasthead(
                     tokens,
                     type,
                     roots: visibleRoots,
+                    showBoardTabs: showBoardTabs,
                     selectedBoardId: selectedBoardId,
-                    orchestratorState: orchestratorState,
                     selectedDate: selectedDate,
+                    orchestratorState: orchestratorState,
+                    hairlinePhase: hairlinePhase,
+                    running: running,
+                    isToday: isToday,
+                    yesterdayRunning: yesterdayRunning,
+                    dailyTaskId: dailyTaskId,
+                  )
+                else ...<Widget>[
+                  _buildMasthead(
+                    tokens,
+                    type,
+                    isCompact: isCompact,
+                    isExpanded: isExpanded,
+                    hairlinePhase: hairlinePhase,
+                    aiSearchRunning: aiSearchTask?.isRunning ?? false,
+                    aiSearchUnread: aiSearchTask?.unreadCompleted ?? false,
+                    latestEdition: livePage ? null : latestEdition,
+                    recap: livePage ? null : dayRecap,
                   ),
-              ],
-              if (isPhoneLandscape)
-                () {
-                  final landscapeStrip = running
-                      ? SafeArea(
-                          top: false,
-                          left: false,
-                          right: true,
-                          bottom: false,
-                          child: _buildStickyCompactCatchupBar(
-                            tokens,
-                            type,
-                            running: running,
-                            dailyTask: dailyTask,
-                            lastEditionToMs: effectiveLastEditionToMs,
-                            dailyTaskId: dailyTaskId,
-                          ),
-                        )
-                      : const SizedBox.shrink();
-                  if (MediaQuery.disableAnimationsOf(context)) {
-                    return landscapeStrip;
-                  }
-                  return AnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: landscapeStrip,
-                  );
-                }()
-              else if (isCompact)
-                () {
-                  final compactChrome =
-                      (_compactChromeCollapsed &&
-                          !running &&
-                          !(isToday && yesterdayRunning))
-                      ? const SizedBox.shrink()
-                      : Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: <Widget>[
-                            _buildDateRuler(
+                  if (showBoardTabs)
+                    _buildBoardEyebrowStrip(
+                      tokens,
+                      type,
+                      roots: visibleRoots,
+                      selectedBoardId: selectedBoardId,
+                      orchestratorState: orchestratorState,
+                      selectedDate: selectedDate,
+                    ),
+                ],
+                if (isPhoneLandscape)
+                  () {
+                    final landscapeStrip = running
+                        ? SafeArea(
+                            top: false,
+                            left: false,
+                            right: true,
+                            bottom: false,
+                            child: _buildStickyCompactCatchupBar(
                               tokens,
                               type,
-                              selectedDate: selectedDate,
-                              yesterdayRunning: yesterdayRunning,
-                              isCompact: isCompact,
+                              running: running,
+                              dailyTask: dailyTask,
+                              lastEditionToMs: effectiveLastEditionToMs,
+                              dailyTaskId: dailyTaskId,
                             ),
-                            if (isToday)
-                              _buildStickyCompactCatchupBar(
+                          )
+                        : const SizedBox.shrink();
+                    if (MediaQuery.disableAnimationsOf(context)) {
+                      return landscapeStrip;
+                    }
+                    return AnimatedSize(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: landscapeStrip,
+                    );
+                  }()
+                else if (isCompact)
+                  () {
+                    final compactChrome =
+                        (_compactChromeCollapsed &&
+                            !running &&
+                            !(isToday && yesterdayRunning))
+                        ? const SizedBox.shrink()
+                        : Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: <Widget>[
+                              _buildDateRuler(
                                 tokens,
                                 type,
-                                running: running,
-                                dailyTask: dailyTask,
-                                lastEditionToMs: effectiveLastEditionToMs,
-                                dailyTaskId: dailyTaskId,
+                                selectedDate: selectedDate,
+                                yesterdayRunning: yesterdayRunning,
+                                isCompact: isCompact,
                               ),
-                          ],
-                        );
-                  if (MediaQuery.disableAnimationsOf(context)) {
-                    return compactChrome;
-                  }
-                  return AnimatedSize(
-                    duration: const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    alignment: Alignment.topCenter,
-                    child: compactChrome,
-                  );
-                }()
-              else
-                _buildDateRuler(
-                  tokens,
-                  type,
-                  selectedDate: selectedDate,
-                  yesterdayRunning: yesterdayRunning,
-                  isCompact: isCompact,
-                ),
-              Expanded(
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(
-                      child: NotificationListener<ScrollNotification>(
-                        onNotification: isCompact
-                            ? _handleBodyScrollNotification
-                            : null,
-                        child: SafeArea(
+                              if (isToday)
+                                _buildStickyCompactCatchupBar(
+                                  tokens,
+                                  type,
+                                  running: running,
+                                  dailyTask: dailyTask,
+                                  lastEditionToMs: effectiveLastEditionToMs,
+                                  dailyTaskId: dailyTaskId,
+                                ),
+                            ],
+                          );
+                    if (MediaQuery.disableAnimationsOf(context)) {
+                      return compactChrome;
+                    }
+                    return AnimatedSize(
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.topCenter,
+                      child: compactChrome,
+                    );
+                  }()
+                else
+                  _buildDateRuler(
+                    tokens,
+                    type,
+                    selectedDate: selectedDate,
+                    yesterdayRunning: yesterdayRunning,
+                    isCompact: isCompact,
+                  ),
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Expanded(
+                        child: NotificationListener<ScrollNotification>(
+                          onNotification: isCompact
+                              ? _handleBodyScrollNotification
+                              : null,
+                          child: SafeArea(
+                            top: false,
+                            left: false,
+                            right: !profile.isDesktopPlatform,
+                            bottom: isPhoneLandscape,
+                            child: SingleChildScrollView(
+                              controller: _bodyScrollController,
+                              padding: EdgeInsets.fromLTRB(
+                                isCompact ? 12 : 20,
+                                isPhoneLandscape ? 10 : 14,
+                                isCompact ? 12 : 20,
+                                isCompact ? 88 : (isPhoneLandscape ? 18 : 32),
+                              ),
+                              child: Center(
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 680,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: <Widget>[
+                                      _buildErrorBanners(
+                                        tokens,
+                                        type,
+                                        dailyTask,
+                                        yesterdayTask: isToday
+                                            ? yesterdayTask
+                                            : null,
+                                      ),
+                                      if (isToday)
+                                        DailyTodayView(
+                                          key: ValueKey<String>(
+                                            'daily_today_${selectedDate}_$selectedBoardId',
+                                          ),
+                                          editions: editions,
+                                          dismissedCardIds:
+                                              catchup?.dismissedCardIds ??
+                                              const <String>{},
+                                          preOpenSeenUpToMs: _preOpenSeenUpToMs,
+                                          localActiveCount: _localActiveCount,
+                                          localNewCount: _localNewCount,
+                                          nowMs: widget
+                                              .clock()
+                                              .millisecondsSinceEpoch,
+                                          showFreshRequest: _showFreshRequest,
+                                          lastEditionToMs:
+                                              effectiveLastEditionToMs,
+                                          showCatchupBar: true,
+                                          stickyCatchupBarExternallyRendered:
+                                              isCompact || isPhoneLandscape,
+                                          topInsertBanner: _buildYesterdaySlip(
+                                            tokens,
+                                            type,
+                                            yesterdayRunning: yesterdayRunning,
+                                            yesterdayTask: yesterdayTask,
+                                            yesterdayTaskId: yesterdayTaskId,
+                                          ),
+                                          running: running,
+                                          stageProgress:
+                                              dailyTask?.stageProgress,
+                                          stepLedger: dailyTask?.ledger,
+                                          elapsedMs: dailyTask == null
+                                              ? 0
+                                              : dailyTask.liveElapsedMs(
+                                                  DateTime.now()
+                                                      .toUtc()
+                                                      .millisecondsSinceEpoch,
+                                                ),
+                                          streamingEdition: dailyTask
+                                              ?.streamingCatchupEdition,
+                                          legacyEntries:
+                                              _dailyArtifact
+                                                  ?.payload
+                                                  .timelineEntries ??
+                                              const <TimelineDeltaEntry>[],
+                                          focusedCardId: _focusedCardId,
+                                          developerMode: devMode,
+                                          currentMaxFloorByTid:
+                                              _currentMaxFloorByTid,
+                                          invalidatedCardIds:
+                                              _invalidatedCardIds,
+                                          regeneratingCardIds:
+                                              _regeneratingCardIds,
+                                          boardLabel: catalog.label,
+                                          onTriggerCatchup: _triggerDailyRun,
+                                          onStopCatchup: () => ref
+                                              .read(
+                                                aiTaskOrchestratorProvider
+                                                    .notifier,
+                                              )
+                                              .cancel(dailyTaskId),
+                                          onSkipTool: (tool) => ref
+                                              .read(
+                                                aiTaskOrchestratorProvider
+                                                    .notifier,
+                                              )
+                                              .requestSkipTool(
+                                                dailyTaskId,
+                                                tool,
+                                              ),
+                                          onDiscardPartialEdition:
+                                              _discardPartialEdition,
+                                          onJumpFloor: _jumpToCardFloor,
+                                          onOpenThread: (tid, title, bid) =>
+                                              _peekDailyThread(
+                                                tid,
+                                                title: title,
+                                                boardId: bid,
+                                                sourceLabel: '今日追平',
+                                              ),
+                                          onOpenThreadFloor:
+                                              (tid, title, bid, floor, pid) =>
+                                                  _peekDailyThread(
+                                                    tid,
+                                                    title: title,
+                                                    boardId: bid,
+                                                    floor: floor,
+                                                    postId: pid,
+                                                    sourceLabel: '今日追平',
+                                                  ),
+                                          onToggleDismiss: _toggleCardDismissed,
+                                          onRegenerateCard: (card) {
+                                            final owner = editions
+                                                .where(
+                                                  (ed) => ed.cards.any(
+                                                    (c) => c.id == card.id,
+                                                  ),
+                                                )
+                                                .firstOrNull;
+                                            if (owner != null) {
+                                              unawaited(
+                                                _regenerateCard(owner, card),
+                                              );
+                                            }
+                                          },
+                                          onPreviewFloor: _previewFloorText,
+                                          onInspectRunId: _openRunInspector,
+                                        )
+                                      else
+                                        _buildPastDayBody(
+                                          tokens,
+                                          type,
+                                          dateKey: selectedDate,
+                                          editions: editions,
+                                          recap: dayRecap,
+                                          running: running,
+                                          dailyTask: dailyTask,
+                                          dailyTaskId: dailyTaskId,
+                                          devMode: devMode,
+                                          catalog: catalog,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (isExpanded)
+                        SafeArea(
                           top: false,
                           left: false,
                           right: !profile.isDesktopPlatform,
-                          bottom: isPhoneLandscape,
-                          child: SingleChildScrollView(
-                            controller: _bodyScrollController,
-                            padding: EdgeInsets.fromLTRB(
-                              isCompact ? 12 : 20,
-                              isPhoneLandscape ? 10 : 14,
-                              isCompact ? 12 : 20,
-                              isCompact ? 88 : (isPhoneLandscape ? 18 : 32),
-                            ),
-                            child: Center(
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 680,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: <Widget>[
-                                    _buildErrorBanners(
-                                      tokens,
-                                      type,
-                                      dailyTask,
-                                      yesterdayTask: isToday
-                                          ? yesterdayTask
-                                          : null,
+                          bottom: !profile.isDesktopPlatform,
+                          child: DailyRailPanel(
+                            onShowFresh: () =>
+                                setState(() => _showFreshRequest++),
+                            onOpenFresh: (r) => _peekDailyThread(
+                              r.threadId,
+                              daily: latestEdition == null
+                                  ? null
+                                  : DailyPeekContext.issue(
+                                      latestEdition,
+                                      r.threadId,
+                                      r.title,
+                                      r.boardId,
+                                      catalog: true,
                                     ),
-                                    if (isToday)
-                                      DailyTodayView(
-                                        key: ValueKey<String>(
-                                          'daily_today_${selectedDate}_$selectedBoardId',
-                                        ),
-                                        editions: editions,
-                                        dismissedCardIds:
-                                            catchup?.dismissedCardIds ??
-                                            const <String>{},
-                                        preOpenSeenUpToMs: _preOpenSeenUpToMs,
-                                        localActiveCount: _localActiveCount,
-                                        localNewCount: _localNewCount,
-                                        nowMs: widget
-                                            .clock()
-                                            .millisecondsSinceEpoch,
-                                        showFreshRequest: _showFreshRequest,
-                                        lastEditionToMs:
-                                            effectiveLastEditionToMs,
-                                        showCatchupBar: true,
-                                        stickyCatchupBarExternallyRendered:
-                                            isCompact || isPhoneLandscape,
-                                        topInsertBanner: _buildYesterdaySlip(
-                                          tokens,
-                                          type,
-                                          yesterdayRunning: yesterdayRunning,
-                                          yesterdayTask: yesterdayTask,
-                                          yesterdayTaskId: yesterdayTaskId,
-                                        ),
-                                        running: running,
-                                        stageProgress: dailyTask?.stageProgress,
-                                        stepLedger: dailyTask?.ledger,
-                                        elapsedMs: dailyTask == null
-                                            ? 0
-                                            : dailyTask.liveElapsedMs(
-                                                DateTime.now()
-                                                    .toUtc()
-                                                    .millisecondsSinceEpoch,
-                                              ),
-                                        streamingEdition:
-                                            dailyTask?.streamingCatchupEdition,
-                                        legacyEntries:
-                                            _dailyArtifact
-                                                ?.payload
-                                                .timelineEntries ??
-                                            const <TimelineDeltaEntry>[],
-                                        focusedCardId: _focusedCardId,
-                                        developerMode: devMode,
-                                        currentMaxFloorByTid:
-                                            _currentMaxFloorByTid,
-                                        invalidatedCardIds: _invalidatedCardIds,
-                                        regeneratingCardIds:
-                                            _regeneratingCardIds,
-                                        boardLabel: catalog.label,
-                                        onTriggerCatchup: _triggerDailyRun,
-                                        onStopCatchup: () => ref
-                                            .read(
-                                              aiTaskOrchestratorProvider
-                                                  .notifier,
-                                            )
-                                            .cancel(dailyTaskId),
-                                        onSkipTool: (tool) => ref
-                                            .read(
-                                              aiTaskOrchestratorProvider
-                                                  .notifier,
-                                            )
-                                            .requestSkipTool(dailyTaskId, tool),
-                                        onDiscardPartialEdition:
-                                            _discardPartialEdition,
-                                        onJumpFloor: _jumpToCardFloor,
-                                        onOpenThread: (tid, title, bid) =>
-                                            _peekDailyThread(
-                                              tid,
-                                              title: title,
-                                              boardId: bid,
-                                              sourceLabel: '今日追平',
-                                            ),
-                                        onOpenThreadFloor:
-                                            (tid, title, bid, floor, pid) =>
-                                                _peekDailyThread(
-                                                  tid,
-                                                  title: title,
-                                                  boardId: bid,
-                                                  floor: floor,
-                                                  postId: pid,
-                                                  sourceLabel: '今日追平',
-                                                ),
-                                        onToggleDismiss: _toggleCardDismissed,
-                                        onRegenerateCard: (card) {
-                                          final owner = editions
-                                              .where(
-                                                (ed) => ed.cards.any(
-                                                  (c) => c.id == card.id,
-                                                ),
-                                              )
-                                              .firstOrNull;
-                                          if (owner != null) {
-                                            unawaited(
-                                              _regenerateCard(owner, card),
-                                            );
-                                          }
-                                        },
-                                        onPreviewFloor: _previewFloorText,
-                                        onInspectRunId: _openRunInspector,
-                                      )
-                                    else
-                                      _buildPastDayBody(
-                                        tokens,
-                                        type,
-                                        dateKey: selectedDate,
-                                        editions: editions,
-                                        recap: dayRecap,
-                                        running: running,
-                                        dailyTask: dailyTask,
-                                        dailyTaskId: dailyTaskId,
-                                        devMode: devMode,
-                                        catalog: catalog,
-                                      ),
-                                  ],
-                                ),
-                              ),
+                              title: r.title,
+                              boardId: r.boardId,
+                              floor: 1,
                             ),
+                            streaming: livePage,
+                            latestEdition: livePage
+                                ? dailyTask?.streamingCatchupEdition
+                                : latestEdition,
+                            recap: livePage
+                                ? dailyTask?.streamingRecap
+                                : dayRecap,
+                            preferRecap:
+                                !isToday && _pastDayTab == _PastDayTab.recap,
+                            boardLabel: catalog.label,
+                            developerMode: devMode,
+                            onInspectRunId: _openRunInspector,
                           ),
                         ),
-                      ),
-                    ),
-                    if (isExpanded)
-                      SafeArea(
-                        top: false,
-                        left: false,
-                        right: !profile.isDesktopPlatform,
-                        bottom: !profile.isDesktopPlatform,
-                        child: DailyRailPanel(
-                          onShowFresh: () =>
-                              setState(() => _showFreshRequest++),
-                          onOpenFresh: (r) => _peekDailyThread(
-                            r.threadId,
-                            title: r.title,
-                            boardId: r.boardId,
-                            floor: 1,
-                          ),
-                          streaming: livePage,
-                          latestEdition: livePage
-                              ? dailyTask?.streamingCatchupEdition
-                              : latestEdition,
-                          recap: livePage
-                              ? dailyTask?.streamingRecap
-                              : dayRecap,
-                          preferRecap:
-                              !isToday && _pastDayTab == _PastDayTab.recap,
-                          boardLabel: catalog.label,
-                          developerMode: devMode,
-                          onInspectRunId: _openRunInspector,
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
-          ),
-        );
-      },
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -2433,6 +2485,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         .where(
           (d) =>
               _datesWithFootprint.contains(d) ||
+              _discoveryDates.contains(d) ||
               _datesWithRecap.contains(d) ||
               _datesWithEditions.contains(d),
         )
@@ -3217,7 +3270,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required bool devMode,
     required BoardCatalog catalog,
   }) {
-    final hasFootprint = _pastDayLocalStats.footprints.isNotEmpty;
+    final hasFootprint =
+        _pastDayLocalStats.footprints.isNotEmpty ||
+        _discoveryDates.contains(dateKey) ||
+        recap != null;
     final hasEditions = editions.isNotEmpty;
     final legacyEntries =
         _dailyArtifact?.payload.timelineEntries ?? const <TimelineDeltaEntry>[];
@@ -3321,6 +3377,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               floor: floor,
               postId: pid,
               sourceLabel: '昨日回顾',
+              daily: DailyPeekContext(
+                tid,
+                title,
+                bid,
+                edition: dateKey,
+                transient: running,
+                origin:
+                    !running &&
+                        (recap?.missed.any(
+                              (e) => e.threadId == tid && e.isSerendipity,
+                            ) ??
+                            false)
+                    ? ReadOrigin.dailySerendipity
+                    : ReadOrigin.dailyBrief,
+              ),
             ),
             onResolveDreamProposal: (pid, accept) =>
                 unawaited(_resolveDreamProposal(pid, accept)),

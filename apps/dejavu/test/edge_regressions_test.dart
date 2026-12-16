@@ -323,7 +323,11 @@ void main() {
           expect(tester.takeException(), isNull);
         }
 
-        await choose('隐藏已入选简报');
+        final hide = find.byKey(const Key('daily_hide_featured'));
+        await tester.ensureVisible(hide);
+        await tester.tap(hide);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
         expect(fresh, findsNothing);
         expect(find.text('此分类下的帖子都已入选简报'), findsOneWidget);
         await choose('显示已入选');

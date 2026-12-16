@@ -91,3 +91,5 @@
 - 淘汰的页计数上界包含 AI、搜索索引等其他表。总库超过 200 MiB 时仍会执行一次精确扫描；可改为维护运行计数。
 - 「日报」页首帧前串行加载 13 天足迹、逐卡全帖读取用于失效判定；收藏页首次 `build()` 同时打开两个 Tab 的 6 个流；「我的发言」页同时启动 4 个流和 2 次同步；列表 `build()` 订阅整个 `aiTaskOrchestratorProvider`，导致每次日报预览更新都重排合并列表。以上为首轮代码审计的发现，尚未逐一复核，按本文红线排期处理。
 - 微图首次分析预热在 JIT 下约 500 ms（切片执行，不产生长帧）。若需更快，可把与视频元数据无关的文本统计移入 Isolate。
+
+[日报批量订阅](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart)在 runWhenIdle 按保存的 payload 去重，稳定集合复用订阅，分批最多 800 个 tid。只投影最后活跃时间，速览进度由局部监听绘制。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

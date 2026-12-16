@@ -71,3 +71,5 @@
 [EditorialComposerToolbar](../../packages/dejavu_ui/lib/src/composer_primitives.dart) 接受可选的 `onToggleAi`、`aiActive` 和 `aiAvailable`。回调存在时固定配图与星芒操作，长格式条独立横滚。AI 入口使用 `accentAiSoft`、`accentAiBorder` 与 `accentAi`，紧凑或可用宽度不足 520 时只保留星芒和提示。底栏保持发布声道。[三主题、320dp 和 1.5 倍字号回归](../../packages/dejavu_ui/test/composer_primitives_test.dart)
 
 [双行输入坞](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 采用 `bgCanvas`、`rMd` 和聚焦时的 `accentAi` 细框。指令与底行动作用一根发丝线分隔。窄屏优先保留动作文字、思考深度与发送区。校样和净稿用下划线表示当前视图，新增与删除只在[正文](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart)内分别标注正向与危险语义色，并以删除线区分。原有社区发布栏不添加 AI 操作。
+
+[AiCitationChip](../../packages/dejavu_ui/lib/src/primitives.dart) 的 muted 使用 bgSubtle、borderSubtle、inkMuted，不判断业务读态。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

@@ -42,3 +42,5 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 新增或修改 AI 功能时必须[同步 AI Eval](ai-evals.md#ai-功能变更要求)。Python 依赖仅用于显式实验，Dart 自检随 app 测试自动运行。根开发依赖 http 用于观测生产模型请求的有限参数，enough_convert 用于复核论坛标题的 GBK 兼容性。
 
 调试导出复用应用层的 [4d4y-snapshot-v1 编解码](../../apps/dejavu/lib/core/debug/forum_snapshot/)，原工具文件保持重导出。应用直接依赖工作区已有的 drift 用于本地关联行读取，无 Schema 变更。
+
+[阅读判定](../../packages/forum_core/lib/src/read_origin.dart)位于纯 Dart 核心，Drift 保留逐日证据，UI 只接收判定和语义色。[迁移](storage.md#schema-v26--日报阅读与撤销)[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

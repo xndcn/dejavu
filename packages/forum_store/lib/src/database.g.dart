@@ -3288,6 +3288,55 @@ class $ReadStateTableTable extends ReadStateTable
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $ReadStateTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('feed'),
+  );
+  static const VerificationMeta _fullSecondsMeta = const VerificationMeta(
+    'fullSeconds',
+  );
+  @override
+  late final GeneratedColumn<String> fullSeconds = GeneratedColumn<String>(
+    'full_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _markedUnreadMeta = const VerificationMeta(
+    'markedUnread',
+  );
+  @override
+  late final GeneratedColumn<bool> markedUnread = GeneratedColumn<bool>(
+    'marked_unread',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("marked_unread" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _readVersionMeta = const VerificationMeta(
+    'readVersion',
+  );
+  @override
+  late final GeneratedColumn<int> readVersion = GeneratedColumn<int>(
+    'read_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
   @override
   late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
@@ -3387,6 +3436,10 @@ class $ReadStateTableTable extends ReadStateTable
   );
   @override
   List<GeneratedColumn> get $columns => [
+    origin,
+    fullSeconds,
+    markedUnread,
+    readVersion,
     siteId,
     threadId,
     lastReadPostId,
@@ -3409,6 +3462,39 @@ class $ReadStateTableTable extends ReadStateTable
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    }
+    if (data.containsKey('full_seconds')) {
+      context.handle(
+        _fullSecondsMeta,
+        fullSeconds.isAcceptableOrUnknown(
+          data['full_seconds']!,
+          _fullSecondsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('marked_unread')) {
+      context.handle(
+        _markedUnreadMeta,
+        markedUnread.isAcceptableOrUnknown(
+          data['marked_unread']!,
+          _markedUnreadMeta,
+        ),
+      );
+    }
+    if (data.containsKey('read_version')) {
+      context.handle(
+        _readVersionMeta,
+        readVersion.isAcceptableOrUnknown(
+          data['read_version']!,
+          _readVersionMeta,
+        ),
+      );
+    }
     if (data.containsKey('site_id')) {
       context.handle(
         _siteIdMeta,
@@ -3499,6 +3585,22 @@ class $ReadStateTableTable extends ReadStateTable
   ReadStateRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return ReadStateRow(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      fullSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}full_seconds'],
+      )!,
+      markedUnread: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}marked_unread'],
+      )!,
+      readVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_version'],
+      )!,
       siteId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}site_id'],
@@ -3545,6 +3647,10 @@ class $ReadStateTableTable extends ReadStateTable
 }
 
 class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
+  final String origin;
+  final String fullSeconds;
+  final bool markedUnread;
+  final int readVersion;
   final String siteId;
   final String threadId;
   final String? lastReadPostId;
@@ -3555,6 +3661,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   final String? lastTailPostId;
   final int activeSeconds;
   const ReadStateRow({
+    required this.origin,
+    required this.fullSeconds,
+    required this.markedUnread,
+    required this.readVersion,
     required this.siteId,
     required this.threadId,
     this.lastReadPostId,
@@ -3568,6 +3678,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['full_seconds'] = Variable<String>(fullSeconds);
+    map['marked_unread'] = Variable<bool>(markedUnread);
+    map['read_version'] = Variable<int>(readVersion);
     map['site_id'] = Variable<String>(siteId);
     map['thread_id'] = Variable<String>(threadId);
     if (!nullToAbsent || lastReadPostId != null) {
@@ -3592,6 +3706,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
 
   ReadStateTableCompanion toCompanion(bool nullToAbsent) {
     return ReadStateTableCompanion(
+      origin: Value(origin),
+      fullSeconds: Value(fullSeconds),
+      markedUnread: Value(markedUnread),
+      readVersion: Value(readVersion),
       siteId: Value(siteId),
       threadId: Value(threadId),
       lastReadPostId: lastReadPostId == null && nullToAbsent
@@ -3620,6 +3738,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return ReadStateRow(
+      origin: serializer.fromJson<String>(json['origin']),
+      fullSeconds: serializer.fromJson<String>(json['fullSeconds']),
+      markedUnread: serializer.fromJson<bool>(json['markedUnread']),
+      readVersion: serializer.fromJson<int>(json['readVersion']),
       siteId: serializer.fromJson<String>(json['siteId']),
       threadId: serializer.fromJson<String>(json['threadId']),
       lastReadPostId: serializer.fromJson<String?>(json['lastReadPostId']),
@@ -3635,6 +3757,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'fullSeconds': serializer.toJson<String>(fullSeconds),
+      'markedUnread': serializer.toJson<bool>(markedUnread),
+      'readVersion': serializer.toJson<int>(readVersion),
       'siteId': serializer.toJson<String>(siteId),
       'threadId': serializer.toJson<String>(threadId),
       'lastReadPostId': serializer.toJson<String?>(lastReadPostId),
@@ -3648,6 +3774,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   }
 
   ReadStateRow copyWith({
+    String? origin,
+    String? fullSeconds,
+    bool? markedUnread,
+    int? readVersion,
     String? siteId,
     String? threadId,
     Value<String?> lastReadPostId = const Value.absent(),
@@ -3658,6 +3788,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
     Value<String?> lastTailPostId = const Value.absent(),
     int? activeSeconds,
   }) => ReadStateRow(
+    origin: origin ?? this.origin,
+    fullSeconds: fullSeconds ?? this.fullSeconds,
+    markedUnread: markedUnread ?? this.markedUnread,
+    readVersion: readVersion ?? this.readVersion,
     siteId: siteId ?? this.siteId,
     threadId: threadId ?? this.threadId,
     lastReadPostId: lastReadPostId.present
@@ -3678,6 +3812,16 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   );
   ReadStateRow copyWithCompanion(ReadStateTableCompanion data) {
     return ReadStateRow(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      fullSeconds: data.fullSeconds.present
+          ? data.fullSeconds.value
+          : this.fullSeconds,
+      markedUnread: data.markedUnread.present
+          ? data.markedUnread.value
+          : this.markedUnread,
+      readVersion: data.readVersion.present
+          ? data.readVersion.value
+          : this.readVersion,
       siteId: data.siteId.present ? data.siteId.value : this.siteId,
       threadId: data.threadId.present ? data.threadId.value : this.threadId,
       lastReadPostId: data.lastReadPostId.present
@@ -3707,6 +3851,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   @override
   String toString() {
     return (StringBuffer('ReadStateRow(')
+          ..write('origin: $origin, ')
+          ..write('fullSeconds: $fullSeconds, ')
+          ..write('markedUnread: $markedUnread, ')
+          ..write('readVersion: $readVersion, ')
           ..write('siteId: $siteId, ')
           ..write('threadId: $threadId, ')
           ..write('lastReadPostId: $lastReadPostId, ')
@@ -3722,6 +3870,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
 
   @override
   int get hashCode => Object.hash(
+    origin,
+    fullSeconds,
+    markedUnread,
+    readVersion,
     siteId,
     threadId,
     lastReadPostId,
@@ -3736,6 +3888,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is ReadStateRow &&
+          other.origin == this.origin &&
+          other.fullSeconds == this.fullSeconds &&
+          other.markedUnread == this.markedUnread &&
+          other.readVersion == this.readVersion &&
           other.siteId == this.siteId &&
           other.threadId == this.threadId &&
           other.lastReadPostId == this.lastReadPostId &&
@@ -3748,6 +3904,10 @@ class ReadStateRow extends DataClass implements Insertable<ReadStateRow> {
 }
 
 class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
+  final Value<String> origin;
+  final Value<String> fullSeconds;
+  final Value<bool> markedUnread;
+  final Value<int> readVersion;
   final Value<String> siteId;
   final Value<String> threadId;
   final Value<String?> lastReadPostId;
@@ -3759,6 +3919,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   final Value<int> activeSeconds;
   final Value<int> rowid;
   const ReadStateTableCompanion({
+    this.origin = const Value.absent(),
+    this.fullSeconds = const Value.absent(),
+    this.markedUnread = const Value.absent(),
+    this.readVersion = const Value.absent(),
     this.siteId = const Value.absent(),
     this.threadId = const Value.absent(),
     this.lastReadPostId = const Value.absent(),
@@ -3771,6 +3935,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     this.rowid = const Value.absent(),
   });
   ReadStateTableCompanion.insert({
+    this.origin = const Value.absent(),
+    this.fullSeconds = const Value.absent(),
+    this.markedUnread = const Value.absent(),
+    this.readVersion = const Value.absent(),
     required String siteId,
     required String threadId,
     this.lastReadPostId = const Value.absent(),
@@ -3785,6 +3953,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
        threadId = Value(threadId),
        lastOpenedAtMs = Value(lastOpenedAtMs);
   static Insertable<ReadStateRow> custom({
+    Expression<String>? origin,
+    Expression<String>? fullSeconds,
+    Expression<bool>? markedUnread,
+    Expression<int>? readVersion,
     Expression<String>? siteId,
     Expression<String>? threadId,
     Expression<String>? lastReadPostId,
@@ -3797,6 +3969,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (fullSeconds != null) 'full_seconds': fullSeconds,
+      if (markedUnread != null) 'marked_unread': markedUnread,
+      if (readVersion != null) 'read_version': readVersion,
       if (siteId != null) 'site_id': siteId,
       if (threadId != null) 'thread_id': threadId,
       if (lastReadPostId != null) 'last_read_post_id': lastReadPostId,
@@ -3812,6 +3988,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   }
 
   ReadStateTableCompanion copyWith({
+    Value<String>? origin,
+    Value<String>? fullSeconds,
+    Value<bool>? markedUnread,
+    Value<int>? readVersion,
     Value<String>? siteId,
     Value<String>? threadId,
     Value<String?>? lastReadPostId,
@@ -3824,6 +4004,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
     Value<int>? rowid,
   }) {
     return ReadStateTableCompanion(
+      origin: origin ?? this.origin,
+      fullSeconds: fullSeconds ?? this.fullSeconds,
+      markedUnread: markedUnread ?? this.markedUnread,
+      readVersion: readVersion ?? this.readVersion,
       siteId: siteId ?? this.siteId,
       threadId: threadId ?? this.threadId,
       lastReadPostId: lastReadPostId ?? this.lastReadPostId,
@@ -3840,6 +4024,18 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (fullSeconds.present) {
+      map['full_seconds'] = Variable<String>(fullSeconds.value);
+    }
+    if (markedUnread.present) {
+      map['marked_unread'] = Variable<bool>(markedUnread.value);
+    }
+    if (readVersion.present) {
+      map['read_version'] = Variable<int>(readVersion.value);
+    }
     if (siteId.present) {
       map['site_id'] = Variable<String>(siteId.value);
     }
@@ -3876,6 +4072,10 @@ class ReadStateTableCompanion extends UpdateCompanion<ReadStateRow> {
   @override
   String toString() {
     return (StringBuffer('ReadStateTableCompanion(')
+          ..write('origin: $origin, ')
+          ..write('fullSeconds: $fullSeconds, ')
+          ..write('markedUnread: $markedUnread, ')
+          ..write('readVersion: $readVersion, ')
           ..write('siteId: $siteId, ')
           ..write('threadId: $threadId, ')
           ..write('lastReadPostId: $lastReadPostId, ')
@@ -7522,6 +7722,40 @@ class $DailyReadLogTableTable extends DailyReadLogTable
   final GeneratedDatabase attachedDatabase;
   final String? _alias;
   $DailyReadLogTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('feed'),
+  );
+  static const VerificationMeta _fullSecondsMeta = const VerificationMeta(
+    'fullSeconds',
+  );
+  @override
+  late final GeneratedColumn<String> fullSeconds = GeneratedColumn<String>(
+    'full_seconds',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
+  static const VerificationMeta _readVersionMeta = const VerificationMeta(
+    'readVersion',
+  );
+  @override
+  late final GeneratedColumn<int> readVersion = GeneratedColumn<int>(
+    'read_version',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
   @override
   late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
@@ -7610,6 +7844,9 @@ class $DailyReadLogTableTable extends DailyReadLogTable
   );
   @override
   List<GeneratedColumn> get $columns => [
+    origin,
+    fullSeconds,
+    readVersion,
     siteId,
     dateKey,
     threadId,
@@ -7631,6 +7868,30 @@ class $DailyReadLogTableTable extends DailyReadLogTable
   }) {
     final context = VerificationContext();
     final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    }
+    if (data.containsKey('full_seconds')) {
+      context.handle(
+        _fullSecondsMeta,
+        fullSeconds.isAcceptableOrUnknown(
+          data['full_seconds']!,
+          _fullSecondsMeta,
+        ),
+      );
+    }
+    if (data.containsKey('read_version')) {
+      context.handle(
+        _readVersionMeta,
+        readVersion.isAcceptableOrUnknown(
+          data['read_version']!,
+          _readVersionMeta,
+        ),
+      );
+    }
     if (data.containsKey('site_id')) {
       context.handle(
         _siteIdMeta,
@@ -7713,6 +7974,18 @@ class $DailyReadLogTableTable extends DailyReadLogTable
   DailyReadLogRow map(Map<String, dynamic> data, {String? tablePrefix}) {
     final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
     return DailyReadLogRow(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      fullSeconds: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}full_seconds'],
+      )!,
+      readVersion: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}read_version'],
+      )!,
       siteId: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}site_id'],
@@ -7755,6 +8028,9 @@ class $DailyReadLogTableTable extends DailyReadLogTable
 }
 
 class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
+  final String origin;
+  final String fullSeconds;
+  final int readVersion;
   final String siteId;
   final String dateKey;
   final String threadId;
@@ -7764,6 +8040,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   final String? lastReadPostId;
   final int activeSeconds;
   const DailyReadLogRow({
+    required this.origin,
+    required this.fullSeconds,
+    required this.readVersion,
     required this.siteId,
     required this.dateKey,
     required this.threadId,
@@ -7776,6 +8055,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['full_seconds'] = Variable<String>(fullSeconds);
+    map['read_version'] = Variable<int>(readVersion);
     map['site_id'] = Variable<String>(siteId);
     map['date_key'] = Variable<String>(dateKey);
     map['thread_id'] = Variable<String>(threadId);
@@ -7793,6 +8075,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
 
   DailyReadLogTableCompanion toCompanion(bool nullToAbsent) {
     return DailyReadLogTableCompanion(
+      origin: Value(origin),
+      fullSeconds: Value(fullSeconds),
+      readVersion: Value(readVersion),
       siteId: Value(siteId),
       dateKey: Value(dateKey),
       threadId: Value(threadId),
@@ -7814,6 +8099,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   }) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return DailyReadLogRow(
+      origin: serializer.fromJson<String>(json['origin']),
+      fullSeconds: serializer.fromJson<String>(json['fullSeconds']),
+      readVersion: serializer.fromJson<int>(json['readVersion']),
       siteId: serializer.fromJson<String>(json['siteId']),
       dateKey: serializer.fromJson<String>(json['dateKey']),
       threadId: serializer.fromJson<String>(json['threadId']),
@@ -7828,6 +8116,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   Map<String, dynamic> toJson({ValueSerializer? serializer}) {
     serializer ??= driftRuntimeOptions.defaultSerializer;
     return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'fullSeconds': serializer.toJson<String>(fullSeconds),
+      'readVersion': serializer.toJson<int>(readVersion),
       'siteId': serializer.toJson<String>(siteId),
       'dateKey': serializer.toJson<String>(dateKey),
       'threadId': serializer.toJson<String>(threadId),
@@ -7840,6 +8131,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   }
 
   DailyReadLogRow copyWith({
+    String? origin,
+    String? fullSeconds,
+    int? readVersion,
     String? siteId,
     String? dateKey,
     String? threadId,
@@ -7849,6 +8143,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
     Value<String?> lastReadPostId = const Value.absent(),
     int? activeSeconds,
   }) => DailyReadLogRow(
+    origin: origin ?? this.origin,
+    fullSeconds: fullSeconds ?? this.fullSeconds,
+    readVersion: readVersion ?? this.readVersion,
     siteId: siteId ?? this.siteId,
     dateKey: dateKey ?? this.dateKey,
     threadId: threadId ?? this.threadId,
@@ -7864,6 +8161,13 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   );
   DailyReadLogRow copyWithCompanion(DailyReadLogTableCompanion data) {
     return DailyReadLogRow(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      fullSeconds: data.fullSeconds.present
+          ? data.fullSeconds.value
+          : this.fullSeconds,
+      readVersion: data.readVersion.present
+          ? data.readVersion.value
+          : this.readVersion,
       siteId: data.siteId.present ? data.siteId.value : this.siteId,
       dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
       threadId: data.threadId.present ? data.threadId.value : this.threadId,
@@ -7888,6 +8192,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   @override
   String toString() {
     return (StringBuffer('DailyReadLogRow(')
+          ..write('origin: $origin, ')
+          ..write('fullSeconds: $fullSeconds, ')
+          ..write('readVersion: $readVersion, ')
           ..write('siteId: $siteId, ')
           ..write('dateKey: $dateKey, ')
           ..write('threadId: $threadId, ')
@@ -7902,6 +8209,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
 
   @override
   int get hashCode => Object.hash(
+    origin,
+    fullSeconds,
+    readVersion,
     siteId,
     dateKey,
     threadId,
@@ -7915,6 +8225,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
   bool operator ==(Object other) =>
       identical(this, other) ||
       (other is DailyReadLogRow &&
+          other.origin == this.origin &&
+          other.fullSeconds == this.fullSeconds &&
+          other.readVersion == this.readVersion &&
           other.siteId == this.siteId &&
           other.dateKey == this.dateKey &&
           other.threadId == this.threadId &&
@@ -7926,6 +8239,9 @@ class DailyReadLogRow extends DataClass implements Insertable<DailyReadLogRow> {
 }
 
 class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
+  final Value<String> origin;
+  final Value<String> fullSeconds;
+  final Value<int> readVersion;
   final Value<String> siteId;
   final Value<String> dateKey;
   final Value<String> threadId;
@@ -7936,6 +8252,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
   final Value<int> activeSeconds;
   final Value<int> rowid;
   const DailyReadLogTableCompanion({
+    this.origin = const Value.absent(),
+    this.fullSeconds = const Value.absent(),
+    this.readVersion = const Value.absent(),
     this.siteId = const Value.absent(),
     this.dateKey = const Value.absent(),
     this.threadId = const Value.absent(),
@@ -7947,6 +8266,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     this.rowid = const Value.absent(),
   });
   DailyReadLogTableCompanion.insert({
+    this.origin = const Value.absent(),
+    this.fullSeconds = const Value.absent(),
+    this.readVersion = const Value.absent(),
     required String siteId,
     required String dateKey,
     required String threadId,
@@ -7962,6 +8284,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
        firstOpenedAtMs = Value(firstOpenedAtMs),
        lastOpenedAtMs = Value(lastOpenedAtMs);
   static Insertable<DailyReadLogRow> custom({
+    Expression<String>? origin,
+    Expression<String>? fullSeconds,
+    Expression<int>? readVersion,
     Expression<String>? siteId,
     Expression<String>? dateKey,
     Expression<String>? threadId,
@@ -7973,6 +8298,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (fullSeconds != null) 'full_seconds': fullSeconds,
+      if (readVersion != null) 'read_version': readVersion,
       if (siteId != null) 'site_id': siteId,
       if (dateKey != null) 'date_key': dateKey,
       if (threadId != null) 'thread_id': threadId,
@@ -7987,6 +8315,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
   }
 
   DailyReadLogTableCompanion copyWith({
+    Value<String>? origin,
+    Value<String>? fullSeconds,
+    Value<int>? readVersion,
     Value<String>? siteId,
     Value<String>? dateKey,
     Value<String>? threadId,
@@ -7998,6 +8329,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
     Value<int>? rowid,
   }) {
     return DailyReadLogTableCompanion(
+      origin: origin ?? this.origin,
+      fullSeconds: fullSeconds ?? this.fullSeconds,
+      readVersion: readVersion ?? this.readVersion,
       siteId: siteId ?? this.siteId,
       dateKey: dateKey ?? this.dateKey,
       threadId: threadId ?? this.threadId,
@@ -8013,6 +8347,15 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (fullSeconds.present) {
+      map['full_seconds'] = Variable<String>(fullSeconds.value);
+    }
+    if (readVersion.present) {
+      map['read_version'] = Variable<int>(readVersion.value);
+    }
     if (siteId.present) {
       map['site_id'] = Variable<String>(siteId.value);
     }
@@ -8046,6 +8389,9 @@ class DailyReadLogTableCompanion extends UpdateCompanion<DailyReadLogRow> {
   @override
   String toString() {
     return (StringBuffer('DailyReadLogTableCompanion(')
+          ..write('origin: $origin, ')
+          ..write('fullSeconds: $fullSeconds, ')
+          ..write('readVersion: $readVersion, ')
           ..write('siteId: $siteId, ')
           ..write('dateKey: $dateKey, ')
           ..write('threadId: $threadId, ')
@@ -22079,6 +22425,10 @@ typedef $$ThreadStatSnapshotTableTableProcessedTableManager =
     >;
 typedef $$ReadStateTableTableCreateCompanionBuilder =
     ReadStateTableCompanion Function({
+      Value<String> origin,
+      Value<String> fullSeconds,
+      Value<bool> markedUnread,
+      Value<int> readVersion,
       required String siteId,
       required String threadId,
       Value<String?> lastReadPostId,
@@ -22092,6 +22442,10 @@ typedef $$ReadStateTableTableCreateCompanionBuilder =
     });
 typedef $$ReadStateTableTableUpdateCompanionBuilder =
     ReadStateTableCompanion Function({
+      Value<String> origin,
+      Value<String> fullSeconds,
+      Value<bool> markedUnread,
+      Value<int> readVersion,
       Value<String> siteId,
       Value<String> threadId,
       Value<String?> lastReadPostId,
@@ -22113,6 +22467,26 @@ class $$ReadStateTableTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get markedUnread => $composableBuilder(
+    column: $table.markedUnread,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get siteId => $composableBuilder(
     column: $table.siteId,
     builder: (column) => ColumnFilters(column),
@@ -22168,6 +22542,26 @@ class $$ReadStateTableTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get markedUnread => $composableBuilder(
+    column: $table.markedUnread,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get siteId => $composableBuilder(
     column: $table.siteId,
     builder: (column) => ColumnOrderings(column),
@@ -22223,6 +22617,24 @@ class $$ReadStateTableTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get markedUnread => $composableBuilder(
+    column: $table.markedUnread,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get siteId =>
       $composableBuilder(column: $table.siteId, builder: (column) => column);
 
@@ -22302,6 +22714,10 @@ class $$ReadStateTableTableTableManager
               $$ReadStateTableTableAnnotationComposer($db: db, $table: table),
           updateCompanionCallback:
               ({
+                Value<String> origin = const Value.absent(),
+                Value<String> fullSeconds = const Value.absent(),
+                Value<bool> markedUnread = const Value.absent(),
+                Value<int> readVersion = const Value.absent(),
                 Value<String> siteId = const Value.absent(),
                 Value<String> threadId = const Value.absent(),
                 Value<String?> lastReadPostId = const Value.absent(),
@@ -22313,6 +22729,10 @@ class $$ReadStateTableTableTableManager
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion(
+                origin: origin,
+                fullSeconds: fullSeconds,
+                markedUnread: markedUnread,
+                readVersion: readVersion,
                 siteId: siteId,
                 threadId: threadId,
                 lastReadPostId: lastReadPostId,
@@ -22326,6 +22746,10 @@ class $$ReadStateTableTableTableManager
               ),
           createCompanionCallback:
               ({
+                Value<String> origin = const Value.absent(),
+                Value<String> fullSeconds = const Value.absent(),
+                Value<bool> markedUnread = const Value.absent(),
+                Value<int> readVersion = const Value.absent(),
                 required String siteId,
                 required String threadId,
                 Value<String?> lastReadPostId = const Value.absent(),
@@ -22337,6 +22761,10 @@ class $$ReadStateTableTableTableManager
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => ReadStateTableCompanion.insert(
+                origin: origin,
+                fullSeconds: fullSeconds,
+                markedUnread: markedUnread,
+                readVersion: readVersion,
                 siteId: siteId,
                 threadId: threadId,
                 lastReadPostId: lastReadPostId,
@@ -24363,6 +24791,9 @@ typedef $$MemberTopicPageTableTableProcessedTableManager =
     >;
 typedef $$DailyReadLogTableTableCreateCompanionBuilder =
     DailyReadLogTableCompanion Function({
+      Value<String> origin,
+      Value<String> fullSeconds,
+      Value<int> readVersion,
       required String siteId,
       required String dateKey,
       required String threadId,
@@ -24375,6 +24806,9 @@ typedef $$DailyReadLogTableTableCreateCompanionBuilder =
     });
 typedef $$DailyReadLogTableTableUpdateCompanionBuilder =
     DailyReadLogTableCompanion Function({
+      Value<String> origin,
+      Value<String> fullSeconds,
+      Value<int> readVersion,
       Value<String> siteId,
       Value<String> dateKey,
       Value<String> threadId,
@@ -24395,6 +24829,21 @@ class $$DailyReadLogTableTableFilterComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => ColumnFilters(column),
+  );
+
   ColumnFilters<String> get siteId => $composableBuilder(
     column: $table.siteId,
     builder: (column) => ColumnFilters(column),
@@ -24445,6 +24894,21 @@ class $$DailyReadLogTableTableOrderingComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get siteId => $composableBuilder(
     column: $table.siteId,
     builder: (column) => ColumnOrderings(column),
@@ -24495,6 +24959,19 @@ class $$DailyReadLogTableTableAnnotationComposer
     super.$addJoinBuilderToRootComposer,
     super.$removeJoinBuilderFromRootComposer,
   });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get fullSeconds => $composableBuilder(
+    column: $table.fullSeconds,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get readVersion => $composableBuilder(
+    column: $table.readVersion,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get siteId =>
       $composableBuilder(column: $table.siteId, builder: (column) => column);
 
@@ -24570,6 +25047,9 @@ class $$DailyReadLogTableTableTableManager
               ),
           updateCompanionCallback:
               ({
+                Value<String> origin = const Value.absent(),
+                Value<String> fullSeconds = const Value.absent(),
+                Value<int> readVersion = const Value.absent(),
                 Value<String> siteId = const Value.absent(),
                 Value<String> dateKey = const Value.absent(),
                 Value<String> threadId = const Value.absent(),
@@ -24580,6 +25060,9 @@ class $$DailyReadLogTableTableTableManager
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyReadLogTableCompanion(
+                origin: origin,
+                fullSeconds: fullSeconds,
+                readVersion: readVersion,
                 siteId: siteId,
                 dateKey: dateKey,
                 threadId: threadId,
@@ -24592,6 +25075,9 @@ class $$DailyReadLogTableTableTableManager
               ),
           createCompanionCallback:
               ({
+                Value<String> origin = const Value.absent(),
+                Value<String> fullSeconds = const Value.absent(),
+                Value<int> readVersion = const Value.absent(),
                 required String siteId,
                 required String dateKey,
                 required String threadId,
@@ -24602,6 +25088,9 @@ class $$DailyReadLogTableTableTableManager
                 Value<int> activeSeconds = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => DailyReadLogTableCompanion.insert(
+                origin: origin,
+                fullSeconds: fullSeconds,
+                readVersion: readVersion,
                 siteId: siteId,
                 dateKey: dateKey,
                 threadId: threadId,

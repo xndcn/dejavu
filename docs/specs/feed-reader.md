@@ -213,3 +213,17 @@
 - [双端走查](../../apps/dejavu/integration_test/composer_ai_walkthrough_test.dart) 在 `apps/dejavu` 运行 `flutter test -d <设备> integration_test/composer_ai_walkthrough_test.dart`。使用隔离数据库、回环 HTTP 网关和模拟论坛，验证分块 JSON 回显、截断拦截、深度参数、流式断连、慢检索停止与跳过、两次检索、首末页预窥、引用过滤、草稿跳转及同一会话追问。可选 `--dart-define=COMPOSER_CAPTURE=true` 保存各步骤应用画面到日志所示目录。Android 可另传 `--dart-define=COMPOSER_NATIVE_INPUT=true`，在 `COMPOSER_IME_READY` 时向测试设备输入 `camera-51`，验证系统输入连接。
 
 [站内速览](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) 根据目标页的 SWR 事件判断是否命中缓存。[列表编辑主题](../../apps/dejavu/lib/features/feed/feed_page.dart) 只查缓存首页，两处均避免为单页操作解码全部正文。[阅读器全帖加载](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 复用已有页面，缺页和末页使用可取消的 SWR，按实际分页增长或收缩调整范围。[阅读器回归](../../apps/dejavu/test/reader_test.dart)
+
+## 日报速览定位条
+
+[ThreadPeekSheet](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart)仅在传入 DailyPeekContext 时启用[速览读态](../../apps/dejavu/lib/features/reader/daily_peek.dart)。已追平沿用[列表时间语义](../../apps/dejavu/lib/features/feed/feed_row.dart)。正文首帧后、路由在前台时计时，连续有效阅读累计 6 秒，主动滚到底时门槛为 3 秒。减弱动效隐藏进度线。嵌套按访问保存独立计时、凭据、滚动和抑制状态。撤销后本次访问只允许手动标记。
+
+首次阅读须单页 1–5 楼，校验实际预览 ID、存活楼号、回复数与尾楼。增量路径须同页找到原断点并完整展示到末楼。删楼、缺口、筛选和目标未命中均不自动标。长帖手动标记不更改续读位置。[完整阅读](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart)按目标 selection 写秒数和末页。[存储契约](storage.md#schema-v26--日报阅读与撤销) · [计时与楼层测试](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+日报的目标楼层在定位条展示，底部统一写「完整阅读 →」，窄屏也保留动作含义。进入时仍携带原始目标楼号和帖子 ID。显式传入的动作标签及独立速览原有文案不变。[首发回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) 检查正文可见后的按钮及实际标记行为。
+
+### 速览操作与历史未读
+
+[日报定位条](../../apps/dejavu/lib/features/reader/daily_peek.dart) 将位置和主操作并排，空间不足时追更、破茧等辅助动作整体下移。[标题元信息](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) 展示缓存状态，来源沿用入口原文。单页完整展示时标明主楼或总楼数，增量只计断点后的实际楼层，其他情况显示目标楼与页码。倒计时与 2px 进度线来自同一有效阅读时钟，主动滚底从 6 秒切至 3 秒门槛。减弱动效停用进度线和颜色过渡，保留离散秒数。
+
+「标已读」「自动已读 · 撤销」「已读 · 撤销」各自为单个按钮，确认态整块可点击。当前访问有凭据时精确撤销并暂停本轮自动标记。重新打开历史已读帖时允许显式恢复未读。[列表判定](../../apps/dejavu/lib/features/feed/feed_row.dart) 与日报共享[持久未读标记](storage.md#schema-v27--保留真实阅读的未读标记)，重新速览不自动清除该提醒，完整阅读继续保留原定位。仅改变展示，无需重复发出论坛或 AI 请求。参见[真实存储与可控计时回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)和[双端走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)。

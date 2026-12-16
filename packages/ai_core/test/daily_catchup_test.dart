@@ -353,6 +353,47 @@ void main() {
   });
 
   group('Following & Card floor range (§3.3–3.4)', () {
+    test(
+      'a sparse tail is unread even if a daily visit cannot trigger FOLLOW',
+      () {
+        final today = DateTime(2026, 12, 16, 15);
+        final at = today.subtract(const Duration(minutes: 2));
+        final window = computeCatchupWindow(nowLocal: today);
+        final thread = _thread(
+          id: '7',
+          createdDate: at,
+          lastPostAt: at,
+          replyCount: 100,
+        );
+        final posts = [_post(id: '100', floor: 100, postedAt: at)];
+        ThreadReadCursor cursor(ReadOrigin o, {bool interacted = false}) =>
+            ThreadReadCursor(
+              lastOpenedAtMs: at
+                  .subtract(const Duration(minutes: 1))
+                  .millisecondsSinceEpoch,
+              lastReadFloor: 98,
+              lastReadReplyCount: 100,
+              origin: o,
+              interacted: interacted,
+              activeSeconds: 38,
+            );
+        final brief = cursor(ReadOrigin.dailyBrief);
+        expect(brief.hasNoUnreadTail(thread, posts), isFalse);
+        bool follows(ThreadReadCursor read, {bool muted = false}) =>
+            isFollowingCandidate(
+              thread: thread,
+              window: window,
+              readCursor: read,
+              cachedPosts: posts,
+              muted: muted,
+            );
+        expect(follows(brief), isFalse);
+        expect(follows(cursor(ReadOrigin.dailyCatalog)), isTrue);
+        final strong = cursor(ReadOrigin.dailyBrief, interacted: true);
+        expect(follows(strong), isTrue);
+        expect(follows(strong, muted: true), isFalse);
+      },
+    );
     test('cache alone proves read-through only with a complete live tail', () {
       final time = DateTime.utc(2026, 12, 11, 12);
       final thread = _thread(

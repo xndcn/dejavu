@@ -422,6 +422,7 @@ class AiCitationChip extends StatelessWidget {
     super.key,
     this.previewTooltip,
     this.voice = EditorialCitationVoice.floor,
+    this.muted = false,
     this.code,
     this.contextLabel,
   });
@@ -430,6 +431,7 @@ class AiCitationChip extends StatelessWidget {
   final VoidCallback onTap;
   final String? previewTooltip;
   final EditorialCitationVoice voice;
+  final bool muted;
 
   /// Optional structured monospace code (e.g. `#14`, `¶ T3`, `↗`).
   /// When provided together with [contextLabel], renders a semantic context pill.
@@ -440,7 +442,9 @@ class AiCitationChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    final (fg, softBg, borderColor) = resolveCitationColors(tokens, voice);
+    final (fg, softBg, borderColor) = muted
+        ? (tokens.inkMuted, tokens.bgSubtle, tokens.borderSubtle)
+        : resolveCitationColors(tokens, voice);
 
     final hasSemanticContext =
         code != null &&

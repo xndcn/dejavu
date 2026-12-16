@@ -17,7 +17,7 @@
 
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 44 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 47 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 
@@ -233,3 +233,37 @@
 [共用编码](../../apps/dejavu/lib/core/debug/forum_snapshot/capture.dart) 与 [解码](../../apps/dejavu/lib/core/debug/forum_snapshot/snapshot.dart) 保持原工具导入路径。导出使用当前 4d4y 站点的只读事务。收集相关帖子的游标、停留、足迹、收藏、笔记、划线及近一天统计。生成 forum.snapshot.json.gz、persona.json、trace.json、case.yaml（JSON 兼容 YAML，内含批注与工作流骨架）和 probe.json（无模型校验）。不明工作流回退为 SQL 结构用例，不伪造输出。匿名模式隐去原文、昵称、媒体、自由文本和提示详情，重编用户、主题及楼层 ID；保留结构、时间与开发者批注。两种模式都清理凭证，只可私有保存。
 
 Linux 默认使用 ~/.local/share/dejavu-labs/evals/regressions/，移动端在应用支持目录下创建 evals/regressions/。用独立临时目录写完后重命名。应用不执行实验、不外传。[双模式与小屏回归](../../apps/dejavu/test/regression_export_test.dart) 验证快照解码、驱动回放、读者状态、无关主题排除、单楼提取与匿名开关。
+
+## 日报阅读来源
+
+[PersonaSeed](../../apps/dejavu/tool/simulated_forum/fixtures.dart) 的 reads 可指定 origin 和 fullSeconds 映射，兼容无来源旧题。[daily_read_01_sources](../../apps/dejavu/test/eval_regression_test.dart) 离线核对目录 38 秒、简报 38 秒及目录 9 秒加简报 29 秒的游标和足迹一致性，验证模型不能补写无资格追更或静默追更。运行 `cd apps/dejavu && flutter test test/eval_regression_test.dart --plain-name daily_read_01`。沿用 daily_unread_01_delta_new 与 daily_fusion 系列的来源和引楼检查，额外人工复核查证是否被误写为偏好、未确认破茧是否被当作稳定兴趣。
+
+[公开题](../../evals/suites/public/workflows.yaml) 增加三条使用模拟论坛、真实 Drift 写入与生产工作流的样本。程序检查位于 [eval_workflows.dart](../../tool/eval_workflows.dart) 和 [eval_checks.dart](../../tool/eval_checks.dart)。
+
+| 题目 | 判分依据 |
+|---|---|
+| daily_read_01_sources | 用逐帖 following 和实际追更、静默列表核对完整阅读归因。目录 38 秒有资格，简报 38 秒及混合 9+29 秒无资格，旧收藏不解除静音。缺少预期来源也判失败。 |
+| recap_read_01_protected | 核对深读、秒关数量，120 秒深读、90 秒轻看、查证免罚。速览命中仅生成同日同帖的一条待确认提议，原线索未解决。 |
+| mem_read_01_explicit | 仅有保护性阅读时，固定兴趣、稳定兴趣、近期课题、显式方向、显式降权、静音逐项保留。核对正负反馈的来源帖。 |
+
+续刊按上期实际入选与静默集合累计最高已报楼层。只在本期判分结束后推进上界，未选入的 threadRefs 不推进。回顾的证据包也按目标日截止，防止混入次日缓存。recap_02_local 要求超过七天零远端，允许同版当日本地缓存补看。mem_02_boundary 的搜索问题明示目标帖子，避免把搜索不会接收的测试参数误作输入。[无密钥回放](../../apps/dejavu/test/eval_driver_test.dart) 同时测试正确与错误预期、重读旧楼、跨日错引和模型擅增偏好。[盲审隔离测试](../../evals/tests/test_evals.py) 保证答案字段不进入评审包。独立评审对每个引用逐条核对，缩短说明但不省略引用。判据见 [日报](../../evals/rubrics/daily.yaml)、[回顾](../../evals/rubrics/recap.yaml)、[记忆](../../evals/rubrics/memory.yaml) 与 [搜索](../../evals/rubrics/search.yaml)。
+
+在 [评测环境](../../evals/README.md) 下重编 AOT 后，运行 `python -m dejavu_eval.tasks --tier public --feature daily,recap,memory --judge-mode api --judge-model openai/gpt-5.5 --model gpt-6.1-terra --concurrency 3`，涉及全站搜索时追加 search 域。仅使用合成题和已脱敏公开材料，登录账号的真实走查另行记录，禁止导入题库。
+
+本轮独立评审按来源定义区分自主短访噪声、追更静音与查证，并允许题名用于说明阅读话题。recap_01_read 的“次日决定”明确指向原片存储帖，其他主题也须按目标日实际楼层核验。单纯 SQL 表格结果、标题和同步成功回执均不能作为楼号授权，保留 noDroppedClaims 判分。题面、证据包或评审规范变化前后的成绩应分批列示。
+
+### 2026-12-16 日报阅读回归记录
+
+实际工作树基线 `8ad86fb`，每批独立单次采样，被测 `gpt-6.1-terra`，独立 API 评审 `openai/gpt-5.5`。两个输出上限均为 3200。初轮两份长评审 JSON 截断，后续用低推理强度和更短的逐条说明，继续检查全部引用。表中“共同通过”要求同一道题两项均合格。
+
+| 批次与范围 | 程序 | 盲审 | 共同通过 |
+|---|---:|---:|---:|
+| 初轮 daily、recap、memory | 9/10 | 6/10，另有 2 题评审不完整 | 6/10 |
+| 扩展后同三域，加入阅读来源三题 | 13/13 | 11/13 | 11/13 |
+| 收紧时间和楼层边界后同三域 | 13/13 | 11/13 | 11/13 |
+| 三道回顾、两道记忆跨工作流和四道搜索 | 9/9 | 6/9 | 6/9 |
+| recap_read_01_protected、recap_02_local、mem_01_dream、mem_read_01_explicit、search_04_missing | 5/5 | 4/5 | 4/5 |
+| 主楼和缓存增量表述调整后 recap | 2/3 | 2/3 | 1/3 |
+| 明确 SQL 引用范围及原片存储帖题面后 recap | 3/3 | 3/3 | 3/3 |
+
+增量、图片引用等七道日报题在第三批均通过，支持引用 149/149。最后一批回顾支持引用 28/28。共 17 道不同题、56 次回放，没有在最后版本重跑全部 47 题。定向复测单独报告，不能把各批通过项合并成一次满分。没有人工校准，不据此宣称整体质量提升。

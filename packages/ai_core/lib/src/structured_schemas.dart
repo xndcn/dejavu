@@ -114,6 +114,7 @@ final kDailyBriefJsonSchema = _object({
   'serendipity': _rows({
     'ref': _string,
     'angle': _string,
+    'topic': _string,
     'why_outside': _string,
     'jump_floor': _int,
   }),

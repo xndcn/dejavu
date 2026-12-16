@@ -1221,7 +1221,7 @@ ValidatedBriefResult validateDailyBriefOutput({
 
 ValidatedBriefResult _mapBrief(
   Map<String, dynamic> map,
-  Map<String, BriefThreadInputMeta> threadsByRef,
+  Map<String, BriefThreadInputMeta> catalog,
   bool isDelta, {
   required bool preview,
   Map<String, AiCitationSource> imageRefs = const <String, AiCitationSource>{},
@@ -1232,13 +1232,24 @@ ValidatedBriefResult _mapBrief(
   final reasons = <String>[];
   final warnings = <String>[];
 
+  // Background-only records stay in the directory and may be quiet follows.
+  // They cannot supply a fallback jump to a floor predating the cutoff.
+  final threadsByRef = {
+    for (final e in catalog.entries)
+      if (e.value.validFloors.isNotEmpty ||
+          (!e.value.previouslyCoveredToday && !e.value.following))
+        e.key: e.value,
+  };
   final validRefs = threadsByRef.keys.toSet();
-  final visibleTids = threadsByRef.values.map((t) => t.threadId).toSet();
+  final visible = {for (final t in threadsByRef.values) t.threadId: t};
   final resolvedImageRefs = <String, AiCitationSource>{
     for (final MapEntry(:key, :value) in imageRefs.entries)
       if (value.isImageCitation &&
           value.key == key &&
-          visibleTids.contains(value.threadId))
+          visible.containsKey(value.threadId) &&
+          ((!visible[value.threadId]!.previouslyCoveredToday &&
+                  !visible[value.threadId]!.following) ||
+              visible[value.threadId]!.validFloors.contains(value.floor)))
         key: value,
   };
   final validFloorsByRef = <String, Set<int>>{
@@ -1326,6 +1337,11 @@ ValidatedBriefResult _mapBrief(
         reasons.add('follow_updates 含未知编号 $ref');
         continue;
       }
+      if (!meta.following) {
+        dropped++;
+        reasons.add('follow_updates 未获追更资格 $ref');
+        continue;
+      }
       if (!seenFollowRefs.add(ref)) continue;
       final update = cleanRefs(
         (item['update'] ?? item['delta'])?.toString().trim() ?? '',
@@ -1355,8 +1371,8 @@ ValidatedBriefResult _mapBrief(
   if (rawQuiet is List) {
     for (final item in rawQuiet) {
       final ref = _normalizeTag(item?.toString() ?? '');
-      final meta = threadsByRef[ref];
-      if (meta != null && seenQuiet.add(ref)) {
+      final meta = catalog[ref];
+      if (meta != null && meta.following && seenQuiet.add(ref)) {
         quietFollowRefs.add(meta.toThreadRef());
       }
     }
@@ -1661,6 +1677,7 @@ ValidatedBriefResult _mapBrief(
           boardId: meta.boardId,
           title: meta.title,
           angle: angle,
+          topic: item['topic']?.toString(),
           whyOutside: whyOutside,
           jumpFloor: jf,
           jumpPostId: meta.postIdByFloor[jf],
@@ -1702,7 +1719,7 @@ ValidatedBriefResult _mapBrief(
   }
 
   final resolvedThreadRefs = <String, BriefThreadRef>{
-    for (final e in threadsByRef.entries) e.key: e.value.toThreadRef(),
+    for (final e in catalog.entries) e.key: e.value.toThreadRef(),
   };
 
   return ValidatedBriefResult(

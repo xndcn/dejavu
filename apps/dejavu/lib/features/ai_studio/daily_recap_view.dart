@@ -1,11 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
+import 'package:forum_core/forum_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ai_studio_ui_bridge.dart';
+import 'daily_reading.dart';
 import 'daily_streaming.dart';
 
 final class PastDayLocalStats {
@@ -132,7 +134,7 @@ class DailyRecapView extends StatelessWidget {
     }
     final visible = running ? streamingRecap : recap;
     if (visible == null) {
-      return _buildUngenerated(tokens, type);
+      return _buildUngenerated(context, tokens, type);
     }
     return _buildRecap(context, tokens, type, visible);
   }
@@ -168,7 +170,11 @@ class DailyRecapView extends StatelessWidget {
     );
   }
 
-  Widget _buildUngenerated(DejavuThemeTokens tokens, DejavuTypography type) {
+  Widget _buildUngenerated(
+    BuildContext context,
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+  ) {
     return Column(
       key: Key('daily_recap_ungenerated_$dateKey'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -255,10 +261,21 @@ class DailyRecapView extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: type.uiLabel.copyWith(
                               fontSize: 13,
-                              color: tokens.inkPrimary,
+                              color:
+                                  DailyReads.caught(
+                                    context,
+                                    localStats.footprints[i].threadId,
+                                  )
+                                  ? tokens.inkSecondary
+                                  : tokens.inkPrimary,
                             ),
                           ),
                         ),
+                        if (DailyReads.caught(
+                          context,
+                          localStats.footprints[i].threadId,
+                        ))
+                          const ReadCheck(),
                         const SizedBox(width: 8),
                         Text(
                           boardLabel(localStats.footprints[i].boardId),
@@ -440,6 +457,7 @@ class DailyRecapView extends StatelessWidget {
                   _writing(const {'closures', 'read_updates'}) &&
                   i == recap.readUpdates.length - 1,
               child: _buildReadUpdateCard(
+                context,
                 tokens,
                 type,
                 recap.readUpdates[i],
@@ -488,6 +506,11 @@ class DailyRecapView extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (DailyReads.caught(
+                            context,
+                            recap.quietReads[i].threadId,
+                          ))
+                            const ReadCheck(),
                           const SizedBox(width: 8),
                           Text(
                             recap.quietReads[i].afterReplies > 0
@@ -520,7 +543,13 @@ class DailyRecapView extends StatelessWidget {
               active:
                   _writing(const {'worth_picking_up', 'missed'}) &&
                   i == recap.missed.length - 1,
-              child: _buildMissedCard(tokens, type, recap.missed[i], recap),
+              child: _buildMissedCard(
+                context,
+                tokens,
+                type,
+                recap.missed[i],
+                recap,
+              ),
             ),
           ],
         ],
@@ -562,7 +591,13 @@ class DailyRecapView extends StatelessWidget {
                           style: type.uiLabel.copyWith(
                             fontSize: 13,
                             fontWeight: FontWeight.w600,
-                            color: tokens.inkPrimary,
+                            color:
+                                DailyReads.caught(
+                                  context,
+                                  recap.tomorrow[i].threadId,
+                                )
+                                ? tokens.inkSecondary
+                                : tokens.inkPrimary,
                           ),
                         ),
                         const SizedBox(height: 2),
@@ -714,11 +749,13 @@ class DailyRecapView extends StatelessWidget {
   }
 
   Widget _buildReadUpdateCard(
+    BuildContext context,
     DejavuThemeTokens tokens,
     DejavuTypography type,
     RecapReadUpdate item,
     DayRecap recap,
   ) {
+    final read = DailyReads.caught(context, item.threadId);
     final jumpFloor = item.jumpToFloor;
     final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
     return Container(
@@ -735,7 +772,7 @@ class DailyRecapView extends StatelessWidget {
             item.title,
             style: type.feedTitle.copyWith(
               fontSize: 15.5,
-              color: tokens.inkPrimary,
+              color: read ? tokens.inkSecondary : tokens.inkPrimary,
             ),
           ),
           const SizedBox(height: 5),
@@ -819,25 +856,43 @@ class DailyRecapView extends StatelessWidget {
   }
 
   Widget _buildMissedCard(
+    BuildContext context,
     DejavuThemeTokens tokens,
     DejavuTypography type,
     RecapMissedItem item,
     DayRecap recap,
   ) {
+    final read = DailyReads.caught(context, item.threadId);
     final jumpFloor = item.jumpToFloor;
     final jumpPostId = jumpFloor != null ? item.postIdByFloor[jumpFloor] : null;
-    return Container(
-      key: Key('recap_missed_${item.threadId}'),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: tokens.bgSurface,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        border: Border.all(
-          color: item.isSerendipity
-              ? tokens.accentAiBorder
-              : tokens.borderSubtle,
+    final interactive =
+        !running && item.isSerendipity && DailyReads.of(context) != null;
+    Widget body({required Widget child}) {
+      final key = Key('recap_missed_${item.threadId}');
+      if (interactive) {
+        return SerendipityPaper(
+          item.threadId,
+          key: key,
+          child: Padding(padding: const EdgeInsets.all(14), child: child),
+        );
+      }
+      return Container(
+        key: key,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: tokens.bgSurface,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          border: Border.all(
+            color: item.isSerendipity
+                ? tokens.accentAiBorder
+                : tokens.borderSubtle,
+          ),
         ),
-      ),
+        child: child,
+      );
+    }
+
+    return body(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -845,7 +900,7 @@ class DailyRecapView extends StatelessWidget {
             item.title,
             style: type.feedTitle.copyWith(
               fontSize: 15.5,
-              color: tokens.inkPrimary,
+              color: read ? tokens.inkSecondary : tokens.inkPrimary,
             ),
           ),
           const SizedBox(height: 5),
@@ -854,14 +909,21 @@ class DailyRecapView extends StatelessWidget {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
-              _RecapPill(
-                label: item.isSerendipity ? '破茧惊喜' : '精准延伸',
-                color: item.isSerendipity
-                    ? tokens.accentAi
-                    : tokens.accentPrimary,
-                borderColor: item.isSerendipity
-                    ? tokens.accentAiBorder
-                    : tokens.accentPrimary,
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _RecapPill(
+                    label: item.isSerendipity ? '破茧惊喜' : '精准延伸',
+                    color: item.isSerendipity
+                        ? tokens.accentAi
+                        : tokens.accentPrimary,
+                    borderColor: item.isSerendipity
+                        ? tokens.accentAiBorder
+                        : tokens.accentPrimary,
+                  ),
+                  const SizedBox(width: 5),
+                  DailyReadSlot(read),
+                ],
               ),
               Text(
                 item.dayReplies != null
@@ -936,6 +998,15 @@ class DailyRecapView extends StatelessWidget {
               ),
             ),
           ),
+          if (interactive)
+            EditorialSerendipityFootBar(
+              DailyPeekContext(
+                item.threadId,
+                item.title,
+                item.boardId,
+                origin: ReadOrigin.dailySerendipity,
+              ),
+            ),
         ],
       ),
     );
@@ -1244,6 +1315,7 @@ class _RecapInlineCitedText extends StatelessWidget {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: AiCitationChip(
+                muted: DailyReads.caught(context, target.threadId),
                 label: floor != null ? '#$floor' : ref,
                 voice: EditorialCitationVoice.thread,
                 code: code,

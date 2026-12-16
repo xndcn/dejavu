@@ -771,6 +771,68 @@ void main() {
     variant: const TargetPlatformVariant({TargetPlatform.android}),
   );
 
+  for (final origin in [
+    ReadOrigin.dailyCatalog,
+    ReadOrigin.dailyBrief,
+    ReadOrigin.dailySerendipity,
+  ]) {
+    testWidgets(
+      'daily full reading flushes incremental seconds to ${origin.wire}',
+      (tester) async {
+        var now = DateTime(2026, 12, 16, 12);
+        final reader = await _newRepliesTestReader(tester, {
+          1: ThreadPage(
+            threadId: 'dated',
+            boardId: '2',
+            title: '慢速摄影',
+            page: 1,
+            totalPages: 1,
+            posts: [_datedFloor(1, now.subtract(const Duration(hours: 1)))],
+          ),
+        }, clock: () => now);
+        await reader.open(
+          ThreadSelection(
+            threadId: 'dated',
+            locator: const PageNumber(1),
+            readOrigin: origin,
+            returnToDaily: true,
+            readTopic: '摄影',
+          ),
+        );
+        final flusher = reader.container.read(activeReadFlusherProvider);
+        for (final seconds in [9, 29]) {
+          now = now.add(Duration(seconds: seconds));
+          await tester.runAsync(() => flusher.flushNow());
+        }
+        final log = (await reader.repository.loadDailyReads(
+          localDateKey(now),
+        )).single;
+        expect(log.activeSeconds, 38);
+        expect(log.origin, origin.wire);
+        expect(
+          classifyRead(origin: origin, fullSeconds: log.fullSeconds).canFollow,
+          origin == ReadOrigin.dailyCatalog,
+        );
+        if (origin == ReadOrigin.dailySerendipity) {
+          final store = DriftLivingArtifactStore(reader.repository.db);
+          expect(
+            await store.load('4d4y', ReaderMemoryProfile.artifactId),
+            isNull,
+          );
+          now = now.add(const Duration(seconds: 7));
+          await tester.runAsync(() => flusher.flushNow());
+          final profile = (await store.load(
+            '4d4y',
+            ReaderMemoryProfile.artifactId,
+          ))!.payload.readerMemory!;
+          expect(profile.discoveries.single.topic, '摄影');
+          expect(profile.explorationEdges, isEmpty);
+        }
+        expect(reader.adapter.requestedLocators, hasLength(1));
+        await reader.close();
+      },
+    );
+  }
   testWidgets('a first visit stays free of markers after it writes progress', (
     tester,
   ) async {

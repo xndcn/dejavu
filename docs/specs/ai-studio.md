@@ -184,3 +184,17 @@
 - [DailyWindowCatalog 与清单](../../apps/dejavu/lib/features/ai_studio/daily_window_catalog.dart) 以 tid 合并来源和 rest，包含超出 VFS 目录的候选。新发按数字 tid 降序，续议按窗口增量降序，未知增量不伪造。全部、新发表、新回复和隐藏已入选均在内存筛选。不请求网络或模型，不写阅读断点与足迹。点击原帖调用现有 ThreadPeekSheet，新发定位主楼。3×22 直角书脊分别用 accentPrimary 与 inkSecondary，零回淡墨，增量 ≥30 轻强调，收录标识用 accentAi。筛选项采用 44dp 热区，按标题、计数和排序说明分层。新发总回复仅在右轨出现一次。有效的 `lastPostAtMs` 按本地 HH:MM 展示，零回复时与作者并列，已有回复或回数未知时注明「最后活跃」，缺时间不补写。勾选入口与右栏速览行悬停圆角为 rXs。全部被隐藏时可直接点「显示已入选」恢复当前分类。
 - [DailyRailPanel](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 并排列出新发表与新回复的等宽数字，下方显示去重入选数和追更数。其他指标左右对齐，追更更新、破茧、过滤无记录时省略相应行。Expanded 固定 276px 右栏列最近六篇新发，标题直达速览，「展开全貌」切换主画布并定位新发。与速览直达条共用 `Scrollable.ensureVisible`，以 0.08 对齐期首并采用标准缓动，系统减少动效时立即定位。底部弹层省略此区。
 - [Hub 回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [三主题 320dp × 1.5](../../apps/dejavu/test/edge_regressions_test.dart) · [Linux 与 Android 本地 SSE 走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)
+
+## 日报跨区读态与反馈
+
+[Hub](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 的 [DailyReadingLayer](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart)按已保存刊期与回顾汇总 tid，订阅断点和最后活跃投影。仅有可靠时间且已追平时退墨、显示竹青钩。此状态不影响入选、次序、筛选、计数、折叠或来访游标。[今日](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart)按操作所属期传递来源。[全貌](../../apps/dejavu/lib/features/ai_studio/daily_window_catalog.dart)与[右栏](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart)以 featuredByTid 判定入选，保留 threadRefs 与 rest 并集。非双轨旧卡按简报处理。独立新发直达条只导航。
+
+[简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart)与[回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart)按引用真实目标跳转，破茧栏、惊喜条目和[速览](feed-reader.md#日报速览定位条)共用 EditorialSerendipityFootBar。卡底和正文分别响应。静音只作用于追更。[记忆档案](../../apps/dejavu/lib/features/ai_studio/reader_memory_sheet.dart)可撤销方向、降权、静音。正式刊可在流式成稿期间操作，临时稿不提供破茧反馈。关闭后未改动的自动标记依次提供 4.5 秒撤销。进入完整阅读移除对应撤销机会。[Widget 回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [双端集成](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)
+
+### 日报栏目对齐与目录筛选
+
+[简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 和[窗内全貌](../../apps/dejavu/lib/features/ai_studio/daily_window_catalog.dart) 为单帖回数印章左侧预留 12dp 读态位，钩与印章间隔 5dp，垂直居中。续议把读态放在元信息行最右端，[右栏](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 在标题前预留状态位。破茧微标后回显对勾，[昨日回顾](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart) 同步。合并条目逐来源打钩，全部追平才整体退墨，组外不再重复打钩。看点标题、楼号、入选标签随读态退墨。
+
+[目录](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 按期记住分类及隐藏状态，切回简报不丢失，直达新发只改变目标期分类。按局部宽度、实际数字和字体缩放依次调整筛选文字与内距。手机优先显示「隐藏已入选」，窄屏允许「隐藏入选」，不足时整组换行，所有宽度保留完整语义与 44dp 命中区。
+
+[DailyAction、DailyReadSlot、EditorialSerendipityFootBar](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart) 使用语义色细边框和软底，已读与反馈分别提供独立的撤销语义和键盘焦点。移动端动作最小 36dp，桌面最小 28dp。底囊短标题按完整字符截断并在引号内标省略号。[三位数计数与尺寸断言](../../apps/dejavu/test/daily_catchup_hub_test.dart) · [大字号回归](../../apps/dejavu/test/edge_regressions_test.dart) · [集成走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)

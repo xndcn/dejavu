@@ -46,6 +46,10 @@ final class PersonaSeed {
             ).millisecondsSinceEpoch.clamp(0, now);
       final floor = r['floor'] as int? ?? t.posts.last.floor!;
       final p = t.posts.where((p) => p.floor == floor).firstOrNull;
+      final origin = ReadOrigin.fromWire(r['origin'] as String?);
+      final evidence = r['fullSeconds'] == null
+          ? ''
+          : jsonEncode(r['fullSeconds']);
       final seconds = r['activeSeconds'] as int? ?? 0;
       final date =
           r['date'] as String? ??
@@ -63,6 +67,8 @@ final class PersonaSeed {
               lastReadPostId: Value(p?.id),
               lastReadSortKey: Value(p?.sortKey),
               activeSeconds: Value(seconds),
+              origin: Value(origin.wire),
+              fullSeconds: Value(evidence),
             ),
           );
       await db
@@ -77,6 +83,8 @@ final class PersonaSeed {
               lastReplyCountSeen: Value(floor - 1),
               lastReadPostId: Value(p?.id),
               activeSeconds: Value(seconds),
+              origin: Value(origin.wire),
+              fullSeconds: Value(evidence),
             ),
           );
     }

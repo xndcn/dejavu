@@ -114,6 +114,12 @@ class ThreadStatSnapshotTable extends Table {
 
 @DataClassName('ReadStateRow')
 class ReadStateTable extends Table {
+  TextColumn get origin => text().withDefault(const Constant('feed'))();
+  TextColumn get fullSeconds => text().withDefault(const Constant(''))();
+  // Presentation override only. Never erase the reader's actual checkpoint.
+  BoolColumn get markedUnread => boolean().withDefault(const Constant(false))();
+  IntColumn get readVersion => integer().withDefault(const Constant(0))();
+
   @override
   String get tableName => 'read_state';
 
@@ -284,6 +290,10 @@ class BoardListPageTable extends Table {
 @DataClassName('DailyReadLogRow')
 @TableIndex(name: 'daily_read_log_date_idx', columns: {#siteId, #dateKey})
 class DailyReadLogTable extends Table {
+  TextColumn get origin => text().withDefault(const Constant('feed'))();
+  TextColumn get fullSeconds => text().withDefault(const Constant(''))();
+  IntColumn get readVersion => integer().withDefault(const Constant(0))();
+
   @override
   String get tableName => 'daily_read_log';
   TextColumn get siteId => text()();

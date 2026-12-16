@@ -31,9 +31,14 @@ class ForumIntelligenceSource implements IntelligenceSource {
   @override
   Future<List<DailyFootprint>> reads(String date) async {
     final result = <DailyFootprint>[];
-    for (final row in await repo.loadDailyReads(date)) {
+    final rows = await repo.loadDailyReads(date);
+    final interacted = await repo.interactedThreads(
+      rows.map((e) => e.threadId),
+    );
+    final labels = await repo.footprintMetadata(rows.map((r) => r.threadId));
+    for (final row in rows) {
       final id = row.threadId,
-          meta = await metadata(id),
+          meta = labels[id],
           summary = await summaries.load(siteId, id);
       final seen = row.lastReplyCountSeen;
       final excerpt = summary == null
@@ -49,6 +54,10 @@ class ForumIntelligenceSource implements IntelligenceSource {
           meta?.title ?? '帖子 #$id',
           excerpt: excerpt,
           lastReadPostId: row.lastReadPostId,
+          origin: ReadOrigin.fromWire(row.origin),
+          activeSeconds: row.activeSeconds,
+          fullSeconds: row.fullSeconds,
+          interacted: interacted.contains(row.threadId),
           // Match v_reading_log.reply_delta, including absent and shrinking totals.
           deltaReplies: seen != null && meta != null && meta.replyCount > seen
               ? meta.replyCount - seen

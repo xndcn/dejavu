@@ -130,6 +130,32 @@ void main() {
     );
 
     test(
+      'recap thread files exclude later cached replies and their citations',
+      () async {
+        final vfs = ForumVfs(
+          forum: _FakeVfsForumContext(),
+          citations: AiCitationCollector(),
+          focus: ForumVfsFocus(
+            postCutoffMs: DateTime.utc(
+              2026,
+              12,
+              10,
+              9,
+              2,
+            ).millisecondsSinceEpoch,
+          ),
+        );
+        final md = await vfs.readFile('/threads/202/posts.md');
+        expect(md, contains('pid=p202_50'));
+        expect(md, isNot(contains('pid=p202_51')));
+        expect(
+          vfs.renderedPostIds('202'),
+          unorderedEquals(['p202_49', 'p202_50']),
+        );
+      },
+    );
+
+    test(
       'non-current no-image threads preserve real floor numbers across posts.md, op.md and pages',
       () async {
         final forum = _FakeVfsForumContext();

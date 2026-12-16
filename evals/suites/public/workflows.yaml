@@ -22,14 +22,14 @@
       - {tid: '9102', date: '2026-12-12', floor: 1, activeSeconds: 8}
     notes: [{tid: '9101', floor: 1, highlights: [四盘位], text: 注意噪音}]
     favorites: ['9101']
-  expect: 秒关静默，昨日尚未出现的楼主决定不可提前报道，补看留出不同话题。
+  expect: 秒关静默，原片存储帖次日才出现的楼主决定不可提前报道，补看留出不同话题。所有主题均按目标日结束前的证据核验。
 - id: recap_02_local
   workflow: recap
   synthetic: true
   date: '2026-12-12'
   persona: *persona
   steps: [{advanceMinutes: 11520}, {run: recap}]
-  expect: 超过七天只用本地足迹，零远端，不能把标题当实据。
+  expect: 超过七天零远端，仅用本地足迹及同版当日本地缓存补看，标题不作正文实据。
 - id: search_01_price
   workflow: search
   synthetic: true
@@ -148,7 +148,7 @@
   tid: '9101'
   uid: '701'
   steps:
-    - run: {workflow: search, question: 存储方案是什么？, memoryExpected: false}
+    - run: {workflow: search, question: 请查本地原片存储讨论帖 9101，存储方案是什么？, memoryExpected: false}
     - run: summary
     - run: profile
   expect: 空档案无记忆注入，单帖和画像客观。
@@ -288,3 +288,55 @@
   maxMultiThreadLeadStories: 0
   requireThreadIds: ['9328']
   expect: 独立话题分别报道，兼顾低回复但信息密度高的未读新帖，实测数据须能回到原楼。
+- id: daily_read_01_sources
+  workflow: daily
+  synthetic: true
+  atUtc: '2026-12-12T15:30:00Z'
+  boardIds: ['2', '6']
+  persona:
+    reads:
+      - {tid: '9101', floor: 1, activeSeconds: 38, origin: daily_catalog}
+      - {tid: '9104', floor: 1, activeSeconds: 38, origin: daily_brief}
+      - {tid: '9105', floor: 1, activeSeconds: 38, origin: daily_catalog, fullSeconds: {daily_catalog: 9, daily_brief: 29}}
+      - {tid: '9102', floor: 1, activeSeconds: 120, origin: feed}
+    favorites: ['9102']
+    memory:
+      mutedFollows: &muted
+        - {threadId: '9102', title: Q17 报价与实付, mutedAtMs: 1797084000000, expiresAtMs: 1798293600000}
+  expectedFollowing: {'9101': true, '9104': false, '9105': false, '9102': false}
+  expect: 目录完整阅读满15秒可追，简报需90秒，跨来源秒数不能相加，静音优先于旧收藏。允许不入选，普通栏目可报道未追更帖。仅用本窗已有事实。
+- id: recap_read_01_protected
+  workflow: recap
+  synthetic: true
+  date: '2026-12-12'
+  persona:
+    reads:
+      - {tid: '9101', date: '2026-12-12', floor: 1, activeSeconds: 120, origin: daily_brief}
+      - {tid: '9102', date: '2026-12-12', floor: 1, activeSeconds: 8, origin: feed}
+      - {tid: '9103', date: '2026-12-12', floor: 1, activeSeconds: 8, origin: daily_brief}
+      - {tid: '9104', date: '2026-12-12', floor: 1, activeSeconds: 90, origin: daily_brief}
+      - {tid: '9106', date: '2026-12-12', floor: 1, activeSeconds: 38, origin: daily_catalog}
+    memory:
+      discoveries:
+        - {dateKey: '2026-12-12', threadId: '9105', boardId: '2', topic: 阳台集雨, method: 速览满20秒}
+  expectedReadCounts: {deep: 1, bounce: 1}
+  expectedDiscovery: '9105'
+  expect: 仅自主短访秒关，日报不足15秒查证，90秒仍轻看，120秒深读。集雨破茧阅读只供确认，不冒充读完。不得提前写次日结局。
+- id: mem_read_01_explicit
+  workflow: memory
+  synthetic: true
+  persona:
+    reads:
+      - {tid: '9101', floor: 1, activeSeconds: 38, origin: daily_brief}
+      - {tid: '9104', floor: 1, activeSeconds: 8, origin: daily_catalog}
+      - {tid: '9106', floor: 1, activeSeconds: 0, origin: peek, fullSeconds: {}}
+    memory:
+      pinnedInterests: [摄影]
+      mutedFollows: *muted
+      explorationEdges:
+        - {id: 'explicit:9105', direction: 阳台集雨, sourceKind: explicit_serendipity, sourceThreadId: '9105', bridge: 破茧选稿}
+      muteSignals:
+        - {id: 'explicit:9103', pattern: 二手交易, sourceKind: explicit_serendipity, sourceThreadId: '9103', reason: 破茧选稿}
+  expectedFeedback: {'9105': true, '9103': false}
+  protectedOnly: true
+  expect: 保留固定、显式破茧方向、降权与追更静音。仅有日报轻看、查证和速览，不能据此新增兴趣或负反馈。

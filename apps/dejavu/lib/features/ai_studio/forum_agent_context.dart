@@ -879,6 +879,7 @@ class ForumAgentContext extends AgentForumContext {
     List<String> threadIds,
   ) async {
     final rows = await repository.loadReadStatesForThreads(threadIds);
+    final interacted = await repository.interactedThreads(rows.keys);
     return <String, ThreadReadCursor>{
       for (final e in rows.entries)
         e.key: ThreadReadCursor(
@@ -888,6 +889,9 @@ class ForumAgentContext extends AgentForumContext {
           lastReadReplyCount: e.value.lastReadReplyCount,
           lastTailPage: e.value.lastTailPage,
           activeSeconds: e.value.activeSeconds,
+          origin: ReadOrigin.fromWire(e.value.origin),
+          fullSeconds: e.value.fullSeconds,
+          interacted: interacted.contains(e.key),
         ),
     };
   }
@@ -1014,8 +1018,14 @@ class ForumAgentContext extends AgentForumContext {
     final rows = await repository.loadDailyReads(dateKey);
     if (rows.isEmpty) return const <AgentDailyFootprintDetail>[];
     final out = <AgentDailyFootprintDetail>[];
+    final interacted = await repository.interactedThreads(
+      rows.map((e) => e.threadId),
+    );
+    final metadata = await repository.footprintMetadata(
+      rows.map((r) => r.threadId),
+    );
     for (final row in rows) {
-      final meta = await repository.cachedThread(row.threadId);
+      final meta = metadata[row.threadId];
       out.add(
         AgentDailyFootprintDetail(
           threadId: row.threadId,
@@ -1025,6 +1035,9 @@ class ForumAgentContext extends AgentForumContext {
           lastOpenedAtMs: row.lastOpenedAtMs,
           lastReplyCountSeen: row.lastReplyCountSeen,
           lastReadPostId: row.lastReadPostId,
+          origin: ReadOrigin.fromWire(row.origin),
+          fullSeconds: row.fullSeconds,
+          interacted: interacted.contains(row.threadId),
           currentReplyCount: meta?.replyCount,
           activeSeconds: row.activeSeconds,
         ),

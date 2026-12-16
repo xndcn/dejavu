@@ -267,6 +267,9 @@ final class ThreadReadCursor {
     this.lastTailPage,
     this.lastReadFloor,
     this.activeSeconds = 0,
+    this.origin = ReadOrigin.feed,
+    this.fullSeconds = '',
+    this.interacted = false,
   });
 
   final int lastOpenedAtMs;
@@ -276,9 +279,17 @@ final class ThreadReadCursor {
   final int? lastTailPage;
   final int? lastReadFloor;
   final int activeSeconds;
+  final ReadOrigin origin;
+  final String fullSeconds;
+  final bool interacted;
+  ReadIntent get intent => classifyRead(
+    origin: origin,
+    seconds: activeSeconds,
+    fullSeconds: fullSeconds,
+    interacted: interacted,
+  );
 
-  bool get isBounce =>
-      activeSeconds > 0 && activeSeconds < kBounceReadSecondsThreshold;
+  bool get isBounce => intent.bounce;
 
   bool _precedes(Post post) {
     if (lastReadSortKey != null) return post.sortKey > lastReadSortKey!;
@@ -295,9 +306,10 @@ final class ThreadReadCursor {
 
   bool hasNoUnreadTail(ThreadSummary thread, List<Post> cachedPosts) {
     final live = cachedPosts.where((p) => !p.isDeleted);
-    if (live.length >= thread.replyCount + 1) {
-      return !live.any(_precedes);
-    }
+    // Even a sparse page can prove a remaining unread post. Ineligibility for
+    // follow-up must never turn that positive evidence into READ.
+    if (live.any(_precedes)) return false;
+    if (live.length >= thread.replyCount + 1) return true;
     if (lastReadReplyCount != null) {
       return thread.replyCount <= lastReadReplyCount!;
     }
@@ -320,11 +332,10 @@ bool isFollowingCandidate({
   required CatchupWindow window,
   required ThreadReadCursor? readCursor,
   List<Post> cachedPosts = const <Post>[],
+  bool muted = false,
   int lookbackDays = kFollowLookbackDays,
 }) {
-  if (readCursor == null) return false;
-  // Bounce filter: threads closed in <15s (when duration is tracked) are not genuine follows.
-  if (readCursor.isBounce) return false;
+  if (readCursor == null || muted || !readCursor.intent.canFollow) return false;
   if (!isActiveInWindow(thread, window)) return false;
 
   final lookbackMs = Duration(days: lookbackDays).inMilliseconds;
@@ -1411,10 +1422,12 @@ final class BriefSerendipityItem {
     required this.title,
     required this.angle,
     required this.whyOutside,
+    String? topic,
     required this.jumpFloor,
     this.jumpPostId,
-  });
-
+  }) : _topic = topic;
+  final String? _topic;
+  String get topic => shortReadTopic(_topic, title);
   final String ref;
   final String threadId;
   final String boardId;
@@ -1431,6 +1444,7 @@ final class BriefSerendipityItem {
     'title': title,
     'angle': angle,
     'whyOutside': whyOutside,
+    'topic': topic,
     'jumpFloor': jumpFloor,
     if (jumpPostId != null && jumpPostId!.isNotEmpty) 'jumpPostId': jumpPostId,
   };
@@ -1442,6 +1456,7 @@ final class BriefSerendipityItem {
         boardId: json['boardId']?.toString() ?? '',
         title: json['title']?.toString() ?? '',
         angle: json['angle']?.toString() ?? '',
+        topic: json['topic']?.toString(),
         whyOutside: json['whyOutside']?.toString() ?? '',
         jumpFloor: (json['jumpFloor'] as num?)?.toInt() ?? 1,
         jumpPostId: json['jumpPostId']?.toString(),

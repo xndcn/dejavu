@@ -18,6 +18,12 @@ void main() {
       }
       expect(search, isNot(contains('[#n]')));
       expect(search, contains('[I#]'));
+      expect(search, contains('不得在自行推演的做法后挂原帖引用'));
+      expect(search, contains('缺页属于查询状态'));
+      final recap = (await registry.resolve(AiPromptKey.dailyDayRecap)).text;
+      expect(recap, contains('不从题名推断正文'));
+      expect(recap, contains('不得用作当日结局'));
+      expect(recap, contains('仅有 SQL 结果、标题或同步回执时不得标楼号'));
       expect(guide, contains('单帖'));
       expect(guide, contains('[n]'));
 

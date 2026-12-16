@@ -2209,6 +2209,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     final changedThread =
         oldWidget.selection.threadId != widget.selection.threadId;
     if (changedThread ||
+        oldWidget.selection.readOrigin != widget.selection.readOrigin ||
         oldWidget.selection.locator != widget.selection.locator ||
         oldWidget.selection.openReplies != widget.selection.openReplies ||
         oldWidget.selection.filterAuthorId != widget.selection.filterAuthorId ||
@@ -2382,6 +2383,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   ThreadSelection _snapshotActiveSelection() {
     final postId = _filterOrigin?.postId ?? _lastVisiblePostId;
     return ThreadSelection(
+      readOrigin: widget.selection.readOrigin,
+      readTopic: widget.selection.readTopic,
+      returnToDaily: widget.selection.returnToDaily,
       threadId: widget.selection.threadId,
       locator: postId != null && postId.isNotEmpty
           ? ContainingPost(postId)
@@ -2453,7 +2457,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   late final ForumRepository _readingRepository;
   late final ProfileStatsStore _profileStats;
   void _beginReadingSession() {
-    final now = DateTime.now();
+    final now = _readingRepository.now;
     _activeReadSegmentStart = now;
     _lastReadingInteraction = now;
     _pendingActiveSeconds = 0;
@@ -2468,7 +2472,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
 
   void _touchReadingInteraction() {
     if (_allPosts.isEmpty) return;
-    final now = DateTime.now();
+    final now = _readingRepository.now;
     final start = _activeReadSegmentStart;
     final last = _lastReadingInteraction;
     if (start != null && last != null) {
@@ -2485,20 +2489,24 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   }
 
   int _consumeActiveReadingSeconds({bool pauseSession = false}) {
-    final now = DateTime.now();
+    final now = _readingRepository.now;
     final start = _activeReadSegmentStart;
     final last = _lastReadingInteraction;
     var total = _pendingActiveSeconds;
+    var remainder = 0;
     if (start != null && last != null) {
       final cap = last.add(_readingIdleTimeout);
       final effectiveEnd = now.isAfter(cap) ? cap : now;
       final elapsedMs = effectiveEnd.difference(start).inMilliseconds;
       if (elapsedMs >= 1000) {
         total += elapsedMs ~/ 1000;
+        remainder = elapsedMs % 1000;
       } else if (pauseSession && elapsedMs > 0 && total == 0) {
         // Record sub-second explicit visits as 1s on exit/pause so <15s bounce
         // detection distinguishes them from legacy untracked (0s) rows.
         total = 1;
+      } else if (elapsedMs > 0) {
+        remainder = elapsedMs;
       }
     }
     _pendingActiveSeconds = 0;
@@ -2506,8 +2514,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
       _activeReadSegmentStart = null;
       _lastReadingInteraction = null;
     } else {
-      _activeReadSegmentStart = now;
-      _lastReadingInteraction = now;
+      _activeReadSegmentStart = now.subtract(Duration(milliseconds: remainder));
     }
     return total.clamp(0, 7200);
   }
@@ -2970,6 +2977,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         try {
           await _readingRepository.saveReadProgress(
             threadId: target.threadId,
+            origin: target.readOrigin,
+            topic: target.readTopic,
             lastReadReplyCount: target.replyCount,
             activeSecondsDelta: activeSeconds,
           );
@@ -2980,6 +2989,8 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     try {
       await _readingRepository.saveReadProgress(
         threadId: target.threadId,
+        origin: target.readOrigin,
+        topic: target.readTopic,
         lastReadPostId: effectivePost,
         lastReadSortKey: effectiveSortKey,
         lastReadReplyCount: target.replyCount,
@@ -4011,6 +4022,9 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         : widget.selection.locator;
     return ReaderHistoryEntry(
       selection: ThreadSelection(
+        readOrigin: widget.selection.readOrigin,
+        readTopic: widget.selection.readTopic,
+        returnToDaily: widget.selection.returnToDaily,
         threadId: widget.selection.threadId,
         locator: locator,
         initialTitle: _title.isNotEmpty

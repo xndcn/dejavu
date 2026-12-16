@@ -17,8 +17,10 @@ import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../gallery/image_gallery_page.dart';
 import 'content_view.dart';
+import '../ai_studio/daily_reading.dart';
 import 'post_attachment.dart';
 import 'post_image.dart';
+part 'daily_peek.dart';
 
 /// Shows the C1 Editorial Thread Peek container matching [MemberDossier]:
 /// - Desktop (`>= 760px`): right-docked `420px ↔ 680px` drawer with subtle scrim,
@@ -38,6 +40,8 @@ Future<void> showThreadPeekSheet(
   required ThreadLinkTarget target,
   required ValueChanged<ThreadSelection> onEnterFullThread,
   int? targetFloor,
+  DailyPeekContext? daily,
+  void Function(PeekReadReceipt, String)? onPeekUndo,
   String? sourceLabel,
   String? enterLabel,
   CachedThreadLinkMeta? cachedMeta,
@@ -110,6 +114,8 @@ Future<void> showThreadPeekSheet(
                     Expanded(
                       child: _ThreadPeekBody(
                         sessionId: sessionId,
+                        daily: daily,
+                        onPeekUndo: onPeekUndo,
                         target: target,
                         targetFloor: targetFloor,
                         sourceLabel: sourceLabel,
@@ -146,6 +152,8 @@ Future<void> showThreadPeekSheet(
     pageBuilder: (ctx, animation, secondaryAnimation) =>
         _DesktopThreadPeekDrawer(
           sessionId: sessionId,
+          daily: daily,
+          onPeekUndo: onPeekUndo,
           target: target,
           targetFloor: targetFloor,
           sourceLabel: sourceLabel,
@@ -179,6 +187,8 @@ Future<void> showThreadPeekSheet(
 class _DesktopThreadPeekDrawer extends StatefulWidget {
   const _DesktopThreadPeekDrawer({
     required this.sessionId,
+    this.daily,
+    this.onPeekUndo,
     required this.target,
     required this.onEnterFullThread,
     required this.onClose,
@@ -192,6 +202,8 @@ class _DesktopThreadPeekDrawer extends StatefulWidget {
   });
 
   final int sessionId;
+  final DailyPeekContext? daily;
+  final void Function(PeekReadReceipt, String)? onPeekUndo;
   final ThreadLinkTarget target;
   final int? targetFloor;
   final String? sourceLabel, enterLabel;
@@ -271,6 +283,8 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
                     bottom: viewInsetsBottom == 0,
                     child: _ThreadPeekBody(
                       sessionId: widget.sessionId,
+                      daily: widget.daily,
+                      onPeekUndo: widget.onPeekUndo,
                       target: widget.target,
                       targetFloor: widget.targetFloor,
                       sourceLabel: widget.sourceLabel,
@@ -300,6 +314,8 @@ class _DesktopThreadPeekDrawerState extends State<_DesktopThreadPeekDrawer> {
 class _ThreadPeekBody extends ConsumerStatefulWidget {
   const _ThreadPeekBody({
     required this.sessionId,
+    this.daily,
+    this.onPeekUndo,
     required this.target,
     required this.isWide,
     required this.onEnterFullThread,
@@ -317,6 +333,8 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
   });
 
   final int sessionId;
+  final DailyPeekContext? daily;
+  final void Function(PeekReadReceipt, String)? onPeekUndo;
   final ThreadLinkTarget target;
   final int? targetFloor;
   final String? sourceLabel, enterLabel;
@@ -334,7 +352,20 @@ class _ThreadPeekBody extends ConsumerStatefulWidget {
   ConsumerState<_ThreadPeekBody> createState() => _ThreadPeekBodyState();
 }
 
-class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
+class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody>
+    with WidgetsBindingObserver {
+  void _refreshVisit(_PeekVisit v) {
+    if (mounted && v == _visit) setState(() {});
+  }
+
+  late _PeekVisit _visit;
+  final _visits = <_PeekVisit>[];
+  Timer? _tick;
+  bool _foreground = true;
+  bool _entering = false;
+  bool _pushing = false;
+  final _progress = ValueNotifier<double>(0);
+  final _remaining = ValueNotifier<int>(6);
   static const int _maxPreviewFloors = 5;
 
   late ThreadLinkTarget _activeTarget;
@@ -343,6 +374,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   CachedThreadLinkMeta? _activeCachedMeta;
   final List<
     ({
+      _PeekVisit visit,
       ThreadLinkTarget target,
       int? targetFloor,
       String? sourceLabel,
@@ -352,6 +384,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   _peekBackStack =
       <
         ({
+          _PeekVisit visit,
           ThreadLinkTarget target,
           int? targetFloor,
           String? sourceLabel,
@@ -381,6 +414,9 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _visit = _PeekVisit(widget.daily);
+    _visits.add(_visit);
     _activeTarget = widget.target;
     _activeTargetFloor = widget.targetFloor;
     _activeSourceLabel = widget.sourceLabel;
@@ -389,7 +425,21 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _visit.interrupted = true;
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tick?.cancel();
+    _progress.dispose();
+    _remaining.dispose();
+    for (final v in _visits) {
+      v.closed = true;
+      v.offer();
+    }
     _cancel?.cancel();
     unawaited(_sub?.cancel());
     _internalScrollController.dispose();
@@ -426,7 +476,16 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     ThreadLinkTarget nextTarget, {
     String? sourceLabel,
   }) async {
+    if (_pushing) return;
+    _pushing = true;
+    _tick?.cancel();
+    final parent = _visit;
+    parent.offset = _effectiveScrollController.hasClients
+        ? _effectiveScrollController.offset
+        : 0;
+    final generation = _loadGen;
     _peekBackStack.add((
+      visit: parent,
       target: _activeTarget,
       targetFloor: _activeTargetFloor,
       sourceLabel: _activeSourceLabel,
@@ -439,8 +498,19 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
           .loadCachedThreadLinkMetas(<String>[nextTarget.threadId]);
       nextMeta = map[nextTarget.threadId];
     } catch (_) {}
-    if (!mounted) return;
+    _pushing = false;
+    if (!mounted || generation != _loadGen || _visit != parent) return;
     setState(() {
+      _visit = _PeekVisit(
+        widget.daily == null
+            ? null
+            : DailyPeekContext(
+                nextTarget.threadId,
+                nextMeta?.title ?? '',
+                nextMeta?.boardId ?? '',
+              ),
+      );
+      _visits.add(_visit);
       _activeTarget = nextTarget;
       _activeTargetFloor = null;
       _activeSourceLabel = sourceLabel ?? '速览内链接';
@@ -454,9 +524,11 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
   }
 
   void _popInPlacePeek() {
+    if (_pushing) return;
     if (_peekBackStack.isEmpty) return;
     final prev = _peekBackStack.removeLast();
     setState(() {
+      _visit = prev.visit;
       _activeTarget = prev.target;
       _activeTargetFloor = prev.targetFloor;
       _activeSourceLabel = prev.sourceLabel;
@@ -494,6 +566,8 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     unawaited(_sub?.cancel());
     final cancel = LlmCancelToken();
     _cancel = cancel;
+    _tick?.cancel();
+    _progress.value = 0;
     final gen = ++_loadGen;
 
     if (mounted) {
@@ -546,12 +620,15 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
               _fromCache = !fetching;
             });
             _scheduleScrollToFocusedPost(gen);
+            if (_visit.daily != null) _ready(page, gen);
           },
           onError: (Object err) {
             if (!mounted || cancel.isCancelled || gen != _loadGen) return;
             if (err is RequestCancelledException) return;
             setState(() {
               _loading = false;
+              _tick?.cancel();
+              _visit.ready = false;
               _error = err;
             });
           },
@@ -728,6 +805,8 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
 
   String _primaryCtaLabel(bool resumeEnabled, {bool compact = false}) {
     if (widget.enterLabel case final label?) return label;
+    // The daily location bar already identifies the destination floor.
+    if (_visit.daily != null) return '完整阅读 →';
     final t = _activeTarget;
     final explicitPid = _resolveExplicitFocusPostId(_page);
     if (_activeTargetFloor != null && explicitPid == null) return '完整阅读 →';
@@ -759,7 +838,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
     final locator = _fullThreadLocator();
     final t = _activeTarget;
     final explicitPid = _resolveExplicitFocusPostId(_page);
-    widget.onEnterFullThread(
+    _promote(
       ThreadSelection(
         threadId: t.threadId,
         locator: locator,
@@ -768,6 +847,34 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
         replyCount: _activeCachedMeta?.replyCount,
         filterAuthorId: t.authorId,
         spotlightOnEnter: explicitPid != null && explicitPid.isNotEmpty,
+      ),
+    );
+  }
+
+  void _promote(ThreadSelection target) {
+    if (_entering) return;
+    _entering = true;
+    _tick?.cancel();
+    for (final v in _visits) {
+      if (v.daily?.tid == target.threadId) v.transferred = true;
+    }
+    final current = _visit.daily;
+    final same = current?.tid == target.threadId;
+    widget.onEnterFullThread(
+      ThreadSelection(
+        threadId: target.threadId,
+        locator: target.locator,
+        initialTitle: target.initialTitle,
+        boardId: target.boardId,
+        replyCount: target.replyCount,
+        filterAuthorId: target.filterAuthorId,
+        spotlightOnEnter: target.spotlightOnEnter,
+        readOrigin: current == null
+            ? ReadOrigin.feed
+            : same
+            ? current.origin
+            : ReadOrigin.dailyBrief,
+        readTopic: same ? current?.topic : null,
       ),
     );
   }
@@ -959,6 +1066,16 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
                             color: tokens.inkMuted,
                           ),
                         ),
+                        if (_visit.daily != null &&
+                            !_visit.daily!.transient &&
+                            _fromCache)
+                          Text(
+                            '本地缓存',
+                            style: type.metaMono.copyWith(
+                              fontSize: 10.5,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
                         if (_activeSourceLabel != null &&
                             _activeSourceLabel!.isNotEmpty)
                           Text(
@@ -1088,57 +1205,67 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
           ),
 
         // Landing status bar
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            color: tokens.bgSubtle,
-            border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
-          ),
-          child: Row(
-            children: <Widget>[
-              Icon(FLucideIcons.compass, size: 13, color: tokens.accentPrimary),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  _landingSummary(settings.resumeReadingPosition),
-                  style: type.uiLabel.copyWith(
-                    fontSize: 11.5,
-                    color: tokens.inkSecondary,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+        if (_visit.daily != null && !_visit.daily!.transient)
+          _dailyBar(settings.resumeReadingPosition)
+        else
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            decoration: BoxDecoration(
+              color: tokens.bgSubtle,
+              border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(
+                  FLucideIcons.compass,
+                  size: 13,
+                  color: tokens.accentPrimary,
                 ),
-              ),
-              if (_page != null) ...<Widget>[
-                const SizedBox(width: 8),
-                Text(
-                  _fromCache
-                      ? '本地缓存'
-                      : '第 ${_page!.page}/${_page!.totalPages} 页',
-                  style: type.metaMono.copyWith(
-                    fontSize: 10.5,
-                    color: _fromCache
-                        ? tokens.semanticPositive
-                        : tokens.inkMuted,
-                    fontWeight: FontWeight.w600,
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _landingSummary(settings.resumeReadingPosition),
+                    style: type.uiLabel.copyWith(
+                      fontSize: 11.5,
+                      color: tokens.inkSecondary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
+                if (_page != null) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Text(
+                    _fromCache
+                        ? '本地缓存'
+                        : '第 ${_page!.page}/${_page!.totalPages} 页',
+                    style: type.metaMono.copyWith(
+                      fontSize: 10.5,
+                      color: _fromCache
+                          ? tokens.semanticPositive
+                          : tokens.inkMuted,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
-        ),
 
         // Scrollable preview floors
         Expanded(
-          child: _buildBodyContent(
-            tokens: tokens,
-            type: type,
-            settings: settings,
-            adapter: adapter,
-            avatarCache: avatarCache,
-            imageEnv: imageEnv,
-            attachEnv: attachEnv,
-            focusPid: focusPid,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: _onPreviewScroll,
+            child: _buildBodyContent(
+              tokens: tokens,
+              type: type,
+              settings: settings,
+              adapter: adapter,
+              avatarCache: avatarCache,
+              imageEnv: imageEnv,
+              attachEnv: attachEnv,
+              focusPid: focusPid,
+            ),
           ),
         ),
 
@@ -1409,7 +1536,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
           unawaited(_handleNestedUrl(target.canonicalUri.toString())),
       onOpenLinkDirect: (target, meta) {
         if (target is ThreadLinkTarget) {
-          widget.onEnterFullThread(
+          _promote(
             ThreadSelection(
               threadId: target.threadId,
               locator: target.postId != null
@@ -1557,7 +1684,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
               attachmentEnvironment: attachEnv,
               imageWidgetBuilder: widget.imageWidgetBuilder,
               onLocatePost: (pid) {
-                widget.onEnterFullThread(
+                _promote(
                   ThreadSelection(
                     threadId: _activeTarget.threadId,
                     locator: ContainingPost(pid),
@@ -1568,7 +1695,7 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody> {
                 );
               },
               onOpenThreadPost: (tid, pid) {
-                widget.onEnterFullThread(
+                _promote(
                   ThreadSelection(
                     threadId: tid,
                     locator: ContainingPost(pid),

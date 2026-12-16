@@ -3,6 +3,7 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'daily_reading.dart';
 import 'daily_window_catalog.dart';
 
 /// Expanded (`>= 1200px`) right-hand 276px panel: 「本期依据」 (§8.4).
@@ -252,19 +253,53 @@ class DailyRailPanel extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(vertical: 10),
                     child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: DailyReadSlot(
+                            DailyReads.caught(context, row.threadId),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
                         Expanded(
-                          child: Tooltip(
-                            message: row.title,
-                            child: Text(
-                              row.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: type.uiLabel.copyWith(
-                                fontSize: 13,
-                                color: tokens.inkPrimary,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Tooltip(
+                                message: row.title,
+                                child: Text(
+                                  row.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.uiLabel.copyWith(
+                                    fontSize: 13,
+                                    color:
+                                        DailyReads.caught(context, row.threadId)
+                                        ? tokens.inkMuted
+                                        : tokens.inkPrimary,
+                                  ),
+                                ),
                               ),
-                            ),
+                              if (row.lastPostAtMs > 0 ||
+                                  row.authorName?.isNotEmpty == true)
+                                Text(
+                                  [
+                                    if (row.lastPostAtMs > 0)
+                                      row.totalReplies == 0
+                                          ? dailyHourMinute(row.lastPostAtMs)
+                                          : '最后活跃 ${dailyHourMinute(row.lastPostAtMs)}',
+                                    if (row.authorName?.isNotEmpty == true)
+                                      row.authorName!,
+                                  ].join(' · '),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10.5,
+                                    color: tokens.inkMuted,
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         if (row.totalReplies != null)

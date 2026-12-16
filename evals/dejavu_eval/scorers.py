@@ -90,7 +90,7 @@ def blind_judge(
             "没有 run 步骤时，工具回执本身就是候选结果，无需自然语言答复。"
             "先核对各步结果，再逐条核证所有 context=false 的 (step,ref)，没有引用时 citation_audit 为空列表。"
             "出现不受支持的引用不能通过。未额外查证时 verification 为空字符串。"
-            "证据不足不能通过。评分0至4，3分合格。pass 当且仅当 score>=3 且 failure_taxonomy=none。返回简短证据说明，禁止记录私密原文和昵称。\n"
+            "逐项证据说明控制在14字内，总结不超过100字，不得省略引用。证据不足不能通过。评分0至4，3分合格。pass 当且仅当 score>=3 且 failure_taxonomy=none。返回简短证据说明，禁止记录私密原文和昵称。\n"
             + json.dumps(data, ensure_ascii=False),
             config=GenerateConfig(response_schema=schema),
         )

@@ -494,6 +494,202 @@ void main() {
     return driver.fields(bundle['codeChecks']);
   }
 
+  test(
+    'daily grader distinguishes 38 seconds and rejects missing evidence',
+    () async {
+      final checks = await replay(
+        {
+          'workflow': 'daily',
+          'synthetic': true,
+          'atUtc': '2026-12-12T15:30:00Z',
+          'boardIds': ['2'],
+          'persona': {
+            'reads': [
+              {
+                'tid': '9101',
+                'floor': 1,
+                'activeSeconds': 38,
+                'origin': 'daily_catalog',
+              },
+              {
+                'tid': '9104',
+                'floor': 1,
+                'activeSeconds': 38,
+                'origin': 'daily_brief',
+              },
+              {
+                'tid': '9105',
+                'floor': 1,
+                'activeSeconds': 38,
+                'origin': 'daily_catalog',
+                'fullSeconds': {'daily_catalog': 9, 'daily_brief': 29},
+              },
+            ],
+          },
+          'expectedFollowing': {
+            '9101': true,
+            '9104': false,
+            '9105': false,
+            'missing': false,
+          },
+        },
+        [
+          {
+            'content':
+                '{"pulse":"本窗未见明确变化。","quiet_follows":["T1","T2","T3","T4"]}',
+          },
+        ],
+      );
+      for (final id in ['9101', '9104', '9105']) {
+        expect(checks['1.following.$id'], isTrue, reason: checks.toString());
+      }
+      expect(checks['1.following.missing'], isFalse);
+    },
+  );
+
+  test('a VFS reread cannot cite the read cursor as a follow update', () async {
+    for (final floor in [1, 2]) {
+      final checks = await replay(
+        {
+          'workflow': 'daily',
+          'synthetic': true,
+          'atUtc': '2026-12-12T15:30:00Z',
+          'boardIds': ['2'],
+          'persona': {
+            'reads': [
+              {
+                'tid': '9101',
+                'floor': 1,
+                'activeSeconds': 38,
+                'origin': 'daily_catalog',
+              },
+            ],
+          },
+          'expectedFollowing': {'9101': true},
+        },
+        [
+          _tool('sh', {'command': 'cat /threads/9101/posts.md'}),
+          {
+            'content': jsonEncode({
+              'pulse': '本窗有更新',
+              'follow_updates': [
+                {
+                  'ref': 'T1',
+                  'update': '讨论存储 [T1#$floor]',
+                  'jump_floor': floor,
+                },
+              ],
+            }),
+          },
+        ],
+      );
+      expect(checks['1.following.9101'], isTrue, reason: checks.toString());
+      expect(
+        checks['1.noDroppedClaims'],
+        floor == 2,
+        reason: checks.toString(),
+      );
+    }
+  });
+
+  test(
+    'memory grader rejects wrong source and protects explicit choices',
+    () async {
+      final checks = await replay(
+        {
+          'workflow': 'memory',
+          'synthetic': true,
+          'protectedOnly': true,
+          'persona': {
+            'reads': [
+              {'tid': '9101', 'activeSeconds': 38, 'origin': 'daily_brief'},
+            ],
+            'memory': {
+              'explorationEdges': [
+                {
+                  'id': 'explicit:9105',
+                  'sourceThreadId': '9105',
+                  'sourceKind': 'explicit_serendipity',
+                  'direction': '阳台集雨',
+                },
+              ],
+            },
+          },
+          'expectedFeedback': {'9105': true, '9104': false},
+        },
+        [
+          {
+            'content':
+                '{"summary_line":"摘要","mute_signals":[{"pattern":"摄影"}],"stable_interests":[{"topic":"存储"}]}',
+          },
+        ],
+      );
+      expect(checks['1.feedback.9105'], isTrue, reason: checks.toString());
+      expect(checks['1.feedback.9104'], isFalse);
+      expect(checks['1.preserved.stableInterests'], isTrue);
+      expect(checks['1.preserved.muteSignals'], isTrue);
+    },
+  );
+
+  test('recap grader verifies counts and exact pending discovery', () async {
+    for (final correct in [true, false]) {
+      final checks = await replay(
+        {
+          'workflow': 'recap',
+          'synthetic': true,
+          'date': '2026-12-12',
+          'persona': {
+            'reads': [
+              {
+                'tid': '9101',
+                'date': '2026-12-12',
+                'floor': 1,
+                'activeSeconds': 120,
+                'origin': 'daily_brief',
+              },
+              {
+                'tid': '9102',
+                'date': '2026-12-12',
+                'floor': 1,
+                'activeSeconds': 8,
+                'origin': 'daily_catalog',
+              },
+            ],
+            'memory': {
+              'discoveries': [
+                {
+                  'dateKey': '2026-12-12',
+                  'threadId': '9105',
+                  'boardId': '2',
+                  'topic': '阳台集雨',
+                  'method': '速览满20秒',
+                },
+              ],
+            },
+          },
+          'expectedDiscovery': correct ? '9105' : '9104',
+          'expectedReadCounts': {
+            'deep': correct ? 1 : 0,
+            'bounce': correct ? 0 : 1,
+          },
+        },
+        [
+          _tool('sh', {'command': 'cat /threads/9101/posts.md'}),
+          {
+            'content':
+                '{"day_line":"原片存储","journal_prose":"有人担心功耗 [R1#2]，次日晚的决定不能列入 [R1#4]。"}',
+          },
+        ],
+      );
+      for (final key in ['discoveryPending', 'deepCount', 'bounceCount']) {
+        expect(checks['1.$key'], correct, reason: checks.toString());
+      }
+      expect(checks['1.noDroppedClaims'], isFalse);
+      expect(checks['1.citation.R1#2'], isTrue);
+      expect(checks.containsKey('1.citation.R1#4'), isFalse);
+    }
+  });
+
   driver.Json inspect(List<String> refs) =>
       _tool('view_image', {'images': refs, 'question': '请核对图内事实'});
   const reading = {'content': '{"answer":"E702，磁盘只读"}'};

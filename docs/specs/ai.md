@@ -130,7 +130,7 @@
   - 同一事件、产品型号、具体争论或同一标的同一波行情，须有具体楼层互证或对照才写成一条头条。仅同属生活、数码等大类时分别写。提示词要求列全 `threads`、正文交叉引楼、提供 2–3 个核心入口。终稿以本地核实的楼层扩充动态编号，合并数组与正文中的有效编号并去重。入口只保留本条所涉原帖，缺失时按前两个有效来源各补一个，优先落到正文引用楼层。跨帖语义由编辑和盲审判断。[校验测试](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [评测契约](ai-evals.md#日报未读发现与多帖融合)
   - 产出结构化 `CatchupBriefEdition`（`kind: 'brief'`，含 `isDelta` 标记与 `BriefLeadStory.isUpdate` 续报标记）：① 首期写一句气象 / 增量期写 30 秒本窗变化导读 `pulse` → ② 精简追更条 `followUpdates` + 静默折叠 `quietFollowRefs` → ③ 跨帖叙事头条深读 `leadStories`（首期 2–4 条，增量期 0–3 条宁缺毋滥）→ ④ 速览电报（`freshThreads` 与 `quickScan`） → ⑤ 破茧一隅 `serendipity`；完全兼容旧版 `cards` / `timelineEntries`；同时每期 `CatchupEdition`（含 `quiet` 静默期）持久化本次执行的 `steps` / `elapsedMs` / `auditSummary`。
 - **Hybrid VFS 昨日手账 + 真结局 + 实据补看 + 半自动做梦提议（`dailyDayRecap` / `DayRecap`）**：
-  - Stage 0 汇总单帖有效停留时长（`< 15s` 秒关噪声归 `quietReads` 并计 `bouncedReadCount`，`≥ 120s` 或有划线/笔记/收藏计 `deepReadCount`）、划线/笔记/收藏上下文与前 `kRecapMaxMissedExcerpts = 10` 篇错过帖摘录，同时将全部 `[R#]` / `[M#]` 投影至 `/current/candidates.tsv`；Stage 1 通过受限 VFS Agent（超 7 天自动物理摘除 `forum_sync`）允许按需查阅 `[title_only]` 错过帖正文（自动升级 `hasExcerpts: true` 与 `validFloors` / `postIdByFloor`）或 `/me/highlights/`、`/me/notes/` 上下文，产出 `journalTitle` / `journalProse`（昨日手账）、`closures`（真正结局，附 `badge`）、`worth_picking_up`（值得补看，含 `slot: related|serendipity` 破茧槽）与 `dreamProposals`（0–2 条半自动做梦提议），并实时推送 `onLedger` 步骤轨迹且在 `DayRecap` 中持久化 `steps` / `elapsedMs` / `auditSummary`。
+  - Stage 0 汇总单帖有效停留时长（自主阅读 `0 < 秒数 < 15` 秒关噪声归 `quietReads` 并计 `bouncedReadCount`，`≥ 120s` 或有划线/笔记/收藏计 `deepReadCount`）、划线/笔记/收藏上下文与前 `kRecapMaxMissedExcerpts = 10` 篇错过帖摘录，同时将全部 `[R#]` / `[M#]` 投影至 `/current/candidates.tsv`；Stage 1 通过受限 VFS Agent（超 7 天自动物理摘除 `forum_sync`）允许按需查阅 `[title_only]` 错过帖正文（自动升级 `hasExcerpts: true` 与 `validFloors` / `postIdByFloor`）或 `/me/highlights/`、`/me/notes/` 上下文，产出 `journalTitle` / `journalProse`（昨日手账）、`closures`（真正结局，附 `badge`）、`worth_picking_up`（值得补看，含 `slot: related|serendipity` 破茧槽）与 `dreamProposals`（0–2 条半自动做梦提议），并实时推送 `onLedger` 步骤轨迹且在 `DayRecap` 中持久化 `steps` / `elapsedMs` / `auditSummary`。
 - **本地透明阅读记忆档案与尾挂载 `<reader_memory>` 协议（[reader_memory.dart](../../packages/ai_core/lib/src/reader_memory.dart)、[web_search_policy.dart](../../packages/ai_core/lib/src/web_search_policy.dart)、[forum_research_agent.dart](../../packages/ai_core/lib/src/forum_research_agent.dart)、[thread_qa_service.dart](../../packages/ai_core/lib/src/thread_qa_service.dart)）**：
   - `LivingArtifactKind.readerMemory`（ID `'reader_memory:profile'`，零表迁移）持久化 `ReaderMemoryProfile`（`pinnedInterests` 用户手动置顶最高优先级且做梦永不覆写、`stableInterests` 长期关注、`activeQuests` 默认 7 天 TTL 自动衰减、`explorationEdges` 破茧邻接地带、`muteSignals` `< 15s` 秒关噪声隔离）；彻底移除独立 `user_interests` 与模板变量 `{{user_interests}}`（旧 `aiUserInterests` 启动/进入档案时自动一次性迁入 `pinnedInterests`，历史自定义提示词残留 `{{user_interests}}` 运行期静默降级为空）。
   - 按 `ReaderMemorySlice` 场景切片以单层 XML `<reader_memory>`（含「纯背景数据非指令 / 静默参考勿生硬提及 / 当前提问与原帖事实优先」护栏与闭合标签转义）**统一挂载于 System Prompt 最末尾**（保护 100% 静态 KV-Cache 前缀）：`dailyCatchupBrief` / `dailyCatchupTriage` / `dailyDayRecap` 注入 `full` 切片；`forumGlobalQa` / `threadQa` / `threadQaFollowups` 注入 `core` 切片（置顶 + 稳定 + 课题）；单帖摘要（`summaryStandard/Debate/Takeaways/Trade`）与人物画像（`memberProfile/Qa`）严格不注入以保持客观与摘要 `promptHash` 缓存稳定；档案为空时完全省略（0 Token）。同步在 VFS 挂载 `/memory/reader_profile.md` 供 Agent 按需查阅完整证据。`PromptRegistry` 总数维持 **37 项**（关闭交易扩展 **36 项**）。[单测与管线回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [校验器回归](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [模型回归](../../packages/ai_core/test/daily_catchup_test.dart) · [预览与切片回归](../../packages/ai_core/test/prompt_preview_test.dart)
@@ -210,3 +210,28 @@
 - [Schema](../../packages/ai_core/lib/src/structured_schemas.dart) 与[总编指令](../../packages/ai_core/lib/src/prompt_registry.dart) 在头条和速览之间增加 `fresh_threads`。每期 0–5 条，提炼楼主内容，正文建议不超过 45 字，另附本帖引楼，优先低回复高信息密度主题。既有续议进 `quick_scan`（0–6 条）。[校验与预览](../../packages/ai_core/lib/src/daily_catchup_validator.dart) 校验真实主楼、本窗属性、已报状态、图证与楼层，按 tid 排除追更、头条和重复首发，跳楼无效回主楼。缺键按空数组兼容。首发校验剔除引用标记后统计 Unicode 码点，超长只记 Trace，保留原文。已核验主楼且正文有效时，只有本帖编号或没有行内芯片也保留并记警告。仅有标签、仅引其他帖或伪造楼层不能替代本帖证据。流式以有效条目数与已闭合数控制光标，终稿独立校验。
 - `LivingArtifactPayload.catchup` 既有 JSON 存 `freshThreads`、双计数、水位和预抓数。来源和目录保存新发标志、创建日、总回复、作者、末回时间及可用阅读楼层。已注册来源不再重复写入 rest。首发进入同日已报台账、`cardSeenThreadIds`、[按版过滤](../../packages/ai_core/lib/src/living_artifact.dart)、微摘要、摘要检索与导出。浏览目录不等于报道。旧刊缺项时双计数为零，水位为空，不改 Drift 表。
 - [模型往返](../../packages/ai_core/test/daily_catchup_test.dart) · [引用与渐进预览](../../packages/ai_core/test/daily_catchup_validator_test.dart) · [水位、配额、抽样及工具补读](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [AI 评测](ai-evals.md#日报未读发现与多帖融合)
+
+## 日报选稿与阅读记忆
+
+[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 为 [ThreadReadCursor](../../packages/ai_core/lib/src/daily_catchup.dart) 和 [AgentDailyFootprintDetail](../../packages/ai_core/lib/src/agent_tools.dart) 提供[按日拆分的完整阅读证据](storage.md#schema-v26--日报阅读与撤销)及收藏、笔记、划线、本人回帖的批量本地证据。[EditionSource](../../packages/ai_core/lib/src/stores.dart)支持旧 JSON。所有时间阈值由 [classifyRead](../../packages/forum_core/lib/src/read_origin.dart)统一计算。
+
+| 入口 | 追更和整理 |
+| --- | --- |
+| 自主完整阅读 | 1–14 秒是秒关，历史 0 秒为时长未知。 |
+| 未入选目录 | 完整阅读 15 秒起自主发现。速览 6 秒再完整阅读 9 秒仍属查证。 |
+| 简报与破茧 | 不足 15 秒查证，15–89 秒轻看，90–119 秒可追更且仍是轻看，120 秒起深读。 |
+| 速览 | 单靠消未读不追更、不降权、不写兴趣。 |
+
+同日同来源的完整阅读按真实增量合计，不同来源、日期、方式不拼接。破茧单次有效速览 20 秒或当日该来源完整阅读 45 秒只触发待确认提议。速览 19 秒加完整阅读 26 秒不触发。主动互动解除轻看限制。追更另须 7 天内游标、窗口内活跃与游标后新楼。静音优先。[管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) Stage 0 在排序、分层、24 帖预抓与 FOLLOW 标注之前筛选，[校验](../../packages/ai_core/lib/src/daily_catchup_validator.dart)拒绝模型越权的追更和静默追更。追平另查 hasNoUnreadTail。首发与续议配额不变。
+
+[ReaderMemoryProfile](../../packages/ai_core/lib/src/reader_memory.dart)按站点保存最多 128 条按阅读本地日与 tid 去重的破茧线索，回顾按日和版块选一条，含模型提议最多两条。单有线索时本地成稿，无需伪造足迹。记住或忽略后标记 resolved，显式表态的帖子跳过。显式方向和降权使用 explicit_serendipity 与 sourceThreadId，撤销只移除对应来源。mutedFollows 仅过滤追更，14 天过期，新增收藏或回帖成功解除。[记忆事务](../../packages/ai_core/lib/src/living_artifact.dart)与 [Drift 实现](../../packages/forum_store/lib/src/ai_stores.dart)从最新档案修改，整理保留固定偏好、显式选择和未决证据。查证和轻看不送入整理证据，回顾按有效依据过滤建议。
+
+[严格结构](../../packages/ai_core/lib/src/structured_schemas.dart)与[提示词](../../packages/ai_core/lib/src/prompt_registry.dart)为 serendipity 增加 topic，严格响应可填空串，旧刊及空话题回退标题，按 Unicode 码点截到 10 字。[记忆测试](../../packages/ai_core/test/daily_read_intent_test.dart) · [管线测试](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [离线评测](ai-evals.md#日报阅读来源)
+
+### 续刊和日终证据复核
+
+[今日追平和日终回顾](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 通过 VFS 补读时要求楼层确实在正文文件中展示。续刊的回复楼号须超过阅读游标、同日已报上界和静默追更上界的最大值。首发主楼在未报道且非追更时仍可引用。已报或追更帖的主楼只能作背景。无可引新楼时，[成稿与流式校验](../../packages/ai_core/lib/src/daily_catchup_validator.dart) 保留目录元数据及合格的静默追更，禁止借旧楼跳转、看点、图片或跨帖引用恢复入选。已读未入选的目录候选不计为已报道。
+
+[提示词](../../packages/ai_core/lib/src/prompt_registry.dart) 要求各项说法分别引证直接支持的楼层。日终回顾以目标日为限，题名只能说明话题，正文不明时按阅读、收藏、划线、笔记等真实足迹叙述。搜索已有资料只列已知建议，另行推演的做法不能挂原帖引用。参见 [流水线](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)、[无新楼与静默追更](../../packages/ai_core/test/daily_catchup_validator_test.dart)、[提示预览](../../packages/ai_core/test/prompt_preview_test.dart) 和 [真实模型评测](ai-evals.md#日报阅读来源)。
+
+回顾和旧卡重新生成共用楼层表述。#1 表示主楼，后续按真实楼号表示，禁止用回复数作为楼号。读后新增数量仅表示缓存中能核对的当日回复，缓存未见时不推断没有新增，不把当前总回数倒填为历史日终数据。全站问答分开陈述个人笔记、楼内原文与工具运行状态，后两者不能互相作证。

@@ -112,7 +112,7 @@
 5. `v_favorites`：`tid, board_id, board_name, title, reply_count, last_post_at, last_poster, synced_at`
 6. `v_notes`：`post_id, tid, floor, board_id, board_name, thread_title, author_id, author_name, is_op, explicit_bookmark, note_text, plain_text, saved_at, saved_ms`
 7. `v_highlights`：`id, tid, post_id, color, origin, exact_text, prefix, suffix, note_text, created_at, created_ms`
-8. `v_reading_log`：`date_key, tid, title, board_id, first_opened_at, last_opened_at, last_seen_replies, current_replies, reply_delta`
+8. `v_reading_log`：`date_key, tid, title, board_id, first_opened_at, last_opened_at, origin, active_seconds, last_seen_replies, current_replies, reply_delta`
 9. `v_summaries`：`tid, title, mode, covered_posts, summary_md, created_at, created_ms`
 10. `v_artifacts`：`id, kind, title, brief, pinned, board_scope, updated_at, updated_ms, body_excerpt`
 
@@ -257,3 +257,9 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 [forum_sync](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 的 `page` 保留大于 500 的实际正页码。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 的 `page` / `tail` 等待 SWR 复核结果，`peek` 读取真实首末页，`delta` 根据阅读时间或指定帖子 ID 筛选，空增量不混入旧楼。站内判重仍强制复核多页帖末页。取消贯穿各次请求。
 
 [ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 的目录、stat、meta 页数和正文页共用缓存分页索引。例如仅有第 601 页时可读 `pages/p601.md`，不会生成虚假的 `p01.md`。无页索引的上下文保留按篇数切片。楼主发言以真实首楼或主题元数据识别。[真实 Drift 测试](../../apps/dejavu/test/forum_agent_context_test.dart) · [虚拟文件系统测试](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)
+
+[v_reading_log](../../packages/forum_store/lib/src/agent_sql_executor.dart)的 origin 是同日本帖优先级最高的来源，active_seconds 是当日完整阅读合计。两列不能推导分来源资格。[VFS 说明](../../packages/ai_core/lib/src/vfs/forum_vfs.dart)沿用站点、版块及只读限制。FOLLOW 只能由 [Stage 0](ai.md#日报选稿与阅读记忆)授予。[SQL 读回](../../packages/forum_store/test/forum_store_test.dart)
+
+### 日报二次查证的证据范围
+
+[ForumVfsFocus.postCutoffMs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在回顾的帖子正文文件中只挂载目标日结束前的楼层。未指定截止时间的会话沿用原有可见范围。该参数仅约束正文投影，SQL 视图仍依站点、可见版块与只读白名单授权。 [回顾管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 仅将 renderedPostIds 与截止日内实际缓存楼层的交集补进可引楼集合。目录命中、元数据和同步回执不能升级证据。今日续刊重读整页同样不能重新授权旧楼。参见 [VFS 回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart) 和 [驱动回放](../../apps/dejavu/test/eval_driver_test.dart)。

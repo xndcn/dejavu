@@ -29,12 +29,13 @@ const _dateLetterSpacing = -0.2;
 ThreadReadVisualState deriveReadVisualState(
   ThreadSummary thread,
   ReadProgress? progress,
-) {
+) => readVisualStateAt(thread.lastPostAt.millisecondsSinceEpoch, progress);
+ThreadReadVisualState readVisualStateAt(int lastMs, ReadProgress? progress) {
   if (progress == null) return ThreadReadVisualState.neverRead;
-  if (thread.lastPostAt.toUtc().isAfter(progress.lastOpenedAt.toUtc())) {
-    return ThreadReadVisualState.hasNewReplies;
-  }
-  return ThreadReadVisualState.caughtUp;
+  if (progress.caughtUpAt(lastMs)) return ThreadReadVisualState.caughtUp;
+  return lastMs > progress.lastOpenedAt.millisecondsSinceEpoch
+      ? ThreadReadVisualState.hasNewReplies
+      : ThreadReadVisualState.neverRead;
 }
 
 /// Editorial feed row with a left-edge read-state spine,

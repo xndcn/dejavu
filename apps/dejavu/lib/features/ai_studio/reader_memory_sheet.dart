@@ -50,23 +50,11 @@ Future<ReaderMemoryProfile> _loadReaderMemoryProfileWithMigrationImpl({
       .pruneExpired(nowMs);
   final legacy = settingsController.legacyAiUserInterests.trim();
   if (legacy.isNotEmpty) {
-    final merged = profile.mergeLegacyInterests(legacy);
-    if (!identical(merged, profile)) {
-      profile = merged;
-      await store.save(
-        LivingArtifact(
-          siteId: siteId,
-          id: ReaderMemoryProfile.artifactId,
-          kind: LivingArtifactKind.readerMemory,
-          title: '阅读记忆档案',
-          brief: profile.summaryLine,
-          payload: (existing?.payload ?? const LivingArtifactPayload())
-              .copyWith(readerMemory: profile),
-          createdAtMs: existing?.createdAtMs ?? nowMs,
-          updatedAtMs: nowMs,
-        ),
-      );
-    }
+    profile = await store.editMemory(
+      siteId,
+      nowMs,
+      (latest) => latest.mergeLegacyInterests(legacy),
+    );
     await settingsController.clearLegacyAiUserInterests();
   }
   return profile;
@@ -172,30 +160,19 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
     }
     _pinCtrl.clear();
     if (_pinNotice != null) setState(() => _pinNotice = null);
-    await _saveProfile(_profile.addPinnedInterest(text));
+    await _saveProfile((latest) => latest.addPinnedInterest(text));
   }
 
-  Future<void> _saveProfile(ReaderMemoryProfile next) async {
-    final store = ref.read(livingArtifactStoreProvider);
-    final siteId = ref.read(forumRepositoryProvider).siteId;
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final existing = await store.load(siteId, ReaderMemoryProfile.artifactId);
-    final artifact = LivingArtifact(
-      siteId: siteId,
-      id: ReaderMemoryProfile.artifactId,
-      kind: LivingArtifactKind.readerMemory,
-      title: '阅读记忆档案',
-      brief: next.summaryLine,
-      payload: (existing?.payload ?? const LivingArtifactPayload()).copyWith(
-        readerMemory: next,
-      ),
-      createdAtMs: existing?.createdAtMs ?? nowMs,
-      updatedAtMs: nowMs,
-    );
-    await store.save(artifact);
-    ref.read(readerMemoryRevisionProvider.notifier).bump();
+  Future<void> _saveProfile(
+    ReaderMemoryProfile Function(ReaderMemoryProfile) edit,
+  ) async {
+    final repo = ref.read(forumRepositoryProvider);
+    final updated = await ref
+        .read(livingArtifactStoreProvider)
+        .editMemory(repo.siteId, repo.now.millisecondsSinceEpoch, edit);
     if (!mounted) return;
-    setState(() => _profile = next);
+    ref.read(readerMemoryRevisionProvider.notifier).bump();
+    setState(() => _profile = updated);
   }
 
   Future<void> _runDreamConsolidation() async {
@@ -355,6 +332,10 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(
+      readerMemoryRevisionProvider,
+      (_, _) => unawaited(_loadProfile()),
+    );
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
@@ -518,7 +499,9 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                             setState(() => _pinNotice = null);
                           }
                           unawaited(
-                            _saveProfile(_profile.removePinnedInterest(item)),
+                            _saveProfile(
+                              (latest) => latest.removePinnedInterest(item),
+                            ),
                           );
                         },
                       ),
@@ -526,6 +509,35 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                 ),
               ],
               const SizedBox(height: 14),
+              if (_profile.mutedFollows.isNotEmpty) ...[
+                _MemorySectionHeader(
+                  label: '已静音追更 · 14 天自动过期 (${_profile.mutedFollows.length})',
+                ),
+                _MemoryCardList(
+                  children: [
+                    for (final follow in _profile.mutedFollows)
+                      _MemoryItemRow(
+                        title: follow.title,
+                        subtitle:
+                            '静音至 ${localDateKey(DateTime.fromMillisecondsSinceEpoch(follow.expiresAtMs))}',
+                        evidence: '',
+                        badge: '恢复追踪',
+                        onRemove: () => _saveProfile(
+                          (latest) => latest.setMuted(
+                            follow.threadId,
+                            follow.title,
+                            ref
+                                .read(forumRepositoryProvider)
+                                .now
+                                .millisecondsSinceEpoch,
+                            false,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ],
               if (!_profile.hasDreamedEntries) ...<Widget>[
                 const EditorialEmptyState(
                   icon: FLucideIcons.sparkles,
@@ -568,8 +580,8 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                           badge: item.confidence == 'high' ? '高置信' : '中置信',
                           onRemove: () => unawaited(
                             _saveProfile(
-                              _profile.copyWith(
-                                stableInterests: _profile.stableInterests
+                              (latest) => latest.copyWith(
+                                stableInterests: latest.stableInterests
                                     .where((e) => e.id != item.id)
                                     .toList(),
                               ),
@@ -596,8 +608,8 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                           badge: '余 ${q.remainingDaysAt(nowMs)} 天',
                           onRemove: () => unawaited(
                             _saveProfile(
-                              _profile.copyWith(
-                                activeQuests: _profile.activeQuests
+                              (latest) => latest.copyWith(
+                                activeQuests: latest.activeQuests
                                     .where((e) => e.id != q.id)
                                     .toList(),
                               ),
@@ -621,11 +633,13 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                           title: edge.direction,
                           subtitle: edge.bridge,
                           evidence: '',
-                          badge: '破茧',
+                          badge: edge.sourceKind == explicitSerendipity
+                              ? '多看这类'
+                              : '破茧',
                           onRemove: () => unawaited(
                             _saveProfile(
-                              _profile.copyWith(
-                                explorationEdges: _profile.explorationEdges
+                              (latest) => latest.copyWith(
+                                explorationEdges: latest.explorationEdges
                                     .where((e) => e.id != edge.id)
                                     .toList(),
                               ),
@@ -639,7 +653,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
 
                 if (_profile.muteSignals.isNotEmpty) ...<Widget>[
                   _MemorySectionHeader(
-                    label: '秒关噪声隔离 (<15秒 · ${_profile.muteSignals.length})',
+                    label: '降权与秒关噪声隔离 (${_profile.muteSignals.length})',
                   ),
                   const SizedBox(height: 6),
                   _MemoryCardList(
@@ -649,11 +663,13 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                           title: m.pattern,
                           subtitle: m.reason,
                           evidence: '',
-                          badge: '已隔离',
+                          badge: m.sourceKind == explicitSerendipity
+                              ? '少推这类'
+                              : '已隔离',
                           onRemove: () => unawaited(
                             _saveProfile(
-                              _profile.copyWith(
-                                muteSignals: _profile.muteSignals
+                              (latest) => latest.copyWith(
+                                muteSignals: latest.muteSignals
                                     .where((e) => e.id != m.id)
                                     .toList(),
                               ),
@@ -807,7 +823,7 @@ class _MemoryItemRow extends StatelessWidget {
           ),
           const SizedBox(width: 4),
           Tooltip(
-            message: '移除该条记忆',
+            message: badge == '恢复追踪' ? '恢复追踪' : '移除该条记忆',
             child: Material(
               color: Colors.transparent,
               shape: RoundedRectangleBorder(

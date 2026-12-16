@@ -151,15 +151,20 @@ final class MemoryExplorationEdge {
     required this.id,
     required this.direction,
     this.bridge = '',
+    this.sourceThreadId,
+    this.sourceKind,
   });
 
   final String id;
   final String direction;
   final String bridge;
+  final String? sourceThreadId, sourceKind;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'direction': direction,
+    if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
+    if (sourceKind != null) 'sourceKind': sourceKind,
     if (bridge.isNotEmpty) 'bridge': bridge,
   };
 
@@ -167,6 +172,8 @@ final class MemoryExplorationEdge {
       MemoryExplorationEdge(
         id: json['id']?.toString() ?? '',
         direction: json['direction']?.toString() ?? '',
+        sourceKind: json['sourceKind']?.toString(),
+        sourceThreadId: json['sourceThreadId']?.toString(),
         bridge: json['bridge']?.toString() ?? '',
       );
 }
@@ -177,15 +184,20 @@ final class MemoryMuteSignal {
     required this.id,
     required this.pattern,
     this.reason = '',
+    this.sourceThreadId,
+    this.sourceKind,
   });
 
   final String id;
   final String pattern;
   final String reason;
+  final String? sourceThreadId, sourceKind;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'pattern': pattern,
+    if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
+    if (sourceKind != null) 'sourceKind': sourceKind,
     if (reason.isNotEmpty) 'reason': reason,
   };
 
@@ -193,6 +205,8 @@ final class MemoryMuteSignal {
       MemoryMuteSignal(
         id: json['id']?.toString() ?? '',
         pattern: json['pattern']?.toString() ?? '',
+        sourceKind: json['sourceKind']?.toString(),
+        sourceThreadId: json['sourceThreadId']?.toString(),
         reason: json['reason']?.toString() ?? '',
       );
 }
@@ -260,9 +274,71 @@ final class MemoryDreamProposal {
       );
 }
 
-/// Transparent, user-editable local reading memory consolidated by Dreaming.
-/// Persisted inside `ai_living_artifact` under ID `'reader_memory:profile'`
-/// (zero Drift schema migration).
+/// Local follow suppression, never mounted in model instructions.
+final class MutedFollow {
+  const MutedFollow(
+    this.threadId,
+    this.title,
+    this.mutedAtMs,
+    this.expiresAtMs,
+  );
+  final String threadId, title;
+  final int mutedAtMs, expiresAtMs;
+  Map<String, Object> toJson() => {
+    'threadId': threadId,
+    'title': title,
+    'mutedAtMs': mutedAtMs,
+    'expiresAtMs': expiresAtMs,
+  };
+  factory MutedFollow.fromJson(Map<String, dynamic> j) => MutedFollow(
+    j['threadId']?.toString() ?? '',
+    j['title']?.toString() ?? '',
+    (j['mutedAtMs'] as num?)?.toInt() ?? 0,
+    (j['expiresAtMs'] as num?)?.toInt() ?? 0,
+  );
+}
+
+final class SerendipityRead {
+  const SerendipityRead(
+    this.dateKey,
+    this.threadId,
+    this.boardId,
+    this.topic,
+    this.method, {
+    this.resolved = false,
+  });
+  final String dateKey, threadId, boardId, topic, method;
+  final bool resolved;
+  String get id => 'discovery:$dateKey:$threadId';
+  SerendipityRead resolve() => SerendipityRead(
+    dateKey,
+    threadId,
+    boardId,
+    topic,
+    method,
+    resolved: true,
+  );
+  Map<String, Object> toJson() => {
+    'dateKey': dateKey,
+    'threadId': threadId,
+    'boardId': boardId,
+    'topic': topic,
+    'method': method,
+    'resolved': resolved,
+  };
+  factory SerendipityRead.fromJson(Map<String, dynamic> j) => SerendipityRead(
+    j['dateKey']?.toString() ?? '',
+    j['threadId']?.toString() ?? '',
+    j['boardId']?.toString() ?? '',
+    j['topic']?.toString() ?? '',
+    j['method']?.toString() ?? '',
+    resolved: j['resolved'] == true,
+  );
+}
+
+const explicitSerendipity = 'explicit_serendipity';
+
+/// Transparent, user-editable reading memory in ai_living_artifact.
 final class ReaderMemoryProfile {
   const ReaderMemoryProfile({
     this.schema = 1,
@@ -272,6 +348,8 @@ final class ReaderMemoryProfile {
     this.activeQuests = const <MemoryActiveQuest>[],
     this.explorationEdges = const <MemoryExplorationEdge>[],
     this.muteSignals = const <MemoryMuteSignal>[],
+    this.mutedFollows = const [],
+    this.discoveries = const [],
     this.lastDreamedAtMs = 0,
     this.lastDreamedDateKey,
   });
@@ -288,10 +366,14 @@ final class ReaderMemoryProfile {
   final List<MemoryActiveQuest> activeQuests;
   final List<MemoryExplorationEdge> explorationEdges;
   final List<MemoryMuteSignal> muteSignals;
+  final List<MutedFollow> mutedFollows;
+  final List<SerendipityRead> discoveries;
   final int lastDreamedAtMs;
   final String? lastDreamedDateKey;
 
   bool get isEmpty =>
+      mutedFollows.isEmpty &&
+      discoveries.isEmpty &&
       summaryLine.isEmpty &&
       pinnedInterests.isEmpty &&
       stableInterests.isEmpty &&
@@ -311,8 +393,157 @@ final class ReaderMemoryProfile {
     final kept = activeQuests
         .where((q) => !q.isExpiredAt(nowMs))
         .toList(growable: false);
-    if (kept.length == activeQuests.length) return this;
-    return copyWith(activeQuests: kept);
+    final follows = mutedFollows.where((e) => e.expiresAtMs > nowMs).toList();
+    if (kept.length == activeQuests.length &&
+        follows.length == mutedFollows.length) {
+      return this;
+    }
+    return copyWith(activeQuests: kept, mutedFollows: follows);
+  }
+
+  List<MemoryDreamProposal> recapProposals(
+    String day,
+    bool Function(String)? allowed,
+    List<MemoryDreamProposal> model,
+  ) {
+    final reads = discoveries.where(
+      (e) => e.dateKey == day && (allowed == null || allowed(e.boardId)),
+    );
+    final first = reads
+        .where((e) => !e.resolved && feedback(e.threadId) == null)
+        .firstOrNull;
+    return [
+      if (first != null)
+        MemoryDreamProposal(
+          id: first.id,
+          action: 'add_exploration',
+          label: first.topic,
+          because: '$day · 破茧${first.method} · ${first.topic}',
+        ),
+      ...model.where(
+        (p) => !reads.any(
+          (e) => p.label.contains(e.topic) || e.topic.contains(p.label),
+        ),
+      ),
+    ].take(2).toList();
+  }
+
+  ReaderMemoryProfile resolveReadProposal(
+    MemoryDreamProposal proposal,
+    bool accept,
+    int nowMs,
+  ) {
+    final hit = discoveries.where((e) => e.id == proposal.id).firstOrNull;
+    if (hit != null && (hit.resolved || feedback(hit.threadId) != null)) {
+      return this;
+    }
+    final next = accept ? applyProposal(proposal, nowMs: nowMs) : this;
+    return hit == null
+        ? next
+        : next.copyWith(
+            discoveries: [
+              for (final e in discoveries) e.id == hit.id ? e.resolve() : e,
+            ],
+          );
+  }
+
+  bool muted(String tid, int nowMs) =>
+      mutedFollows.any((e) => e.threadId == tid && e.expiresAtMs > nowMs);
+
+  ReaderMemoryProfile setMuted(
+    String tid,
+    String title,
+    int nowMs,
+    bool mute,
+  ) => copyWith(
+    mutedFollows: [
+      if (mute)
+        MutedFollow(
+          tid,
+          title,
+          nowMs,
+          nowMs + const Duration(days: 14).inMilliseconds,
+        ),
+      ...mutedFollows.where((e) => e.threadId != tid && e.expiresAtMs > nowMs),
+    ],
+  );
+
+  bool? feedback(String tid) {
+    if (explorationEdges.any(
+      (e) => e.sourceKind == explicitSerendipity && e.sourceThreadId == tid,
+    )) {
+      return true;
+    }
+    if (muteSignals.any(
+      (e) => e.sourceKind == explicitSerendipity && e.sourceThreadId == tid,
+    )) {
+      return false;
+    }
+    return null;
+  }
+
+  ReaderMemoryProfile setFeedback(
+    String tid,
+    String topic,
+    String title,
+    bool? choice,
+  ) {
+    final reason = '破茧选稿 · 「$title」';
+    return copyWith(
+      explorationEdges: [
+        if (choice == true)
+          MemoryExplorationEdge(
+            id: 'explicit:$tid',
+            direction: topic,
+            bridge: reason,
+            sourceKind: explicitSerendipity,
+            sourceThreadId: tid,
+          ),
+        ...explorationEdges.where(
+          (e) => e.sourceKind != explicitSerendipity || e.sourceThreadId != tid,
+        ),
+      ],
+      muteSignals: [
+        if (choice == false)
+          MemoryMuteSignal(
+            id: 'explicit:$tid',
+            pattern: topic,
+            reason: reason,
+            sourceKind: explicitSerendipity,
+            sourceThreadId: tid,
+          ),
+        ...muteSignals.where(
+          (e) => e.sourceKind != explicitSerendipity || e.sourceThreadId != tid,
+        ),
+      ],
+    );
+  }
+
+  ReaderMemoryProfile recordDiscovery(SerendipityRead read) {
+    if (read.topic.isEmpty || discoveries.any((e) => e.id == read.id)) {
+      return this;
+    }
+    return copyWith(discoveries: [read, ...discoveries.take(127)]);
+  }
+
+  ReaderMemoryProfile preserveChoices(ReaderMemoryProfile current) {
+    return copyWith(
+      pinnedInterests: current.pinnedInterests,
+      mutedFollows: current.mutedFollows,
+      discoveries: current.discoveries,
+      explorationEdges: [
+        ...current.explorationEdges.where(
+          (e) => e.sourceKind == explicitSerendipity,
+        ),
+        ...explorationEdges.where((e) => e.sourceKind != explicitSerendipity),
+      ],
+      muteSignals: [
+        ...current.muteSignals.where(
+          (e) => e.sourceKind == explicitSerendipity,
+        ),
+        ...muteSignals.where((e) => e.sourceKind != explicitSerendipity),
+      ],
+    );
   }
 
   /// Adds a user-pinned standing preference (deduplicated; refuses to silently
@@ -413,8 +644,13 @@ final class ReaderMemoryProfile {
             direction: label,
             bridge: proposal.because,
           ),
-          ...pruned.explorationEdges,
-        ].take(5).toList();
+          ...pruned.explorationEdges.where(
+            (e) => e.sourceKind == explicitSerendipity,
+          ),
+          ...pruned.explorationEdges
+              .where((e) => e.sourceKind != explicitSerendipity)
+              .take(4),
+        ];
         return pruned.copyWith(explorationEdges: edges, lastDreamedAtMs: nowMs);
       case 'add_quest':
       default:
@@ -634,6 +870,12 @@ final class ReaderMemoryProfile {
         buf.writeln('- ${m.pattern}$reason');
       }
     }
+    if (active.mutedFollows.isNotEmpty) {
+      buf.writeln('\n## 已静音追更 · 14 天自动过期');
+      for (final e in active.mutedFollows) {
+        buf.writeln('- ${e.title} · ${e.threadId}');
+      }
+    }
     return buf.toString().trim();
   }
 
@@ -645,6 +887,8 @@ final class ReaderMemoryProfile {
     List<MemoryActiveQuest>? activeQuests,
     List<MemoryExplorationEdge>? explorationEdges,
     List<MemoryMuteSignal>? muteSignals,
+    List<MutedFollow>? mutedFollows,
+    List<SerendipityRead>? discoveries,
     int? lastDreamedAtMs,
     String? lastDreamedDateKey,
   }) => ReaderMemoryProfile(
@@ -655,6 +899,8 @@ final class ReaderMemoryProfile {
     activeQuests: activeQuests ?? this.activeQuests,
     explorationEdges: explorationEdges ?? this.explorationEdges,
     muteSignals: muteSignals ?? this.muteSignals,
+    mutedFollows: mutedFollows ?? this.mutedFollows,
+    discoveries: discoveries ?? this.discoveries,
     lastDreamedAtMs: lastDreamedAtMs ?? this.lastDreamedAtMs,
     lastDreamedDateKey: lastDreamedDateKey ?? this.lastDreamedDateKey,
   );
@@ -671,6 +917,10 @@ final class ReaderMemoryProfile {
       'explorationEdges': explorationEdges.map((e) => e.toJson()).toList(),
     if (muteSignals.isNotEmpty)
       'muteSignals': muteSignals.map((e) => e.toJson()).toList(),
+    if (mutedFollows.isNotEmpty)
+      'mutedFollows': mutedFollows.map((e) => e.toJson()).toList(),
+    if (discoveries.isNotEmpty)
+      'discoveries': discoveries.map((e) => e.toJson()).toList(),
     if (lastDreamedAtMs > 0) 'lastDreamedAtMs': lastDreamedAtMs,
     if (lastDreamedDateKey != null && lastDreamedDateKey!.isNotEmpty)
       'lastDreamedDateKey': lastDreamedDateKey,
@@ -710,6 +960,18 @@ final class ReaderMemoryProfile {
             .map((m) => MemoryMuteSignal.fromJson(m.cast<String, dynamic>()))
             .toList() ??
         const <MemoryMuteSignal>[],
+    mutedFollows:
+        (json['mutedFollows'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(MutedFollow.fromJson)
+            .toList() ??
+        const [],
+    discoveries:
+        (json['discoveries'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(SerendipityRead.fromJson)
+            .toList() ??
+        const [],
     lastDreamedAtMs: (json['lastDreamedAtMs'] as num?)?.toInt() ?? 0,
     lastDreamedDateKey: json['lastDreamedDateKey']?.toString(),
   );
