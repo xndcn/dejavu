@@ -314,6 +314,25 @@ void main() {
     );
   });
 
+  test(
+    'floor excerpt excludes missing, deleted and ambiguous rows without fetching',
+    () async {
+      final r = repo();
+      await seed(r, 1);
+
+      expect(await r.cachedFloorExcerpt('t', 12), 'floor 12');
+      expect(await r.cachedFloorExcerpt('another', 12), isEmpty);
+      expect(await r.cachedFloorExcerpt('t', 51), isEmpty);
+      await (db.update(db.postCacheTable)..where((t) => t.postId.equals('p13')))
+          .write(const PostCacheTableCompanion(floor: Value(12)));
+      expect(await r.cachedFloorExcerpt('t', 12), isEmpty);
+      await (db.update(db.postCacheTable)..where((t) => t.floor.equals(12)))
+          .write(const PostCacheTableCompanion(isDeleted: Value(true)));
+      expect(await r.cachedFloorExcerpt('t', 12), isEmpty);
+      expect(adapter.calls, hasLength(1));
+    },
+  );
+
   test('cachedPostFloor reads one column', () async {
     await seed(repo(), 1);
     expect(await repo().cachedPostFloor('t', 'p12'), 12);

@@ -142,7 +142,7 @@
 ## 5. 全站生产切流、提示词工坊与开发者调试工具集成
 
 - **会话护栏**。所有工具工作流及基准运行器显式使用 `kAgentSafetyMaxTurns = 30` 作为底层保险丝。可用输入达到 75% 后在工具返回值中提示收口，首轮之后达到 88% 自动无工具汇总。Doom-Loop 检查最近 8 次调用，拦截重复成功调用，失败可重试一次。累计两次拦截或连续三轮无进展即收尾。取消优先。见 [Agent 循环护栏](ai.md#agent-循环护栏方案-a)。
-- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。`search_remote` 和端侧 `web_search` 各限每会话 6 次成功返回，异常与跳过不扣次。站内按去首尾空白、转小写的查询词和解析后的版块 ID 合并在途请求，复用成功结果和原 TSV 路径。失败即清除缓存，同词换版块重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
+- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。`search_remote` 和端侧 `web_search` 各限每会话 6 次成功返回，异常与跳过不扣次。站内按去首尾空白、转小写的查询词、解析后的版块 ID 和搜索类型合并在途请求，复用成功结果和原 TSV 路径。失败即清除缓存，同词换版块或类型重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
 - **全站生产服务统一接线**：
   - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验；成员画像挂载 `/current/member/`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，已授权图仍可由图片缓存按需下载，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`）；
@@ -156,6 +156,14 @@
   - `AiRunTrace` 与 `StepLedger` 仅保留 6 工具语义标题与审计回执（`N 次 SQL 检索` / `N 次 VFS 查阅` / `N 次远端同步` / `N 处外链` / `实时联网检索`），工具结果徽标直接解析 `row_count`、`exit_code`（含溢写标记）、`fetched/total`、`returned` 与 `total_scanned`。
 
 ---
+
+### 站内全文搜索
+
+[工具定义](../../packages/ai_core/lib/src/prompt_registry.dart) 与 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 共用 `forum_sync`。纯本地模式不挂载该工具。[Schema 测试](../../packages/ai_core/test/prompt_preview_test.dart) 与[驱动自检](../../apps/dejavu/test/eval_driver_test.dart) 覆盖下列契约。
+
+- `action=search_remote` 的 `search_type` 默认 `title`，沿用近 90 天标题和本地合并结果。`fulltext` 不限天数，查站内正文和回复，两种模式共用 6 次成功查询额度。未知类型或有历史截止时间的全文请求在发出前拒绝。未配置、冷却或离线时明确返回全文搜索失败，提示改查本地。
+- [AgentRemoteSearchResult.postHits](../../packages/ai_core/lib/src/agent_tools.dart) 只取首个结果页。先过滤可见版块，再将 PID、版块、作者、标题和摘要写到 `/tmp/remote_search_N.tsv`，内联前 10 条。限定版块时只报告本页可见数量。摘要不登记引用，也不自动逐条请求定位。
+- `action=fetch_thread` 可单独传本轮可见的 `post_id`。按[缓存契约](cache.md#ai-全文搜索取页)读到目标页后再次核对 PID、删除状态、版块和已知 TID。成功才登记主题来源，返回原楼号、页码和 `/threads/<tid>/pages/pNN.md`，用 `sh` 核对原文。来源编号与其他检索路径共享，PID 不可充当楼号或主题 ID。
 
 ## 6. 真实论坛快照与离线回放
 
@@ -188,7 +196,7 @@ TZ=Asia/Shanghai dart run tool/replay_forum.dart "$PRIVATE_SNAPSHOT" < tool/foru
 
 - `seed` 默认 `baseline`，装载当时可见的主题和楼层摘录。`titles` 只装主题元数据，`empty` 保持空库。均无阅读进度、收藏、笔记、成员档案或 AI 归档。每次 [SimulatedForum.run](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 独立创建 Drift 内存库、请求调度器和 SQLite 时钟，结束后销毁。
 - `atUtc` 可指定带时区的起始时点，默认截止前一毫秒。按发布时间与可解析的最后编辑时间控制楼层可见性。时钟同时驱动仓库、VFS 和 SQLite 的 `unixepoch()`、`CURRENT_TIMESTAMP`。本地日期投影使用进程时区。
-- `steps` 是非空数组，每步只包含一个操作。`sql`、`sh`、`forum_sync` 使用生产工具参数，`advanceMinutes` 前进非负整数分钟，仅改变模拟远端与时间，已有缓存需另行同步。`offline` 布尔值控制模拟断网。[快照适配器](../../apps/dejavu/tool/simulated_forum/remote.dart)只在当前可见记录中做标题搜索、版块列表、作者主题、分页及帖子定位。没有采集到的页或用户资料明确不可用。无真实网络回退。
+- `steps` 是非空数组，每步只包含一个操作。`sql`、`sh`、`forum_sync` 使用生产工具参数，`advanceMinutes` 前进非负整数分钟，仅改变模拟远端与时间，已有缓存需另行同步。`offline` 布尔值控制模拟断网。[快照适配器](../../apps/dejavu/tool/simulated_forum/remote.dart)只在当前可见记录中做标题搜索、正文子串匹配（按楼返回只含 PID 的定位线索）、版块列表、作者主题、分页及帖子定位。没有采集到的页或用户资料明确不可用。无真实网络回退。
 - [跨层测试](../../apps/dejavu/test/simulated_forum_test.dart)读取现有脱敏 Discuz 列表、真实分页样本和随仓库快照，验证原始定位、时间边界、损坏快照拒绝、时钟、独立缓存及 VFS 读回。测试无需本机数据。
 
 ### 6.3 独立的 VFS Benchmark

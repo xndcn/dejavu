@@ -257,9 +257,14 @@ class DejavuVfsToolset {
   bool _searchedRemote = false;
   bool get searchedRemote => _searchedRemote;
 
+  // Only a visible hit from this session may trigger a PID lookup.
+  final _postHits = <String, ForumSearchPostHit>{};
   int _remoteSearchCalls = 0;
   final _remoteSearchCache =
-      <String, Future<gk.ToolResult<Map<String, dynamic>>>>{};
+      <
+        (String, String?, ForumSearchType),
+        Future<gk.ToolResult<Map<String, dynamic>>>
+      >{};
   static const int _maxWebSearchCallsPerSession = 6;
   static const int _maxRemoteSearchCallsPerSession = 6;
   static const int _maxConcurrentFetches = 2;
@@ -502,6 +507,15 @@ class DejavuVfsToolset {
             'description':
                 '远端动作：fetch_thread（拉取帖子并物化到 /threads/<tid>/）、search_remote（站内 search.php 远端搜索并落盘 /tmp/）、fetch_author（拉取作者主题列表）、board_delta（同步版块最新增量目录）。',
           },
+          'search_type': <String, Object?>{
+            'type': 'string',
+            'enum': <String>['title', 'fulltext'],
+            'description': 'search_remote 默认 title 搜标题，fulltext 搜正文与回复。摘要只作线索。',
+          },
+          'post_id': <String, Object?>{
+            'type': 'string',
+            'description': 'fetch_thread 按本轮全文命中的 pid 读取所在页，单独传入，再用 sh 读返回路径。',
+          },
           'thread_ids': <String, Object?>{
             'type': 'array',
             'items': <String, Object?>{'type': 'string'},
@@ -599,10 +613,21 @@ class DejavuVfsToolset {
     if (single.isNotEmpty && !rawIds.contains(single)) {
       rawIds.add(single);
     }
+    final pid = input['post_id']?.toString().trim() ?? '';
+    if (pid.isNotEmpty) {
+      final hit = _postHits[pid];
+      if (hit == null || rawIds.isNotEmpty) {
+        return gk.ToolResult.response(<String, dynamic>{
+          'ok': false,
+          'error': '请单独传入本轮全文检索结果中的 post_id，不要混用 thread_id 或 thread_ids。',
+        });
+      }
+      return _fetchSearchPost(hit, token);
+    }
     if (rawIds.isEmpty) {
       return gk.ToolResult.response(<String, dynamic>{
         'ok': false,
-        'error': 'fetch_thread 缺少 thread_id 或 thread_ids。',
+        'error': 'fetch_thread 需要 thread_id、thread_ids 或全文命中的 post_id。',
       });
     }
     final aliasPattern = RegExp(r'^\[?T\d+\]?$');
@@ -740,6 +765,57 @@ class DejavuVfsToolset {
     }
   }
 
+  Future<gk.ToolResult<Map<String, dynamic>>> _fetchSearchPost(
+    ForumSearchPostHit hit,
+    LlmCancelToken token,
+  ) async {
+    ThreadPage? page;
+    try {
+      page = await forum.readSearchPost(hit.postId, cancelToken: token);
+    } on ForumException {
+      // The hit may have moved, disappeared or become inaccessible.
+    }
+    token.check();
+    final post = page?.posts
+        .where((p) => p.id == hit.postId && !p.isDeleted)
+        .firstOrNull;
+    if (page == null ||
+        post == null ||
+        (hit.threadId != null && page.threadId != hit.threadId) ||
+        page.boardId != hit.boardId ||
+        vfs.allowedBoardIds?.contains(page.boardId) == false) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': '无法核实命中楼层，请勿引用搜索摘要或猜测楼号。',
+      });
+    }
+    final tid = page.threadId;
+    final cite = citations.registerThread(
+      threadId: tid,
+      title: page.title,
+      meta: forum.catalog.label(page.boardId),
+      excerpt: _clipRunes(post.content.plainText(), 140),
+    );
+    final key = vfs.preferredCiteKeyFor(tid) ?? cite.key;
+    vfs.markThreadActive(tid, aliasKey: key);
+    final path =
+        '/threads/$tid/pages/p${page.page.toString().padLeft(2, '0')}.md';
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': true,
+      'action': 'fetch_thread',
+      'fetched': 1,
+      'total': 1,
+      'pid': hit.postId,
+      'tid': tid,
+      'page': page.page,
+      'floor': post.floor,
+      'cite_key': '[$key]',
+      'path': path,
+      'summary': '已定位《${page.title}》第 ${page.page} 页，请用 sh 读原文核实后引用。',
+      'artifacts': <String>[path],
+    });
+  }
+
   Future<gk.ToolResult<Map<String, dynamic>>> _handleSearchRemote(
     Map<String, dynamic> input,
     LlmCancelToken token,
@@ -756,7 +832,21 @@ class DejavuVfsToolset {
         ? null
         : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
 
-    final key = '${query.toLowerCase()}|${boardId ?? ''}';
+    final type = switch (input['search_type']) {
+      null || 'title' => ForumSearchType.title,
+      'fulltext' => ForumSearchType.fulltext,
+      _ => null,
+    };
+    if (type == null ||
+        (type == ForumSearchType.fulltext && focus.postCutoffMs != null)) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': type == null
+            ? 'search_type 仅支持 title 或 fulltext。'
+            : '历史回顾不支持检索当前全文。',
+      });
+    }
+    final key = (query.toLowerCase(), boardId, type);
     if (_remoteSearchCache[key] case final cached?) return cached;
     // Each entry reserves exactly one slot, pending or successful.
     if (_remoteSearchCache.length >= _maxRemoteSearchCallsPerSession) {
@@ -767,9 +857,13 @@ class DejavuVfsToolset {
       });
     }
     try {
-      final pending = _searchRemote(query, boardId, token);
+      final pending = _searchRemote(query, boardId, type, token);
       _remoteSearchCache[key] = pending;
-      return await pending;
+      final result = await pending;
+      if (result.output['ok'] != true) {
+        unawaited(_remoteSearchCache.remove(key));
+      }
+      return result;
     } catch (_) {
       unawaited(_remoteSearchCache.remove(key));
       rethrow;
@@ -779,15 +873,22 @@ class DejavuVfsToolset {
   Future<gk.ToolResult<Map<String, dynamic>>> _searchRemote(
     String query,
     String? boardId,
+    ForumSearchType type,
     LlmCancelToken token,
   ) async {
     final res = await forum.searchForumRemote(
+      searchType: type,
+      days: type == ForumSearchType.fulltext ? 0 : 90,
       query: query,
       boardId: boardId,
       cancelToken: token,
     );
     token.check();
     _searchedRemote |= res.remoteUsed;
+    if (type == ForumSearchType.fulltext) {
+      return _fulltextResults(res, query, token);
+    }
+
     final searchId = ++_remoteSearchCalls;
     final visible = res.items
         .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
@@ -817,6 +918,7 @@ class DejavuVfsToolset {
       'ok': true,
       'action': 'search_remote',
       'query': query,
+      'search_type': type.name,
       'remote_used': res.remoteUsed,
       'total_count': vfs.allowedBoardIds == null
           ? res.totalCount
@@ -828,6 +930,55 @@ class DejavuVfsToolset {
       'summary':
           '远端搜索「$query」命中 ${visible.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
       'artifacts': <String>['${visible.length} 帖', outPath],
+    });
+  }
+
+  Future<gk.ToolResult<Map<String, dynamic>>> _fulltextResults(
+    AgentRemoteSearchResult res,
+    String query,
+    LlmCancelToken token,
+  ) async {
+    if (!res.remoteUsed) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'action': 'search_remote',
+        'search_type': ForumSearchType.fulltext.name,
+        'remote_used': false,
+        'cooldown_seconds': ?res.cooldownSeconds,
+        'error': res.note ?? '未完成远端全文检索，请改查本地缓存。',
+      });
+    }
+    final allowed = vfs.allowedBoardIds;
+    final hits = res.postHits
+        .where((h) => allowed?.contains(h.boardId) != false)
+        .toList();
+    final buf = StringBuffer()..writeln('pid\tfid\tauthor\ttitle\tsnippet');
+    for (final h in hits) {
+      buf.writeln(
+        '${h.postId}\t${h.boardId}\t${_tsvCell(h.authorName)}\t${_clipRunes(h.title, 120)}\t${_clipRunes(h.snippet, 240)}',
+      );
+    }
+    final path = '/tmp/remote_search_${++_remoteSearchCalls}.tsv';
+    final tsv = buf.toString();
+    await vfs.writeFile(path, tsv);
+    token.check();
+    for (final hit in hits) {
+      _postHits[hit.postId] = hit;
+    }
+    return gk.ToolResult.response(<String, dynamic>{
+      'ok': true,
+      'action': 'search_remote',
+      'search_type': ForumSearchType.fulltext.name,
+      'query': query,
+      'remote_used': true,
+      'total_count': allowed == null ? res.totalCount : hits.length,
+      'returned': hits.length,
+      'saved_to': path,
+      'tsv_preview': tsv.split('\n').take(11).join('\n'),
+      'note':
+          '仅展示首个结果页。摘要是未核实的线索。用 fetch_thread(post_id="命中的pid") 定位，再用 sh 读返回路径。pid 不是 tid 或楼号。',
+      'summary': '站内全文检索「$query」本页命中 ${hits.length} 条 · 已写入 $path',
+      'artifacts': <String>['${hits.length} 条', path],
     });
   }
 

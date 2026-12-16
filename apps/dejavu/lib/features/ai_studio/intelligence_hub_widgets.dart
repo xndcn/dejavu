@@ -573,11 +573,15 @@ class _SourceCard extends StatelessWidget {
 class DockedEvidenceBar extends StatelessWidget {
   const DockedEvidenceBar({
     required this.citation,
+    this.excerptOverride,
     required this.onClose,
     super.key,
   });
 
   final EditorialCitationData citation;
+
+  /// An empty override suppresses the topic excerpt on an unverified floor.
+  final String? excerptOverride;
   final VoidCallback onClose;
 
   @override
@@ -585,6 +589,7 @@ class DockedEvidenceBar extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final (fg, soft, border) = resolveCitationColors(tokens, citation.voice);
+    final excerpt = (excerptOverride ?? citation.excerpt).trim();
     final primaryLabel = citation.primaryActionLabel.isNotEmpty
         ? citation.primaryActionLabel
         : citation.defaultPrimaryLabel;
@@ -718,7 +723,7 @@ class DockedEvidenceBar extends StatelessWidget {
                   );
                 },
               ),
-              if (citation.excerpt.trim().isNotEmpty) ...<Widget>[
+              if (excerpt.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 6),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
@@ -729,7 +734,7 @@ class DockedEvidenceBar extends StatelessWidget {
                       border: Border(left: BorderSide(color: fg, width: 2.5)),
                     ),
                     child: Text(
-                      citation.excerpt.trim(),
+                      excerpt,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: type.quoteBody.copyWith(

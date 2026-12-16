@@ -84,6 +84,10 @@
 
 [请求升级与成员主题合并测试](../../packages/forum_store/test/request_coalescing_test.dart) · [忙时补发与优先级回归](../../apps/dejavu/test/feed_test.dart)「pagination resumes after page one revalidates」
 
+### AI 全文搜索取页
+
+[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 复用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的搜索、定位和正文单飞。全文请求走 `searchForumRemoteOnly`，与标题查询分键。只有选中可见 PID 时才调用 `resolveRemotePostLocation`，再通过 `loadThreadPage` 读取返回页码，缺页码时用 `ContainingPost`。搜索、定位和取页沿用对应工具调用的取消令牌。[请求次数回归](../../apps/dejavu/test/eval_driver_test.dart) 覆盖同词切换模式、重复检索、定位重试、复读和隐藏版块。
+
 ## 新增取数入口检查清单
 
 1. 是否已有本地数据，能否先呈现、再在后台复核？

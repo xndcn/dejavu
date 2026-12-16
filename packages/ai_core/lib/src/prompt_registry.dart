@@ -426,7 +426,7 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.forumGlobalQa,
       'AI 搜索与全站问答',
-      '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；仅当本轮开放了 forum_sync 工具且本地缓存不足时调用 forum_sync 远端查证；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。',
+      '面向 4D4Y 论坛与个人知识库的 AI 搜索与问答助手：优先用 sql 查询本地语义视图（v_threads / v_posts / post_cache_fts / v_favorites / v_notes / v_highlights / v_reading_log / v_summaries / v_artifacts）或用 sh 查阅 /me/、/memory/、/threads/<tid>/；本轮开放 forum_sync 且本地不足或用户要求站内查证时，按需搜标题或全文；若本轮未启用 forum_sync（纯本地模式），严格仅依据本地缓存、个人笔记/划线/收藏/足迹与历史日报诚实作答，切勿编造未检索到的远端帖子，并在信息不足时提醒用户可勾选「含 4D4Y 全站搜索」补充查证。',
       '只给资料直接支持的事实或观点标注 [T#]（精确到具体楼层时写 [T#楼号]，如 [T1#4]，严禁拆成 [T1][4] 或使用无帖号的裸数字 [4] / [#4]）、[P#]、[I#] 或 [W#] 来源编号。每条引文紧跟对应事实。个人笔记、划线与原帖内容分句写明，笔记内容不挂原文楼号。离线、同步失败或缺页属于查询状态，另起一句说明，不附论坛引用。用户询问本地已有建议时，仅列资料里的做法。若明确要求你另提建议，单独标明「延伸建议」，不得在自行推演的做法后挂原帖引用。信息不足时如实披露。\n$followupProtocolSuffix',
       isEdition: true,
       summary: '全局统一搜索「AI 搜索」与日报追问：跨缓存帖子、个人笔记/收藏、历史日报及可选远端/联网查证。',
@@ -654,7 +654,7 @@ class PromptRegistry {
     AiPromptDefinition(
       AiPromptKey.toolForumSync,
       '工具 · forum_sync（远端同步）',
-      '唯一触碰 4D4Y 远端站点的同步工具：按需拉取缺失帖页/尾楼/增量回复、执行站内远端搜索、拉取作者主题或版块最新增量，并自动物化进 VFS（/threads/<tid>/、/members/<uid>/、/tmp/）。可用版块：{{board_list}}。',
+      '唯一触碰 4D4Y 远端站点的同步工具：按需拉取缺失帖页/尾楼/增量回复、按标题或全文搜索、按命中 pid 定位原楼、拉取作者主题或版块最新增量，并自动物化进 VFS（/threads/<tid>/、/members/<uid>/、/tmp/）。可用版块：{{board_list}}。',
       '',
       category: AiPromptCategory.toolSchemas,
       summary:
@@ -668,6 +668,8 @@ class PromptRegistry {
           '  "type": "object",\n'
           '  "properties": {\n'
           '    "action": {"type": "string", "enum": ["fetch_thread", "search_remote", "fetch_author", "board_delta"], "description": "远端同步动作"},\n'
+          '    "search_type": {"type": "string", "enum": ["title", "fulltext"], "description": "search_remote 默认 title 查近90天主题标题。fulltext 不限时间查正文及回复，返回 pid 和摘要线索，需另读原文。"},\n'
+          '    "post_id": {"type": "string", "description": "fetch_thread 单独传入本轮全文命中的 pid（不是 tid 或楼号），定位所在页，随后用 sh 读返回路径。"},\n'
           '    "thread_ids": {"type": "array", "items": {"type": "string"}, "description": "fetch_thread 批量目标帖子 ID 或 [T#]（最多 6 篇）"},\n'
           '    "thread_id": {"type": "string", "description": "fetch_thread 单篇目标帖子 ID 或 [T#]"},\n'
           '    "mode": {"type": "string", "enum": ["peek", "page", "tail", "delta"], "description": "拉取模式，默认 peek"},\n'

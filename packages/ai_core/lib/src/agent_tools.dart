@@ -90,6 +90,7 @@ String formatCompactDeltaLine({
 
 final class AgentRemoteSearchResult {
   const AgentRemoteSearchResult({
+    this.postHits = const <ForumSearchPostHit>[],
     this.items = const <ThreadSummary>[],
     this.totalCount = 0,
     this.nextPagePath,
@@ -98,6 +99,7 @@ final class AgentRemoteSearchResult {
     this.note,
   });
 
+  final List<ForumSearchPostHit> postHits;
   final List<ThreadSummary> items;
   final int totalCount;
   final String? nextPagePath;
@@ -572,15 +574,25 @@ abstract class AgentForumContext {
     );
   }
 
-  /// Searches remote forum `search.php` merged with local cache.
+  /// Resolves one selected full-text hit and loads its containing page.
+  Future<ThreadPage?> readSearchPost(
+    String postId, {
+    LlmCancelToken? cancelToken,
+  }) async => null;
+
+  /// Title search may merge local threads. Full-text hits are remote only.
   Future<AgentRemoteSearchResult> searchForumRemote({
     required String query,
     String? boardId,
+    ForumSearchType searchType = ForumSearchType.title,
     int days = 90,
     ThreadListSort sort = ThreadListSort.lastPost,
     String? pagePath,
     LlmCancelToken? cancelToken,
   }) async {
+    if (searchType == ForumSearchType.fulltext) {
+      return const AgentRemoteSearchResult(note: '当前未配置站内全文搜索。');
+    }
     final local = await searchForumCache(query: query, boardId: boardId);
     return AgentRemoteSearchResult(
       items: local,

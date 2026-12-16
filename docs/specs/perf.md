@@ -28,6 +28,7 @@
 | 预取只判定不解码 `warmThreadPage`（索引行 + 末楼整数列） | `ForumRepository.warmThreadPage`、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | 同上 `warmThreadPage` 组 |
 | 正文页读取复用同一次 `thread_meta` 读取；`ContainingPost` 只取 `sort_key` 一列 | `ForumRepository.watchThreadPage` / `_locateCachedPage` | [`forum_store_test.dart`](../../packages/forum_store/test/forum_store_test.dart) |
 | 阅读器每帧派生值记忆化：`_visiblePosts`、`_newReplies` | `thread_reader_pane.dart` | `scroll_perf_and_anchor_test.dart` |
+| AI 搜索证据坞点选后按帖号和楼号单次投影，关闭后释放 | [AiSearchTrackView](../../apps/dejavu/lib/features/search/ai_search_track_view.dart)、[cachedFloorExcerpt](../../packages/forum_store/lib/src/forum_repository.dart) | [单楼投影与歧义](../../packages/forum_store/test/read_path_test.dart)、[引用切换](../../apps/dejavu/test/unified_search_test.dart) |
 | 速览抽屉：正文读取先发，末读楼层号后取且只取一列 `cachedPostFloor` | [`thread_peek_sheet.dart`](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) | `read_path_test.dart`「cachedPostFloor reads one column」 |
 | AI 工作室面板：楼层索引改用概览读取，交接字数估算移到空闲 | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) `_loadCachedAndInspectPosts` / `_scheduleHandoffEstimate` | `ai_studio_test.dart` |
 | 列表：首页读取先入队，行徽标订阅随后 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_watchRowBadges` | `feed_test.dart` |

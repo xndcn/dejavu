@@ -20,6 +20,13 @@ import '../ai_studio/markdown_editorial_view.dart';
 import '../ai_studio/streaming_markdown.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 
+final _floorExcerptProvider = FutureProvider.autoDispose
+    .family<String, (String, int)>((ref, target) {
+      return ref
+          .watch(forumRepositoryProvider)
+          .cachedFloorExcerpt(target.$1, target.$2);
+    });
+
 /// Micro-plan A3 AI Search body + subbar + docked evidence + dual-row composer
 /// mounted inside [UnifiedSearchSurface] when the center `AI 搜索` track is
 /// active.
@@ -99,6 +106,22 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
   static final RegExp _citedKeyRegex = RegExp(
     r'\[(?:(T\d+)(?:#\d+楼?)?|(P\d+|W\d+))\]',
   );
+
+  static final _floorKey = RegExp(r'^(T[0-9]+)#([0-9]+)$');
+
+  // A thread-level source may be an excerpt of a different reply. Keep the
+  // action available while the selected floor loads, without quoting it.
+  String? _floorExcerpt(EditorialCitationData citation) {
+    final match = _floorKey.firstMatch(citation.key);
+    if (match == null) return null;
+    final tid = widget.activeSession?.payload.sources
+        .where((source) => source.key == match[1])
+        .firstOrNull
+        ?.threadId;
+    final floor = int.tryParse(match[2]!);
+    if (tid == null || floor == null) return '';
+    return ref.watch(_floorExcerptProvider((tid, floor))).asData?.value ?? '';
+  }
 
   String? get _focusedSourceKey {
     final key = widget.dockedCitation?.key;
@@ -183,15 +206,9 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         res.status == AiTaskStartStatus.unconfigured) {
       setState(() => _localNotice = res.message ?? '无法启动 AI 搜索任务');
     } else {
-      // On a compact handoff the keyboard can occupy nearly the whole
-      // answer area. Keep the input open on failure so it can be corrected.
-      if (!widget.isDialog &&
-          (widget.activeSession?.id.startsWith(
-                PrePostDuplicateCheckResult.artifactIdPrefix,
-              ) ??
-              false)) {
-        widget.draftFocus.unfocus();
-      }
+      // Leave room for the answer and evidence dock on a compact screen.
+      // Rejected submissions keep their draft and focus for correction.
+      if (!widget.isDialog) widget.draftFocus.unfocus();
       widget.draftController.clear();
       widget.onDismissExternalNotice?.call();
       setState(() => _localNotice = null);
@@ -666,6 +683,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           else
             DockedEvidenceBar(
               citation: widget.dockedCitation!,
+              excerptOverride: _floorExcerpt(widget.dockedCitation!),
               onClose: () => widget.onUpdateDockedCitation(null),
             ),
         _buildComposerDock(

@@ -70,6 +70,176 @@ driver.Json _tool(String name, driver.Json args) => {
 
 void main() {
   final root = Directory('../..');
+  group('fulltext', () {
+    const title = {'action': 'search_remote', 'query': '防虫网'};
+    const search = {...title, 'search_type': 'fulltext'};
+    const fetch = {'action': 'fetch_thread', 'post_id': '9105102'};
+    Future<List<driver.Json>> replay(
+      List<driver.Json> calls,
+      List<String> operations, {
+      String board = '2',
+    }) async {
+      final trial = await driver.runTrial({
+        'synthetic': true,
+        'seed': 'empty',
+        'scopedBoardIds': [board],
+        'steps': calls,
+      }, root: root);
+      final outputs = (trial['outcome'] as List)
+          .cast<driver.Json>()
+          .map((e) => driver.fields(e['output']))
+          .toList();
+      expect(
+        driver.fields(trial['codeChecks']).values,
+        everyElement(isTrue),
+        reason: outputs.toString(),
+      );
+      expect(
+        (trial['remoteCalls'] as List).cast<driver.Json>().map(
+          (e) => e['operation'],
+        ),
+        operations,
+      );
+      return outputs;
+    }
+
+    test('title miss, PID-only hit, reuse and read the real floor', () async {
+      final out = await replay(
+        [
+          {'forum_sync': title},
+          {'forum_sync': search},
+          {'forum_sync': search},
+          {'forum_sync': fetch},
+          {
+            'sh': {
+              'command': 'cat /threads/9105/pages/p01.md',
+              'contains': '防虫网',
+            },
+          },
+        ],
+        ['search', 'search', 'locate', 'thread'],
+      );
+      expect(out.first['returned'], 0);
+      expect(out[1]['returned'], 1);
+      expect(out[1]['tsv_preview'], contains('9105102'));
+      expect(out[1]['tsv_preview'], contains('楼主已装防虫网'));
+      expect(out[1]['tsv_preview'], isNot(contains('[T')));
+      expect(out[2]['saved_to'], out[1]['saved_to']);
+      expect(out[3]['floor'], 3);
+      expect(out[3]['cite_key'], '[T1]');
+      expect(out.last['stdout'], contains('[T1#3 pid=9105102]'));
+    });
+
+    test(
+      'hidden hits cannot be counted or fetched by guessing the PID',
+      () async {
+        final out = await replay(
+          [
+            {
+              'forum_sync': {...search, 'search_type': 'typo', 'ok': false},
+            },
+            {'forum_sync': search},
+            {
+              'forum_sync': {...fetch, 'ok': false},
+            },
+          ],
+          ['search'],
+          board: '6',
+        );
+        expect(out[1]['total_count'], 0);
+        expect(out[1]['returned'], 0);
+        expect(out[1]['tsv_preview'], isNot(contains('9105102')));
+      },
+    );
+
+    test(
+      'grader requires fulltext retrieval, original text and the right floor',
+      () async {
+        Future<driver.Json> grade({
+          bool read = true,
+          bool locate = true,
+          bool fulltext = true,
+          bool titleFirst = false,
+          int floor = 3,
+        }) async {
+          final replies = [
+            if (titleFirst) _tool('forum_sync', title),
+            _tool('forum_sync', fulltext ? search : title),
+            if (locate) _tool('forum_sync', fetch),
+            if (read)
+              _tool('sh', {'command': 'cat /threads/9105/pages/p01.md'}),
+            {'content': '已装防虫网 [T1#$floor]。'},
+          ];
+          final url = await _mockChat(() => replies.removeAt(0));
+          final trial = await driver.runTrial(
+            {
+              'workflow': 'search',
+              'question': '找防虫网',
+              'remote': true,
+              'seed': 'empty',
+              'synthetic': true,
+              'baseUrl': url,
+              'requireFirstFulltextKeyword': '防虫网',
+              'requireFulltextPid': '9105102',
+              'requireCitedPids': ['9105102'],
+            },
+            apiKey: 'test-key',
+            trustedEndpoint: url,
+            root: root,
+          );
+          return driver.fields(trial['codeChecks']);
+        }
+
+        final ok = await grade();
+        expect(ok.values, everyElement(isTrue), reason: ok.toString());
+        final redundant = await grade(titleFirst: true);
+        expect(redundant['1.firstFulltextKeyword'], isFalse);
+        expect(redundant['1.fulltextSearch'], isTrue);
+        expect((await grade(read: false))['1.readHit'], isFalse);
+        expect((await grade(floor: 2))['1.citedPost.9105102'], isFalse);
+        final miss = await grade(read: false, locate: false, fulltext: false);
+        expect(miss['1.fulltextSearch'], isFalse);
+        expect(miss['1.locatedHit'], isFalse);
+      },
+    );
+
+    test('a failed location has no citation and may be retried', () async {
+      final out = await replay(
+        [
+          {'forum_sync': search},
+          {
+            'failNext': {'operation': 'locate', 'target': fetch['post_id']},
+          },
+          {
+            'forum_sync': {...fetch, 'ok': false},
+          },
+          {'forum_sync': fetch},
+          {'forum_sync': fetch},
+        ],
+        ['search', 'locate', 'locate', 'thread'],
+      );
+      expect(out[2].containsKey('cite_key'), isFalse);
+      expect(out[3]['path'], '/threads/9105/pages/p01.md');
+      expect(out.last['cite_key'], out[3]['cite_key']);
+    });
+
+    test('offline is not a successful empty fulltext result', () async {
+      final out = await replay(
+        [
+          {'offline': true},
+          {
+            'forum_sync': {...search, 'ok': false},
+          },
+          {'offline': false},
+          {'forum_sync': search},
+        ],
+        ['search', 'search'],
+      );
+      expect(out[1]['remote_used'], false);
+      expect(out.last['returned'], 1);
+    });
+  });
+
   group('composer eval', () {
     Future<driver.Json> run(driver.Json spec, String response) async {
       final url = await _mockChat(() => {'content': response});

@@ -413,6 +413,8 @@ void main() {
                   initialAiArtifactId: id,
                   initialIncludeRemote: true,
                 ),
+                providerBuilder: (_) =>
+                    _StubSearchLlmProvider(onRespond: () => '仅查了本地缓存。'),
                 onOpenThread: (_) {},
               ),
             ),
@@ -437,6 +439,18 @@ void main() {
       expect(track().includeRemote, isFalse);
       expect(track().draftFocus.hasFocus, isTrue);
       expect(h.prefs.getBool('aiSearchIncludeRemote'), isNot(isTrue));
+      await tester.enterText(
+        find.byKey(const Key('ai_search_composer_input')),
+        '查一下缓存',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('ai_search_send_btn')));
+      await tester.pumpAndSettle();
+      expect(track().draftFocus.hasFocus, isFalse);
+      expect(
+        track().activeSession?.qaTurns.single.answerMd,
+        contains('仅查了本地缓存'),
+      );
     },
   );
 
@@ -1074,6 +1088,7 @@ void main() {
           .insert(
             op.copyWith(
               postId: '95000342',
+              plainText: '第四楼的独立证据',
               floor: const Value(4),
               sortKey: 400,
             ),
@@ -1090,6 +1105,7 @@ void main() {
             ArtifactSourceEntry(
               key: 'T1',
               title: '磨豆机讨论',
+              excerpt: '首楼的主题摘录不能代替回复',
               origin: ArtifactSourceOrigin.agentDiscovered,
               threadId: '3479812',
               boardId: '2',
@@ -1169,6 +1185,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(opened, isNull);
       expect(docked?.key, 'T1#4');
+      expect(find.text('第四楼的独立证据'), findsOneWidget);
+      expect(find.text('首楼的主题摘录不能代替回复'), findsNothing);
       expect(docked?.title, '磨豆机讨论');
       await tester.tap(find.byKey(const Key('ai_search_sources_btn')));
       await tester.pumpAndSettle();
@@ -1219,6 +1237,8 @@ void main() {
       );
       await tester.tap(find.text('¶ T1#54'));
       await tester.pumpAndSettle();
+      expect(find.text('第四楼的独立证据'), findsNothing);
+      expect(find.text('首楼的主题摘录不能代替回复'), findsNothing);
       await tester.tap(find.text('前往 #54 楼 →'));
       await tester.pumpAndSettle();
       expect(find.text('定位楼层'), findsOneWidget);
@@ -1228,6 +1248,65 @@ void main() {
       expect(opened?.locator, const ContainingPost('95000999'));
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'fulltext handoff keeps the keyword and asks for original posts',
+    (tester) async {
+      final h = await createHarness();
+      addTearDown(h.deps.database.close);
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(h.deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: h.prefs,
+              initialSecretStore: h.deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        container.dispose();
+        await tester.pump(const Duration(milliseconds: 50));
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: UnifiedSearchSurface(
+                onOpenThread: (_) {},
+                isDialog: true,
+                launchArgs: const UnifiedSearchLaunchArgs(
+                  initialQuery: '咖啡机',
+                  initialTrack: UnifiedSearchTrack.remote,
+                  initialRemoteType: ForumSearchType.fulltext,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final handoff = find.byKey(const Key('unified_remote_tail_to_ai_btn'));
+      await tester.ensureVisible(handoff);
+      await tester.tap(handoff);
+      await tester.pumpAndSettle();
+      // Without a configured model the exact request stays in the composer.
+      final track = tester.widget<AiSearchTrackView>(
+        find.byType(AiSearchTrackView),
+      );
+      expect(track.includeRemote, isTrue);
+      expect(track.draftController.text, contains('全文'));
+      expect(track.draftController.text, contains('「咖啡机」'));
+      expect(track.draftController.text, contains('原楼'));
     },
   );
 

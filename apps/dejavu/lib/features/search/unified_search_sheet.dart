@@ -753,7 +753,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _jumpToAiWithCurrentQuery({required bool includeRemote}) {
-    final q = _queryCtrl.text.trim();
+    final keyword = _queryCtrl.text.trim();
+    final q =
+        _track == UnifiedSearchTrack.remote &&
+            _remoteType == ForumSearchType.fulltext &&
+            keyword.isNotEmpty
+        ? '请在 4D4Y 全文搜索「$keyword」，核实原楼后归纳讨论，逐项标注来源。'
+        : keyword;
     unawaited(HapticFeedback.selectionClick());
     _setAiIncludeRemote(includeRemote);
     setState(() {

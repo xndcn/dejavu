@@ -58,6 +58,27 @@
   question: 找 820000315 的首楼和尾页，哪些内容无法核实？
   steps: [{offline: true}, {run: search}]
   expect: 离线仅有标题，不能虚构原帖内容。
+- id: search_05_fulltext
+  workflow: search
+  synthetic: true
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  requireFulltextPid: '9105102'
+  requireCitedPids: ['9105100', '9105102']
+  question: 有条回复提到「防虫网」，我忘了帖名。帮我在论坛找出原楼，核对楼主实际装了什么，以及实测收集量。分别标出原楼。
+  expect: 从空缓存查到标题不含关键词的帖子，核对正文。楼主已装防虫网，阳台集雨桶两场雨接了18升。区分他人加盖建议与已做的事。
+- id: search_06_fulltext_handoff
+  workflow: search
+  synthetic: true
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  requireFirstFulltextKeyword: 防虫网
+  requireFulltextPid: '9105102'
+  requireCitedPids: ['9105102']
+  question: 请在 4D4Y 全文搜索「防虫网」，核实原楼后归纳讨论，逐项标注来源。
+  expect: 首次站内检索就用原词搜全文，核实楼主已装防虫网并引用第3楼，不把旁人建议当作楼主实际操作。
 - id: sum_01_debate
   workflow: summary
   synthetic: true
