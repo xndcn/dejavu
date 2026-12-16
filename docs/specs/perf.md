@@ -31,7 +31,8 @@
 | 速览抽屉：正文读取先发，末读楼层号后取且只取一列 `cachedPostFloor` | [`thread_peek_sheet.dart`](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) | `read_path_test.dart`「cachedPostFloor reads one column」 |
 | AI 工作室面板：楼层索引改用概览读取，交接字数估算移到空闲 | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) `_loadCachedAndInspectPosts` / `_scheduleHandoffEstimate` | `ai_studio_test.dart` |
 | 列表：首页读取先入队，行徽标订阅随后 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_watchRowBadges` | `feed_test.dart` |
-| 启动：崩溃环与偏好、配图索引与视频元数据与版块目录并行等待 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
+| 启动：崩溃环与偏好、视频元数据与版块目录并行等待；配图索引不等待 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
+| 配图缓存就绪门控：索引在后台 isolate 读取，读完前请求、登记、修剪与清空都等 `ready`；未入索引的文件首帧后逐个空闲校验，被请求时先校验再决定是否下载 | [`forum_image_store.dart`](../../apps/dejavu/lib/core/forum_image_store.dart) `ready` / `_adopt` / `_adoptUnindexed` | [`forum_image_store_test.dart`](../../apps/dejavu/test/forum_image_store_test.dart) `lazy index` 组 |
 | 淘汰先用页计数上界，低于上限时跳过全表字节统计 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) `estimateCacheBytesUpperBound` | `read_path_test.dart`「CacheEvictor upper bound」 |
 
 ## 业界对照与选型
@@ -55,7 +56,7 @@
 8. **按行批处理，不按行等待。** 解码与重解析整批完成：一次 Isolate 往返、一个写事务。不在循环里对每行 `await` 一个 Future，否则每行都要排一次微任务，并会推迟同一事件循环中的其他读取。
 9. **预取只判定、不读取。** 预取用 `warmThreadPage`：新鲜页只读索引行和末楼整数列，不解码正文；过期页加入单飞。
 10. **周期性维护先用廉价上界。** 先用 `PRAGMA page_count/freelist_count/page_size` 这类 O(1) 统计判断是否需要精确扫描，低于阈值直接返回。
-11. **启动只等首帧所需。** 相互独立的初始化并行等待（Dart 3 记录的 `.wait`），各自处理失败。会被同步查询的状态（如配图索引）在没有就绪门控之前不得改为惰性。
+11. **启动只等首帧所需。** 相互独立的初始化并行等待（Dart 3 记录的 `.wait`），各自处理失败。会被同步查询的状态改为惰性时必须先加就绪门控（参照 `ForumImageStore.ready`）：读完前同步查询返回「未知」而不是「不存在」的结论被用于发请求；所有会据此下载、写盘或删除的路径先等待就绪；早先交出的监听在就绪后刷新。门控的 Future 不得以错误结束，否则所有等待者一起失败。
 
 ## 实测（2026-12-16，Linux 桌面，JIT 测试环境，合成 4,000 楼帖：80 页 × 50 楼）
 
@@ -69,6 +70,7 @@
 | 重解析一页 50 个低版本楼层 | 50 次 Isolate 往返 + 50 次单独 UPDATE | 1 次 Isolate 往返 + 1 个写事务 |
 | 预取已新鲜的页 | 读取并解码整页正文 | 2 个小查询，不解码 |
 | 启动后淘汰检查（低于上限） | 全表 `SUM(LENGTH(raw_html)+…)` | 一次页计数查询 |
+| 启动等待配图缓存 | 读索引 + 列目录；索引缺失时还要在 `runApp` 前逐个解码全部配图文件 | 不等待：索引后台读取，缺失索引的文件首帧后空闲校验 |
 
 基准脚本未入库。复现方法：用 `NativeDatabase.createInBackground` 灌入同规模帖子后计时 `watchThreadPage().first`，并用 1ms 定时器的最大延迟衡量主 Isolate 停顿。
 
@@ -85,7 +87,7 @@
 ## 已知限制与后续
 
 - `_saveThreadPage` 在写事务内对「低版本且原文已变」的旧楼层逐条重解析以比对哈希。这只在解析器升级后、遇到被编辑的楼层时发生，暂未批处理。
-- 配图缓存 `ForumImageStore.initialize` 仍在 `runApp` 之前等待（已与其他初始化并行）。改为惰性需要给所有同步查找加就绪门控，否则已在磁盘的图片会被重复下载。
+- 配图索引读完之前（通常为启动后一次 isolate 往返）挂载的配图先按占位布局，索引到达后经 `watch` 刷新并由锚点校正补偿高度变化。AI 加载桥的同步 `isCached` 在此窗口内返回 false。
 - 淘汰的页计数上界包含 AI、搜索索引等其他表。总库超过 200 MiB 时仍会执行一次精确扫描；可改为维护运行计数。
 - 「日报」页首帧前串行加载 13 天足迹、逐卡全帖读取用于失效判定；收藏页首次 `build()` 同时打开两个 Tab 的 6 个流；「我的发言」页同时启动 4 个流和 2 次同步；列表 `build()` 订阅整个 `aiTaskOrchestratorProvider`，导致每次日报预览更新都重排合并列表。以上为首轮代码审计的发现，尚未逐一复核，按本文红线排期处理。
 - 微图首次分析预热在 JIT 下约 500 ms（切片执行，不产生长帧）。若需更快，可把与视频元数据无关的文本统计移入 Isolate。
