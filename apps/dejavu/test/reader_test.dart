@@ -6,6 +6,7 @@ import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/features/reader/image_reading_widgets.dart';
 import 'package:dejavu/features/ai_studio/markdown_editorial_view.dart';
 import 'package:dejavu/core/app.dart';
+import 'package:dejavu/features/profile/inbox_controller.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
@@ -138,6 +139,22 @@ class _ReaderStubAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
+class _NoticeAdapter extends _ReaderStubAdapter implements InboxForumAdapter {
+  _NoticeAdapter(super.pages);
+  @override
+  InboxHint? get latestInboxHint => null;
+  @override
+  Stream<InboxHint> get inboxHints => const Stream.empty();
+  @override
+  Future<InboxPage<ThreadNotice>> fetchThreadNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async => (items: <ThreadNotice>[], hasMore: false);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 Future<Post> _replyTestPost(
   String id,
   int floor,
@@ -210,6 +227,7 @@ _newRepliesTestReader(
   required DateTime Function() clock,
   DejavuThemeTokens tokens = DejavuThemeTokens.xuanPaper,
   Future<void>? pageTwoReady,
+  bool withInbox = false,
 }) async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final prefs = await SharedPreferences.getInstance();
@@ -218,7 +236,9 @@ _newRepliesTestReader(
     minSpacing: Duration.zero,
     maxSpacing: Duration.zero,
   );
-  final adapter = _ReaderStubAdapter(pages, pageTwoReady: pageTwoReady);
+  final adapter = withInbox
+      ? _NoticeAdapter(pages)
+      : _ReaderStubAdapter(pages, pageTwoReady: pageTwoReady);
   final repo = ForumRepository(
     adapter: adapter,
     db: db,
@@ -301,6 +321,67 @@ Text _newRepliesLabel(WidgetTester tester, int floor) => tester.widget<Text>(
 );
 
 void main() {
+  for (final locator in <PageLocator>[
+    const PageNumber(1),
+    const ContainingPost('dated_2'),
+  ]) {
+    testWidgets('only a displayed thread clears local NEW via $locator', (
+      tester,
+    ) async {
+      final now = DateTime.utc(2026, 12, 16);
+      final h = await _newRepliesTestReader(
+        tester,
+        {
+          1: _datedPage(1, [_datedFloor(1, now), _datedFloor(2, now)]),
+          2: _datedPage(2, [_datedFloor(3, now)]),
+        },
+        clock: () => now,
+        withInbox: true,
+      );
+      await h.container
+          .read(currentSessionProvider.notifier)
+          .setSession(
+            Session(
+              siteId: '4d4y',
+              userId: '1',
+              username: 'reader',
+              restoredAt: now,
+            ),
+          );
+      await h.repository.saveThreadNotices('1', [
+        (
+          title: '主题',
+          threadId: 'dated',
+          postId: 'dated_2',
+          author: 'river',
+          time: '',
+          postedAtMs: null,
+          isNew: true,
+        ),
+      ]);
+      final box = h.container.read(inboxProvider);
+      await box.load(false);
+      expect(box.replies, 1);
+      h.adapter.offline = true;
+      await h.open(ThreadSelection(threadId: 'dated', locator: locator));
+      expect(box.replies, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+      h.adapter.offline = false;
+      await h.open(
+        ThreadSelection(
+          threadId: 'dated',
+          locator: locator,
+          spotlightOnEnter: locator is ContainingPost,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(box.replies, 0);
+      expect(box.noticeGroups.single.latest.isNew, isFalse);
+      expect(await h.repository.unreadNoticeCount('1'), 0);
+      await h.close();
+    });
+  }
+
   for (final theme in [
     DejavuThemeTokens.xuanPaper,
     DejavuThemeTokens.songYan,

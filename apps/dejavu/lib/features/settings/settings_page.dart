@@ -505,7 +505,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onOpenThread: widget.onOpenThread,
       ),
       MeWorkspaceSection.alerts => InboxPageView(
-        key: ValueKey(ref.read(inboxProvider).account),
+        key: GlobalObjectKey(ref.read(inboxProvider)),
         onBack: _closeMobileSection,
         openThread: widget.onOpenThread,
       ),
@@ -559,6 +559,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   void _handleMobileSectionSystemBack() {
     final section = ref.read(meWorkspaceSectionProvider);
+    if (section == MeWorkspaceSection.alerts) {
+      final close = ref.read(inboxProvider).closeConversation;
+      if (close != null) {
+        close();
+        return;
+      }
+    }
     if (section == MeWorkspaceSection.collections ||
         section == MeWorkspaceSection.activity) {
       final handled =
@@ -802,7 +809,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             Expanded(
               child: activeSection == MeWorkspaceSection.alerts
                   ? InboxPageView(
-                      key: ValueKey(ref.read(inboxProvider).account),
+                      key: GlobalObjectKey(ref.read(inboxProvider)),
                       openThread: widget.onOpenThread,
                     )
                   : activeSection == MeWorkspaceSection.collections
@@ -868,7 +875,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 embeddedInDesktopWorkbench: true,
                               ),
                               MeWorkspaceSection.alerts => InboxPageView(
-                                key: ValueKey(ref.read(inboxProvider).account),
+                                key: GlobalObjectKey(ref.read(inboxProvider)),
                                 onBack: _closeMobileSection,
                                 openThread: widget.onOpenThread,
                               ),

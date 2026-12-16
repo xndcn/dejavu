@@ -691,3 +691,45 @@ class AiThreadGistTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => {siteId, threadId};
 }
+
+/// Account-specific history. No raw HTML, actionable links or PM content.
+@DataClassName('ThreadNoticeRow')
+@TableIndex(
+  name: 'thread_notice_order_idx',
+  columns: {#siteId, #owner, #sortKey, #noticeKey},
+)
+@TableIndex(
+  name: 'thread_notice_unread_idx',
+  columns: {#siteId, #owner, #isNew, #threadId},
+)
+class ThreadNoticeTable extends Table {
+  @override
+  String get tableName => 'thread_notice';
+  TextColumn get siteId => text()();
+  TextColumn get owner => text()();
+  TextColumn get noticeKey => text()();
+  TextColumn get threadId => text()();
+  TextColumn get postId => text().nullable()();
+  TextColumn get title => text()();
+  TextColumn get author => text()();
+  TextColumn get timeLabel => text()();
+  BoolColumn get isNew => boolean().withDefault(const Constant(false))();
+  IntColumn get sortKey => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, owner, noticeKey};
+}
+
+/// Visits while the forum menu has an unresolved count but no target IDs yet.
+@DataClassName('PendingNoticeVisit')
+class PendingNoticeVisitTable extends Table {
+  @override
+  String get tableName => 'pending_notice_visit';
+  TextColumn get siteId => text()();
+  TextColumn get owner => text()();
+  TextColumn get threadId => text()();
+  IntColumn get openedAtMs => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, owner, threadId};
+}

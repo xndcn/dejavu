@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import 'inbox_controller.dart';
 import 'member_dossier_sheet.dart';
+import 'reply_history.dart';
+import 'reply_notices.dart';
 
 class InboxPageView extends ConsumerStatefulWidget {
   const InboxPageView({super.key, this.onBack, this.openThread});
@@ -34,18 +38,32 @@ class _Inbox extends ConsumerState<InboxPageView> {
   void initState() {
     super.initState();
     state = box;
-    pm = box.messageCount > 0 || box.replies == 0;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(state.load(pm));
-    });
+    pm = !state.resumeReplies && (box.messageCount > 0 || box.replies == 0);
+    if (!state.resumeReplies) {
+      state.history = null;
+      state.selectedNotice = null;
+      state.noticeOffset = 0;
+    } else if (state.history != null) {
+      state.closeConversation = _closeHistory;
+    }
+    // Returning from the desktop reader restores this account's local cursor.
+    // Do not issue another read-sensitive notice.php GET on a round trip.
+    if (!state.resumeReplies) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(state.load(pm));
+      });
+    }
+    state.resumeReplies = false;
   }
 
   @override
   void dispose() {
-    if (state.closeConversation == closeConversation) {
+    if (state.closeConversation == closeConversation ||
+        state.closeConversation == _closeHistory) {
       state.closeConversation = null;
     }
     list.dispose();
+    repliesList.dispose();
     super.dispose();
   }
 
@@ -97,6 +115,163 @@ class _Inbox extends ConsumerState<InboxPageView> {
     );
   }
 
+  late final repliesList = ScrollController(
+    initialScrollOffset: state.noticeOffset,
+    keepScrollOffset: false,
+  )..addListener(_storeNoticeOffset);
+  void _storeNoticeOffset() {
+    if (repliesList.hasClients) state.noticeOffset = repliesList.offset;
+  }
+
+  void _closeHistory() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    state.closeConversation = null;
+    if (mounted) setState(() => state.history = null);
+  }
+
+  void _openNotice(ThreadNotice notice, {bool topic = false}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    final pid = topic ? null : notice.postId;
+    state.resumeReplies = DejavuLayoutProfile.of(context).usesMasterDetail;
+    thread(
+      ThreadSelection(
+        threadId: notice.threadId,
+        initialTitle: notice.title,
+        locator: pid == null ? const PageNumber(1) : ContainingPost(pid),
+        spotlightOnEnter: pid != null,
+      ),
+    );
+  }
+
+  Widget _preview(NoticeGroup group, bool split) => ReplyPreview(
+    split: split,
+    group: group,
+    privacy: state.privacy,
+    onlyNew: state.onlyNewReplies,
+    onOpen: _openNotice,
+    onTopic: () => _openNotice(group.latest, topic: true),
+    onHistory: (filter) {
+      state.closeConversation = _closeHistory;
+      setState(() {
+        state.selectedNotice = group.latest.threadId;
+        state.history = NoticeHistoryCursor(group.latest.threadId, filter);
+      });
+    },
+  );
+
+  List<NoticeGroup>? _source;
+  final _dayHeaders = <int, ({String label, int count})>{};
+  DateTime? _today;
+  void _updateDays(List<NoticeGroup> groups) {
+    final today = DateTime.now();
+    if (identical(groups, _source) && DateUtils.isSameDay(_today, today)) {
+      return;
+    }
+    _today = today;
+    _source = groups;
+    _dayHeaders.clear();
+    int start = 0;
+    for (var i = 0; i < groups.length; i++) {
+      final day = noticeDay(groups[i].latest, today);
+      if (_dayHeaders[start]?.label != day) start = i;
+      _dayHeaders[start] = (label: day, count: i - start + 1);
+    }
+  }
+
+  Widget _topicList(bool split, String? active) {
+    final groups = state.noticeGroups;
+    _updateDays(groups);
+    return ListView.builder(
+      controller: repliesList,
+      key: const Key('reply-topic-list'),
+      itemCount: groups.length + (state.more.contains(false) ? 1 : 0),
+      itemBuilder: (_, i) {
+        if (i == groups.length) return _moreButton(false);
+        final group = groups[i];
+        final id = group.latest.threadId;
+        final direct =
+            !split &&
+            group.total == 1 &&
+            (state.privacy || group.preview.first.excerpt.isEmpty);
+        final expanded = active == id && !direct;
+        final header = _dayHeaders[i];
+        return Builder(
+          builder: (rowContext) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (header != null)
+                ReplyDayHeader(header.label, count: header.count),
+              ReplyTopicRow(
+                key: ValueKey('reply-topic-$id'),
+                group: group,
+                selected: expanded,
+                split: split,
+                privacy: state.privacy,
+                direct: direct,
+                onTap: () {
+                  if (direct) {
+                    _openNotice(group.latest);
+                    return;
+                  }
+                  FocusManager.instance.primaryFocus?.unfocus();
+                  setState(() {
+                    state.history = null;
+                    state.closeConversation = null;
+                    state.selectedNotice = !split && expanded ? '' : id;
+                  });
+                  if (!split && !expanded) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted ||
+                          !rowContext.mounted ||
+                          state.selectedNotice != id) {
+                        return;
+                      }
+                      // Closing an earlier preview can move the tapped header
+                      // above the viewport. Reveal this row, not the sliver.
+                      final row = rowContext.findRenderObject();
+                      if (row == null ||
+                          !row.attached ||
+                          !repliesList.hasClients) {
+                        return;
+                      }
+                      final viewport = RenderAbstractViewport.of(row);
+                      final position = repliesList.position;
+                      final top = viewport.getOffsetToReveal(row, 0).offset;
+                      final alignTop =
+                          top < position.pixels ||
+                          row.paintBounds.height > position.viewportDimension;
+                      unawaited(
+                        Scrollable.ensureVisible(
+                          rowContext,
+                          alignmentPolicy: alignTop
+                              ? ScrollPositionAlignmentPolicy.explicit
+                              : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : DejavuMotion.standard(context),
+                          curve: DejavuMotion.standardCurve,
+                        ),
+                      );
+                    });
+                  }
+                },
+              ),
+              if (!split && expanded) _preview(group, false),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _moreButton(bool messages) => TextButton(
+    onPressed: state.loading.contains(messages)
+        ? null
+        : () => state.load(messages, next: true),
+    child: const Text('加载更多'),
+  );
+
   Widget _items(
     bool pm,
     List<String> ids,
@@ -109,11 +284,12 @@ class _Inbox extends ConsumerState<InboxPageView> {
       VoidCallback? tap,
     })
     empty,
-    DejavuTypography t,
+    bool split,
+    String? active,
     InboxState m,
   ) {
     if (!m.available) return empty('暂不可用', '请登录支持私信的论坛账号。', FLucideIcons.mail);
-    if (pm ? ids.isEmpty : m.notices.isEmpty) {
+    if (pm ? ids.isEmpty : m.noticeGroups.isEmpty) {
       if (m.failed.contains(pm)) {
         return empty(
           '加载失败',
@@ -125,6 +301,15 @@ class _Inbox extends ConsumerState<InboxPageView> {
       }
       if (m.loading.contains(pm)) {
         return const Center(child: CircularProgressIndicator());
+      }
+      if (!pm && m.onlyNewReplies) {
+        return empty(
+          '新回复已读完',
+          '已读的回复仍保存在本机。',
+          FLucideIcons.reply,
+          action: '查看全部回复',
+          tap: () => unawaited(m.toggleNewReplies()),
+        );
       }
       if (!pm) return empty('暂无回复提醒', '论坛的帖子提醒会显示在这里。', FLucideIcons.reply);
       if (!m.more.contains(pm)) {
@@ -140,50 +325,12 @@ class _Inbox extends ConsumerState<InboxPageView> {
         );
       }
     }
-    final length = pm ? ids.length : m.notices.length;
+    if (!pm) return _topicList(split, active);
     return ListView.builder(
-      key: ValueKey(pm),
+      key: const ValueKey(true),
       controller: list,
-      itemCount: length + (m.more.contains(pm) ? 1 : 0),
-      itemBuilder: (_, i) {
-        if (i == length) {
-          return TextButton(
-            onPressed: m.loading.contains(pm)
-                ? null
-                : () => m.load(pm, next: true),
-            child: const Text('加载更多'),
-          );
-        }
-        if (pm) return line(ids[i]);
-        final notice = m.notices[i];
-        return InkWell(
-          onTap: () => thread(
-            ThreadSelection(
-              threadId: notice.threadId,
-              initialTitle: notice.title,
-              locator: notice.postId == null
-                  ? const PageNumber(1)
-                  : ContainingPost(notice.postId!),
-              spotlightOnEnter: notice.postId != null,
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(notice.title, style: t.feedTitle),
-                if (notice.text != notice.title && !m.privacy)
-                  Text(notice.text, style: t.uiLabel),
-                Text(
-                  notice.postId == null ? '查看主题 →' : '定位回复 →',
-                  style: t.metaMono,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+      itemCount: ids.length + (m.more.contains(true) ? 1 : 0),
+      itemBuilder: (_, i) => i == ids.length ? _moreButton(true) : line(ids[i]),
     );
   }
 
@@ -225,6 +372,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
             onTap: () {
               setState(() {
                 state.closeConversation = null;
+                state.history = null;
                 pm = isPm;
                 selected = null;
               });
@@ -410,6 +558,33 @@ class _Inbox extends ConsumerState<InboxPageView> {
         final ids = m.order
             .where((id) => !m.onlyNew || m.unread.contains(id))
             .toList();
+        final groups = m.noticeGroups;
+        final first = groups.firstOrNull;
+        final current =
+            groups
+                .where((g) => g.latest.threadId == m.selectedNotice)
+                .firstOrNull ??
+            first;
+        final active = !split && m.selectedNotice == ''
+            ? null
+            : current?.latest.threadId;
+        final cursor = m.history;
+        final history =
+            !pm &&
+                cursor != null &&
+                current != null &&
+                cursor.threadId == current.latest.threadId
+            ? ReplyHistoryPane(
+                key: GlobalObjectKey(cursor),
+                box: m,
+                group: current,
+                cursor: cursor,
+                split: split,
+                onClose: _closeHistory,
+                onOpen: _openNotice,
+                onTopic: () => _openNotice(current.latest, topic: true),
+              )
+            : null;
         final listPane = Material(
           color: c.bgSurface,
           child: Column(
@@ -451,7 +626,25 @@ class _Inbox extends ConsumerState<InboxPageView> {
                     const SizedBox(width: 10),
                     tab(true, '消息', m.messageCount),
                     const Spacer(),
-                    if (pm)
+                    if (!pm)
+                      IconButton(
+                        tooltip: m.onlyNewReplies ? '全部回复' : '只看新回复',
+                        onPressed: () {
+                          if (repliesList.hasClients) repliesList.jumpTo(0);
+                          state.closeConversation = null;
+                          unawaited(m.toggleNewReplies());
+                        },
+                        icon: Icon(
+                          m.onlyNewReplies
+                              ? FLucideIcons.inbox
+                              : FLucideIcons.listFilter,
+                          size: 17,
+                          color: m.onlyNewReplies
+                              ? c.accentPrimary
+                              : c.inkMuted,
+                        ),
+                      )
+                    else
                       IconButton(
                         tooltip: m.onlyNew ? '全部会话' : '只看未读',
                         onPressed: () {
@@ -470,7 +663,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
                 ),
               ),
               Divider(color: c.borderSubtle, height: 1),
-              Expanded(child: _items(pm, ids, line, empty, t, m)),
+              Expanded(child: _items(pm, ids, line, empty, split, active, m)),
               Divider(height: 1, color: c.borderSubtle),
               SafeArea(
                 top: false,
@@ -484,8 +677,12 @@ class _Inbox extends ConsumerState<InboxPageView> {
                               ? '刷新失败，保留原记录'
                               : m.loading.contains(pm)
                               ? '正在更新…'
+                              : !pm && m.noticeSaveFailed
+                              ? '回复未能保存到本机'
                               : !pm
-                              ? '${m.notices.length} 条帖子提醒'
+                              ? m.onlyNewReplies
+                                    ? '仅未读 · ${m.replies} 条'
+                                    : '本机记录 · ${groups.length}${m.hasMoreLocalTopics ? '+' : ''} 个主题'
                               : m.onlyNew
                               ? '仅未读 · ${ids.length}'
                               : '${m.unread.length} 个未读会话',
@@ -514,9 +711,18 @@ class _Inbox extends ConsumerState<InboxPageView> {
             ],
           ),
         );
-        if (!split) return listPane;
+        if (!split) {
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Offstage(offstage: history != null, child: listPane),
+              ?history,
+            ],
+          );
+        }
         final uid = m.unread.firstOrNull;
         return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             SizedBox(
               width: (b.maxWidth * .38).clamp(302, 358),
@@ -526,7 +732,22 @@ class _Inbox extends ConsumerState<InboxPageView> {
             Expanded(
               child: selected == null
                   ? (!pm
-                        ? empty('主题回复', '点击回复，回到原帖的对应楼层。', FLucideIcons.reply)
+                        ? history ??
+                              (current == null
+                                  ? empty(
+                                      '主题回复',
+                                      '点击回复，回到原帖的对应楼层。',
+                                      FLucideIcons.reply,
+                                    )
+                                  : ColoredBox(
+                                      color: c.bgCanvas,
+                                      child: SingleChildScrollView(
+                                        key: ValueKey(
+                                          'timeline-${current.latest.threadId}',
+                                        ),
+                                        child: _preview(current, true),
+                                      ),
+                                    ))
                         : empty(
                             uid == null
                                 ? m.loading.contains(pm)

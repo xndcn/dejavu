@@ -38,13 +38,15 @@ part 'database.g.dart';
     BoardListPageTable,
     AiImageReadingTable,
     AiThreadGistTable,
+    ThreadNoticeTable,
+    PendingNoticeVisitTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 27;
+  int get schemaVersion => 29;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -375,6 +377,29 @@ class DejavuDatabase extends _$DejavuDatabase {
         );
       }
       if (from < 27) await _ensureReadOrigins(m);
+      if (from < 29) {
+        await _createTableIfMissing(
+          m,
+          'thread_notice',
+          threadNoticeTable,
+          indices: [threadNoticeOrderIdx],
+        );
+        await _addColumnIfMissing(
+          m,
+          'thread_notice',
+          threadNoticeTable,
+          threadNoticeTable.isNew,
+          'is_new',
+        );
+        await customStatement(
+          'CREATE INDEX IF NOT EXISTS thread_notice_unread_idx ON thread_notice(site_id, owner, is_new, thread_id)',
+        );
+        await _createTableIfMissing(
+          m,
+          'pending_notice_visit',
+          pendingNoticeVisitTable,
+        );
+      }
     },
     beforeOpen: (details) async {
       await _ensureImageSearch();

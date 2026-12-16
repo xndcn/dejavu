@@ -15,8 +15,29 @@ typedef ThreadNotice = ({
   String title,
   String threadId,
   String? postId,
-  String text,
+  String author,
+  String time,
+  int? postedAtMs,
+  bool isNew,
 });
+
+extension ThreadNoticeIdentity on ThreadNotice {
+  ThreadNotice withNew(bool value) => (
+    threadId: threadId,
+    postId: postId,
+    title: title,
+    author: author,
+    time: time,
+    postedAtMs: postedAtMs,
+    isNew: value,
+  );
+
+  // The forum removes NEW on the next visit. Neither NEW nor title edits
+  // should create a second copy of a known post.
+  String get noticeKey =>
+      postId == null ? 't:$threadId:$time:$author' : 'p:$threadId:$postId';
+}
+
 typedef PrivateMessage = ({
   String id,
   String time,

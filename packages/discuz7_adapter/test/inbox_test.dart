@@ -73,6 +73,37 @@ void main() {
   tearDown(() async => forum.close());
 
   test(
+    'opening thread notices consumes NEW but keeps the same target',
+    () async {
+      reply('prompt-home-reply');
+      await forum.restoreSession();
+      expect(forum.latestInboxHint, (owner: '1', messages: 0, replies: 1));
+      reply('notice-threads-new');
+      final first = (await forum.fetchThreadNotices('1')).items.single;
+      expect(first.author, 'river');
+      expect(first.title, '周末带一台小相机去散步');
+      expect(first.time, '2026-12-16 09:42');
+      expect(
+        first.postedAtMs,
+        DateTime.utc(2026, 12, 16, 1, 42).millisecondsSinceEpoch,
+      );
+      expect(first.isNew, isTrue);
+      expect(first.threadId, '42');
+      expect(first.postId, '501');
+      expect(forum.latestInboxHint?.replies, 0);
+      reply('prompt-home-cleared');
+      await forum.restoreSession();
+      expect(forum.latestInboxHint?.replies, 0);
+      reply('notice-threads-read');
+      final second = (await forum.fetchThreadNotices('1')).items.single;
+      expect(second.isNew, isFalse);
+      expect(second.noticeKey, first.noticeKey);
+      expect(http.requests, hasLength(4));
+      expect(observer.traces, hasLength(2));
+    },
+  );
+
+  test(
     'ordinary HTML provides passive hints, opening list does not open chats',
     () async {
       reply('prompt-home-new');

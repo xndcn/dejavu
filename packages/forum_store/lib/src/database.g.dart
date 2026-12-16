@@ -20632,6 +20632,927 @@ class AiThreadGistTableCompanion extends UpdateCompanion<AiThreadGistRow> {
   }
 }
 
+class $ThreadNoticeTableTable extends ThreadNoticeTable
+    with TableInfo<$ThreadNoticeTableTable, ThreadNoticeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ThreadNoticeTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerMeta = const VerificationMeta('owner');
+  @override
+  late final GeneratedColumn<String> owner = GeneratedColumn<String>(
+    'owner',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noticeKeyMeta = const VerificationMeta(
+    'noticeKey',
+  );
+  @override
+  late final GeneratedColumn<String> noticeKey = GeneratedColumn<String>(
+    'notice_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _authorMeta = const VerificationMeta('author');
+  @override
+  late final GeneratedColumn<String> author = GeneratedColumn<String>(
+    'author',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _timeLabelMeta = const VerificationMeta(
+    'timeLabel',
+  );
+  @override
+  late final GeneratedColumn<String> timeLabel = GeneratedColumn<String>(
+    'time_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isNewMeta = const VerificationMeta('isNew');
+  @override
+  late final GeneratedColumn<bool> isNew = GeneratedColumn<bool>(
+    'is_new',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_new" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _sortKeyMeta = const VerificationMeta(
+    'sortKey',
+  );
+  @override
+  late final GeneratedColumn<int> sortKey = GeneratedColumn<int>(
+    'sort_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    owner,
+    noticeKey,
+    threadId,
+    postId,
+    title,
+    author,
+    timeLabel,
+    isNew,
+    sortKey,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'thread_notice';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ThreadNoticeRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('owner')) {
+      context.handle(
+        _ownerMeta,
+        owner.isAcceptableOrUnknown(data['owner']!, _ownerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerMeta);
+    }
+    if (data.containsKey('notice_key')) {
+      context.handle(
+        _noticeKeyMeta,
+        noticeKey.isAcceptableOrUnknown(data['notice_key']!, _noticeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_noticeKeyMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_titleMeta);
+    }
+    if (data.containsKey('author')) {
+      context.handle(
+        _authorMeta,
+        author.isAcceptableOrUnknown(data['author']!, _authorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_authorMeta);
+    }
+    if (data.containsKey('time_label')) {
+      context.handle(
+        _timeLabelMeta,
+        timeLabel.isAcceptableOrUnknown(data['time_label']!, _timeLabelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_timeLabelMeta);
+    }
+    if (data.containsKey('is_new')) {
+      context.handle(
+        _isNewMeta,
+        isNew.isAcceptableOrUnknown(data['is_new']!, _isNewMeta),
+      );
+    }
+    if (data.containsKey('sort_key')) {
+      context.handle(
+        _sortKeyMeta,
+        sortKey.isAcceptableOrUnknown(data['sort_key']!, _sortKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortKeyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, owner, noticeKey};
+  @override
+  ThreadNoticeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ThreadNoticeRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      owner: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner'],
+      )!,
+      noticeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notice_key'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      ),
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      )!,
+      author: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}author'],
+      )!,
+      timeLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}time_label'],
+      )!,
+      isNew: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_new'],
+      )!,
+      sortKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_key'],
+      )!,
+    );
+  }
+
+  @override
+  $ThreadNoticeTableTable createAlias(String alias) {
+    return $ThreadNoticeTableTable(attachedDatabase, alias);
+  }
+}
+
+class ThreadNoticeRow extends DataClass implements Insertable<ThreadNoticeRow> {
+  final String siteId;
+  final String owner;
+  final String noticeKey;
+  final String threadId;
+  final String? postId;
+  final String title;
+  final String author;
+  final String timeLabel;
+  final bool isNew;
+  final int sortKey;
+  const ThreadNoticeRow({
+    required this.siteId,
+    required this.owner,
+    required this.noticeKey,
+    required this.threadId,
+    this.postId,
+    required this.title,
+    required this.author,
+    required this.timeLabel,
+    required this.isNew,
+    required this.sortKey,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['owner'] = Variable<String>(owner);
+    map['notice_key'] = Variable<String>(noticeKey);
+    map['thread_id'] = Variable<String>(threadId);
+    if (!nullToAbsent || postId != null) {
+      map['post_id'] = Variable<String>(postId);
+    }
+    map['title'] = Variable<String>(title);
+    map['author'] = Variable<String>(author);
+    map['time_label'] = Variable<String>(timeLabel);
+    map['is_new'] = Variable<bool>(isNew);
+    map['sort_key'] = Variable<int>(sortKey);
+    return map;
+  }
+
+  ThreadNoticeTableCompanion toCompanion(bool nullToAbsent) {
+    return ThreadNoticeTableCompanion(
+      siteId: Value(siteId),
+      owner: Value(owner),
+      noticeKey: Value(noticeKey),
+      threadId: Value(threadId),
+      postId: postId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(postId),
+      title: Value(title),
+      author: Value(author),
+      timeLabel: Value(timeLabel),
+      isNew: Value(isNew),
+      sortKey: Value(sortKey),
+    );
+  }
+
+  factory ThreadNoticeRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ThreadNoticeRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      owner: serializer.fromJson<String>(json['owner']),
+      noticeKey: serializer.fromJson<String>(json['noticeKey']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      postId: serializer.fromJson<String?>(json['postId']),
+      title: serializer.fromJson<String>(json['title']),
+      author: serializer.fromJson<String>(json['author']),
+      timeLabel: serializer.fromJson<String>(json['timeLabel']),
+      isNew: serializer.fromJson<bool>(json['isNew']),
+      sortKey: serializer.fromJson<int>(json['sortKey']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'owner': serializer.toJson<String>(owner),
+      'noticeKey': serializer.toJson<String>(noticeKey),
+      'threadId': serializer.toJson<String>(threadId),
+      'postId': serializer.toJson<String?>(postId),
+      'title': serializer.toJson<String>(title),
+      'author': serializer.toJson<String>(author),
+      'timeLabel': serializer.toJson<String>(timeLabel),
+      'isNew': serializer.toJson<bool>(isNew),
+      'sortKey': serializer.toJson<int>(sortKey),
+    };
+  }
+
+  ThreadNoticeRow copyWith({
+    String? siteId,
+    String? owner,
+    String? noticeKey,
+    String? threadId,
+    Value<String?> postId = const Value.absent(),
+    String? title,
+    String? author,
+    String? timeLabel,
+    bool? isNew,
+    int? sortKey,
+  }) => ThreadNoticeRow(
+    siteId: siteId ?? this.siteId,
+    owner: owner ?? this.owner,
+    noticeKey: noticeKey ?? this.noticeKey,
+    threadId: threadId ?? this.threadId,
+    postId: postId.present ? postId.value : this.postId,
+    title: title ?? this.title,
+    author: author ?? this.author,
+    timeLabel: timeLabel ?? this.timeLabel,
+    isNew: isNew ?? this.isNew,
+    sortKey: sortKey ?? this.sortKey,
+  );
+  ThreadNoticeRow copyWithCompanion(ThreadNoticeTableCompanion data) {
+    return ThreadNoticeRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      owner: data.owner.present ? data.owner.value : this.owner,
+      noticeKey: data.noticeKey.present ? data.noticeKey.value : this.noticeKey,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      title: data.title.present ? data.title.value : this.title,
+      author: data.author.present ? data.author.value : this.author,
+      timeLabel: data.timeLabel.present ? data.timeLabel.value : this.timeLabel,
+      isNew: data.isNew.present ? data.isNew.value : this.isNew,
+      sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ThreadNoticeRow(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('noticeKey: $noticeKey, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('title: $title, ')
+          ..write('author: $author, ')
+          ..write('timeLabel: $timeLabel, ')
+          ..write('isNew: $isNew, ')
+          ..write('sortKey: $sortKey')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    owner,
+    noticeKey,
+    threadId,
+    postId,
+    title,
+    author,
+    timeLabel,
+    isNew,
+    sortKey,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ThreadNoticeRow &&
+          other.siteId == this.siteId &&
+          other.owner == this.owner &&
+          other.noticeKey == this.noticeKey &&
+          other.threadId == this.threadId &&
+          other.postId == this.postId &&
+          other.title == this.title &&
+          other.author == this.author &&
+          other.timeLabel == this.timeLabel &&
+          other.isNew == this.isNew &&
+          other.sortKey == this.sortKey);
+}
+
+class ThreadNoticeTableCompanion extends UpdateCompanion<ThreadNoticeRow> {
+  final Value<String> siteId;
+  final Value<String> owner;
+  final Value<String> noticeKey;
+  final Value<String> threadId;
+  final Value<String?> postId;
+  final Value<String> title;
+  final Value<String> author;
+  final Value<String> timeLabel;
+  final Value<bool> isNew;
+  final Value<int> sortKey;
+  final Value<int> rowid;
+  const ThreadNoticeTableCompanion({
+    this.siteId = const Value.absent(),
+    this.owner = const Value.absent(),
+    this.noticeKey = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.title = const Value.absent(),
+    this.author = const Value.absent(),
+    this.timeLabel = const Value.absent(),
+    this.isNew = const Value.absent(),
+    this.sortKey = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ThreadNoticeTableCompanion.insert({
+    required String siteId,
+    required String owner,
+    required String noticeKey,
+    required String threadId,
+    this.postId = const Value.absent(),
+    required String title,
+    required String author,
+    required String timeLabel,
+    this.isNew = const Value.absent(),
+    required int sortKey,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       owner = Value(owner),
+       noticeKey = Value(noticeKey),
+       threadId = Value(threadId),
+       title = Value(title),
+       author = Value(author),
+       timeLabel = Value(timeLabel),
+       sortKey = Value(sortKey);
+  static Insertable<ThreadNoticeRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? owner,
+    Expression<String>? noticeKey,
+    Expression<String>? threadId,
+    Expression<String>? postId,
+    Expression<String>? title,
+    Expression<String>? author,
+    Expression<String>? timeLabel,
+    Expression<bool>? isNew,
+    Expression<int>? sortKey,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (owner != null) 'owner': owner,
+      if (noticeKey != null) 'notice_key': noticeKey,
+      if (threadId != null) 'thread_id': threadId,
+      if (postId != null) 'post_id': postId,
+      if (title != null) 'title': title,
+      if (author != null) 'author': author,
+      if (timeLabel != null) 'time_label': timeLabel,
+      if (isNew != null) 'is_new': isNew,
+      if (sortKey != null) 'sort_key': sortKey,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ThreadNoticeTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? owner,
+    Value<String>? noticeKey,
+    Value<String>? threadId,
+    Value<String?>? postId,
+    Value<String>? title,
+    Value<String>? author,
+    Value<String>? timeLabel,
+    Value<bool>? isNew,
+    Value<int>? sortKey,
+    Value<int>? rowid,
+  }) {
+    return ThreadNoticeTableCompanion(
+      siteId: siteId ?? this.siteId,
+      owner: owner ?? this.owner,
+      noticeKey: noticeKey ?? this.noticeKey,
+      threadId: threadId ?? this.threadId,
+      postId: postId ?? this.postId,
+      title: title ?? this.title,
+      author: author ?? this.author,
+      timeLabel: timeLabel ?? this.timeLabel,
+      isNew: isNew ?? this.isNew,
+      sortKey: sortKey ?? this.sortKey,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (owner.present) {
+      map['owner'] = Variable<String>(owner.value);
+    }
+    if (noticeKey.present) {
+      map['notice_key'] = Variable<String>(noticeKey.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (author.present) {
+      map['author'] = Variable<String>(author.value);
+    }
+    if (timeLabel.present) {
+      map['time_label'] = Variable<String>(timeLabel.value);
+    }
+    if (isNew.present) {
+      map['is_new'] = Variable<bool>(isNew.value);
+    }
+    if (sortKey.present) {
+      map['sort_key'] = Variable<int>(sortKey.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ThreadNoticeTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('noticeKey: $noticeKey, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('title: $title, ')
+          ..write('author: $author, ')
+          ..write('timeLabel: $timeLabel, ')
+          ..write('isNew: $isNew, ')
+          ..write('sortKey: $sortKey, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $PendingNoticeVisitTableTable extends PendingNoticeVisitTable
+    with TableInfo<$PendingNoticeVisitTableTable, PendingNoticeVisit> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PendingNoticeVisitTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerMeta = const VerificationMeta('owner');
+  @override
+  late final GeneratedColumn<String> owner = GeneratedColumn<String>(
+    'owner',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _openedAtMsMeta = const VerificationMeta(
+    'openedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> openedAtMs = GeneratedColumn<int>(
+    'opened_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [siteId, owner, threadId, openedAtMs];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'pending_notice_visit';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PendingNoticeVisit> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('owner')) {
+      context.handle(
+        _ownerMeta,
+        owner.isAcceptableOrUnknown(data['owner']!, _ownerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('opened_at_ms')) {
+      context.handle(
+        _openedAtMsMeta,
+        openedAtMs.isAcceptableOrUnknown(
+          data['opened_at_ms']!,
+          _openedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_openedAtMsMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, owner, threadId};
+  @override
+  PendingNoticeVisit map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PendingNoticeVisit(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      owner: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      openedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}opened_at_ms'],
+      )!,
+    );
+  }
+
+  @override
+  $PendingNoticeVisitTableTable createAlias(String alias) {
+    return $PendingNoticeVisitTableTable(attachedDatabase, alias);
+  }
+}
+
+class PendingNoticeVisit extends DataClass
+    implements Insertable<PendingNoticeVisit> {
+  final String siteId;
+  final String owner;
+  final String threadId;
+  final int openedAtMs;
+  const PendingNoticeVisit({
+    required this.siteId,
+    required this.owner,
+    required this.threadId,
+    required this.openedAtMs,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['owner'] = Variable<String>(owner);
+    map['thread_id'] = Variable<String>(threadId);
+    map['opened_at_ms'] = Variable<int>(openedAtMs);
+    return map;
+  }
+
+  PendingNoticeVisitTableCompanion toCompanion(bool nullToAbsent) {
+    return PendingNoticeVisitTableCompanion(
+      siteId: Value(siteId),
+      owner: Value(owner),
+      threadId: Value(threadId),
+      openedAtMs: Value(openedAtMs),
+    );
+  }
+
+  factory PendingNoticeVisit.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PendingNoticeVisit(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      owner: serializer.fromJson<String>(json['owner']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      openedAtMs: serializer.fromJson<int>(json['openedAtMs']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'owner': serializer.toJson<String>(owner),
+      'threadId': serializer.toJson<String>(threadId),
+      'openedAtMs': serializer.toJson<int>(openedAtMs),
+    };
+  }
+
+  PendingNoticeVisit copyWith({
+    String? siteId,
+    String? owner,
+    String? threadId,
+    int? openedAtMs,
+  }) => PendingNoticeVisit(
+    siteId: siteId ?? this.siteId,
+    owner: owner ?? this.owner,
+    threadId: threadId ?? this.threadId,
+    openedAtMs: openedAtMs ?? this.openedAtMs,
+  );
+  PendingNoticeVisit copyWithCompanion(PendingNoticeVisitTableCompanion data) {
+    return PendingNoticeVisit(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      owner: data.owner.present ? data.owner.value : this.owner,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      openedAtMs: data.openedAtMs.present
+          ? data.openedAtMs.value
+          : this.openedAtMs,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingNoticeVisit(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('threadId: $threadId, ')
+          ..write('openedAtMs: $openedAtMs')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(siteId, owner, threadId, openedAtMs);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PendingNoticeVisit &&
+          other.siteId == this.siteId &&
+          other.owner == this.owner &&
+          other.threadId == this.threadId &&
+          other.openedAtMs == this.openedAtMs);
+}
+
+class PendingNoticeVisitTableCompanion
+    extends UpdateCompanion<PendingNoticeVisit> {
+  final Value<String> siteId;
+  final Value<String> owner;
+  final Value<String> threadId;
+  final Value<int> openedAtMs;
+  final Value<int> rowid;
+  const PendingNoticeVisitTableCompanion({
+    this.siteId = const Value.absent(),
+    this.owner = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.openedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PendingNoticeVisitTableCompanion.insert({
+    required String siteId,
+    required String owner,
+    required String threadId,
+    required int openedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       owner = Value(owner),
+       threadId = Value(threadId),
+       openedAtMs = Value(openedAtMs);
+  static Insertable<PendingNoticeVisit> custom({
+    Expression<String>? siteId,
+    Expression<String>? owner,
+    Expression<String>? threadId,
+    Expression<int>? openedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (owner != null) 'owner': owner,
+      if (threadId != null) 'thread_id': threadId,
+      if (openedAtMs != null) 'opened_at_ms': openedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PendingNoticeVisitTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? owner,
+    Value<String>? threadId,
+    Value<int>? openedAtMs,
+    Value<int>? rowid,
+  }) {
+    return PendingNoticeVisitTableCompanion(
+      siteId: siteId ?? this.siteId,
+      owner: owner ?? this.owner,
+      threadId: threadId ?? this.threadId,
+      openedAtMs: openedAtMs ?? this.openedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (owner.present) {
+      map['owner'] = Variable<String>(owner.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (openedAtMs.present) {
+      map['opened_at_ms'] = Variable<int>(openedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PendingNoticeVisitTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('threadId: $threadId, ')
+          ..write('openedAtMs: $openedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -20696,6 +21617,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $AiImageReadingTableTable(this);
   late final $AiThreadGistTableTable aiThreadGistTable =
       $AiThreadGistTableTable(this);
+  late final $ThreadNoticeTableTable threadNoticeTable =
+      $ThreadNoticeTableTable(this);
+  late final $PendingNoticeVisitTableTable pendingNoticeVisitTable =
+      $PendingNoticeVisitTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -20776,6 +21701,14 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'ai_thread_gist_updated_idx',
     'CREATE INDEX ai_thread_gist_updated_idx ON ai_thread_gist (site_id, updated_at_ms)',
   );
+  late final Index threadNoticeOrderIdx = Index(
+    'thread_notice_order_idx',
+    'CREATE INDEX thread_notice_order_idx ON thread_notice (site_id, owner, sort_key, notice_key)',
+  );
+  late final Index threadNoticeUnreadIdx = Index(
+    'thread_notice_unread_idx',
+    'CREATE INDEX thread_notice_unread_idx ON thread_notice (site_id, owner, is_new, thread_id)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -20811,6 +21744,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     boardListPageTable,
     aiImageReadingTable,
     aiThreadGistTable,
+    threadNoticeTable,
+    pendingNoticeVisitTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -20831,6 +21766,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiImageReadingPostIdx,
     aiImageReadingUpdatedIdx,
     aiThreadGistUpdatedIdx,
+    threadNoticeOrderIdx,
+    threadNoticeUnreadIdx,
   ];
 }
 
@@ -31414,6 +32351,537 @@ typedef $$AiThreadGistTableTableProcessedTableManager =
       AiThreadGistRow,
       PrefetchHooks Function()
     >;
+typedef $$ThreadNoticeTableTableCreateCompanionBuilder =
+    ThreadNoticeTableCompanion Function({
+      required String siteId,
+      required String owner,
+      required String noticeKey,
+      required String threadId,
+      Value<String?> postId,
+      required String title,
+      required String author,
+      required String timeLabel,
+      Value<bool> isNew,
+      required int sortKey,
+      Value<int> rowid,
+    });
+typedef $$ThreadNoticeTableTableUpdateCompanionBuilder =
+    ThreadNoticeTableCompanion Function({
+      Value<String> siteId,
+      Value<String> owner,
+      Value<String> noticeKey,
+      Value<String> threadId,
+      Value<String?> postId,
+      Value<String> title,
+      Value<String> author,
+      Value<String> timeLabel,
+      Value<bool> isNew,
+      Value<int> sortKey,
+      Value<int> rowid,
+    });
+
+class $$ThreadNoticeTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $ThreadNoticeTableTable> {
+  $$ThreadNoticeTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get noticeKey => $composableBuilder(
+    column: $table.noticeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timeLabel => $composableBuilder(
+    column: $table.timeLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isNew => $composableBuilder(
+    column: $table.isNew,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortKey => $composableBuilder(
+    column: $table.sortKey,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ThreadNoticeTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $ThreadNoticeTableTable> {
+  $$ThreadNoticeTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get noticeKey => $composableBuilder(
+    column: $table.noticeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get author => $composableBuilder(
+    column: $table.author,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get timeLabel => $composableBuilder(
+    column: $table.timeLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isNew => $composableBuilder(
+    column: $table.isNew,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortKey => $composableBuilder(
+    column: $table.sortKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ThreadNoticeTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $ThreadNoticeTableTable> {
+  $$ThreadNoticeTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get owner =>
+      $composableBuilder(column: $table.owner, builder: (column) => column);
+
+  GeneratedColumn<String> get noticeKey =>
+      $composableBuilder(column: $table.noticeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get author =>
+      $composableBuilder(column: $table.author, builder: (column) => column);
+
+  GeneratedColumn<String> get timeLabel =>
+      $composableBuilder(column: $table.timeLabel, builder: (column) => column);
+
+  GeneratedColumn<bool> get isNew =>
+      $composableBuilder(column: $table.isNew, builder: (column) => column);
+
+  GeneratedColumn<int> get sortKey =>
+      $composableBuilder(column: $table.sortKey, builder: (column) => column);
+}
+
+class $$ThreadNoticeTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $ThreadNoticeTableTable,
+          ThreadNoticeRow,
+          $$ThreadNoticeTableTableFilterComposer,
+          $$ThreadNoticeTableTableOrderingComposer,
+          $$ThreadNoticeTableTableAnnotationComposer,
+          $$ThreadNoticeTableTableCreateCompanionBuilder,
+          $$ThreadNoticeTableTableUpdateCompanionBuilder,
+          (
+            ThreadNoticeRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $ThreadNoticeTableTable,
+              ThreadNoticeRow
+            >,
+          ),
+          ThreadNoticeRow,
+          PrefetchHooks Function()
+        > {
+  $$ThreadNoticeTableTableTableManager(
+    _$DejavuDatabase db,
+    $ThreadNoticeTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ThreadNoticeTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ThreadNoticeTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ThreadNoticeTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> owner = const Value.absent(),
+                Value<String> noticeKey = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String?> postId = const Value.absent(),
+                Value<String> title = const Value.absent(),
+                Value<String> author = const Value.absent(),
+                Value<String> timeLabel = const Value.absent(),
+                Value<bool> isNew = const Value.absent(),
+                Value<int> sortKey = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ThreadNoticeTableCompanion(
+                siteId: siteId,
+                owner: owner,
+                noticeKey: noticeKey,
+                threadId: threadId,
+                postId: postId,
+                title: title,
+                author: author,
+                timeLabel: timeLabel,
+                isNew: isNew,
+                sortKey: sortKey,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String owner,
+                required String noticeKey,
+                required String threadId,
+                Value<String?> postId = const Value.absent(),
+                required String title,
+                required String author,
+                required String timeLabel,
+                Value<bool> isNew = const Value.absent(),
+                required int sortKey,
+                Value<int> rowid = const Value.absent(),
+              }) => ThreadNoticeTableCompanion.insert(
+                siteId: siteId,
+                owner: owner,
+                noticeKey: noticeKey,
+                threadId: threadId,
+                postId: postId,
+                title: title,
+                author: author,
+                timeLabel: timeLabel,
+                isNew: isNew,
+                sortKey: sortKey,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ThreadNoticeTableTable, ThreadNoticeRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $ThreadNoticeTableTable,
+                    ThreadNoticeRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ThreadNoticeTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $ThreadNoticeTableTable,
+      ThreadNoticeRow,
+      $$ThreadNoticeTableTableFilterComposer,
+      $$ThreadNoticeTableTableOrderingComposer,
+      $$ThreadNoticeTableTableAnnotationComposer,
+      $$ThreadNoticeTableTableCreateCompanionBuilder,
+      $$ThreadNoticeTableTableUpdateCompanionBuilder,
+      (
+        ThreadNoticeRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $ThreadNoticeTableTable,
+          ThreadNoticeRow
+        >,
+      ),
+      ThreadNoticeRow,
+      PrefetchHooks Function()
+    >;
+typedef $$PendingNoticeVisitTableTableCreateCompanionBuilder =
+    PendingNoticeVisitTableCompanion Function({
+      required String siteId,
+      required String owner,
+      required String threadId,
+      required int openedAtMs,
+      Value<int> rowid,
+    });
+typedef $$PendingNoticeVisitTableTableUpdateCompanionBuilder =
+    PendingNoticeVisitTableCompanion Function({
+      Value<String> siteId,
+      Value<String> owner,
+      Value<String> threadId,
+      Value<int> openedAtMs,
+      Value<int> rowid,
+    });
+
+class $$PendingNoticeVisitTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $PendingNoticeVisitTableTable> {
+  $$PendingNoticeVisitTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get openedAtMs => $composableBuilder(
+    column: $table.openedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PendingNoticeVisitTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $PendingNoticeVisitTableTable> {
+  $$PendingNoticeVisitTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get openedAtMs => $composableBuilder(
+    column: $table.openedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PendingNoticeVisitTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $PendingNoticeVisitTableTable> {
+  $$PendingNoticeVisitTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get owner =>
+      $composableBuilder(column: $table.owner, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<int> get openedAtMs => $composableBuilder(
+    column: $table.openedAtMs,
+    builder: (column) => column,
+  );
+}
+
+class $$PendingNoticeVisitTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $PendingNoticeVisitTableTable,
+          PendingNoticeVisit,
+          $$PendingNoticeVisitTableTableFilterComposer,
+          $$PendingNoticeVisitTableTableOrderingComposer,
+          $$PendingNoticeVisitTableTableAnnotationComposer,
+          $$PendingNoticeVisitTableTableCreateCompanionBuilder,
+          $$PendingNoticeVisitTableTableUpdateCompanionBuilder,
+          (
+            PendingNoticeVisit,
+            BaseReferences<
+              _$DejavuDatabase,
+              $PendingNoticeVisitTableTable,
+              PendingNoticeVisit
+            >,
+          ),
+          PendingNoticeVisit,
+          PrefetchHooks Function()
+        > {
+  $$PendingNoticeVisitTableTableTableManager(
+    _$DejavuDatabase db,
+    $PendingNoticeVisitTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PendingNoticeVisitTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$PendingNoticeVisitTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$PendingNoticeVisitTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> owner = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<int> openedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PendingNoticeVisitTableCompanion(
+                siteId: siteId,
+                owner: owner,
+                threadId: threadId,
+                openedAtMs: openedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String owner,
+                required String threadId,
+                required int openedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => PendingNoticeVisitTableCompanion.insert(
+                siteId: siteId,
+                owner: owner,
+                threadId: threadId,
+                openedAtMs: openedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<
+                    $PendingNoticeVisitTableTable,
+                    PendingNoticeVisit
+                  >(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $PendingNoticeVisitTableTable,
+                    PendingNoticeVisit
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PendingNoticeVisitTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $PendingNoticeVisitTableTable,
+      PendingNoticeVisit,
+      $$PendingNoticeVisitTableTableFilterComposer,
+      $$PendingNoticeVisitTableTableOrderingComposer,
+      $$PendingNoticeVisitTableTableAnnotationComposer,
+      $$PendingNoticeVisitTableTableCreateCompanionBuilder,
+      $$PendingNoticeVisitTableTableUpdateCompanionBuilder,
+      (
+        PendingNoticeVisit,
+        BaseReferences<
+          _$DejavuDatabase,
+          $PendingNoticeVisitTableTable,
+          PendingNoticeVisit
+        >,
+      ),
+      PendingNoticeVisit,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -31499,4 +32967,11 @@ class $DejavuDatabaseManager {
       $$AiImageReadingTableTableTableManager(_db, _db.aiImageReadingTable);
   $$AiThreadGistTableTableTableManager get aiThreadGistTable =>
       $$AiThreadGistTableTableTableManager(_db, _db.aiThreadGistTable);
+  $$ThreadNoticeTableTableTableManager get threadNoticeTable =>
+      $$ThreadNoticeTableTableTableManager(_db, _db.threadNoticeTable);
+  $$PendingNoticeVisitTableTableTableManager get pendingNoticeVisitTable =>
+      $$PendingNoticeVisitTableTableTableManager(
+        _db,
+        _db.pendingNoticeVisitTable,
+      );
 }

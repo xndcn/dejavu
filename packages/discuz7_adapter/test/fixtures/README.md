@@ -67,7 +67,7 @@ dart run tool/scrub_fixture.dart --verify --root "$PWD"
 | `d-prompt-home-new.html` | `index.php` 与普通版块页的菜单一致。私人消息 2，帖子消息 0 |
 | `d-pm-new.html` | `pm.php?filter=newpm` 首次响应仍带 2，两名联系人均有 NEW |
 | `d-prompt-home-cleared.html` | 紧随其后的首页菜单为 0，此时尚未查看任一会话 |
-| `d-notice-threads-empty.html` | `notice.php?filter=threads` 返回“暂无数据”，未采到真实回复行 |
+| `d-notice-threads-empty.html` | `notice.php?filter=threads` 返回“暂无数据”，旧空态，非本次打开后的响应 |
 | `d-pm-private.html` | `pm.php?filter=privatepm` 仍有两行 NEW，其余历史行只保留一行 |
 | `d-pm-view-unread.html` | 跟随第一行 `.to`，会话内出现 `a[name=new]`、日期范围与快速回复表单 |
 | `d-pm-send.xml` | 回复表单 action 追加 `&inajax=1`，GBK 表单 POST 一次。XML 的 CDATA 包含 `li.self` 与脚本 |
@@ -75,8 +75,21 @@ dart run tool/scrub_fixture.dart --verify --root "$PWD"
 | `d-pm-private-after.html` | 再取私人消息，第二行仍带 NEW，第一行预览仍为对方来信 |
 | `d-pm-compose.html` | `pm.php?action=new&uid=2` 指定成员新建表单，仅采集 GET，未提交 |
 
-[离线证据测试](../message_fixtures_test.dart)校验上述关键状态。[校验工具](../../../../tool/scrub_fixture.dart)按 SHA-256 限定已审核的 11 份文件，新增样本须逐项复核正文和标识后再登记。
+[离线证据测试](../message_fixtures_test.dart)校验上述关键状态。[校验工具](../../../../tool/scrub_fixture.dart)按 SHA-256 限定已审核的 14 份文件，新增样本须逐项复核正文和标识后再登记。
 
 ### 排版与图片补采
 
 2026-12-16 补全 `d-pm-compose.html` 的新建工具栏，新增 `d-pm-rich.html`，复用历史页脱敏外壳并保留真实快速回复工具栏和排版回读片段。给获准的测试联系人发出一条消息，使用论坛自有的小图标网址，未上传本地文件。发送回执与再次读取会话的正文结构一致，已替换正文开头、链接、图片地址及身份等，删除外部脚本。图标按钮只插入 BBCode。保留字面量删除线作为反例。严禁执行页面脚本或联网抓图。
+
+### 关注主题回帖 · 2026-12-16
+
+登录后按下表顺序 GET。只读取列表，不访问目标楼层，不取消关注。替换身份、标题、日期、时间及 tid/pid，去除图片地址和操作脚本，保留动作文字。清零后的菜单和已有样本一致。以下是一次观测，远端保留期限未知。
+
+| 顺序 | GBK 样本 | 请求和状态 |
+|---|---|---|
+| 1 | `d-prompt-home-reply.html` | `index.php`，私人消息 0，帖子消息 1 |
+| 2 | `d-notice-threads-new.html` | `notice.php?filter=threads`，页头和分类仍为 1，单行 NEW，标题与查看指向同一个回复 |
+| 3 | `d-prompt-home-cleared.html` | `index.php`，帖子消息已为 0，复用已有样本 |
+| 4 | `d-notice-threads-read.html` | `notice.php?filter=threads&page=1`，同一行仍在，NEW 消失 |
+
+[DOM 证据](../message_fixtures_test.dart)和[适配器测试](../inbox_test.dart)分别检查原菜单、标志、解析字段、去重与跳转目标。模拟远端移除时可额外返回 `d-notice-threads-empty.html`，这一步属于合成情境。

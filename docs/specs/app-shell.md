@@ -158,3 +158,17 @@
 ## 我的 · 提醒与私信
 
 [导航栏](../../apps/dejavu/lib/core/adaptive_shell.dart) 的「我的」与「情报」共用 6dp 状态点和各档定位。私信点固定为社区强调色，无呼吸动效。[设置](../../apps/dejavu/lib/features/settings/settings_page.dart) 的「提醒」在「足迹」之前，有未读时显示固定[书脊](../../apps/dejavu/lib/features/settings/reminder_marker.dart)，保留个人空间外链。[提醒页](../../apps/dejavu/lib/features/profile/inbox_page.dart) 分回复与消息两栏，无发送按钮。会话行打开成员档案的消息页，头像打开概览。可用宽度达到 724 时列表与档案并排，较窄时推入会话。桌面 [Esc](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先处理遮罩和焦点，再依次退出会话与提醒。[双端走查](../../apps/dejavu/integration_test/inbox_walkthrough_test.dart) 使用独立内存库与模拟服务。
+
+[回复列表](../../apps/dejavu/lib/features/profile/inbox_page.dart) 按主题合并，以最近提醒日期归组。标题行优先显示未读条数，已读主题淡化计数。右上角筛选独立于消息会话的未读筛选。回复只有一条且无可见预览时，窄屏点行直接进入原帖。其余主题点行切换时间线，窄屏一次只展开一帖，可用宽度 ≥724dp 时保留 302–358dp 主题栏，在右侧查看当前主题。选中或展开不改变未读。点击具体回复用真实 pid 定位并高亮，缺 pid 或点“打开原帖”回到主题首页。隐藏预览时不显示作者、楼号、正文，记录搜索只匹配日期时间。写入历史失败在底栏提示。[本机历史与重试](../../apps/dejavu/test/inbox_controller_test.dart)
+
+[时间线](../../apps/dejavu/lib/features/profile/reply_notices.dart) 有新回复时只预览未读，默认至多两条，14dp 缩放至 18.2dp 及以上时至多一条。已读集中为一行入口。无未读且总数超上限时只预览最新一条。已读记录少于上限时直接展示。只看新回复时隐藏已读入口。
+
+[回复记录](../../apps/dejavu/lib/features/profile/reply_history.dart) 在单栏内覆盖主题列表，双栏内替换右栏。全部、未读、已读按本机数据统计。搜索仅在输入法结束组词后延迟 180ms 执行。即使确认候选前后文字一致，也按组词区间变化触发。支持作者、日期、时间和缓存正文，最新或最早优先，每页 20 条。输入、筛选、排序、翻页和返回不访问论坛，也不确认已读。打开原帖后返回按提醒键重新确定所在页，原未读筛选在本帖确认后改为全部。桌面沿用 Esc 逐层退出，窄屏[系统返回](../../apps/dejavu/lib/features/settings/settings_page.dart)先回提醒，再回我的。切号销毁视图状态。[双端走查](../../apps/dejavu/integration_test/reply_history_walkthrough_test.dart) · [单条 GBK 回放](../../apps/dejavu/test/reply_fixture_test.dart) · [长帖及窄屏测试](../../apps/dejavu/test/reply_notices_test.dart)
+
+[提醒页](../../apps/dejavu/lib/features/profile/inbox_page.dart) 对本机 NEW 条目在左侧距边 6dp 显示 3 × 24 的社区色书脊，语义标为“新回复”，并计入回复标签、我的提醒与侧栏提示。隐藏预览不改变读态。进入原帖并显示正文才将同一主题的现有提醒置为已读。[读态测试](../../apps/dejavu/test/inbox_controller_test.dart)
+
+### 回复记录跨布局与阅读器往返
+
+[设置工作台](../../apps/dejavu/lib/features/settings/settings_page.dart) 以账号对应的 InboxState 标识提醒子树，[提醒页](../../apps/dejavu/lib/features/profile/inbox_page.dart) 以当前记录游标标识历史子树。布局切换保留选中主题、记录筛选、页码、搜索词与滚动位置。桌面从历史打开阅读器后回到“我的”时沿用本机状态。不能因布局切换或阅读器返回而再请求会清除论坛 NEW 的列表。切换账号时沿用不同的状态对象。
+
+[完整应用走查](../../apps/dejavu/integration_test/reply_navigation_test.dart) 在模拟论坛和独立内存库中从“我的”打开 1 未读及 100 已读的主题，校验中文搜索、历史第 2 页、Android 横竖切换、Linux Esc、真实阅读器定位、未读清除和返回时的所在页。全程只访问一次提醒列表。[控件回归](../../apps/dejavu/test/reply_notices_test.dart)另测已读列表在插入最新一行后跨页的目标定位。

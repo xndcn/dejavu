@@ -3,6 +3,7 @@ import 'package:html/dom.dart';
 import 'package:html/parser.dart' as html;
 
 import 'content_parser.dart';
+import 'dates.dart';
 import 'page_guard.dart';
 
 final class DiscuzReplyTarget implements PrivateReplyTarget {
@@ -83,10 +84,15 @@ abstract final class InboxParser {
     _check(doc, owner);
     final items = <ThreadNotice>[];
     final seen = <String>{};
-    for (final a in doc.querySelectorAll('.content a[href]')) {
+    final rows = doc.querySelectorAll('.content .feed .f_thread');
+    final links = rows.isEmpty
+        ? doc.querySelectorAll('.content a[href]')
+        : rows.expand((row) => row.querySelectorAll('a[href]:not(.to)'));
+    for (final a in links) {
       final uri = _link(a);
       if (uri == null ||
           uri.pathSegments.isEmpty ||
+          (uri.hasScheme && !{'http', 'https'}.contains(uri.scheme)) ||
           (uri.hasAuthority && uri.host != 'www.4d4y.com') ||
           !{'viewthread.php', 'redirect.php'}.contains(uri.pathSegments.last)) {
         continue;
@@ -94,14 +100,21 @@ abstract final class InboxParser {
       final q = uri.queryParameters;
       final tid = _id(q['tid'] ?? q['ptid']);
       final pid = _id(q['pid']);
-      if (tid == null || !seen.add('$tid:$pid')) continue;
+      if (tid == null) continue;
+      final row = a.parent;
+      final author = row?.querySelector('a[href*="space.php?"]')?.text.trim();
+      final time = row?.querySelector('em')?.text.trim() ?? '';
       final title = a.text.trim();
-      items.add((
+      final ThreadNotice item = (
         title: title.isEmpty ? '查看主题' : title,
         threadId: tid,
         postId: pid,
-        text: a.parent?.text.trim() ?? '',
-      ));
+        author: author ?? '',
+        time: time,
+        postedAtMs: DiscuzDates.tryParseDateTime(time)?.millisecondsSinceEpoch,
+        isNew: row?.querySelector('img[alt="NEW"]') != null,
+      );
+      if (seen.add(item.noticeKey)) items.add(item);
     }
     if (items.isEmpty && doc.querySelector('.content .nodata') == null) {
       throw const ParseException('未能识别帖子提醒');

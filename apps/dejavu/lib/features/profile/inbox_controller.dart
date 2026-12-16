@@ -22,6 +22,17 @@ final inboxProvider = ChangeNotifierProvider<InboxState>((ref) {
   );
 });
 
+class NoticeHistoryCursor {
+  NoticeHistoryCursor(this.threadId, this.filter);
+  final String threadId;
+  NoticeFilter filter;
+  int page = 1;
+  bool oldestFirst = false;
+  String query = '';
+  String? anchorKey;
+  double offset = 0;
+}
+
 /// One account per instance. Conversation bodies and reply forms stay in memory.
 class InboxState extends ChangeNotifier {
   InboxState(this.repo, this.store, String? user, {this.prefs})
@@ -29,7 +40,8 @@ class InboxState extends ChangeNotifier {
     final source = repo.adapter;
     if (source is InboxForumAdapter && available) {
       _messages = prefs?.getInt('$account:messageCount') ?? 0;
-      replies = prefs?.getInt('$account:replyCount') ?? 0;
+      _replyHint = prefs?.getInt('$account:replyCount') ?? 0;
+      _localReplies = prefs?.getInt('$account:localReplies') ?? 0;
       privacy = prefs?.getBool('$account:privacy') ?? false;
       _observe(source.latestInboxHint);
       _subscription = source.inboxHints.listen(_observe);
@@ -53,7 +65,9 @@ class InboxState extends ChangeNotifier {
 
   final unread = <String>{};
   int _messages = 0;
-  int replies = 0;
+  int _replyHint = 0;
+  int _localReplies = 0;
+  int get replies => _replyHint > _localReplies ? _replyHint : _localReplies;
   int get messageCount => _messages > unread.length ? _messages : unread.length;
   int get total => messageCount + replies;
   String get description => [
@@ -70,12 +84,12 @@ class InboxState extends ChangeNotifier {
       : description;
   void _observe(InboxHint? hint) {
     if (disposed || hint == null || hint.owner != owner) return;
-    final before = (messageCount, replies);
+    final before = (messageCount, _replyHint);
     // A menu can reset merely by listing messages. Only the explicit list
     // and a successfully displayed conversation retire the corresponding flag.
     if (hint.messages > 0) _messages = hint.messages;
-    if (hint.replies > 0) replies = hint.replies;
-    if (before != (messageCount, replies)) touch();
+    if (hint.replies > 0) _replyHint = hint.replies;
+    if (before != (messageCount, _replyHint)) touch();
   }
 
   bool privacy = false;
@@ -94,8 +108,11 @@ class InboxState extends ChangeNotifier {
       if (settings.getInt('$account:messageCount') != messageCount) {
         settings.setInt('$account:messageCount', messageCount).ignore();
       }
-      if (settings.getInt('$account:replyCount') != replies) {
-        settings.setInt('$account:replyCount', replies).ignore();
+      if (settings.getInt('$account:replyCount') != _replyHint) {
+        settings.setInt('$account:replyCount', _replyHint).ignore();
+      }
+      if (settings.getInt('$account:localReplies') != _localReplies) {
+        settings.setInt('$account:localReplies', _localReplies).ignore();
       }
     }
     notifyListeners();
@@ -105,7 +122,131 @@ class InboxState extends ChangeNotifier {
   final names = <String, String>{};
   final order = <String>[];
   final summaries = <String, ConversationSummary>{};
-  final notices = <ThreadNotice>[];
+  // Account-scoped view state survives a desktop round trip to the reader.
+  List<NoticeGroup> noticeGroups = const [];
+  bool onlyNewReplies = false;
+  String? selectedNotice;
+  NoticeHistoryCursor? history;
+  bool resumeReplies = false;
+  double noticeOffset = 0;
+  int _topicLimit = 50;
+  int _catalogGeneration = 0;
+  int noticeRevision = 0;
+  bool _moreLocal = false;
+  bool get hasMoreLocalTopics => _moreLocal;
+  bool _moreRemote = false;
+  final _unsaved = <String, ThreadNotice>{};
+  bool get noticeSaveFailed => _unsaved.isNotEmpty;
+
+  Future<void> toggleNewReplies() async {
+    onlyNewReplies = !onlyNewReplies;
+    selectedNotice = null;
+    history = null;
+    noticeOffset = 0;
+    _topicLimit = 50;
+    try {
+      await _readLocalNotices();
+    } catch (_) {
+      failed.add(false);
+      touch();
+    }
+  }
+
+  Future<void> _readLocalNotices() async {
+    final generation = ++_catalogGeneration;
+    final result = await repo.loadNoticeGroups(
+      owner,
+      limit: _topicLimit,
+      onlyNew: onlyNewReplies,
+    );
+    final count = await repo.unreadNoticeCount(owner);
+    if (disposed || generation != _catalogGeneration) return;
+    _localReplies = count;
+    noticeGroups = result.items;
+    _moreLocal = result.hasMore;
+    if (_moreLocal || _moreRemote) {
+      more.add(false);
+    } else {
+      more.remove(false);
+    }
+    _includeUnsaved();
+    noticeRevision++;
+    touch();
+  }
+
+  // Keep the only copy visible if the database rejected the batch. The
+  // next successful sync retries it with its original local NEW flag.
+  void _includeUnsaved() {
+    if (_unsaved.isEmpty) return;
+    final groups = {for (final g in noticeGroups) g.latest.threadId: g};
+    for (final item in _unsaved.values) {
+      if (onlyNewReplies && !item.isNew) continue;
+      final g = groups[item.threadId];
+      if (g != null &&
+          g.preview.any((e) => e.notice.noticeKey == item.noticeKey)) {
+        continue;
+      }
+      final preview =
+          <NoticeEntry>[
+            ...?g?.preview,
+            (notice: item, floor: null, excerpt: ''),
+          ]..sort(
+            (a, b) =>
+                (b.notice.postedAtMs ?? 0).compareTo(a.notice.postedAtMs ?? 0),
+          );
+      final unread = (g?.unread ?? 0) + (item.isNew ? 1 : 0);
+      groups[item.threadId] = NoticeGroup(
+        latest: (g?.latest.postedAtMs ?? 0) > (item.postedAtMs ?? 0)
+            ? g!.latest
+            : item,
+        total: (g?.total ?? 0) + 1,
+        unread: unread,
+        preview: preview
+            .where((e) => unread == 0 || e.notice.isNew)
+            .take(2)
+            .toList(),
+      );
+    }
+    noticeGroups = groups.values.toList()
+      ..sort(
+        (a, b) =>
+            (b.latest.postedAtMs ?? 0).compareTo(a.latest.postedAtMs ?? 0),
+      );
+    final visible = noticeGroups.fold<int>(0, (n, g) => n + g.unread);
+    if (visible > _localReplies) _localReplies = visible;
+  }
+
+  Future<void> threadDisplayed(String threadId) async {
+    if (!available || disposed) return;
+    try {
+      final count = await repo.acknowledgeThreadNotices(
+        owner,
+        threadId,
+        pendingHint: _replyHint > 0 || loading.contains(false),
+      );
+      if (disposed) return;
+      _unsaved.updateAll(
+        (_, item) => item.threadId == threadId ? item.withNew(false) : item,
+      );
+      _localReplies = count;
+      if (history?.threadId == threadId &&
+          history?.filter == NoticeFilter.unread) {
+        history!.filter = NoticeFilter.all;
+      }
+      if (onlyNewReplies && (count == 0 || history?.threadId == threadId)) {
+        onlyNewReplies = false;
+      }
+      if (loading.contains(false) ||
+          noticeGroups.any((g) => g.latest.threadId == threadId)) {
+        await _readLocalNotices();
+      } else {
+        touch();
+      }
+    } catch (_) {
+      // A failed acknowledgement must not silently clear local NEW flags.
+    }
+  }
+
   final threads = <String, List<PrivateMessage>>{};
   final _targets = <String, PrivateReplyTarget>{};
   final pending = <String>{};
@@ -119,7 +260,7 @@ class InboxState extends ChangeNotifier {
   Future<void> load(bool pm, {bool next = false, bool refresh = false}) async {
     if (!available || disposed || !loading.add(pm)) return;
     final page = next ? (_pages[pm] ?? 0) + 1 : 1;
-    failed.remove(pm);
+    if (pm || !next || !_moreLocal) failed.remove(pm);
     if (pm) _readSinceList.clear();
     if (pm && !next) unawaited(_restoreDraftList());
     touch();
@@ -154,6 +295,17 @@ class InboxState extends ChangeNotifier {
           }
         }
       } else {
+        if (next && _moreLocal) {
+          _topicLimit += 50;
+          await _readLocalNotices();
+          return;
+        }
+        // The post cache can be edited or evicted while the inbox is closed.
+        // Refresh the projection even if the remote request later fails.
+        if (!next) {
+          await _readLocalNotices();
+          if (disposed) return;
+        }
         final response = await repo.loadThreadNotices(
           owner,
           page: page,
@@ -161,10 +313,30 @@ class InboxState extends ChangeNotifier {
           cancellation: _cancel,
         );
         if (disposed) return;
-        if (!next) notices.clear();
-        notices.addAll(response.items.where((item) => !notices.contains(item)));
-        replies = 0;
-        _page(pm, page, response.hasMore);
+        _replyHint = 0;
+        _moreRemote = response.hasMore;
+        _page(pm, page, _moreLocal || _moreRemote);
+        for (final item in response.items) {
+          final pending = _unsaved[item.noticeKey];
+          _unsaved[item.noticeKey] = pending == null
+              ? item
+              : item.withNew(pending.isNew);
+        }
+        final changed = _unsaved.isNotEmpty;
+        try {
+          await repo.saveThreadNotices(
+            owner,
+            _unsaved.values.toList(),
+            lastPage: !response.hasMore,
+          );
+          if (disposed) return;
+          _unsaved.clear();
+        } catch (_) {
+          if (disposed) return;
+          _includeUnsaved();
+          return;
+        }
+        if (changed) await _readLocalNotices();
       }
     } catch (_) {
       failed.add(pm);

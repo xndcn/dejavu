@@ -40,6 +40,7 @@
 | 成员资料 | Drift `user_profile_cache` | 15 分钟 | `force` 刷新 |
 | 远端主题收藏 | Drift `forum_favorite_thread` | 收藏页自动同步间隔 5 分钟 | 手动同步；分页抓取经调度器 |
 | 我的主题 / 回帖镜像 | Drift 镜像表 + 会话游标 | 本会话 5 分钟（`MyActivityStore.mirrorTtl`） | 之后本机发帖、手动同步或重启 |
+| 回复提醒历史 | Drift `thread_notice` | 按站点和登录 UID 长期保留 | 打开回复页或主动刷新合并，远端消失不删除 |
 | 远端搜索结果 | 内存 `ExpiringMemoryCache` | 3 分钟，32 条 | 失败不缓存；搜索按钮（`force`）总是重新请求 |
 | 楼层 ID → 主题与页码 | 先查 `post_cache`，再查内存 | 6 小时，256 条 | 未找到不缓存 |
 | 正文配图 | 应用缓存目录 | 300 MiB | 见 `storage.md`「应用侧配图缓存」 |
@@ -105,3 +106,11 @@
 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 对话列表、帖子提醒和单人历史各自通过 RequestScheduler 和 SingleFlight 调度，键包含当前账号和页码，历史还包括收件人。用户刷新不加入已派发请求，写入不参与合并，限流不自动重发。菜单观察不增加请求，列表、会话及通知只在用户显式打开或刷新时获取。成员头像默认档案不会读取私信，宽屏不自动打开首封。
 
 [InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 按站点与登录 UID 隔离，已有列表与历史先展示，网络失败保留原记录。快速关闭再打开同一联系人会等待原请求，展示成功才移除对应会话的未读，完整列表返回时用 NEW 校准。只在内存合并已确认回执，避免短时漏行导致重复发送。切换账号销毁订阅并取消该作用域请求。[请求次数与故障回归](../../apps/dejavu/test/inbox_controller_test.dart) · [调度门禁](../../apps/dejavu/test/network_access_rules_test.dart)。
+
+[回复提醒](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 首次打开及刷新时先读本机主题概览，初始最多 50 个主题，再复用 [loadThreadNotices](../../packages/forum_store/lib/src/forum_repository.dart) 单飞请求。回读同一楼更新记录，空响应、失败和重启不清历史。成功取到远端列表后只清论坛菜单提示，保留本机 NEW。入口显示菜单提示与本机未读数的较大值，避免重复计数。两者分别按账号保存到偏好，本机条数在读库、同步或打开正文时依数据库校准。加载更多先按 50 个主题增加本机列表上限，本机主题全部可见后才按用户请求继续远端分页。单帖历史按 20 条独立翻页，不消耗远端页码。本机写失败保留内存行并在下次成功取数时重试。被动菜单观察不访问 notice.php。私信不进入回复历史。[离线、请求次数、重试回归](../../apps/dejavu/test/inbox_controller_test.dart)
+
+[threadDisplayed](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 只由正式阅读器挂入正文后触发。打开提醒列表、点刷新、回看本地历史和预取均不消除 NEW。直接进帖且只有菜单数字时，不提前请求会改变论坛读态的提醒页，等首次读到目标 ID 后再按[本机打开时间](storage.md#schema-v29--本机回复未读)核对。此时菜单提示可能暂时保留。[跨重启、先读后同步与二次来信回归](../../apps/dejavu/test/inbox_controller_test.dart)
+
+[本机主题概览和历史](../../packages/forum_store/lib/src/notice_history.dart) 只联查同站同主题且未删除的 `post_cache`，无需额外论坛请求。缓存被淘汰后仅保留提醒字段。网络错误保留本机记录。使用“只看新回复”从所有主题筛选，避免被首页上限截断。[本机翻页与请求计数](../../apps/dejavu/test/reply_notices_test.dart)
+
+[InboxState.load](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 在非翻页读取时重新投影缓存摘要，即使内存中已有列表，离线刷新也不复用已清理的正文。空页且无待补写记录时无需第二次查询概览。退出原帖返回记录和横竖屏切换只恢复当前视图，不重发列表请求。[清缓存后离线刷新](../../apps/dejavu/test/reply_notices_test.dart) · [双端请求计数](../../apps/dejavu/integration_test/reply_navigation_test.dart)

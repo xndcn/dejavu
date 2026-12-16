@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v27（历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v24 无损升级）
+> 状态：Schema v29（回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v28 无损升级）
 > 核对日期：2026-12-16
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -8,7 +8,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 30 表定义与数据库（Schema v27，支持 v1–v26 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 32 表定义与数据库（Schema v29，支持 v1–v28 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 从上次已知末页按打开时间找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -201,3 +201,21 @@
 ## 私信草稿隔离
 
 [InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 复用 [ComposeDraftStore](../../packages/forum_store/lib/src/compose_draft_store.dart)，siteId 使用 `pm:<站点>:<登录 UID>`，草稿 ID 追加收件 UID。正文按本机草稿存储，离开和后台切换刷写，成功才清稿。公开草稿计数及搜索不包含该命名空间，[存储检查器](../../packages/forum_store/lib/src/storage_inspector.dart) 的记录和检索结果排除这些行，Agent 无草稿表权限。偏好中按账号保存未读计数、隐藏预览选项。消息记录、联系人列表及回复凭据不写入帖子缓存。无需迁移 schema。
+
+## Schema v28 · 回复提醒历史
+
+[表定义](../../packages/forum_store/lib/src/tables.dart)与[迁移](../../packages/forum_store/lib/src/database.dart)新增 `thread_notice` 和 `thread_notice_order_idx`。按站点、登录 UID 与 [noticeKey](../../packages/forum_core/lib/src/inbox.dart) 隔离。用 tid 和 pid 标识回复，缺 pid 时以 tid、时间标签和作者作尽力去重，同一作者同时间且无 pid 的记录可能合并。仅保存主题标题、作者、原时间、排序时间和定位标识，未读保存规则见 v29。清理正文、历史修剪、存储检查器与 Agent 查询均不触及此表。
+
+[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 批量 upsert，按时间和键倒序游标读取，每次 50 行，多读一行判断是否有后续。缺时间的排后，不补造发帖时间。空页不删除历史。无自动过期。仅保存本机实际获取过的提醒，不补抓正文或其他账号的数据。[升级、重启、权限与淘汰回归](../../packages/forum_store/test/thread_notice_test.dart)
+
+## Schema v29 · 本机回复未读
+
+[表定义](../../packages/forum_store/lib/src/tables.dart)和[迁移](../../packages/forum_store/lib/src/database.dart)为 `thread_notice` 增加 `is_new` 和 `thread_notice_unread_idx`。v28 旧记录没有未读证据，默认已读。以站点、账号、提醒键首次入库时的 NEW 作为初值。后续同一键只更新元信息，服务器移除 NEW 不覆盖本机未读，重复 NEW 也不把已读改回未读。新 pid 单独判断。
+
+[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 在事务内合并提醒或按账号与主题清除所有既有 NEW。按索引计数包含尚未翻到的页。仅有菜单计数或提醒页仍在读取时，打开主题在 `pending_notice_visit` 留下账号、主题和时间。首次取得提醒时，若发帖时间不晚于该次打开则视为已读，时间缺失时保留论坛标记。此推断受论坛分钟精度和本机时钟影响。成功合并最后一页后清理该账号的临时记录。两个表均不进入 Agent 视图或存储检查器。[迁移和重启测试](../../packages/forum_store/test/thread_notice_test.dart)
+
+### 按主题读取回复记录
+
+[NoticeHistory](../../packages/forum_store/lib/src/notice_history.dart) 通过 [forum_store](../../packages/forum_store/lib/forum_store.dart) 导出。按站点、账号、tid 聚合完整本机计数，以最新提醒时间排序。每个主题只取最新一条元信息及最多两条候选预览，优先 NEW，避免被历史数据的分页边界截断。预览通过 site、tid、pid 左连接有效正文，投影楼号和最多 320 字符的纯文本。没有缓存时不猜楼号，不复制正文到提醒表。
+
+单帖查询将范围、字面搜索、排序及页码限制放在 SQLite 侧，同一事务内计算匹配条数、校正页码并读取一页。支持按提醒键重新定位分页。隐私模式排除作者、楼号和正文匹配。沿用 v29，无额外表。[长帖、删除、搜索和淘汰测试](../../packages/forum_store/test/notice_history_test.dart)
