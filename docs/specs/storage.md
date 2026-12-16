@@ -19,7 +19,8 @@
 | 编辑/删除区间校正与免网重解析 | [`page_reconciler.dart`](../../packages/forum_store/lib/src/page_reconciler.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | `forum_store_test.dart` |
 | 并发调度与统一预取 | [`request_scheduler.dart`](../../packages/forum_store/lib/src/request_scheduler.dart)、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | `forum_store_test.dart` |
 | 请求合并、本地优先与缓存有效期（详见 [`cache.md`](cache.md)） | [`single_flight.dart`](../../packages/forum_store/lib/src/single_flight.dart)、[`memory_cache.dart`](../../packages/forum_store/lib/src/memory_cache.dart)、[`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `request_coalescing_test.dart` |
-| 容量淘汰与历史清理 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) | `forum_store_test.dart` |
+| 容量淘汰与历史清理（先用页计数上界跳过全表统计） | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) | `forum_store_test.dart`、[`read_path_test.dart`](../../packages/forum_store/test/read_path_test.dart) |
+| 只读全帖概览 `loadCachedThreadOutline`、低版本楼层批量重解析 `BatchRawHtmlReparser`、单列楼层号 `cachedPostFloor` | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart) | [`read_path_test.dart`](../../packages/forum_store/test/read_path_test.dart) |
 
 ## 关键契约
 - [ForumRepository.countLocalWindowActivityBreakdown](../../packages/forum_store/lib/src/forum_repository.dart) 在当前站点和目标版块内筛选 `(fromMs,toMs]` 非置顶主题，与日报共用 `loadCatchupCacheStats`，每批最多 400 个 tid，分批检查取消。在站点内按 tid 分组，仅对未删除楼层计算最早时间、有效主楼时间与窗内楼数，复用 [isNewCatchupThread](../../packages/ai_core/lib/src/daily_catchup.dart) 和当日水位。仅返回新发和续议两个计数，零网络、无正文反序列化、无写入。日报首发摘要随原 JSON 存取，[SQL 投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 也保留摘要文本。见[边界回归](../../packages/forum_store/test/forum_store_test.dart)。
@@ -29,7 +30,8 @@
 - `watchReadStates` 与 `watchSummarizedThreadIds` 基于 Drift 持续响应式流，支持桌面 Master-Detail 跨栏实时联动。
 - [ForumRepository.loadCachedReplyTail 与 resolveReplyLanding](../../packages/forum_store/lib/src/forum_repository.dart) 先从页码最大的可读本地页预览。查找新回复时，`ReadProgress._replyStartPage` 优先取进入快照的有效 `lastTailPage`，缺失时用上次打开时的非负 `lastReadReplyCount ~/ 50 + 1` 估算（4D4Y 每页 50 楼，回复数不含首楼）。估算仅决定从哪页开始复核，不写入断点。即使缓存仍有效，也向论坛核对起始页与相邻分界页。页内有新旧分界时立即返回。只有旧回复且总页数增长时复核下一页。整页都是新回复时向前逐页复核，直到找到分界或首页；页数缩减时采信论坛实际分页。严格晚于 `lastOpenedAt` 的现存回复才计入新回，排除首楼。时间缺失时可用已保存的末楼 ID 确认旧楼。
 - 历史页码与回复数均不可用、页码已失效或连续两页都早于上次打开时间且仍有后页时，按论坛分页重新定位。首次访问直达末楼，旧记录按时间向前扩大范围再二分，时间不明时逐页核对。首次取页遇到网络异常可换一次入口，登录、权限、限流和解析错误不触发切换。所有请求共享取消信号。失败时只检查连续缓存并保留错误，预览与定位均不写断点或版块列表快照。[跨页、删楼、网络回退与取消回归](../../packages/forum_store/test/forum_store_test.dart)
-- `CacheEvictor` 默认阈值 200 MiB，按 UTF-8 逻辑字节估算并按最久未读整帖淘汰，**永不淘汰 `read_state`、`reading_activity`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`**。
+- `CacheEvictor` 默认阈值 200 MiB，按 UTF-8 逻辑字节估算并按最久未读整帖淘汰，**永不淘汰 `read_state`、`reading_activity`、`ai_summary`、`ai_daily_digest`、`llm_usage_log`**。`evictIfNeeded` 先取 `estimateCacheBytesUpperBound`（`(page_count − freelist_count) × page_size` 加 `thread_page` 行数 × 64，不低于逻辑字节），不超过阈值即返回，不执行全表 `SUM(LENGTH(…))`。
+- **读取路径的解码与重解析**：缓存行整批解码；低于当前 `parser_version` 的楼层整批重解析，重解析器实现 `BatchRawHtmlReparser` 时一次 Isolate 往返，回写在一个事务内完成（仍以 `raw_html` 与原版本号为条件，并发写入优先）。只服务概览的全帖读取用 `loadCachedThreadOutline`：不取 `raw_html`、作者预览与编辑元数据，不重解析不写库，按 `(sort_key, post_id)` 键集每块 400 行，单块达到 `backgroundDecodeThreshold`（默认 300）时在后台 Isolate 解码；返回的 `Post.rawHtml` 为空。规则见 [`perf.md`](perf.md)。
 - `reading_activity` 按本地 `dateKey + hourBucket (0..23)` 聚合打开帖数与有效阅读秒数（90 秒闲置暂停防挂机），支撑星期一对齐的近 12/16 周 GitHub 风格热力图、`currentStreakDays`（截至今日或昨日的连续阅读天数）、`activeDaysInWindow`（窗口活跃天数）与昼夜光带 24h 阅读节律。版块占比使用阅读断点关联主题元数据，按帖子实际版块 ID 分组，缺失版块信息单列为未知。
 
 - Schema v3 升级时按站点、本地日期和小时把已有阅读断点回填为打开次数。同一桶取实测次数和历史断点数的较大值，保留有效秒数。数据库版本保证回填只执行一次。热力图和七日窗口按本地日历日取值，跨夏令时仍有连续的 56 个日期。[迁移与时区测试](../../packages/forum_store/test/profile_stats_store_test.dart)

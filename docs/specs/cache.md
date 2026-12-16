@@ -17,7 +17,7 @@
 | 成员资料 SWR 合并 | [`profile_stats_store.dart`](../../packages/forum_store/lib/src/profile_stats_store.dart) | 同上 |
 | 发言镜像有效期 `isMirrorFresh` | [`my_activity_store.dart`](../../packages/forum_store/lib/src/my_activity_store.dart)、[`my_activity_page.dart`](../../apps/dejavu/lib/features/profile/my_activity_page.dart) | 同上、[`compose_test.dart`](../../apps/dejavu/test/compose_test.dart) |
 | 主题列表翻页：优先级分场景、排队请求升级、忙时补发 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_loadNextPage` / `_scheduleNextPageCheck`、`ForumRepository.promoteThreadListRequest` | [`feed_test.dart`](../../apps/dejavu/test/feed_test.dart)、[`request_coalescing_test.dart`](../../packages/forum_store/test/request_coalescing_test.dart) |
-| 统一预取（缓存判定后再合并） | [`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | 同上 |
+| 统一预取（缓存判定后再合并；判定只读索引行与末楼整数列，不解码正文） | [`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart)、`ForumRepository.warmThreadPage` | 同上、[`read_path_test.dart`](../../packages/forum_store/test/read_path_test.dart) |
 | 阅读器本地优先翻页、微图停留预窥 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) `_loadAdjacentPage` / `_handleMinimapDwellPrefetch` | [`reader_test.dart`](../../apps/dejavu/test/reader_test.dart)「boundary paging is local-first」 |
 | 应用层直连 `refreshThreadPage` 白名单、适配器读取必须经调度器 | [`network_access_rules_test.dart`](../../apps/dejavu/test/network_access_rules_test.dart) | 本身即守护测试 |
 | 远端收藏分页经调度器 | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) `syncRemoteFavorites` | `collections_store_test.dart` |
@@ -63,7 +63,7 @@
 ## 本地优先规则（红线）
 
 - **UI 读帖子页一律用 `watchThreadPage` / `loadThreadPage`**。首个本地页立即呈现，只有缺页或过期页才联网，复核失败时保留本地页。`refreshThreadPage` 是纯网络接口：应用层直接调用必须先读本地（如 `cachedFirstPage`），并登记在 `network_access_rules_test.dart` 白名单中，写明原因。
-- **预取即 SWR**：`Prefetcher.prefetchThreadPage` 先按缓存策略判定，再加入单飞，有效期内零请求。不要再写无条件抓取的预取。
+- **预取即 SWR**：`Prefetcher.prefetchThreadPage` 经 `ForumRepository.warmThreadPage` 先按缓存策略判定，再加入单飞，有效期内零请求、零正文解码。不要再写无条件抓取的预取，也不要用 `watchThreadPage().drain()` 代替判定。首屏关键路径规则见 [`perf.md`](perf.md)。
 - **阅读器翻页**：向下挂载新页后预取下一页，保持一页预读。仅当复核页整页位于视口顶楼之上时才做锚点补偿；向下追加不移动视口，也不打断惯性滚动。回复跳转预览期间不翻页、不预取。
 - **用户动作可强制取新**：下拉刷新、发帖后跳末页、增速采样等以 `force` 语义取数，绝不复用发出时间早于用户操作的响应。
 - **所有论坛请求经 `RequestScheduler`**：包括适配器的扩展接口（「我的主题 / 回帖」、远端收藏分页）。调度器提供并发上限、间隔抖动与 429 退避。应用层不直接调用适配器的读取方法，必须调用时包在 `scheduler.schedule` 内，并由 `network_access_rules_test.dart` 守护。

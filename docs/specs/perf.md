@@ -1,0 +1,91 @@
+# 首屏关键路径与后台工作调度（`perf`）
+
+> 状态：生效（阅读器正文首帧、微图全帖概览、预取、启动与淘汰）\
+> 核对日期：2026-12-16\
+> 上游：[`cache.md`](cache.md)（本地优先与单飞）· [`storage.md`](storage.md)（表结构、重解析、淘汰）· [`feed-reader.md`](feed-reader.md)（微图与阅读画布）· [`architecture.md`](architecture.md)（Isolate 与纯 Dart 边界）
+
+本文规定「什么必须在主内容首帧之前完成，什么必须让路」，以及让路的工作怎样调度才不制造新的卡顿。新增读取、初始化或后台任务时，先按文末检查清单核对。缓存与请求合并仍以 `cache.md` 为准。
+
+## 术语与指标
+
+| 指标 | 含义 | 本仓库的对应时刻 |
+|---|---|---|
+| **首帧（TTID）** | 主内容第一次可见 | 阅读器：首个 `watchThreadPage` 页挂载后的那一帧；列表：首页行可见 |
+| **完整就绪（TTFD）** | 次要内容也已到位 | 阅读器：微图全帖概览合入、收藏星标、草稿等就绪 |
+| **长帧** | 单帧主 Isolate 占用超过帧预算（60Hz 16.7ms，120Hz 8.3ms） | 用 `IdleSlicer` 切片或移入 Isolate |
+
+原则：**TTID 只等主内容；TTFD 的每一项都不能把 TTID 往后推，也不能在 TTID 之后制造长帧或版面跳动。**
+
+## 实现锚点
+
+| 行为 | 源码 | 验证 |
+|---|---|---|
+| 「空闲时运行、急需时立刻运行」原语 `runWhenIdle` / `IdleTask`、时间切片 `IdleSlicer`（逐帧检查，不用 `scheduleTask`） | [`deferred_work.dart`](../../apps/dejavu/lib/core/deferred_work.dart) | [`deferred_work_test.dart`](../../apps/dejavu/test/deferred_work_test.dart) |
+| 微图全帖概览：首帧后空闲加载、分析预热切片、查找栏急需加载 | [`minimap_outline_loader.dart`](../../apps/dejavu/lib/features/reader/minimap_outline_loader.dart)、[`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) `_maybeScheduleMinimapOutline` / `_mergeMinimapOutline` | [`minimap_outline_test.dart`](../../apps/dejavu/test/minimap_outline_test.dart)「reads only after the frame」、[`thread_minimap_test.dart`](../../apps/dejavu/test/thread_minimap_test.dart) 稀疏缓存走查 |
+| 每楼微图分析记忆化 `MinimapAnalysisCache`（按 `Post` 实例，视频元数据变化时整体失效） | [`thread_minimap_model.dart`](../../apps/dejavu/lib/features/reader/thread_minimap_model.dart) | `minimap_outline_test.dart`「cached builds match uncached builds」 |
+| 只读全帖概览 `loadCachedThreadOutline`：不取 `raw_html`、不重解析不写库、按 `(sort_key, post_id)` 键集分块（每块 400 行）、大块后台解码 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | [`read_path_test.dart`](../../packages/forum_store/test/read_path_test.dart) |
+| 低版本楼层批量重解析 `BatchRawHtmlReparser`（每次读取一次 Isolate、一个写事务） | [`reparser.dart`](../../packages/forum_store/lib/src/reparser.dart)、[`discuz_reparser.dart`](../../apps/dejavu/lib/core/discuz_reparser.dart)、`ForumRepository._rowsToPosts` | 同上「outdated floors of a page are reparsed in one batch」 |
+| 预取只判定不解码 `warmThreadPage`（索引行 + 末楼整数列） | `ForumRepository.warmThreadPage`、[`prefetcher.dart`](../../packages/forum_store/lib/src/prefetcher.dart) | 同上 `warmThreadPage` 组 |
+| 正文页读取复用同一次 `thread_meta` 读取；`ContainingPost` 只取 `sort_key` 一列 | `ForumRepository.watchThreadPage` / `_locateCachedPage` | [`forum_store_test.dart`](../../packages/forum_store/test/forum_store_test.dart) |
+| 阅读器每帧派生值记忆化：`_visiblePosts`、`_newReplies` | `thread_reader_pane.dart` | `scroll_perf_and_anchor_test.dart` |
+| 速览抽屉：正文读取先发，末读楼层号后取且只取一列 `cachedPostFloor` | [`thread_peek_sheet.dart`](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) | `read_path_test.dart`「cachedPostFloor reads one column」 |
+| AI 工作室面板：楼层索引改用概览读取，交接字数估算移到空闲 | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) `_loadCachedAndInspectPosts` / `_scheduleHandoffEstimate` | `ai_studio_test.dart` |
+| 列表：首页读取先入队，行徽标订阅随后 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_watchRowBadges` | `feed_test.dart` |
+| 启动：崩溃环与偏好、配图索引与视频元数据与版块目录并行等待 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
+| 淘汰先用页计数上界，低于上限时跳过全表字节统计 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) `estimateCacheBytesUpperBound` | `read_path_test.dart`「CacheEvictor upper bound」 |
+
+## 业界对照与选型
+
+- **Android 启动指标 TTID / TTFD**（[App startup time](https://developer.android.com/topic/performance/launch-time)）：系统只自动记录首帧，完整就绪须由应用自行标记。Facebook 的启动优化经验（[Improving app startup: Facebook](https://android-developers.googleblog.com/2021/11/improving-app-startup-facebook-app.html)）要求逐项审视首屏路径上「不必要的工作」，并警告在 TTID 与 TTFD 之间不要让内容位移。本仓库据此把阅读器拆成「正文首帧」与「次要就绪」两段，并用「不引起版面变化」作为能否推迟的判据（见下文红线 4）。
+- **Idle Until Urgent**（[Philip Walton](https://philipwalton.com/articles/idle-until-urgent/)）：非关键初始化放到空闲时执行，用户需要结果时立刻同步执行。`requestIdleCallback` 可能迟迟等不到空闲，所以必须有兜底。对应 `runWhenIdle(maxDelay:)` + `IdleTask.runNow()`。
+- **Flutter 调度器**（[`SchedulerBinding.scheduleTask`](https://api.flutter.dev/flutter/scheduler/SchedulerBinding/scheduleTask.html)）：`defaultSchedulingStrategy` 在存在瞬态帧回调（路由转场、惯性滚动、Ticker）时拒绝低于 `Priority.animation` 的任务。**但被拒绝时 `handleEventLoopCallback` 返回 `true`，`_runTasks` 立刻再排一次 `Timer.run`**：动画期间事件循环会空转、占满一个核；在 widget 测试的 `FakeAsync` 中则永不结束，零时长计时器不断堆积直至内存耗尽（本次重构中实际触发过两次）。因此 `runWhenIdle` 不用 `Priority.idle`，而是每帧结束时检查一次 `transientCallbackCount`：为 0 才在下一个事件循环里运行；当前既无待绘帧也无动画时直接运行。持续的 Ticker 会让它一直等，所以另设计时器上限（默认 1.2s）。
+- **Dart Isolate**（[Concurrency and isolates](https://docs.flutter.dev/perf/isolates)）：`Isolate.run` 通过 `Isolate.exit` 移交结果而不复制，但移交前仍要校验对象图（[resqlite 实测](https://danreynolds.github.io/resqlite/blog/stories/2026-04-06-zero-copy.html)：2 万行 Map 结果中校验约占 38%），发送参数仍是复制。所以只把「输入是扁平字符串、计算量大」的工作移入 Isolate（Content JSON 解码、HTML 重解析），并按阈值决定是否值得一次 Isolate 往返。
+- **长任务切片**（Chrome Long Tasks 50ms 阈值、React 并发渲染的时间切片）：一次性大计算按时间预算切成多段，段间让出事件循环。对应 `IdleSlicer` 与 `MinimapAnalysisCache.warm(budget: 6ms)`。
+- **数据库单连接 FIFO**：生产库是 `driftDatabase(name: 'dejavu')` 的单个后台连接，查询按发出顺序执行。先发出的大查询会排在主内容查询前面。这一点决定了「发出顺序」本身就是关键路径的一部分。
+
+## 关键路径红线
+
+1. **主内容查询必须最先入队。** `initState` 里先发主内容读取（阅读器的读档点与正文页、列表首页），再订阅次要流。不能在主内容之前发全帖、全表或分组统计查询。
+2. **全帖/全表读取不得早于主内容首帧。** 只服务概览的读取（微图、统计、索引）在首个主内容事件之后，经 `runWhenIdle` 发出。用户动作需要结果时用 `IdleTask.runNow()` / `MinimapOutlineLoader.urgent()` 提前，不另起一条无条件路径。
+3. **概览读取用概览接口。** 只需结构、计数或楼层号时，不用 `loadCachedThreadPosts` / `loadCachedThreadPages`（它们取 `raw_html`、可能重解析并写库），改用 `loadCachedThreadOutline`、`cachedFloorCounts`、`cachedPostFloor` 或 `selectOnly` 投影所需列。概览接口返回的 `Post.rawHtml` 为空，不得用于编辑、引用、导出或 AI 输入。
+4. **能否推迟，以「是否改变版面」为判据。** 会插入或改变正文上方/行内高度、编号的内容（AI 脉络卡、划线、读书笔记标记、引用芯片楼层号）留在首帧路径，但必须走轻量查询。只改变图标状态、不移动版面的内容（收藏星标、交接字数统计）推迟到空闲。
+5. **`build()` 与滚动回调只做常数或增量工作。** 每次滚动都会读取的派生值（过滤后的楼层表、新回复定位、微图快照）必须按输入记忆化。微图快照按版本键缓存，每楼重计算由 `MinimapAnalysisCache` 承担。
+6. **不用 `scheduleTask(Priority.idle)` 等待空闲。** 它在动画期间空转事件循环，在测试中死循环。统一用 `runWhenIdle` / `IdleSlicer`。
+7. **主 Isolate 上的单段工作不超过一帧预算。** 超过的计算切片（`IdleSlicer`，单片 ≤ 6ms）。输入扁平且计算量大的工作移入 `Isolate.run`，闭包只捕获参数（写成静态函数，避免捕获 `this`）。
+8. **按行批处理，不按行等待。** 解码与重解析整批完成：一次 Isolate 往返、一个写事务。不在循环里对每行 `await` 一个 Future，否则每行都要排一次微任务，并会推迟同一事件循环中的其他读取。
+9. **预取只判定、不读取。** 预取用 `warmThreadPage`：新鲜页只读索引行和末楼整数列，不解码正文；过期页加入单飞。
+10. **周期性维护先用廉价上界。** 先用 `PRAGMA page_count/freelist_count/page_size` 这类 O(1) 统计判断是否需要精确扫描，低于阈值直接返回。
+11. **启动只等首帧所需。** 相互独立的初始化并行等待（Dart 3 记录的 `.wait`），各自处理失败。会被同步查询的状态（如配图索引）在没有就绪门控之前不得改为惰性。
+
+## 实测（2026-12-16，Linux 桌面，JIT 测试环境，合成 4,000 楼帖：80 页 × 50 楼）
+
+| 场景 | 优化前 | 优化后 |
+|---|---|---|
+| 首页本地读取单独执行 | 2–3 ms | 1–3 ms（再省一次 `thread_meta` 查询） |
+| 首页读取排在全帖微图读取之后（原 `initState` 顺序） | ~190 ms | 不再排队：全帖读取在首帧后空闲发出 |
+| 全帖读取 `loadCachedThreadPages`（含逐行 `await`） | ~190 ms | ~85 ms（整批解码） |
+| 微图概览读取的最长主 Isolate 停顿 | ~190 ms（逐行解码） | 5–10 ms（`loadCachedThreadOutline`：分块 + 后台解码） |
+| 微图快照构建（`build()` 内同步执行） | 400–570 ms，每次笔记/划线/筛选/摘要变化都重跑 | 首次分析预热 ~500 ms，切成约 78 片、每片 ≤ 6ms；之后每次重建 22–28 ms |
+| 重解析一页 50 个低版本楼层 | 50 次 Isolate 往返 + 50 次单独 UPDATE | 1 次 Isolate 往返 + 1 个写事务 |
+| 预取已新鲜的页 | 读取并解码整页正文 | 2 个小查询，不解码 |
+| 启动后淘汰检查（低于上限） | 全表 `SUM(LENGTH(raw_html)+…)` | 一次页计数查询 |
+
+基准脚本未入库。复现方法：用 `NativeDatabase.createInBackground` 灌入同规模帖子后计时 `watchThreadPage().first`，并用 1ms 定时器的最大延迟衡量主 Isolate 停顿。
+
+## 新增读取 / 初始化检查清单
+
+1. 它是主内容吗？不是的话，它会改变版面吗（红线 4）？
+2. 它在主内容查询之前入队了吗（红线 1）？
+3. 它读了比所需更多的列或行吗？能否用 `selectOnly` 投影、计数或概览接口（红线 3）？
+4. 它在 `build()`、`ValueListenableBuilder` 或滚动回调里重复计算全量数据吗（红线 5）？
+5. 最坏规模（≥ 4,000 楼、≥ 300 MiB 缓存）下单段主 Isolate 耗时多少？超过一帧就切片或移入 Isolate（红线 7）。
+6. 推迟的工作有没有急需路径（`runNow` / `urgent`）？有没有在 `dispose` 中取消？
+7. 测试是否断言了「首帧前没有发出全量读取」或「调用次数」？只看 UI 结果发现不了排队与长帧。
+
+## 已知限制与后续
+
+- `_saveThreadPage` 在写事务内对「低版本且原文已变」的旧楼层逐条重解析以比对哈希。这只在解析器升级后、遇到被编辑的楼层时发生，暂未批处理。
+- 配图缓存 `ForumImageStore.initialize` 仍在 `runApp` 之前等待（已与其他初始化并行）。改为惰性需要给所有同步查找加就绪门控，否则已在磁盘的图片会被重复下载。
+- 淘汰的页计数上界包含 AI、搜索索引等其他表。总库超过 200 MiB 时仍会执行一次精确扫描；可改为维护运行计数。
+- 「日报」页首帧前串行加载 13 天足迹、逐卡全帖读取用于失效判定；收藏页首次 `build()` 同时打开两个 Tab 的 6 个流；「我的发言」页同时启动 4 个流和 2 次同步；列表 `build()` 订阅整个 `aiTaskOrchestratorProvider`，导致每次日报预览更新都重排合并列表。以上为首轮代码审计的发现，尚未逐一复核，按本文红线排期处理。
+- 微图首次分析预热在 JIT 下约 500 ms（切片执行，不产生长帧）。若需更快，可把与视频元数据无关的文本统计移入 Isolate。

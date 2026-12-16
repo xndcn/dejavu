@@ -27,6 +27,7 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 - **4D4Y 协议事实**：全程固定桌面 UA（`kDiscuzDesktopUserAgent`）；登录态必须靠 HTML DOM 特征判定（`PageGuard`），不可信任 HTTP 状态码；明文密码仅在内存求 UTF-8 MD5，绝不落盘。
 - **单事务一致性与缓存安全**：`PageReconciler` 在单事务内校正编辑与 `(lo, hi)` 严格区间内删除；`CacheEvictor`（默认 200 MiB）按最久未读整帖淘汰，只淘汰 `post_cache` 与 `thread_page`，阅读足迹、AI 归档、追问会话、提示词、关注主题和用量账本均保留。
 - **正文页本地优先 + 单飞**：UI 读帖子页只用 `watchThreadPage` / `loadThreadPage`，先挂本地或预取页再后台复核；同页在途请求经 `ForumRepository` 单飞合并（引用计数取消、预取升级、强制刷新不复用已发出请求）。列表、搜索、楼层定位与成员资料同样合并；所有论坛请求经 `RequestScheduler`。应用层直接调 `refreshThreadPage` 须先读本地并登记白名单（`network_access_rules_test.dart`）。新增取数入口按 `docs/specs/cache.md` 检查清单执行，并在测试中断言请求次数。
+- **首屏关键路径**：主内容查询最先入队；全帖/全表读取、次要订阅与重计算不得早于主内容首帧，经 `runWhenIdle` / `IdleSlicer` 推迟（禁用 `scheduleTask(Priority.idle)`，它在动画期间空转、在测试中死循环）；只需概览时用 `loadCachedThreadOutline` / `selectOnly` 投影；`build()` 与滚动回调只做记忆化后的增量工作。详见 `docs/specs/perf.md` 红线与检查清单。
 - **AI 可控与安全**：所有 LLM 请求必须支持 `LlmCancelToken`（取消立即断连并保旧摘要）、受日/月 Token 预算约束、记入用量账本；异常与日志自动脱敏 API Key / `Bearer`。
 - **仓库卫生**：严禁提交 `research/`、`*.secret`、`*.key`、`*.cookies`、`.env*` 或未脱敏 HTML 样本；Fixture 必须通过 `tool/scrub_fixture.dart --verify`。
 
@@ -68,6 +69,7 @@ apps/dejavu (组合根 · Riverpod 3 + go_router + Android/Linux)
 | `forum.md` | `packages/{forum_core,discuz7_adapter}/` | 领域模型、Content IR、Discuz7/GBK/视频 | 同包 `test/` |
 | `storage.md` | `packages/forum_store/`（除 `ai_stores.dart`） | Drift v7 · 19 表、SWR、删改校正、预取、淘汰 | `forum_store/test/forum_store_test.dart` |
 | `cache.md` | `forum_store/lib/src/{single_flight,memory_cache,forum_repository,prefetcher,request_scheduler}.dart`, `apps/dejavu/lib/features/{reader,profile}/` | 本地优先、键控单飞、缓存有效期、取数检查清单 | `forum_store/test/request_coalescing_test.dart`, `apps/dejavu/test/{network_access_rules,reader,compose}_test.dart` |
+| `perf.md` | `apps/dejavu/lib/core/deferred_work.dart`, `apps/dejavu/lib/features/reader/minimap_outline_loader.dart`, `forum_store/lib/src/{forum_repository,prefetcher,cache_evictor,reparser}.dart` | 首屏关键路径、空闲推迟/急需提前、概览读取、批量重解析、预取判定、启动与淘汰 | `forum_store/test/read_path_test.dart`, `apps/dejavu/test/{deferred_work,minimap_outline,thread_minimap}_test.dart` |
 | `ai.md` | `packages/ai_core/`, `forum_store/lib/src/ai_stores.dart` | PromptRegistry、4 视角、持久追问、三核情报、账本 | `ai_core/test/`, `forum_store/test/ai_stores_test.dart` |
 | `color-themes.md` | `packages/dejavu_ui/lib/src/tokens.dart`, `apps/dejavu/lib/core/{app,settings_state}.dart` | 15-Token 语义体系、素宣/松烟/玄漆三主题、双标门禁、迁移 | `dejavu_ui/test/dejavu_ui_test.dart`, `apps/dejavu/test/{settings,feed}_test.dart` |
 | `design-system.md` | `packages/dejavu_ui/`, `apps/dejavu/assets/fonts/` | 12 字体、排印、Forui 桥接、四卡色卡与原语 | `dejavu_ui/test/`, `apps/dejavu/test/font_assets_test.dart` |
