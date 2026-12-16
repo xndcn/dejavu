@@ -1,5 +1,6 @@
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -157,7 +158,7 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    // Display newest edition on top.
+    // Only saved editions participate in folding and the last-visit divider.
     final descending = widget.editions.reversed.toList();
     final hasUnseen =
         widget.preOpenSeenUpToMs > 0 &&
@@ -174,27 +175,41 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (widget.showCatchupBar &&
-            !widget.stickyCatchupBarExternallyRendered) ...<Widget>[
-          _buildCatchupBarOrProgress(tokens, type),
-          const SizedBox(height: 16),
-        ],
-        if (!widget.running && widget.topInsertBanner != null) ...<Widget>[
-          widget.topInsertBanner!,
-          const SizedBox(height: 14),
-        ],
-        if (widget.running && widget.streamingEdition != null) ...<Widget>[
-          DailyLiveCanvas(
-            child: _buildEditionBlock(
-              context,
-              tokens,
-              type,
-              widget.streamingEdition!,
-              isLiveStreaming: true,
-            ),
+        _CatchupHeader(
+          position:
+              widget.running &&
+                  (descending.isNotEmpty || widget.legacyEntries.isNotEmpty)
+              ? Scrollable.maybeOf(context, axis: Axis.vertical)?.position
+              : null,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.showCatchupBar &&
+                  !widget.stickyCatchupBarExternallyRendered) ...<Widget>[
+                _buildCatchupBarOrProgress(tokens, type),
+                const SizedBox(height: 16),
+              ],
+              if (!widget.running &&
+                  widget.topInsertBanner != null) ...<Widget>[
+                widget.topInsertBanner!,
+                const SizedBox(height: 14),
+              ],
+              if (widget.running &&
+                  widget.streamingEdition != null) ...<Widget>[
+                DailyLiveCanvas(
+                  child: _buildEditionBlock(
+                    context,
+                    tokens,
+                    type,
+                    widget.streamingEdition!,
+                    isLiveStreaming: true,
+                  ),
+                ),
+                const SizedBox(height: 18),
+              ],
+            ],
           ),
-          const SizedBox(height: 18),
-        ],
+        ),
         if (descending.isEmpty &&
             !widget.running &&
             widget.legacyEntries.isEmpty) ...<Widget>[
@@ -206,47 +221,46 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                 : '该日期没有保存追平卡片。',
           ),
         ] else ...<Widget>[
-          if (!widget.running)
-            for (var i = 0; i < descending.length; i++) ...<Widget>[
-              if (showLastVisitDivider &&
-                  !dividerInserted &&
-                  descending[i].toMs <= widget.preOpenSeenUpToMs) ...<Widget>[
-                () {
-                  dividerInserted = true;
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 14),
-                    child: _buildLastVisitDivider(tokens, type),
-                  );
-                }(),
-              ],
-              if (i > primaryExpandedIndex &&
-                  !descending[i].isQuiet &&
-                  !descending[i].partial &&
-                  !_expandedOlderEditions.contains(descending[i].id))
-                _buildCollapsedEditionRow(
-                  tokens,
-                  type,
-                  descending[i],
-                  isUnseen:
-                      widget.preOpenSeenUpToMs > 0 &&
-                      descending[i].toMs > widget.preOpenSeenUpToMs,
-                )
-              else
-                _buildEditionBlock(
-                  context,
-                  tokens,
-                  type,
-                  descending[i],
-                  isLiveStreaming: false,
-                  canCollapse:
-                      i > primaryExpandedIndex &&
-                      !descending[i].isQuiet &&
-                      !descending[i].partial,
-                ),
-              if (i < descending.length - 1) const SizedBox(height: 14),
+          for (var i = 0; i < descending.length; i++) ...<Widget>[
+            if (showLastVisitDivider &&
+                !dividerInserted &&
+                descending[i].toMs <= widget.preOpenSeenUpToMs) ...<Widget>[
+              () {
+                dividerInserted = true;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 14),
+                  child: _buildLastVisitDivider(tokens, type),
+                );
+              }(),
             ],
+            if (i > primaryExpandedIndex &&
+                !descending[i].isQuiet &&
+                !descending[i].partial &&
+                !_expandedOlderEditions.contains(descending[i].id))
+              _buildCollapsedEditionRow(
+                tokens,
+                type,
+                descending[i],
+                isUnseen:
+                    widget.preOpenSeenUpToMs > 0 &&
+                    descending[i].toMs > widget.preOpenSeenUpToMs,
+              )
+            else
+              _buildEditionBlock(
+                context,
+                tokens,
+                type,
+                descending[i],
+                isLiveStreaming: false,
+                canCollapse:
+                    i > primaryExpandedIndex &&
+                    !descending[i].isQuiet &&
+                    !descending[i].partial,
+              ),
+            if (i < descending.length - 1) const SizedBox(height: 14),
+          ],
         ],
-        if (!widget.running && widget.legacyEntries.isNotEmpty) ...<Widget>[
+        if (widget.legacyEntries.isNotEmpty) ...<Widget>[
           const SizedBox(height: 22),
           _buildLegacySection(tokens, type),
         ],
@@ -1089,6 +1103,54 @@ class _DailyTodayViewState extends State<DailyTodayView> {
         ],
       ),
     );
+  }
+}
+
+/// Keep the saved issue at the same screen position when a streamed header
+/// above the viewport grows or shrinks. The draft itself scrolls normally.
+class _CatchupHeader extends SingleChildRenderObjectWidget {
+  const _CatchupHeader({required this.position, required super.child});
+
+  final ScrollPosition? position;
+
+  @override
+  _RenderCatchupHeader createRenderObject(BuildContext context) =>
+      _RenderCatchupHeader(position);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCatchupHeader renderObject,
+  ) {
+    renderObject.position = position;
+  }
+}
+
+class _RenderCatchupHeader extends RenderProxyBox {
+  _RenderCatchupHeader(this.position);
+
+  ScrollPosition? position;
+
+  @override
+  void performLayout() {
+    final previous = hasSize ? size : null;
+    super.performLayout();
+    final scroll = position;
+    if (scroll == null ||
+        !scroll.hasPixels ||
+        scroll.pixels <= 0 ||
+        previous == null ||
+        previous.width != size.width ||
+        previous.height == size.height) {
+      return;
+    }
+    final viewport = RenderAbstractViewport.maybeOf(this);
+    if (viewport == null) return;
+    final top = localToGlobal(Offset.zero, ancestor: viewport).dy;
+    if (top + previous.height <= 0) {
+      // Correct in the same layout pass, before the viewport clamps its offset.
+      scroll.correctBy(size.height - previous.height);
+    }
   }
 }
 

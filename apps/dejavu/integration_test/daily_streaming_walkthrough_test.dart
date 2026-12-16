@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/app.dart';
+import 'package:dejavu/features/ai_studio/daily_streaming.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -21,6 +22,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const _history = bool.fromEnvironment('DAILY_HISTORY');
 const _title = '夜拍时打开机身防抖，为什么行人还是模糊？';
 const _body = '相机开启了 IBIS 手持夜拍，街边的招牌很清晰，但走动的人还是糊的。';
 
@@ -165,6 +167,7 @@ void main() {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final calls = <Map<String, dynamic>>[];
 
+    final startPreview = Completer<void>(), stopped = Completer<void>();
     final titles = Completer<void>(), finishBrief = Completer<void>();
     final finishJournal = Completer<void>(), disconnected = Completer<void>();
     var recaps = 0, briefs = 0;
@@ -226,6 +229,17 @@ void main() {
 
       try {
         if (name == 'daily_brief') {
+          if (_history && calls.length == 1) {
+            await startPreview.future;
+            await send('{"pulse":"夜景拍摄讨论仍在更新');
+            try {
+              await socket.drain<void>().timeout(const Duration(seconds: 30));
+            } on IOException {
+              // Cancellation can reset the connection.
+            }
+            stopped.complete();
+            return;
+          }
           if (++briefs == 1) {
             await send(
               '查证资料 {"command":"head"}',
@@ -336,7 +350,7 @@ void main() {
     );
     final capture = GlobalKey();
     addTearDown(() async {
-      for (final gate in [titles, finishBrief, finishJournal]) {
+      for (final gate in [startPreview, titles, finishBrief, finishJournal]) {
         if (!gate.isCompleted) gate.complete();
       }
       await server.close(force: true);
@@ -429,6 +443,13 @@ void main() {
       capture.currentContext!,
       listen: false,
     );
+    // A failed assertion can leave an SSE response waiting on a gate.
+    // Cancel it before teardown releases the gates and closes Drift.
+    addTearDown(() {
+      if (capture.currentContext?.mounted == true) {
+        container.read(aiTaskOrchestratorProvider.notifier).cancelAll();
+      }
+    });
     final settings = container.read(appSettingsProvider.notifier);
     await settle();
     container.read(selectedHubBoardIdProvider.notifier).set('2');
@@ -438,34 +459,184 @@ void main() {
     debugPrint(
       'DISPLAY ${tester.view.physicalSize} / ${tester.view.devicePixelRatio} · board $board',
     );
+    final store = container.read(livingArtifactStoreProvider);
+    final lastMs = forum.now
+        .subtract(const Duration(minutes: 10))
+        .millisecondsSinceEpoch;
+    if (_history) {
+      const interval = 600000;
+      await store.save(
+        LivingArtifact(
+          siteId: forum.siteId,
+          id: LivingArtifact.dailyId(today, boardId: '2'),
+          kind: LivingArtifactKind.daily,
+          dateKey: today,
+          title: '摄影日报',
+          createdAtMs: lastMs - interval,
+          updatedAtMs: lastMs,
+          watermarkMs: lastMs,
+          payload: LivingArtifactPayload(
+            catchup: DailyCatchupPayload(
+              seenUpToMs: lastMs - interval,
+              editions: [
+                CatchupEdition(
+                  id: 'earlier',
+                  fromMs: lastMs - 2 * interval,
+                  toMs: lastMs - interval,
+                  createdAtMs: lastMs - interval,
+                  kind: 'brief',
+                  brief: const CatchupBriefEdition(pulse: '晨光里拍剪影，先从轮廓入手。'),
+                ),
+                CatchupEdition(
+                  id: 'saved',
+                  fromMs: lastMs - interval,
+                  toMs: lastMs,
+                  createdAtMs: lastMs,
+                  kind: 'brief',
+                  brief: const CatchupBriefEdition(
+                    pulse: '阴天也适合街拍，重点是找光的方向。',
+                    leadStories: [
+                      BriefLeadStory(
+                        headline: '在屋檐下等一束光',
+                        tag: '拍摄笔记',
+                        threadRefs: [],
+                        threadIds: [],
+                        prose: '阴天的街道上，屋檐和橱窗仍有明暗交界。站在屋檐下向外拍，等行人走进亮处，脸上的光会更柔和。',
+                      ),
+                      BriefLeadStory(
+                        headline: '雨后街角的倒影',
+                        tag: '拍摄笔记',
+                        threadRefs: [],
+                        threadIds: [],
+                        prose: '把镜头降低，看看路面积水里有没有完整的建筑轮廓。等一辆车驶过，让车灯给水面添一点色彩。',
+                      ),
+                      BriefLeadStory(
+                        headline: '让背景安静下来',
+                        tag: '拍摄笔记',
+                        threadRefs: [],
+                        threadIds: [],
+                        prose: '先确定人物经过的位置，再左右移动机位，让路牌与树枝避开人物头部。',
+                      ),
+                      BriefLeadStory(
+                        headline: '逆光时观察高光',
+                        tag: '拍摄笔记',
+                        threadRefs: [],
+                        threadIds: [],
+                        prose: '留意画面边缘的玻璃反光。调整角度，保留头发和衣服边缘的一点光。',
+                      ),
+                      BriefLeadStory(
+                        headline: '一张照片的取舍',
+                        tag: '拍摄笔记',
+                        threadRefs: [],
+                        threadIds: [],
+                        prose: '把同一场景拍成远景和近景各一张，比较环境和人物在画面中的关系。',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final nav = container.read(activeNavTabProvider.notifier);
     nav.set(1);
     await settle();
-    final store = container.read(livingArtifactStoreProvider);
     AiManagedTask? task(String day) => container
         .read(aiTaskOrchestratorProvider)
         .tasks[AiTaskOrchestrator.dailyKey(day, boardId: '2')];
     Future<LivingArtifact?> load(String day) =>
         store.loadDaily('4d4y', day, boardId: '2');
+    final savedIssue = key('catchup_edition_saved');
+    final expand = key('catchup_edition_expand_earlier');
+    if (_history) {
+      await waitFor(() => savedIssue.evaluate().isNotEmpty, 'history');
+      await snap('00-before');
+      expect(expand, findsOneWidget);
+      await tap('daily_catchup_trigger_btn');
+      await waitFor(() => calls.isNotEmpty, 'verify');
+      await snap('00-checking');
+      expect(savedIssue, findsOneWidget);
+      expect(expand, findsOneWidget);
+      expect((await load(today))!.payload.catchup!.seenUpToMs, lastMs);
+      startPreview.complete();
+      await waitFor(
+        () => task(today)?.streamingCatchupEdition != null,
+        'preview',
+      );
+      await tester.ensureVisible(expand);
+      await settle();
+      await tap('catchup_edition_expand_earlier');
+      final earlierText = find.text('晨光里拍剪影，先从轮廓入手。');
+      await tester.ensureVisible(earlierText);
+      await snap('00-expanded');
+      expect(earlierText.hitTestable(), findsOneWidget);
+      final stop = find.text('停止');
+      await tester.ensureVisible(stop);
+      await settle();
+      await tester.tap(stop);
+      await waitFor(
+        () => stopped.isCompleted && task(today)?.isCancelled == true,
+        'stop',
+      );
+      await snap('00-stopped');
+      expect(key('catchup_edition_earlier'), findsOneWidget);
+      expect((await load(today))!.payload.catchup!.editions, hasLength(2));
+      // The phone hides the date ruler and trigger when scrolled down.
+      // Return to the top of the saved issue to reveal them before retrying.
+      if (Platform.isAndroid) {
+        await tester.ensureVisible(savedIssue);
+        await settle();
+        await tester.dragFrom(
+          tester.getCenter(find.byType(Scaffold).first),
+          const Offset(0, 200),
+        );
+      } else {
+        await tester.ensureVisible(key('daily_catchup_trigger_btn'));
+      }
+      await settle();
+    }
     await tap('daily_catchup_trigger_btn');
+    Finder live(String id) =>
+        find.descendant(of: find.byType(DailyLiveCanvas), matching: key(id));
     await waitFor(
-      () => key('daily_brief_pulse').evaluate().isNotEmpty,
+      () => live('daily_brief_pulse').evaluate().isNotEmpty,
       'pulse',
     );
     await snap('01-pulse');
     if (Platform.isLinux) expect(key('daily_live_provenance'), findsOneWidget);
     expect(briefs, 2);
     expect(task(today)?.streamingCatchupEdition?.partial, isTrue);
-    expect(await load(today), isNull);
+    final anchor = find.text('雨后街角的倒影');
+    double? before;
+    if (_history) {
+      final payload = (await load(today))!.payload.catchup!;
+      expect(payload.editions, hasLength(2));
+      expect(payload.seenUpToMs, lastMs);
+      await tester.ensureVisible(anchor);
+      await snap('01a-reading');
+      before = tester.getTopLeft(anchor).dy;
+    } else {
+      expect(await load(today), isNull);
+    }
     titles.complete();
-    await waitFor(() => key('brief_lead_0').evaluate().isNotEmpty, 'lead');
+    await waitFor(() => live('brief_lead_0').evaluate().isNotEmpty, 'lead');
+    if (_history) {
+      await snap('01b-reading');
+      final after = tester.getTopLeft(anchor).dy;
+      debugPrint(
+        'READING before=$before after=$after drift=${after - before!}',
+      );
+      expect(after, closeTo(before, 0.5));
+    }
     await tester.ensureVisible(find.text('夜拍行人，快门要多快？'));
     await snap('02-lead');
     expect(find.byType(EditorialStreamingCaret), findsOneWidget);
     nav.set(0);
     await settle();
     nav.set(1);
-    await waitFor(() => key('brief_lead_0').evaluate().isNotEmpty, 'return');
+    await waitFor(() => live('brief_lead_0').evaluate().isNotEmpty, 'return');
     await snap('03-return');
     expect(briefs, 2);
     finishBrief.complete();
@@ -476,6 +647,10 @@ void main() {
     );
     expect(task(today)!.streamingCatchupEdition, isNull);
     await snap('04-cover');
+    if (_history) {
+      expect(key('catchup_edition_collapsed_saved'), findsOneWidget);
+      expect((await load(today))!.payload.catchup!.editions, hasLength(3));
+    }
     await tester.ensureVisible(key('daily_brief_quick_scan'));
     await snap('04-finished');
     final pagesBefore = forum.pages.length;
@@ -597,7 +772,7 @@ void main() {
       (await load(yesterday))!.payload.catchup!.recap!.toJson(),
       saved.toJson(),
     );
-    expect(calls, hasLength(5));
+    expect(calls, hasLength(_history ? 6 : 5));
     for (final call in calls) {
       final format = call['response_format'] as Map<String, dynamic>;
       expect(format['type'], 'json_schema');

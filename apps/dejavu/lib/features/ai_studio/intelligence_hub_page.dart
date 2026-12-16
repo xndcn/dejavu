@@ -642,7 +642,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
             _selectedBoardId != activeBoardId) {
           return;
         }
-        // The live page intentionally hides stored editions until it exits.
+        // Saved issues remain readable. Defer cursor writes until the run
+        // ends because it saves a new edition from its starting snapshot.
         final tasks = ref.read(aiTaskOrchestratorProvider).tasks;
         final current =
             tasks[AiTaskOrchestrator.dailyKey(
@@ -1226,8 +1227,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         if (!mounted || next == null) return;
         final finished = prev?.isRunning == true && !next.isRunning;
         if (finished && next.isCancelled) {
-          // A cancelled draft has no storage changes to reload. Let the
-          // restored issue paint before advancing any outstanding cursor.
+          // Cancellation leaves the saved issues in place. Flush any
+          // deferred visit without reloading them.
           if (isToday &&
               _loadedDateKey == selectedDate &&
               _loadedBoardId == selectedBoardId) {

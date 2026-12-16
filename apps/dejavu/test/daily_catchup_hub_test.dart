@@ -315,18 +315,37 @@ void main() {
     expect(opened, [('9201', '备份求助', '2', 4, 'p4')]);
   });
 
-  testWidgets('structured daily pages grow below the ledger and restore on stop', (
+  testWidgets('structured daily pages keep saved issues readable while streaming', (
     tester,
   ) async {
     await tester.binding.setSurfaceSize(const Size(320, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
+    const older = CatchupEdition(
+      id: 'older',
+      fromMs: 0,
+      toMs: 1,
+      createdAtMs: 1,
+      kind: 'brief',
+      brief: CatchupBriefEdition(pulse: '更早刊期'),
+    );
     const old = CatchupEdition(
       id: 'old',
       fromMs: 1,
       toMs: 2,
       createdAtMs: 2,
       kind: 'brief',
-      brief: CatchupBriefEdition(pulse: '先前刊期'),
+      brief: CatchupBriefEdition(
+        pulse: '先前刊期',
+        leadStories: [
+          BriefLeadStory(
+            headline: '上期头条',
+            tag: '讨论',
+            threadRefs: [],
+            threadIds: [],
+            prose: '先读完上期头条，再查看更新。读到这里时，正在续编的新稿已经完全滚出了阅读区。',
+          ),
+        ],
+      ),
     );
     const saved = DayRecap(
       dayLine: '先前手账',
@@ -371,8 +390,9 @@ void main() {
       ),
     };
     for (final theme in DejavuThemeTokens.builtInThemes) {
-      var running = true;
+      var running = false;
       var yesterday = false;
+      var published = false;
       final controller = ScrollController();
       addTearDown(controller.dispose);
       Future<void> render(String raw) async {
@@ -417,11 +437,23 @@ void main() {
                           onJumpThread: (_, _, _, _, _) {},
                         )
                       : DailyTodayView(
-                          editions: const [old],
+                          editions: [
+                            older,
+                            old,
+                            if (published)
+                              const CatchupEdition(
+                                id: 'new',
+                                fromMs: 2,
+                                toMs: 3,
+                                createdAtMs: 3,
+                                kind: 'brief',
+                                brief: CatchupBriefEdition(pulse: '正式成稿'),
+                              ),
+                          ],
                           dismissedCardIds: const {},
-                          preOpenSeenUpToMs: 0,
+                          preOpenSeenUpToMs: 1,
                           localActiveCount: 2,
-                          lastEditionToMs: 2,
+                          lastEditionToMs: published ? 3 : 2,
                           showCatchupBar: true,
                           running: running,
                           stageProgress: null,
@@ -438,14 +470,23 @@ void main() {
                                   streamingActiveSection:
                                       partial.activeTopLevelKey,
                                 ),
-                          legacyEntries: const [],
+                          legacyEntries: const [
+                            TimelineDeltaEntry(
+                              id: 'legacy',
+                              windowLabel: '旧版刊期',
+                              createdAtMs: 1,
+                              watermarkFromMs: 0,
+                              watermarkToMs: 1,
+                              markdown: '旧版正文',
+                            ),
+                          ],
                           focusedCardId: null,
                           developerMode: false,
                           currentMaxFloorByTid: const {},
                           invalidatedCardIds: const {},
                           regeneratingCardIds: const {},
                           boardLabel: (id) => id,
-                          onTriggerCatchup: () {},
+                          onTriggerCatchup: () => running = true,
                           onStopCatchup: () => running = false,
                           onDiscardPartialEdition: (_) {},
                           onJumpFloor: (_, _, _) {},
@@ -467,23 +508,47 @@ void main() {
         }
       }
 
+      final latest = find.byKey(const Key('catchup_edition_old'));
+      final expand = find.byKey(const Key('catchup_edition_expand_older'));
+      final expanded = find.byKey(const Key('catchup_edition_older'));
+      final draft = find.byKey(const Key('catchup_edition_new'));
+      final pulse = find.descendant(
+        of: draft,
+        matching: find.byKey(const Key('daily_brief_pulse')),
+      );
+      await render('');
+      expect(latest, findsOneWidget);
+      expect(expand, findsOneWidget);
+      await tester.tap(find.text('追平'));
       await render('查证中');
       expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
-      expect(find.byKey(const Key('daily_brief_edition_view')), findsNothing);
+      expect(draft, findsNothing);
+      expect(latest, findsOneWidget);
+      expect(expand, findsOneWidget);
+      expect(find.byKey(const Key('daily_last_visit_divider')), findsOneWidget);
+      expect(find.byKey(const Key('daily_legacy_toggle')), findsOneWidget);
       await render('```json\n{"pulse":"首行[T1#');
       expect(find.textContaining('首行', findRichText: true), findsOneWidget);
       expect(find.byType(EditorialStreamingCaret), findsOneWidget);
       expect(find.text('✦ 正在续编后续版面…'), findsOneWidget);
-      final top = tester.getTopLeft(find.byKey(const Key('daily_brief_pulse')));
+      final top = tester.getTopLeft(pulse);
+      expect(
+        tester.getBottomLeft(draft).dy,
+        lessThan(tester.getTopLeft(latest).dy),
+      );
+      await tester.ensureVisible(expand);
+      await tester.tap(expand);
+      await tester.pump();
+      expect(expanded, findsOneWidget);
+      controller.jumpTo(0);
+      await tester.pump();
       const lead =
           '{"pulse":"首行","follow_updates":[{"ref":"T1","update":"追更"}],"lead_stories":[{"headline":"头条","threads":["T1"],"prose":"';
       await render(lead);
       expect(find.text('头条'), findsOneWidget);
       expect(find.byKey(const Key('daily_brief_quick_scan')), findsNothing);
-      expect(
-        tester.getTopLeft(find.byKey(const Key('daily_brief_pulse'))),
-        top,
-      );
+      expect(tester.getTopLeft(pulse), top);
+      expect(expanded, findsOneWidget);
       final body = '长段落' * 100;
       await render('$lead$body[T1#');
       expect(find.byType(EditorialStreamingCaret), findsOneWidget);
@@ -495,11 +560,39 @@ void main() {
       expect(controller.offset, 80);
       expect(find.text('速览'), findsOneWidget);
       expect(find.text('跨界收获'), findsOneWidget);
+      // A fixed scroll offset alone lets a growing draft push old text away.
+      await tester.ensureVisible(expanded);
+      await tester.pump();
+      final readingY = tester.getTopLeft(expanded).dy;
+      expect(readingY, inInclusiveRange(0, 640));
+      await render(lead);
+      expect(tester.getTopLeft(expanded).dy, closeTo(readingY, 0.5));
+      await render('$lead$body');
+      expect(tester.getTopLeft(expanded).dy, closeTo(readingY, 0.5));
+      await render('查证中');
+      expect(tester.getTopLeft(expanded).dy, closeTo(readingY, 0.5));
+      await render(lead);
+      expect(tester.getTopLeft(expanded).dy, closeTo(readingY, 0.5));
       controller.jumpTo(0);
       await tester.pump();
       await tester.tap(find.text('停止'));
       await render('');
+      expect(draft, findsNothing);
       expect(find.text('先前刊期'), findsOneWidget);
+      expect(expanded, findsOneWidget);
+      await tester.tap(find.text('追平'));
+      await render(lead);
+      expect(latest, findsOneWidget);
+      running = false;
+      published = true;
+      await render('');
+      expect(find.text('正式成稿'), findsOneWidget);
+      expect(find.byType(EditorialStreamingCaret), findsNothing);
+      expect(
+        find.byKey(const Key('catchup_edition_collapsed_old')),
+        findsOneWidget,
+      );
+      expect(expanded, findsOneWidget);
       yesterday = true;
       running = true;
       await render('{"journal_title":"新手账","journal_prose":"昨日阅读[R1#');
