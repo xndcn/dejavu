@@ -62,7 +62,7 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 
 [下载与开发说明](../../README.md)链接预发布版本。[CI](../../.github/workflows/ci.yml) 在 PR、推送 main 及手动运行时固定 Flutter 3.50.1，按锁文件解析依赖，缓存 Flutter、Pub 和 Android 构建用的 Gradle 依赖。重复推送同一个 PR 会取消旧检查。[本地门禁](../../tool/check.sh) 无参数时仍跑全量，CI 按 static、dart、ui 和 app 三个分片并行执行。纯 Dart 四包各自执行 80% 覆盖率门禁。
 
-只有 main 的推送和手动运行同时调用[打包脚本](../../tool/build_android_release.sh)构建 arm64-v8a。应用版本名取自 pubspec，构建号由 CI 运行序号注入，Android 拆包另加 ABI 偏移。例：第 12 次运行的预发布标签为 `v1.0.0-main.12`，应用诊断标识为 `v1.0.0+12-<sha>`。[Gradle](../../apps/dejavu/android/app/build.gradle.kts) 在 `DEJAVU_UNSIGNED_APK=true` 时输出未签名包，本地默认保留调试签名。
+只有 main 的推送和手动运行同时调用[打包脚本](../../tool/build_android_release.sh)构建 arm64-v8a。打包保留 Flutter 发布模式的插件注册表再生成，避免引入仅测试可用的 integration_test。上传前检查 APK 中的 libapp.so 已移除 .debug_info。应用版本名取自 pubspec，构建号由 CI 运行序号注入，Android 拆包另加 ABI 偏移。例：第 12 次运行的预发布标签为 `v1.0.0-main.12`，应用诊断标识为 `v1.0.0+12-<sha>`。[Gradle](../../apps/dejavu/android/app/build.gradle.kts) 在 `DEJAVU_UNSIGNED_APK=true` 时输出未签名包，本地默认保留调试签名。
 
 检查和构建全部成功后，独立发布作业下载本次构建的中间产物，使用仅限 main 的 `android-release` 环境中的 `ANDROID_KEYSTORE_BASE64`（PKCS12，别名 dejavu）和 `ANDROID_KEYSTORE_PASSWORD` 签名，校验签名证书、应用 ID 与 ABI，发布 APK、加密符号包及 SHA256SUMS。仅发布作业有 contents 写权限，且不检出源码。保持签名密钥与证书指纹稳定，调试版与发布版签名不同，无法直接覆盖安装。
 

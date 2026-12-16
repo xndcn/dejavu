@@ -69,7 +69,8 @@ jobs:
           SYMBOL_RECIPIENT: age1x0xrwxlp2l0aergj3wwq4xn2rxex06va6sruppayfuz6gg5rcvcqdkdg4w
         run: |
           sudo apt-get install -y age
-          ./tool/build_android_release.sh --target-platform android-arm64 -- --no-pub
+          # Flutter must regenerate the release registrant without dev plugins.
+          ./tool/build_android_release.sh --target-platform android-arm64
           version=$(awk '/^version:/ {print $2; exit}' apps/dejavu/pubspec.yaml)
           echo "tag=v${version%+*}-main.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
           out=apps/dejavu/build/app/outputs
@@ -81,6 +82,12 @@ jobs:
           tar -C "$out/symbols" -czf - "$dir" |
             age -r "$SYMBOL_RECIPIENT" -o dist/symbols.tar.gz.age
           cp "$out/flutter-apk/app-arm64-v8a-release.apk" dist/unsigned.apk
+          unzip -p dist/unsigned.apk lib/arm64-v8a/libapp.so > "$RUNNER_TEMP/libapp.so"
+          readelf -SW "$RUNNER_TEMP/libapp.so" > "$RUNNER_TEMP/sections"
+          if grep -F '.debug_info' "$RUNNER_TEMP/sections"; then
+            echo "::error::Dart debug info must be stripped from the public APK"
+            exit 1
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-arm64
