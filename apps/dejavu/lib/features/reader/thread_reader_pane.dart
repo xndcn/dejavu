@@ -32,6 +32,7 @@ import '../compose/editorial_composer.dart';
 import '../feedback/editorial_error_recovery.dart';
 import '../feedback/quick_feedback_popover.dart';
 import '../gallery/image_gallery_page.dart';
+import '../profile/inbox_controller.dart';
 import '../profile/member_dossier_sheet.dart';
 import '../search/contextual_find_bar.dart';
 import 'content_view.dart';
@@ -295,6 +296,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   String? _typeLabel;
   int _totalPages = 1;
   bool _initialLoading = true;
+  bool _noticeDisplayed = false;
   String? _errorMessage;
   bool _isOffline = false;
   int _generation = 0;
@@ -2152,6 +2154,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     super.didUpdateWidget(oldWidget);
     final changedThread =
         oldWidget.selection.threadId != widget.selection.threadId;
+    if (widget.selection != oldWidget.selection) _noticeDisplayed = false;
     if (changedThread ||
         oldWidget.selection.readOrigin != widget.selection.readOrigin ||
         oldWidget.selection.locator != widget.selection.locator ||
@@ -3140,6 +3143,23 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         );
       }
 
+      if (!_noticeDisplayed &&
+          !anchor.preview &&
+          page.posts.isNotEmpty &&
+          repo.adapter is InboxForumAdapter) {
+        final threadId = widget.selection.threadId;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted ||
+              gen != _generation ||
+              _noticeDisplayed ||
+              widget.selection.threadId != threadId ||
+              ModalRoute.of(context)?.isCurrent == false) {
+            return;
+          }
+          _noticeDisplayed = true;
+          unawaited(ref.read(inboxProvider).threadDisplayed(threadId));
+        });
+      }
       if (_activeReadSegmentStart == null && page.posts.isNotEmpty) {
         _beginReadingSession();
       }

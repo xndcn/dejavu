@@ -509,6 +509,154 @@ class ForumRepository {
     joinDispatched: !refresh,
   );
 
+  Future<InboxPage<ThreadNotice>> loadCachedThreadNotices(
+    String owner, {
+    ThreadNotice? after,
+    int limit = 50,
+  }) async {
+    final query = db.select(db.threadNoticeTable)
+      ..where((t) {
+        final account = t.siteId.equals(siteId) & t.owner.equals(owner);
+        if (after == null) return account;
+        final time = after.postedAtMs ?? 0;
+        return account &
+            (t.sortKey.isSmallerThanValue(time) |
+                (t.sortKey.equals(time) &
+                    t.noticeKey.isSmallerThanValue(after.noticeKey)));
+      })
+      ..orderBy([
+        (t) => OrderingTerm.desc(t.sortKey),
+        (t) => OrderingTerm.desc(t.noticeKey),
+      ])
+      ..limit(limit + 1);
+    final rows = await query.get();
+    return (
+      items: [
+        for (final row in rows.take(limit))
+          (
+            threadId: row.threadId,
+            postId: row.postId,
+            title: row.title,
+            author: row.author,
+            time: row.timeLabel,
+            postedAtMs: row.sortKey == 0 ? null : row.sortKey,
+            isNew: row.isNew,
+          ),
+      ],
+      hasMore: rows.length > limit,
+    );
+  }
+
+  Future<int> unreadNoticeCount(String owner) async {
+    final t = db.threadNoticeTable;
+    final count = t.noticeKey.count();
+    final query = db.selectOnly(t)
+      ..addColumns([count])
+      ..where(t.siteId.equals(siteId) & t.owner.equals(owner) & t.isNew);
+    return (await query.getSingle()).read(count) ?? 0;
+  }
+
+  /// Opening the reader is the only acknowledgement. A menu count alone
+  /// cannot identify which thread changed. Reconcile those visits when the
+  /// user explicitly fetches the list, without consuming it speculatively.
+  Future<int> acknowledgeThreadNotices(
+    String owner,
+    String threadId, {
+    required bool pendingHint,
+  }) => db.transaction(() async {
+    if (pendingHint) {
+      await db
+          .into(db.pendingNoticeVisitTable)
+          .insertOnConflictUpdate(
+            PendingNoticeVisit(
+              siteId: siteId,
+              owner: owner,
+              threadId: threadId,
+              openedAtMs: now.millisecondsSinceEpoch,
+            ),
+          );
+    }
+    await (db.update(db.threadNoticeTable)..where(
+          (t) =>
+              t.siteId.equals(siteId) &
+              t.owner.equals(owner) &
+              t.isNew &
+              t.threadId.equals(threadId),
+        ))
+        .write(const ThreadNoticeTableCompanion(isNew: Value(false)));
+    return unreadNoticeCount(owner);
+  });
+
+  Future<List<ThreadNotice>> saveThreadNotices(
+    String owner,
+    List<ThreadNotice> items, {
+    bool lastPage = false,
+  }) => db.transaction(() async {
+    final existing = <String, bool>{};
+    final opened = <String, int>{};
+    if (items.isNotEmpty) {
+      final t = db.threadNoticeTable;
+      final query = db.selectOnly(t)
+        ..addColumns([t.noticeKey, t.isNew])
+        ..where(
+          t.siteId.equals(siteId) &
+              t.owner.equals(owner) &
+              t.noticeKey.isIn(items.map((i) => i.noticeKey)),
+        );
+      for (final row in await query.get()) {
+        existing[row.read(t.noticeKey)!] = row.read(t.isNew)!;
+      }
+      final visits = db.select(db.pendingNoticeVisitTable)
+        ..where(
+          (v) =>
+              v.siteId.equals(siteId) &
+              v.owner.equals(owner) &
+              v.threadId.isIn(items.map((i) => i.threadId)),
+        );
+      for (final v in await visits.get()) {
+        opened[v.threadId] = v.openedAtMs;
+      }
+    }
+    final merged = <ThreadNotice>[];
+    for (final item in items) {
+      final visit = opened[item.threadId];
+      final time = item.postedAtMs;
+      final alreadyOpened = visit != null && time != null && time <= visit;
+      // NEW seeds an unseen identity exactly once. Repeated server rows
+      // can neither clear an unread item nor resurrect a read one.
+      final fresh = existing.putIfAbsent(
+        item.noticeKey,
+        () => item.isNew && !alreadyOpened,
+      );
+      merged.add(item.withNew(fresh));
+    }
+    if (merged.isNotEmpty) {
+      await db.batch((batch) {
+        batch.insertAllOnConflictUpdate(db.threadNoticeTable, [
+          for (final item in merged)
+            ThreadNoticeRow(
+              siteId: siteId,
+              owner: owner,
+              noticeKey: item.noticeKey,
+              threadId: item.threadId,
+              postId: item.postId,
+              title: item.title,
+              author: item.author,
+              timeLabel: item.time,
+              sortKey: item.postedAtMs ?? 0,
+              isNew: item.isNew,
+            ),
+        ]);
+      });
+    }
+    if (lastPage) {
+      await (db.delete(
+        db.pendingNoticeVisitTable,
+      )..where((v) => v.siteId.equals(siteId) & v.owner.equals(owner))).go();
+    }
+    return merged;
+  });
+
   Future<InboxPage<ThreadNotice>> loadThreadNotices(
     String owner, {
     int page = 1,

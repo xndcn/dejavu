@@ -220,6 +220,7 @@ class Discuz7Adapter
     return _parse(
       response,
       (doc, _, _) => InboxParser.notices(doc, owner, page),
+      consumesThreadHint: true,
     );
   }
 
@@ -1447,6 +1448,7 @@ class Discuz7Adapter
     T Function(Document, String, int) parse, {
     bool requireAuth = true,
     bool notifyExpired = true,
+    bool consumesThreadHint = false,
   }) async {
     final watch = Stopwatch()..start();
     final job = _ParseJob(
@@ -1463,8 +1465,12 @@ class Discuz7Adapter
           !_hints.isClosed &&
           int.parse(response.id) > _hintSequence) {
         _hintSequence = int.parse(response.id);
-        _latest = hint;
-        _hints.add(hint);
+        // notice.php renders the count from before the GET marked it read.
+        final current = consumesThreadHint
+            ? (owner: hint.owner, messages: hint.messages, replies: 0)
+            : hint;
+        _latest = current;
+        _hints.add(current);
       }
       if (parsed.formhash != null && parsed.formhash!.isNotEmpty) {
         _cachedFormhash = parsed.formhash;

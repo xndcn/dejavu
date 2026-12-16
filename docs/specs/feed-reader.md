@@ -235,3 +235,9 @@
 [日报定位条](../../apps/dejavu/lib/features/reader/daily_peek.dart) 将位置和主操作并排，空间不足时追更、破茧等辅助动作整体下移。[标题元信息](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) 展示缓存状态，来源沿用入口原文。单页完整展示时标明主楼或总楼数，增量只计断点后的实际楼层，其他情况显示目标楼与页码。倒计时与 2px 进度线来自同一有效阅读时钟，主动滚底从 6 秒切至 3 秒门槛。减弱动效停用进度线和颜色过渡，保留离散秒数。
 
 「标已读」「自动已读 · 撤销」「已读 · 撤销」各自为单个按钮，确认态整块可点击。当前访问有凭据时精确撤销并暂停本轮自动标记。重新打开历史已读帖时允许显式恢复未读。[列表判定](../../apps/dejavu/lib/features/feed/feed_row.dart) 与日报共享[持久未读标记](storage.md#schema-v27--保留真实阅读的未读标记)，重新速览不自动清除该提醒，完整阅读继续保留原定位。仅改变展示，无需重复发出论坛或 AI 请求。参见[真实存储与可控计时回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)和[双端走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)。
+
+## 打开主题与本机提醒
+
+[ThreadReaderPane](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 的主阅读路径在非预览、存在楼层的正文首帧后通知 [InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart)。按装载代次和主题检查仍在当前路由，单次进入不因 SWR 多次清除。普通主题入口与提醒定位入口都按主题确认，离线有正文也可确认。列表预览、无内容的加载失败和预取不触发。确认仅改本机提醒，不额外请求论坛，独立于阅读断点。[两种定位、失败保留与重开测试](../../apps/dejavu/test/reader_test.dart)
+
+[showHapticPageScrubberSheet](../../apps/dejavu/lib/features/reader/reader_sheets.dart) 的首页操作默认仍为“首楼 1#”。[回复记录](../../apps/dejavu/lib/features/profile/reply_history.dart) 复用标尺、首末页和触觉反馈，把该操作标为“首页”，用本机记录序号范围代替楼层范围。[跳页回归](../../apps/dejavu/test/reply_notices_test.dart)

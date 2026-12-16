@@ -6,8 +6,14 @@ import 'package:html/parser.dart' as html_parser;
 
 import 'forum_fixture.dart';
 
-// Private messages must contain reviewed synthetic text only.
+// Message and notice fixtures must contain reviewed synthetic text only.
 const _messageDigests = <String, String>{
+  'd-notice-threads-new.html':
+      '3e85331f4ba796629af905399ed4120919ec9400c159ecc0abe9d71c98a2f8a0',
+  'd-notice-threads-read.html':
+      '01c6b043ffb3c8e3bf4ee5a10571395394615a09d16a145ff49d575f04e2f9e7',
+  'd-prompt-home-reply.html':
+      'e82b55b459643a3dc0531e0ea742a991c6a5bc296b8c1424c85078aac2d28770',
   'd-notice-threads-empty.html':
       'b22c7b799bb2be08d6c9a28a0ef977b8843c50a02f6399d9007a7710a680c242',
   'd-pm-compose.html':

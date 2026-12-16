@@ -16,6 +16,25 @@ Document _page(String name) {
 }
 
 void main() {
+  test('thread menu and NEW disappear before following the reply link', () {
+    final home = _page('prompt-home-reply');
+    expect(home.querySelector('#myprompt.new'), isNotNull);
+    expect(home.querySelector('#prompt_threads')?.text, '帖子消息 (1)');
+    final first = _page('notice-threads-new');
+    expect(first.querySelector('#prompt_threads')?.text, '帖子消息 (1)');
+    final row = first.querySelector('.feed .f_thread')!;
+    expect(row.querySelector('img[alt=NEW]'), isNotNull);
+    final target = row.querySelector('a[href*="findpost"]')!.attributes['href'];
+    expect(row.querySelector('a.to')?.attributes['href'], target);
+    expect(
+      _page('prompt-home-cleared').querySelector('#prompt_threads')?.text,
+      '帖子消息 (0)',
+    );
+    final read = _page('notice-threads-read');
+    expect(read.querySelector('.f_thread img[alt=NEW]'), isNull);
+    expect(read.querySelector('.f_thread a.to')?.attributes['href'], target);
+  });
+
   test('the menu clears before individual messages are opened', () {
     final home = _page('prompt-home-new');
     expect(home.querySelector('#myprompt.new'), isNotNull);

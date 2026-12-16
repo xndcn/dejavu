@@ -84,3 +84,9 @@
 ## 提醒与私信格式条
 
 [ReminderEntry](../../apps/dejavu/lib/features/settings/reminder_marker.dart) 在现有左留白中绘制 3 × 24 的 accentPrimary 书脊，独立铃铛随图标高度显示短书脊，无未读时移除且布局不变。未读状态同时以语义标签和计数表达。[底栏和侧栏](../../apps/dejavu/lib/core/adaptive_shell.dart) 复用 AiStatusBreathingDot 的默认尺寸和同一偏移，私信不额外增加描边或底圈。[EditorialComposerToolbar](../../packages/dejavu_ui/lib/src/composer_primitives.dart) 的 privateMessage 模式复用加粗、斜体、引用、代码块、链接、配图与预览，隐藏未验证格式及公开发帖选项。
+
+## 回复提醒与记录
+
+[主题行与时间线](../../apps/dejavu/lib/features/profile/reply_notices.dart) 使用 feedTitle、metaMono、3 × 24 直角书脊和 1px 分隔。未读以 accentPrimary 及文字同时表达，桌面选中项用右侧 2dp 线，正文区上限 680dp，复用 MonogramAvatar 和 EditorialDatelineRule。手机时间线左侧用点和细线，正文预览两行，大字一行。桌面最多三行。仅有提醒时不显示虚构正文。[记录页](../../apps/dejavu/lib/features/profile/reply_history.dart) 复用收藏与足迹的 EditorialArchiveSearchBar 和阅读器跳页标尺。[320dp × 1.5 及三主题回归](../../apps/dejavu/test/reply_notices_test.dart)
+
+[回复记录短屏](../../apps/dejavu/lib/features/profile/reply_history.dart) 的可用高度在 230 至 399dp 时，将返回、三个带计数的筛选项和原帖入口压到一行，保留本机搜索、排序与页脚翻页。高度不足 230dp 的输入场景优先保留返回、搜索、排序与结果，恢复高度后显示完整操作。筛选、翻页和编辑输入不消除 NEW。[横屏、大字号与输入法回归](../../apps/dejavu/test/reply_notices_test.dart)

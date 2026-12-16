@@ -25,6 +25,21 @@ class _Forum implements InboxForumAdapter {
   Stream<InboxHint> get inboxHints => hints.stream;
   int lists = 0, reads = 0, sends = 0;
   bool fail = false;
+  final noticePages = <int>[];
+  List<ThreadNotice> rows = [];
+  bool more = false;
+
+  @override
+  Future<InboxPage<ThreadNotice>> fetchThreadNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    noticePages.add(page);
+    if (fail) throw const NetworkException();
+    return (items: rows, hasMore: more);
+  }
+
   @override
   Future<InboxPage<ConversationSummary>> fetchConversations(
     String owner, {
@@ -110,6 +125,156 @@ void main() {
     await forum.hints.close();
     await db.close();
   });
+  ThreadNotice item(int id, {bool fresh = true, String tid = '42'}) => (
+    title: '主题',
+    author: 'river',
+    threadId: tid,
+    postId: '$id',
+    time: '今天',
+    postedAtMs: id,
+    isNew: fresh,
+  );
+
+  test(
+    'history survives NEW reset, pagination, empty refresh and offline restart',
+    () async {
+      expect(forum.noticePages, isEmpty);
+      forum.rows = [item(3), item(2)];
+      forum.more = true;
+      await Future.wait([box.load(false), box.load(false)]);
+      expect(box.replies, 2);
+      expect(box.noticeGroups.single.total, 2);
+      forum.rows = [item(2, fresh: false), item(1)];
+      forum.more = false;
+      await box.load(false, next: true);
+      expect(
+        (await repo.loadCachedThreadNotices('1')).items.map((n) => n.postId),
+        ['3', '2', '1'],
+      );
+      expect(box.noticeGroups.single.preview[1].notice.isNew, isTrue);
+      forum.rows = [];
+      await box.load(false, refresh: true);
+      expect(box.noticeGroups.single.total, 3);
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0);
+      forum.fail = true;
+      final after = InboxState(repo, box.store, '1');
+      addTearDown(after.dispose);
+      final visible = Completer<void>();
+      after.addListener(() {
+        if (!visible.isCompleted && after.noticeGroups.isNotEmpty) {
+          expect(forum.noticePages, [1, 2, 1]);
+          visible.complete();
+        }
+      });
+      await after.load(false);
+      expect(visible.isCompleted, isTrue);
+      expect(after.failed, contains(false));
+      expect(after.noticeGroups.single.preview.map((e) => e.notice.postId), [
+        '3',
+        '2',
+      ]);
+      expect(after.noticeGroups.single.unread, 3);
+      expect(after.replies, 3);
+      expect(forum.noticePages, [1, 2, 1, 1]);
+      expect(forum.lists, 0);
+      expect(forum.reads, 0);
+    },
+  );
+
+  test(
+    'NEW is retired per thread only on display, a new pid relights it',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final first = InboxState(repo, box.store, '1', prefs: prefs);
+      forum.rows = [item(9), item(8), item(7, tid: '43')];
+      await first.load(false);
+      expect(first.replies, 3);
+      first.dispose();
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0);
+      final restarted = InboxState(repo, box.store, '1', prefs: prefs);
+      addTearDown(restarted.dispose);
+      expect(restarted.replies, 3);
+      await restarted.threadDisplayed('42');
+      expect(restarted.replies, 1);
+      expect(forum.noticePages, [1]);
+      await restarted.load(false);
+      expect(
+        restarted.noticeGroups
+            .where((g) => g.unread > 0)
+            .single
+            .latest
+            .threadId,
+        '43',
+      );
+      forum.rows = [item(10), item(9, fresh: false)];
+      await restarted.load(false, refresh: true);
+      expect(restarted.replies, 2);
+      await restarted.threadDisplayed('42');
+      expect(
+        restarted.noticeGroups
+            .where((g) => g.unread > 0)
+            .single
+            .latest
+            .threadId,
+        '43',
+      );
+      await restarted.threadDisplayed('43');
+      expect(restarted.replies, 0);
+      expect(restarted.noticeGroups.fold<int>(0, (sum, g) => sum + g.total), 4);
+      expect(forum.noticePages, [1, 1, 1]);
+    },
+  );
+
+  test(
+    'an unresolved hint does not trigger a GET on a direct thread visit',
+    () async {
+      await box.threadDisplayed('42');
+      expect(forum.noticePages, isEmpty);
+      forum.rows = [item(1), item(2, tid: '43')];
+      await box.load(false);
+      expect(
+        box.noticeGroups.where((g) => g.unread > 0).single.latest.threadId,
+        '43',
+      );
+      expect(forum.noticePages, [1]);
+    },
+  );
+
+  test('local history paginates offline and is isolated per account', () async {
+    await repo.saveThreadNotices('1', [
+      for (int i = 1; i <= 51; i++) item(i, tid: '$i'),
+    ]);
+    forum.fail = true;
+    await box.load(false);
+    expect(box.replies, 51);
+    expect(box.noticeGroups, hasLength(50));
+    expect(box.more, contains(false));
+    await box.load(false, next: true);
+    expect(box.noticeGroups.last.latest.postId, '1');
+    expect(box.noticeGroups, hasLength(51));
+    expect(box.more, isNot(contains(false)));
+    expect(forum.noticePages, [1]);
+    expect((await repo.loadCachedThreadNotices('2')).items, isEmpty);
+  });
+
+  test('a failed write keeps the reply until it can be saved', () async {
+    await db.customStatement("""
+      CREATE TRIGGER reject_notice BEFORE INSERT ON thread_notice
+      BEGIN SELECT RAISE(ABORT, 'no space'); END
+    """);
+    forum.rows = [item(8)];
+    await box.load(false);
+    expect(box.noticeSaveFailed, isTrue);
+    expect(box.noticeGroups.single.latest.postId, '8');
+    await db.customStatement('DROP TRIGGER reject_notice');
+    forum.rows = [];
+    await box.load(false, refresh: true);
+    expect(box.noticeSaveFailed, isFalse);
+    expect((await repo.loadCachedThreadNotices('1')).items.single.postId, '8');
+    expect(forum.noticePages, [1, 1]);
+  });
+
   test(
     'passive counters, coalesced reads and per-conversation acknowledgement',
     () async {

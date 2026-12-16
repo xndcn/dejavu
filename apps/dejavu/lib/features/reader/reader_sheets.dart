@@ -1515,6 +1515,7 @@ class _AaModeBadgeTile extends StatelessWidget {
 /// live tabular mono readout, haptic tick per page step, and 1-tap 首楼/末页 pills.
 Future<void> showHapticPageScrubberSheet(
   BuildContext context, {
+  String firstPageLabel = '首楼 1#',
   required int currentPage,
   required int totalPages,
   Iterable<int> loadedPages = const [],
@@ -1626,7 +1627,7 @@ Future<void> showHapticPageScrubberSheet(
                   alignment: WrapAlignment.spaceBetween,
                   children: <Widget>[
                     EditorialButton(
-                      label: '首楼 1#',
+                      label: firstPageLabel,
                       icon: FLucideIcons.arrowUpToLine,
                       compact: true,
                       variant: EditorialButtonVariant.subtle,
