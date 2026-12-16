@@ -1,6 +1,7 @@
 import 'package:forum_core/forum_core.dart';
 import 'citations.dart';
 import 'llm_provider.dart';
+import 'model_pricing.dart';
 import 'prompt_registry.dart';
 import 'step_ledger.dart';
 
@@ -31,6 +32,8 @@ enum AiFeature {
   imageReading,
   composerAssist,
   prePostDuplicateCheck,
+  // Historical ledger key. Keep separate from threadSummary on import.
+  priceLookup,
 }
 
 final class AiBudgetConfig {
@@ -41,6 +44,14 @@ final class AiBudgetConfig {
     this.maxOutputTokens = defaultMaxOutputTokens,
     this.dailyTokenLimit = 300000,
     this.monthlyTokenLimit = 5000000,
+    this.guardrailMode = BudgetGuardrailMode.tokens,
+    this.dailyCostLimit = 0,
+    this.monthlyCostLimit = 0,
+    this.ledgerProvider,
+    this.activeModelPricing,
+    this.pricingByModel = const {},
+    this.catalog,
+    this.legacyUntilMs,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
   });
@@ -52,14 +63,151 @@ final class AiBudgetConfig {
   final double? inputPricePerMillion;
   final double? outputPricePerMillion;
 
-  double? estimateCost(LlmUsage usage) {
-    if (inputPricePerMillion == null && outputPricePerMillion == null) {
-      return null;
+  final BudgetGuardrailMode guardrailMode;
+  final double dailyCostLimit, monthlyCostLimit;
+  final String? ledgerProvider;
+  final ModelPricing? activeModelPricing;
+  final Map<String, ModelPricing> pricingByModel;
+  final ModelsDevCatalog? catalog;
+  final int? legacyUntilMs;
+
+  ModelPricing? get legacyPricing =>
+      inputPricePerMillion == null && outputPricePerMillion == null
+      ? null
+      : ModelPricing(
+          currency: PricingCurrency.usd,
+          inputPerMillion: inputPricePerMillion ?? 0,
+          outputPerMillion: outputPricePerMillion ?? 0,
+          source: ModelPricingSource.manual,
+        );
+  ModelPricing? priceFor(String provider, String model) {
+    if (isLocalFreeEndpoint(provider)) return ModelPricing.localFree;
+    return pricingByModel[modelPricingKey(provider, model)] ??
+        catalog?.match(baseUrl: provider, providerId: provider, modelId: model);
+  }
+
+  double? estimateCost(LlmUsage usage) =>
+      (activeModelPricing ?? (legacyUntilMs == null ? legacyPricing : null))
+          ?.calculateCost(
+            usage.promptTokens,
+            usage.cachedTokens,
+            usage.completionTokens,
+          );
+
+  // The legacy numeric column has no currency tag. Never write CNY as USD.
+  double? ledgerEstimate(LlmUsage usage) =>
+      activeModelPricing?.currency == PricingCurrency.cny
+      ? null
+      : estimateCost(usage);
+
+  ({
+    PricingCurrency currency,
+    double amount,
+    double savings,
+    ModelPricing? pricing,
+  })?
+  charge(UsageRecord record) {
+    var price = priceFor(record.provider, record.model);
+    if (price == null) {
+      final estimate = record.estimatedCost;
+      if (estimate != null && estimate >= 0 && estimate.isFinite) {
+        return (
+          currency: PricingCurrency.usd,
+          amount: estimate,
+          savings: 0.0,
+          pricing: null,
+        );
+      }
+      if (legacyUntilMs != null &&
+          record.timestamp.millisecondsSinceEpoch >= legacyUntilMs!) {
+        return null;
+      }
+      price = legacyPricing;
     }
-    final inCost = (inputPricePerMillion ?? 0) * usage.promptTokens / 1000000;
-    final outCost =
-        (outputPricePerMillion ?? 0) * usage.completionTokens / 1000000;
-    return inCost + outCost;
+    if (price == null) return null;
+    return (
+      pricing: price,
+      currency: price.currency,
+      amount: price.calculateCost(
+        record.promptTokens,
+        record.cachedTokens,
+        record.completionTokens,
+      ),
+      savings: price.calculateCacheSavings(
+        (record.cachedTokens ?? 0).clamp(
+          0,
+          record.promptTokens < 0 ? 0 : record.promptTokens,
+        ),
+      ),
+    );
+  }
+}
+
+final class AiBudgetGuardrailChecker {
+  const AiBudgetGuardrailChecker(this.ledger, this.budget);
+  final UsageLedger ledger;
+  final AiBudgetConfig budget;
+  Future<void> check(DateTime timestamp, {LlmUsage? accumulated}) async {
+    final now = timestamp.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    final month = DateTime(now.year, now.month);
+    if (budget.guardrailMode == BudgetGuardrailMode.tokens) {
+      for (final (start, end, limit, label) in [
+        (today, tomorrow, budget.dailyTokenLimit, '今日'),
+        (
+          month,
+          DateTime(now.year, now.month + 1),
+          budget.monthlyTokenLimit,
+          '本月',
+        ),
+      ]) {
+        if (limit <= 0) continue;
+        final used =
+            (await ledger.sumRange(start.toUtc(), end.toUtc())).totalTokens +
+            (accumulated?.totalTokens ?? 0);
+        if (used >= limit) {
+          throw LlmBudgetExceededException(
+            '$label Token 用量已达上限（$used / $limit）',
+          );
+        }
+      }
+      return;
+    }
+    final price = budget.activeModelPricing;
+    if (price == null ||
+        price.isFree ||
+        (budget.dailyCostLimit <= 0 && budget.monthlyCostLimit <= 0)) {
+      return;
+    }
+    final pending = accumulated == null
+        ? 0.0
+        : budget.estimateCost(accumulated)!;
+    var dayCost = pending, monthCost = pending;
+    final records = await ledger.exportRecords(
+      fromInclusive: (budget.monthlyCostLimit > 0 ? month : today).toUtc(),
+      toExclusive: tomorrow.toUtc(),
+    );
+    for (final r in records) {
+      if (r.timestamp.isBefore(month) || !r.timestamp.isBefore(tomorrow)) {
+        continue;
+      }
+      final charge = budget.charge(r);
+      if (charge == null || charge.currency != price.currency) continue;
+      if (!r.timestamp.isBefore(today)) dayCost += charge.amount;
+      monthCost += charge.amount;
+    }
+    final format = price.currency.formatAmount;
+    for (final (used, limit, label) in [
+      (dayCost, budget.dailyCostLimit, '今日'),
+      (monthCost, budget.monthlyCostLimit, '本月'),
+    ]) {
+      if (limit > 0 && used >= limit * (1 - 1e-12)) {
+        throw LlmBudgetExceededException(
+          '$label AI 费用已达上限（${format(used)} / ${format(limit)}）',
+        );
+      }
+    }
   }
 }
 

@@ -391,6 +391,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
     required this.selected,
     required this.onChanged,
     super.key,
+    this.activeColor,
     this.compact = false,
     this.maxLabelLines = 1,
   });
@@ -398,6 +399,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
   final List<EditorialSegment<T>> segments;
   final T selected;
   final ValueChanged<T> onChanged;
+  final Color? activeColor;
   final bool compact;
   final int maxLabelLines;
 
@@ -475,7 +477,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                                   seg.icon,
                                   size: compact ? 12 : 13.5,
                                   color: seg.value == selected
-                                      ? tokens.inkPrimary
+                                      ? (activeColor ?? tokens.inkPrimary)
                                       : tokens.inkMuted,
                                 ),
                                 const SizedBox(width: 4),
@@ -492,7 +494,7 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                                         ? FontWeight.w600
                                         : FontWeight.w500,
                                     color: seg.value == selected
-                                        ? tokens.inkPrimary
+                                        ? (activeColor ?? tokens.inkPrimary)
                                         : tokens.inkSecondary,
                                   ),
                                 ),

@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
 > 状态：M2 & v3.0 & v5.4 & v6.0 AI 日报「总编金字塔混排简报 + 昨日手账/真结局/实据补看 + 半自动做梦记忆与破茧」+ 6 工具 VFS/SQL/Shell 统一架构 + Run 级全链路调试追踪已规格化并实现
-> 核对日期：2026-12-15
+> 核对日期：2026-12-16
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -17,15 +17,39 @@
 | 增速算法与旧热帖雷达兼容 | [`hot_radar_service.dart`](../../packages/ai_core/lib/src/hot_radar_service.dart) | `hot_radar_service_test.dart` |
 | 追平卡模型、窗口计算、校验器与「追平 + 日终回顾」管线（`DailyCatchupPayload` / `CatchupCard` / `DayRecap` / `validateCatchupCardOutput` / `ForumResearchAgent.runDailyCatchup` / `runDayRecap`） | [`daily_catchup.dart`](../../packages/ai_core/lib/src/daily_catchup.dart)、[`daily_catchup_validator.dart`](../../packages/ai_core/lib/src/daily_catchup_validator.dart)、[`daily_catchup_pipeline.dart`](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) | `packages/ai_core/test/daily_catchup_test.dart`、`daily_catchup_validator_test.dart`、`daily_catchup_pipeline_test.dart` |
 | Drift AI 存储与用量账本 / CSV 导出 | [`ai_stores.dart`](../../packages/forum_store/lib/src/ai_stores.dart) | `packages/forum_store/test/ai_stores_test.dart` |
-| 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与估值节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
+| 纯 Dart AI 用量统计聚合引擎（`UsageAnalyticsAggregator` / `UsageAnalyticsSnapshot`：今日/近 7 天/本月分桶、14 日堆叠序列、Prompt Cache 命中率与分币种节省、按功能与按模型分组） | [`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `packages/ai_core/test/usage_analytics_test.dart` |
 | 统一 AI-Native 情报研究引擎与活档案模型（`ForumResearchAgent`、`LivingArtifact`、今日多期独立轨迹增量、历史日条件个人回顾、AI 搜索纯本地/含全站双模式与多轮续接、成员档案 AI 人物画像与多轮追问、Obsidian Markdown 导出） | [`forum_research_agent.dart`](../../packages/ai_core/lib/src/forum_research_agent.dart)、[`living_artifact.dart`](../../packages/ai_core/lib/src/living_artifact.dart) | `packages/ai_core/test/forum_research_agent_test.dart` |
 | 外部 AI 接力打包与剪贴板回流识别（`ExternalHandoffBuilder` / `ExternalReplyDetector` / `normalizeFloorCitations`：10,000 字自动双轨分流、单帖/单楼打包、15 分钟窗口识别与 `[#n]`/`#n`/`n楼`/`第n楼` 归一化为 `[n]`） | [`external_handoff.dart`](../../packages/ai_core/lib/src/external_handoff.dart) | `packages/ai_core/test/external_handoff_test.dart` |
+
+## 原生币种单价、用量和护栏
+
+| 行为 | 实现 | 验证 |
+|---|---|---|
+| 端点元数据、价格对象、目录匹配、双向互译 | [OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart)、[model_pricing.dart](../../packages/ai_core/lib/src/model_pricing.dart) | [价格与目录](../../packages/ai_core/test/model_pricing_test.dart) |
+| 同币种预算、兼容旧记录、独立聚合 | [AiBudgetConfig、AiBudgetGuardrailChecker](../../packages/ai_core/lib/src/stores.dart)、[UsageAnalyticsAggregator](../../packages/ai_core/lib/src/usage_analytics.dart) | [窗口与币种](../../packages/ai_core/test/usage_analytics_test.dart)、[护栏](../../packages/ai_core/test/model_pricing_test.dart) |
+
+**报价来源。** 无内置价格快照。localhost、127.0.0.1、IPv6 回环及 Ollama 预设按零价处理。云端按锁定报价、端点原价、手动同步的目录依次解析，未命中保持未知。单价获取不使用网页检索或大模型。
+
+- L1 仅在拉取模型时从同一个 GET 的原始 data 读取 id、context_length 和 pricing。prompt、input_cache_read、completion 为 USD 每 Token 单价，乘一百万。缺输入或输出、负值、非有限数不作为有效报价。旧 listModels 投影为 ID 列表。
+- L2 仅在点击“更新价格目录”时由 [ModelsDevPricingClient](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 请求 https://models.dev/api.json。主源失败时按下述规则回退。独立 Isolate 解码，保留提供方、端点主机、模型 ID、USD 每百万输入、缓存读取、输出和上下文。按端点或提供方匹配，先精确 ID，再去日期、去厂商前缀、尝试别名。跨提供方的模糊结果有歧义时不猜。失败或取消保留上次可用目录。
+
+手动修改单价或币种即锁定。重置恢复最近的端点报价，缺失时回退目录。没有倍率、缓存写入或缓存输出计价。旧版已采纳的 aiVerified 报价保留原生币种、三项单价、来源与锁定状态。AiFeature.priceLookup 仅用于识别历史账本和 CSV 的功能名，保留原有费用归属。
+
+**国内镜像回退（方案 B）。** 主源在 8 秒内未取回完整响应、请求失败、JSON 不可解析或没有有效报价时，按需向 registry.npmmirror.com 请求 @opencode-ai/models 的 latest 元数据，再按版本下载该官方 SDK 的 tgz。每次镜像请求限时 12 秒。只接受 HTTPS 的固定请求地址及受限的 npmmirror CDN 跳转。主源成功或用户取消均不请求备用源。主源、元数据、压缩包和解压内容分别限制为 24 MiB、128 KiB、6 MiB、32 MiB。所有阶段共用 LlmCancelToken，不携带用户密钥、论坛信息和模型名。
+
+在 Isolate 内核对镜像元数据的 SHA-512 摘要、tar 校验和及包名和版本。仅从 dist/snapshot.js 中取 JSON.parse 的字符串字面量和生成时间，解两次 JSON 后复用 providers 解析。禁止加载或执行 JavaScript、落盘解包和内置价格表。镜像摘要校验用于检出不一致，信任边界仍包括镜像服务。主源与镜像同属 modelsDev 报价，继续使用 USD。两者都不可用时保留缓存和锁定项。[离线回退、错误和取消测试](../../packages/ai_core/test/models_dev_pricing_client_test.dart)
+
+**账本口径。** 对每条 UsageRecord 先查归一化端点与模型，旧 provider 预设名可回退。不按当前激活模型批量重估。缓存量夹在零与输入量之间。费用等于未缓存输入、缓存读取、输出（含思考）分别乘对应单价后求和，再除一百万。缓存读价缺省等于输入价，省钱为两价之差乘缓存量再除一百万。未查到报价时先读原记录 estimatedCost（USD），再按旧全局 USD 单价补历史记录。旧字段没有币种，禁止写入人民币金额。此次变更不修改 Drift 表或 UsageLedger 接口。
+
+**预算与统计。** [直连](../../packages/ai_core/lib/src/editorial_request.dart)、[Agent](../../packages/ai_core/lib/src/genkit_agent.dart)、[单帖](../../packages/ai_core/lib/src/thread_summary_service.dart)、[雷达](../../packages/ai_core/lib/src/hot_radar_service.dart) 共用 AiBudgetGuardrailChecker。[读图](../../packages/ai_core/lib/src/image_reading_service.dart) 在准备图片前和发起模型请求前经 EditorialRequest 检查。日/月以本地日历为界，查询使用 UTC 左闭右开区间。纯 Dart AiBudgetConfig 兼容默认 Token 模式，使用 sumRange。[应用配置](../../apps/dejavu/lib/core/settings_state.dart) 为云端默认传入金额模式与当前原币最高档月限额。金额模式只用 exportRecords 汇总当前原币，计入 Agent 尚未落账的累计消耗。限额为零表示该周期不限制。达到限额拒绝后续请求。未知价和免费模型不触发金额阻断。
+
+快照、每日、功能、模型均保留原生币种。每日费用按该币种实际费用分段，仅有旧估值时单列。月末预计按所选窗口日均乘本月自然日数。混币时旧单金额字段返回 null。BudgetTranslationHelper 按历史真实占比加权，无历史时取未缓存输入 45%、缓存命中 35%、输出 20%。每 24,000 Token 约折一篇长帖总结，只用于提示，零费率不反推 Token。
 
 ## 关键契约
 - 所有流式与非流式调用支持 `LlmCancelToken`，取消时立即关闭底层 HTTP 连接并抛出 `LlmCancelledException`。
 - 官方 `api.openai.com` 默认发送 `max_completion_tokens`；非官方端点默认 `max_tokens`，仅在精确 400 参数提示下安全单次切换并按实例缓存。
 - 单帖分析支持 4 种结构化视角（`standard` / `debate` / `takeaways` / `trade`），通过「争议与正反方」显式保留少数派与反对意见，避免 AI 摘要陷入平庸共识偏差。
-- `ThreadQaService` 严格受日/月 Token 预算约束、记入 `AiFeature.threadQa` 账本，并在超长帖超出单次上下文窗口时自动按预算安全截断保留首楼与高密度近期楼层，绝不静默丢错或超限崩溃。
+- `ThreadQaService` 严格受日/月金额或 Token 预算约束、记入 `AiFeature.threadQa` 账本，并在超长帖超出单次上下文窗口时自动按预算安全截断保留首楼与高密度近期楼层，绝不静默丢错或超限崩溃。
 - 错误日志与异常消息自动脱敏 API Key 与 `Bearer` 凭证。
 
 ## 个人情报与提示词

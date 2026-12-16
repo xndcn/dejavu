@@ -323,8 +323,9 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
           await Future<void>.delayed(const Duration(milliseconds: 40));
         }
       } else {
+        final probeSettings = s.copyWith(llmModel: model);
         provider = deps.createLlmProvider(
-          s.copyWith(llmModel: model),
+          probeSettings,
           featureTag: 'debugProbe',
         );
         if (provider == null) throw StateError('请先启用并配置模型端点');
@@ -332,7 +333,7 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
           provider: provider,
           usageLedger: deps.usageLedger,
           model: model,
-          budget: s.toBudgetConfig(),
+          budget: probeSettings.toBudgetConfig(),
         ).stream(
           deps.adapter.siteId,
           AiFeature.debugProbe,

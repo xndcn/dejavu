@@ -73,3 +73,9 @@
 [双行输入坞](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 采用 `bgCanvas`、`rMd` 和聚焦时的 `accentAi` 细框。指令与底行动作用一根发丝线分隔。窄屏优先保留动作文字、思考深度与发送区。校样和净稿用下划线表示当前视图，新增与删除只在[正文](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart)内分别标注正向与危险语义色，并以删除线区分。原有社区发布栏不添加 AI 操作。
 
 [AiCitationChip](../../packages/dejavu_ui/lib/src/primitives.dart) 的 muted 使用 bgSubtle、borderSubtle、inkMuted，不判断业务读态。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+## 预算和单价
+
+[EditorialSegmentedControl](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 可通过 activeColor 指定选中项文字与图标颜色，未传沿用 inkPrimary。[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 与[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的 AI 分段选中态使用 accentAi，金额和互译使用 metaMono，三格表单按可用宽度和文字缩放换行。
+
+[EditorialButton](../../packages/dejavu_ui/lib/src/primitives.dart) 的 monospace 参数默认关闭，预算预设与带数量的历史入口启用后按 metaMono 排版。

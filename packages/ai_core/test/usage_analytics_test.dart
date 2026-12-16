@@ -43,6 +43,106 @@ class _InMemoryUsageLedger implements UsageLedger {
 }
 
 void main() {
+  test(
+    'independent native buckets, same name on two gateways and USD fallback',
+    () {
+      const now = '2026-11-11T12:00:00';
+      UsageRecord row(String vendor, {double? estimate}) => UsageRecord(
+        timestamp: DateTime.parse(now),
+        provider: vendor,
+        model: 'm',
+        feature: AiFeature.threadSummary,
+        estimatedPromptTokens: 1000000,
+        promptTokens: 1000000,
+        cachedTokens: 500000,
+        completionTokens: 500000,
+        estimatedCost: estimate,
+      );
+      const config = AiBudgetConfig(
+        pricingByModel: {
+          'a|m': ModelPricing(
+            currency: PricingCurrency.cny,
+            inputPerMillion: 2,
+            cacheReadPerMillion: .2,
+            outputPerMillion: 3,
+            source: ModelPricingSource.manual,
+          ),
+          'b|m': ModelPricing(
+            currency: PricingCurrency.usd,
+            inputPerMillion: 4,
+            outputPerMillion: 8,
+            source: ModelPricingSource.modelsDev,
+          ),
+        },
+        inputPricePerMillion: 1,
+        outputPricePerMillion: 6,
+      );
+      final snap = const UsageAnalyticsAggregator().aggregate(
+        [
+          row('A', estimate: 200),
+          row('b'),
+          row('legacy', estimate: 1),
+          row('fallback'),
+        ],
+        range: UsageTimeRange.today,
+        budget: config,
+        now: DateTime.parse(now),
+      );
+      expect(snap.estimatedCost, isNull);
+      expect(snap.cacheSavingsCost, isNull);
+      expect(snap.costByCurrency, {
+        PricingCurrency.usd: 13,
+        PricingCurrency.cny: 2.6,
+      });
+      expect(snap.todayCostByCurrency, snap.costByCurrency);
+      expect(snap.monthCostByCurrency, snap.costByCurrency);
+      expect(snap.dailySeries.last.costByCurrency, snap.costByCurrency);
+      expect(snap.byFeature.first.costByCurrency, snap.costByCurrency);
+      expect(
+        snap.byModel.singleWhere((m) => m.provider == 'A').currency,
+        PricingCurrency.cny,
+      );
+      expect(
+        snap.byModel.singleWhere((m) => m.provider == 'b').estimatedCost,
+        8,
+      );
+      expect(snap.projectedMonthlyCostByCurrency[PricingCurrency.usd], 390);
+      expect(snap.cacheSavingsByCurrency, {
+        PricingCurrency.cny: .9,
+        PricingCurrency.usd: 0,
+      });
+      expect(
+        snap.costByCurrency.formatted(preferred: PricingCurrency.cny),
+        r'¥2.60 + $13.00',
+      );
+    },
+  );
+  test('history wins, otherwise 45/35/20, no inverse for free models', () {
+    const price = ModelPricing(
+      currency: PricingCurrency.usd,
+      inputPerMillion: 4,
+      cacheReadPerMillion: 1,
+      outputPerMillion: 10,
+      source: ModelPricingSource.modelsDev,
+    );
+    final rate = BudgetTranslationHelper(price);
+    expect(rate.costForTokens(1000000), closeTo(4.15, 1e-8));
+    expect(rate.tokensForCost(4.15), 1000000);
+    final real = BudgetTranslationHelper(
+      price,
+      promptTokens: 900,
+      cachedTokens: 500,
+      completionTokens: 100,
+    );
+    expect(real.costForTokens(1000000), closeTo(3.1, 1e-8));
+    expect(real.tokensForCost(3.1), 1000000);
+    expect(real.summariesForTokens(48000), 2);
+    expect(
+      BudgetTranslationHelper(ModelPricing.localFree).tokensForCost(1),
+      isNull,
+    );
+  });
+
   group('UsageAnalyticsAggregator', () {
     const aggregator = UsageAnalyticsAggregator();
     final now = DateTime(2026, 12, 10, 15, 30);
@@ -172,8 +272,8 @@ void main() {
 
         // Cost = (7100 * 2 + 2550 * 8) / 1e6 = (14200 + 20400) / 1e6 = 0.0346
         expect(monthSnap.estimatedCost, closeTo(0.0346, 1e-6));
-        // Cache savings = (3100 * 2 * 0.5) / 1e6 = 0.0031
-        expect(monthSnap.cacheSavingsCost, closeTo(0.0031, 1e-6));
+        // No cache price means full input price.
+        expect(monthSnap.cacheSavingsCost, 0);
         // Projected monthly = 0.0346 / 10 * 31
         expect(monthSnap.projectedMonthlyCost, closeTo(0.0346 / 10 * 31, 1e-6));
 

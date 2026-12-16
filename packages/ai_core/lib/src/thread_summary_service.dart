@@ -191,7 +191,10 @@ class ThreadSummaryService {
     final canIncremental =
         compatible && highestSortKey > existing.coveredUntilSortKey;
 
-    final calibration = await usageLedger.calibrationFactor(provider.id, model);
+    final calibration = await usageLedger.calibrationFactor(
+      budget.ledgerProvider ?? provider.id,
+      model,
+    );
     final estimator = TokenEstimator(calibrationFactor: calibration);
     final inputBudget = TokenEstimator.availableInputBudget(
       contextWindow: budget.contextWindow,
@@ -914,14 +917,14 @@ class ThreadSummaryService {
       await usageLedger.record(
         UsageRecord(
           timestamp: _clock(),
-          provider: provider.id,
+          provider: budget.ledgerProvider ?? provider.id,
           model: model,
           feature: AiFeature.threadSummary,
           estimatedPromptTokens: estimatedPrompt,
           promptTokens: actualUsage.promptTokens,
           completionTokens: actualUsage.completionTokens,
           cachedTokens: actualUsage.cachedTokens,
-          estimatedCost: budget.estimateCost(actualUsage),
+          estimatedCost: budget.ledgerEstimate(actualUsage),
         ),
       );
     }
@@ -946,31 +949,8 @@ class ThreadSummaryService {
     return (text: buffer.toString(), usage: finalUsage);
   }
 
-  Future<void> _checkBudgets() async {
-    final now = _clock();
-    if (budget.dailyTokenLimit > 0) {
-      final dayStart = DateTime.utc(now.year, now.month, now.day);
-      final dayUsage = await usageLedger.sumRange(
-        dayStart,
-        dayStart.add(const Duration(days: 1)),
-      );
-      if (dayUsage.totalTokens >= budget.dailyTokenLimit) {
-        throw LlmBudgetExceededException(
-          '今日 Token 用量已达上限（${dayUsage.totalTokens} / ${budget.dailyTokenLimit}）',
-        );
-      }
-    }
-    if (budget.monthlyTokenLimit > 0) {
-      final monthStart = DateTime.utc(now.year, now.month, 1);
-      final nextMonth = DateTime.utc(now.year, now.month + 1, 1);
-      final monthUsage = await usageLedger.sumRange(monthStart, nextMonth);
-      if (monthUsage.totalTokens >= budget.monthlyTokenLimit) {
-        throw LlmBudgetExceededException(
-          '本月 Token 用量已达上限（${monthUsage.totalTokens} / ${budget.monthlyTokenLimit}）',
-        );
-      }
-    }
-  }
+  Future<void> _checkBudgets() =>
+      AiBudgetGuardrailChecker(usageLedger, budget).check(_clock());
 
   static List<LlmMessage> _buildSingleMessages({
     required String title,

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -134,7 +135,16 @@ typedef LlmProviderBuilder = LlmProvider? Function(AppSettings settings);
 bool tradeExtensionPreference(SharedPreferences prefs) =>
     prefs.getBool('tradeExtensionEnabled') ?? true;
 
+extension MonthlyBudgetPresets on PricingCurrency {
+  List<int> get monthlyBudgets => switch (this) {
+    PricingCurrency.usd => const [2, 5, 15],
+    PricingCurrency.cny => const [10, 30, 80],
+  };
+}
+
 class AppSettings {
+  static const defaultDailyTokens = 300000;
+  static const defaultMonthlyTokens = 5000000;
   static const minimumOutputTokens = 200;
   static int maximumOutputTokens(int contextWindow) =>
       TokenEstimator.maximumOutputForWindow(
@@ -172,8 +182,15 @@ class AppSettings {
     this.negotiatedProtocols = const <String, LlmResolvedProtocol>{},
     this.contextWindow = 128000,
     this.maxOutputTokens = AiBudgetConfig.defaultMaxOutputTokens,
-    this.dailyTokenLimit = 300000,
-    this.monthlyTokenLimit = 5000000,
+    this.dailyTokenLimit = defaultDailyTokens,
+    this.monthlyTokenLimit = defaultMonthlyTokens,
+    BudgetGuardrailMode? budgetGuardrailMode,
+    this.dailyCostLimit = 0,
+    double? monthlyCostLimit,
+    this.modelPricingOverrides = const {},
+    this.endpointPricing = const {},
+    this.modelsDevCatalogCache,
+    this.legacyUntilMs,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
     this.webSearchMode = AiWebSearchMode.auto,
@@ -186,7 +203,8 @@ class AppSettings {
     this.apiKey = '',
     this.secretFallbackMode = SecretFallbackMode.secure,
     this.secureStorageFailed = false,
-  });
+  }) : _guardrailMode = budgetGuardrailMode,
+       _monthlyCostLimit = monthlyCostLimit;
 
   final DejavuThemePreference themePreference;
   final double bodyFontSize;
@@ -228,6 +246,31 @@ class AppSettings {
   final int maxOutputTokens;
   final int dailyTokenLimit;
   final int monthlyTokenLimit;
+  final BudgetGuardrailMode? _guardrailMode;
+  final double dailyCostLimit;
+  final double? _monthlyCostLimit;
+
+  // Older connection saves also wrote the default Token limits.
+  BudgetGuardrailMode get budgetGuardrailMode {
+    if (_guardrailMode != null) return _guardrailMode;
+    if (dailyTokenLimit != defaultDailyTokens ||
+        monthlyTokenLimit != defaultMonthlyTokens ||
+        isLocalFreeEndpoint(llmBaseUrl, providerId: llmPresetId)) {
+      return BudgetGuardrailMode.tokens;
+    }
+    return BudgetGuardrailMode.cost;
+  }
+
+  // A missing limit follows the model. An explicit zero means unlimited.
+  double get monthlyCostLimit =>
+      _monthlyCostLimit ??
+      (activeModelPricing?.currency ?? PricingCurrency.usd).monthlyBudgets.last
+          .toDouble();
+
+  final Map<String, ModelPricing> modelPricingOverrides;
+  final Map<String, ModelPricing> endpointPricing;
+  final ModelsDevCatalog? modelsDevCatalogCache;
+  final int? legacyUntilMs;
   final double? inputPricePerMillion;
   final double? outputPricePerMillion;
   final AiWebSearchMode webSearchMode;
@@ -283,14 +326,73 @@ class AppSettings {
     return List<Board>.unmodifiable(resolved);
   }
 
-  AiBudgetConfig toBudgetConfig() => AiBudgetConfig(
-    contextWindow: contextWindow,
-    maxOutputTokens: maxOutputTokens,
-    dailyTokenLimit: dailyTokenLimit,
-    monthlyTokenLimit: monthlyTokenLimit,
-    inputPricePerMillion: inputPricePerMillion,
-    outputPricePerMillion: outputPricePerMillion,
-  );
+  int? get modelsDevSyncedAtMs => modelsDevCatalogCache?.syncedAtMs;
+
+  String get ledgerProviderId {
+    if (llmPresetId == 'ollama') return 'ollama';
+    final url = normalizePricingEndpoint(llmBaseUrl);
+    return url.isEmpty ? llmPresetId : url;
+  }
+
+  ModelPricing? pricingFor(
+    String endpoint,
+    String model, {
+    String? providerId,
+  }) {
+    if (isLocalFreeEndpoint(endpoint, providerId: providerId)) {
+      return ModelPricing.localFree;
+    }
+    final key = modelPricingKey(endpoint, model);
+    return modelPricingOverrides[key] ??
+        endpointPricing[key] ??
+        modelsDevCatalogCache?.match(
+          baseUrl: endpoint,
+          providerId: providerId,
+          modelId: model,
+        );
+  }
+
+  ModelPricing? get activeModelPricing =>
+      pricingFor(llmBaseUrl, llmModel, providerId: llmPresetId);
+
+  AiBudgetConfig toBudgetConfig() {
+    final prices = {...endpointPricing, ...modelPricingOverrides};
+    // Pre-upgrade rows use a preset id. New rows retain the normalized endpoint.
+    final aliases = {
+      for (final p in LlmEndpointPreset.all)
+        if (p.baseUrl.isNotEmpty) normalizePricingEndpoint(p.baseUrl): p.id,
+    };
+    for (final key in prices.keys.toList()) {
+      final parts = key.split('|');
+      final alias = aliases[parts.first];
+      if (alias != null) {
+        prices.putIfAbsent(
+          modelPricingKey(alias, parts.last),
+          () => prices[key]!,
+        );
+      }
+    }
+    final active = activeModelPricing;
+    if (active != null) {
+      prices[modelPricingKey(ledgerProviderId, llmModel)] = active;
+    }
+    return AiBudgetConfig(
+      ledgerProvider: ledgerProviderId,
+      activeModelPricing: active,
+      pricingByModel: prices,
+      catalog: modelsDevCatalogCache,
+      legacyUntilMs: legacyUntilMs,
+      guardrailMode: budgetGuardrailMode,
+      dailyCostLimit: dailyCostLimit,
+      monthlyCostLimit: monthlyCostLimit,
+      contextWindow: contextWindow,
+      maxOutputTokens: maxOutputTokens,
+      dailyTokenLimit: dailyTokenLimit,
+      monthlyTokenLimit: monthlyTokenLimit,
+      inputPricePerMillion: inputPricePerMillion,
+      outputPricePerMillion: outputPricePerMillion,
+    );
+  }
 
   AiWebSearchConfig toWebSearchConfig({bool? sessionEnabled}) =>
       AiWebSearchConfig(
@@ -332,6 +434,13 @@ class AppSettings {
     int? maxOutputTokens,
     int? dailyTokenLimit,
     int? monthlyTokenLimit,
+    BudgetGuardrailMode? budgetGuardrailMode,
+    double? dailyCostLimit,
+    double? monthlyCostLimit,
+    Map<String, ModelPricing>? modelPricingOverrides,
+    Map<String, ModelPricing>? endpointPricing,
+    ModelsDevCatalog? modelsDevCatalogCache,
+    int? legacyUntilMs,
     double? inputPricePerMillion,
     bool clearInputPrice = false,
     double? outputPricePerMillion,
@@ -388,6 +497,15 @@ class AppSettings {
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
       dailyTokenLimit: dailyTokenLimit ?? this.dailyTokenLimit,
       monthlyTokenLimit: monthlyTokenLimit ?? this.monthlyTokenLimit,
+      budgetGuardrailMode: budgetGuardrailMode ?? _guardrailMode,
+      dailyCostLimit: dailyCostLimit ?? this.dailyCostLimit,
+      monthlyCostLimit: monthlyCostLimit ?? _monthlyCostLimit,
+      modelPricingOverrides:
+          modelPricingOverrides ?? this.modelPricingOverrides,
+      endpointPricing: endpointPricing ?? this.endpointPricing,
+      modelsDevCatalogCache:
+          modelsDevCatalogCache ?? this.modelsDevCatalogCache,
+      legacyUntilMs: legacyUntilMs ?? this.legacyUntilMs,
       inputPricePerMillion: clearInputPrice
           ? null
           : (inputPricePerMillion ?? this.inputPricePerMillion),
@@ -634,7 +752,151 @@ class AppSettingsController extends Notifier<AppSettings> {
     };
   }
 
+  Map<String, ModelPricing> _readPrices(String name) {
+    final prices = <String, ModelPricing>{};
+    try {
+      final data =
+          jsonDecode(prefs.getString(name) ?? '{}') as Map<String, dynamic>;
+      for (final e in data.entries) {
+        try {
+          prices[e.key] = ModelPricing.fromJson(
+            e.value as Map<String, dynamic>,
+          );
+        } catch (_) {
+          continue;
+        }
+      }
+    } catch (_) {
+      return {};
+    }
+    return prices;
+  }
+
+  ModelsDevCatalog? _readCatalog() {
+    final data = prefs.getString('modelsDevCatalogCache');
+    final time = prefs.getInt('modelsDevSyncedAtMs');
+    if (data == null) return null;
+    try {
+      final payload = jsonDecode(data) as Map<String, dynamic>;
+      final stamp = payload['syncedAtMs'] as int? ?? time;
+      if (stamp == null) return null;
+      return ModelsDevCatalog.fromCache(payload, stamp);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveCatalog(ModelsDevCatalog catalog) async {
+    final raw = jsonEncode(catalog.toCache());
+    // The payload includes its timestamp. Older clients read the second key.
+    if (!await prefs.setString('modelsDevCatalogCache', raw)) {
+      throw const LlmOtherException('价格目录保存失败');
+    }
+    if (ref.mounted) state = state.copyWith(modelsDevCatalogCache: catalog);
+    await prefs.setInt('modelsDevSyncedAtMs', catalog.syncedAtMs);
+  }
+
+  Future<void> saveEndpointPrices(
+    String baseUrl,
+    Map<String, ModelPricing> entries,
+  ) async {
+    if (entries.isEmpty) return;
+    // Store a second quote only while a lock hides the native price.
+    final native = {...state.endpointPricing};
+    final prices = {...state.modelPricingOverrides};
+    for (final entry in entries.entries) {
+      final key = modelPricingKey(baseUrl, entry.key);
+      if (prices[key]?.locked == true) {
+        native[key] = entry.value;
+      } else {
+        prices[key] = entry.value;
+      }
+    }
+    state = state.copyWith(
+      endpointPricing: native,
+      modelPricingOverrides: prices,
+    );
+    await Future.wait([
+      prefs.setString('endpointPricing', jsonEncode(native)),
+      prefs.setString('modelPricingOverrides', jsonEncode(prices)),
+    ]);
+  }
+
+  Future<void> setModelPricing(
+    String endpoint,
+    String model,
+    ModelPricing? price,
+  ) async {
+    if (model.trim().isEmpty || endpoint.trim().isEmpty) return;
+    final key = modelPricingKey(endpoint, model);
+    final prices = {...state.modelPricingOverrides};
+    final native = {...state.endpointPricing};
+    final old = prices[key];
+    if (price == null) {
+      prices.remove(key);
+      if (native.containsKey(key)) prices[key] = native.remove(key)!;
+    } else {
+      if (old?.source == ModelPricingSource.endpointNative) native[key] = old!;
+      prices[key] = price.withLock();
+    }
+    state = state.copyWith(
+      modelPricingOverrides: prices,
+      endpointPricing: native,
+    );
+    await Future.wait([
+      prefs.setString('modelPricingOverrides', jsonEncode(prices)),
+      prefs.setString('endpointPricing', jsonEncode(native)),
+    ]);
+  }
+
+  Future<void> setGuardrails({
+    BudgetGuardrailMode? mode,
+    double? dailyCost,
+    double? monthlyCost,
+    int? dailyTokens,
+    int? monthlyTokens,
+  }) async {
+    state = state.copyWith(
+      budgetGuardrailMode: mode,
+      dailyCostLimit: dailyCost,
+      monthlyCostLimit: monthlyCost,
+      dailyTokenLimit: dailyTokens,
+      monthlyTokenLimit: monthlyTokens,
+    );
+    await Future.wait([
+      if (mode != null) prefs.setString('budgetGuardrailMode', mode.name),
+      if (dailyCost != null) prefs.setDouble('dailyCostLimit', dailyCost),
+      if (monthlyCost != null) prefs.setDouble('monthlyCostLimit', monthlyCost),
+      if (dailyTokens != null) prefs.setInt('dailyTokenLimit', dailyTokens),
+      if (monthlyTokens != null)
+        prefs.setInt('monthlyTokenLimit', monthlyTokens),
+    ]);
+  }
+
   AppSettings _loadSync() {
+    final prices = _readPrices('modelPricingOverrides');
+    var cutoff = prefs.getInt('legacyPricingUntilMs');
+    if (cutoff == null &&
+        (prefs.containsKey('inputPricePerMillion') ||
+            prefs.containsKey('outputPricePerMillion'))) {
+      cutoff = _clock().millisecondsSinceEpoch;
+      final model = prefs.getString('llmModel') ?? '';
+      final url = prefs.getString('llmBaseUrl') ?? 'https://api.openai.com/v1';
+      if (model.isNotEmpty && !isLocalFreeEndpoint(url)) {
+        prices.putIfAbsent(
+          modelPricingKey(url, model),
+          () => ModelPricing(
+            currency: PricingCurrency.usd,
+            inputPerMillion: prefs.getDouble('inputPricePerMillion') ?? 0,
+            outputPerMillion: prefs.getDouble('outputPricePerMillion') ?? 0,
+            source: ModelPricingSource.manual,
+            locked: true,
+          ),
+        );
+        unawaited(prefs.setString('modelPricingOverrides', jsonEncode(prices)));
+      }
+      unawaited(prefs.setInt('legacyPricingUntilMs', cutoff));
+    }
     final themePref = parseThemePreference(prefs.getString('themePreference'));
     final mode =
         SecretFallbackMode.values
@@ -707,8 +969,21 @@ class AppSettingsController extends Notifier<AppSettings> {
                 AppSettings.minimumOutputTokens,
                 AppSettings.maximumOutputTokens(contextWindow),
               ),
-      dailyTokenLimit: prefs.getInt('dailyTokenLimit') ?? 300000,
-      monthlyTokenLimit: prefs.getInt('monthlyTokenLimit') ?? 5000000,
+      legacyUntilMs: cutoff,
+      modelPricingOverrides: prices,
+      endpointPricing: _readPrices('endpointPricing'),
+      modelsDevCatalogCache: _readCatalog(),
+      budgetGuardrailMode: switch (prefs.getString('budgetGuardrailMode')) {
+        'cost' => BudgetGuardrailMode.cost,
+        'tokens' => BudgetGuardrailMode.tokens,
+        _ => null,
+      },
+      dailyCostLimit: prefs.getDouble('dailyCostLimit') ?? 0,
+      monthlyCostLimit: prefs.getDouble('monthlyCostLimit'),
+      dailyTokenLimit:
+          prefs.getInt('dailyTokenLimit') ?? AppSettings.defaultDailyTokens,
+      monthlyTokenLimit:
+          prefs.getInt('monthlyTokenLimit') ?? AppSettings.defaultMonthlyTokens,
       inputPricePerMillion: prefs.getDouble('inputPricePerMillion'),
       outputPricePerMillion: prefs.getDouble('outputPricePerMillion'),
       webSearchMode: AiWebSearchMode.values.firstWhere(

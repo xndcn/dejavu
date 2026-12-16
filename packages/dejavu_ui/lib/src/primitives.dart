@@ -310,13 +310,14 @@ class EditorialButton extends StatelessWidget {
     this.icon,
     this.variant = EditorialButtonVariant.primary,
     this.compact = false,
+    this.monospace = false,
   });
 
   final String label;
   final VoidCallback? onPressed;
   final IconData? icon;
   final EditorialButtonVariant variant;
-  final bool compact;
+  final bool compact, monospace;
 
   @override
   Widget build(BuildContext context) {
@@ -394,11 +395,12 @@ class EditorialButton extends StatelessWidget {
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: type.uiLabel.copyWith(
-                        color: fg,
-                        fontSize: compact ? 12 : 13,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: (monospace ? type.metaMono : type.uiLabel)
+                          .copyWith(
+                            color: fg,
+                            fontSize: compact ? 12 : 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                     ),
                   ),
                 ],

@@ -1,6 +1,23 @@
 import 'dart:math' as math;
 
 import 'stores.dart';
+import 'model_pricing.dart';
+
+typedef CurrencyAmounts = Map<PricingCurrency, double>;
+
+extension CurrencyTotals on CurrencyAmounts {
+  double? get singleAmount => length == 1 ? values.single : null;
+  String formatted({PricingCurrency? preferred}) => [
+    if (preferred != null && containsKey(preferred))
+      preferred.formatAmount(this[preferred]!),
+    for (final e in entries)
+      if (e.key != preferred) e.key.formatAmount(e.value),
+  ].join(' + ');
+}
+
+void _add(CurrencyAmounts amounts, PricingCurrency currency, double value) {
+  amounts[currency] = (amounts[currency] ?? 0) + value;
+}
 
 /// Time window selector for the AI Usage Analytics & Budget Ledger.
 enum UsageTimeRange { today, last7Days, thisMonth }
@@ -13,7 +30,15 @@ final class DailyUsagePoint {
     required this.cachedTokens,
     required this.completionTokens,
     required this.requestCount,
+    this.costByCurrency = const {},
+    this.costSegments = const {},
   });
+  final CurrencyAmounts costByCurrency;
+  final Map<
+    PricingCurrency,
+    ({double input, double cached, double output, double legacy})
+  >
+  costSegments;
 
   final String dateKey;
   final int uncachedPromptTokens;
@@ -35,7 +60,9 @@ final class FeatureUsageBreakdown {
     required this.requestCount,
     required this.share,
     this.estimatedCost,
+    this.costByCurrency = const {},
   });
+  final CurrencyAmounts costByCurrency;
 
   final AiFeature feature;
   final int promptTokens;
@@ -62,8 +89,9 @@ final class ModelUsageBreakdown {
     required this.requestCount,
     required this.share,
     this.estimatedCost,
+    this.currency,
   });
-
+  final PricingCurrency? currency;
   final String provider;
   final String model;
   final int promptTokens;
@@ -79,6 +107,7 @@ final class ModelUsageBreakdown {
 /// Complete analytics snapshot computed purely in Dart from [UsageLedger] records.
 final class UsageAnalyticsSnapshot {
   const UsageAnalyticsSnapshot({
+    this.unpricedRequestCount = 0,
     required this.range,
     required this.totalTokens,
     required this.promptTokens,
@@ -97,9 +126,22 @@ final class UsageAnalyticsSnapshot {
     required this.dailySeries,
     required this.byFeature,
     required this.byModel,
+    this.costByCurrency = const {},
+    this.todayCostByCurrency = const {},
+    this.monthCostByCurrency = const {},
+    this.cacheSavingsByCurrency = const {},
+    this.projectedMonthlyCostByCurrency = const {},
+    this.dailyAverageByCurrency = const {},
   });
+  final CurrencyAmounts costByCurrency;
+  final CurrencyAmounts todayCostByCurrency;
+  final CurrencyAmounts monthCostByCurrency;
+  final CurrencyAmounts cacheSavingsByCurrency;
+  final CurrencyAmounts projectedMonthlyCostByCurrency;
+  final CurrencyAmounts dailyAverageByCurrency;
 
   final UsageTimeRange range;
+  final int unpricedRequestCount;
   final int totalTokens;
   final int promptTokens;
   final int uncachedPromptTokens;
@@ -122,15 +164,9 @@ final class UsageAnalyticsSnapshot {
 /// Pure Dart aggregator computing [UsageAnalyticsSnapshot] directly from
 /// [UsageLedger.exportRecords], keeping [UsageLedger] mocks and Drift schema untouched.
 final class UsageAnalyticsAggregator {
-  const UsageAnalyticsAggregator({
-    this.dailySeriesDays = 14,
-    this.cachedInputDiscountRatio = 0.5,
-  });
+  const UsageAnalyticsAggregator({this.dailySeriesDays = 14});
 
   final int dailySeriesDays;
-
-  /// Conservative discount fraction applied when estimating savings from cached prompt tokens.
-  final double cachedInputDiscountRatio;
 
   static String formatLocalDateKey(DateTime dt) {
     final local = dt.isUtc ? dt.toLocal() : dt;
@@ -196,17 +232,19 @@ final class UsageAnalyticsAggregator {
       UsageTimeRange.thisMonth => math.max(1, today.day),
     };
 
-    final hasPricing =
-        budget.inputPricePerMillion != null ||
-        budget.outputPricePerMillion != null;
-    final inPrice = budget.inputPricePerMillion ?? 0.0;
-    final outPrice = budget.outputPricePerMillion ?? 0.0;
-
-    double? computeCost(int prompt, int completion) {
-      if (!hasPricing) return null;
-      return (prompt * inPrice + completion * outPrice) / 1000000.0;
-    }
-
+    final costs = <PricingCurrency, double>{};
+    final saved = <PricingCurrency, double>{};
+    final dayCosts = <PricingCurrency, double>{};
+    final monthCosts = <PricingCurrency, double>{};
+    final segments =
+        <
+          String,
+          Map<
+            PricingCurrency,
+            ({double input, double cached, double output, double legacy})
+          >
+        >{};
+    final dailyCosts = <String, CurrencyAmounts>{};
     var todayTokens = 0;
     var monthTokens = 0;
 
@@ -215,6 +253,7 @@ final class UsageAnalyticsAggregator {
     var completionTokens = 0;
     var cachedTokens = 0;
     var requestCount = 0;
+    var unpriced = 0;
     var hasCachedTokenTelemetry = false;
 
     final dailyUncached = <String, int>{};
@@ -238,6 +277,33 @@ final class UsageAnalyticsAggregator {
       final uncached = p - cached;
       final total = p + c;
 
+      final charge = budget.charge(rec);
+      if (charge != null) {
+        final (:currency, :amount, :savings, :pricing) = charge;
+        if (!localTs.isBefore(today)) _add(dayCosts, currency, amount);
+        if (!localTs.isBefore(monthStart)) _add(monthCosts, currency, amount);
+        if (!localTs.isBefore(seriesStart)) {
+          final key = formatLocalDateKey(localTs);
+          final group = segments.putIfAbsent(key, () => {});
+          final old = group[currency];
+          group[currency] = (
+            input:
+                (old?.input ?? 0) +
+                uncached * (pricing?.inputPerMillion ?? 0) / 1e6,
+            cached:
+                (old?.cached ?? 0) + cached * (pricing?.cacheRate ?? 0) / 1e6,
+            output:
+                (old?.output ?? 0) + c * (pricing?.outputPerMillion ?? 0) / 1e6,
+            legacy: (old?.legacy ?? 0) + (pricing == null ? amount : 0),
+          );
+          _add(dailyCosts.putIfAbsent(key, () => {}), currency, amount);
+        }
+        if (!localTs.isBefore(rangeStart)) {
+          _add(costs, currency, amount);
+          if (cached > 0) _add(saved, currency, savings);
+          _add(featureMap[rec.feature]!.costs, currency, amount);
+        }
+      }
       if (!localTs.isBefore(today)) {
         todayTokens += total;
       }
@@ -258,7 +324,8 @@ final class UsageAnalyticsAggregator {
         completionTokens += c;
         cachedTokens += cached;
         requestCount += 1;
-        if (rawCached != null && rawCached > 0) {
+        if (charge == null) unpriced++;
+        if (rawCached != null) {
           hasCachedTokenTelemetry = true;
         }
 
@@ -273,6 +340,7 @@ final class UsageAnalyticsAggregator {
           modelKey,
           () => _ModelAccumulator(provider: provider, model: model),
         );
+        if (charge != null) _add(acc.costs, charge.currency, charge.amount);
         acc.add(prompt: p, cached: cached, completion: c);
       }
     }
@@ -283,15 +351,8 @@ final class UsageAnalyticsAggregator {
         : totalTokens / requestCount;
     final cacheHitRate = promptTokens == 0 ? 0.0 : cachedTokens / promptTokens;
 
-    final estimatedCost = computeCost(promptTokens, completionTokens);
-    final cacheSavingsCost =
-        (budget.inputPricePerMillion != null && cachedTokens > 0)
-        ? (cachedTokens * inPrice * cachedInputDiscountRatio) / 1000000.0
-        : null;
-    final projectedMonthlyCost = estimatedCost == null
-        ? null
-        : (estimatedCost / elapsedDaysInRange) * daysInMonth;
-
+    final average = costs.map((k, v) => MapEntry(k, v / elapsedDaysInRange));
+    final projected = average.map((k, v) => MapEntry(k, v * daysInMonth));
     final dailySeries = <DailyUsagePoint>[];
     for (var i = 0; i < seriesDays; i++) {
       final day = DateTime(
@@ -303,6 +364,10 @@ final class UsageAnalyticsAggregator {
       dailySeries.add(
         DailyUsagePoint(
           dateKey: key,
+          costSegments: Map.unmodifiable(segments[key] ?? const {}),
+          costByCurrency: Map.unmodifiable(
+            dailyCosts[key] ?? const <PricingCurrency, double>{},
+          ),
           uncachedPromptTokens: dailyUncached[key] ?? 0,
           cachedTokens: dailyCached[key] ?? 0,
           completionTokens: dailyCompletion[key] ?? 0,
@@ -323,10 +388,8 @@ final class UsageAnalyticsAggregator {
               share: totalTokens == 0
                   ? 0.0
                   : entry.value.totalTokens / totalTokens,
-              estimatedCost: computeCost(
-                entry.value.promptTokens,
-                entry.value.completionTokens,
-              ),
+              estimatedCost: entry.value.costs.singleAmount,
+              costByCurrency: Map.unmodifiable(entry.value.costs),
             ),
         ]..sort((a, b) {
           final byTok = b.totalTokens.compareTo(a.totalTokens);
@@ -347,10 +410,8 @@ final class UsageAnalyticsAggregator {
               completionTokens: acc.completionTokens,
               requestCount: acc.requestCount,
               share: totalTokens == 0 ? 0.0 : acc.totalTokens / totalTokens,
-              estimatedCost: computeCost(
-                acc.promptTokens,
-                acc.completionTokens,
-              ),
+              estimatedCost: acc.costs.singleAmount,
+              currency: acc.costs.keys.firstOrNull,
             ),
         ]..sort((a, b) {
           final byTok = b.totalTokens.compareTo(a.totalTokens);
@@ -367,13 +428,20 @@ final class UsageAnalyticsAggregator {
       cachedTokens: cachedTokens,
       requestCount: requestCount,
       avgTokensPerRequest: avgTokensPerRequest,
+      unpricedRequestCount: unpriced,
       hasCachedTokenTelemetry: hasCachedTokenTelemetry,
       cacheHitRate: cacheHitRate,
       todayTokens: todayTokens,
       monthTokens: monthTokens,
-      estimatedCost: estimatedCost,
-      cacheSavingsCost: cacheSavingsCost,
-      projectedMonthlyCost: projectedMonthlyCost,
+      estimatedCost: costs.singleAmount,
+      cacheSavingsCost: saved.singleAmount,
+      projectedMonthlyCost: projected.singleAmount,
+      costByCurrency: Map.unmodifiable(costs),
+      todayCostByCurrency: Map.unmodifiable(dayCosts),
+      monthCostByCurrency: Map.unmodifiable(monthCosts),
+      cacheSavingsByCurrency: Map.unmodifiable(saved),
+      projectedMonthlyCostByCurrency: Map.unmodifiable(projected),
+      dailyAverageByCurrency: Map.unmodifiable(average),
       dailySeries: List<DailyUsagePoint>.unmodifiable(dailySeries),
       byFeature: List<FeatureUsageBreakdown>.unmodifiable(byFeature),
       byModel: List<ModelUsageBreakdown>.unmodifiable(byModel),
@@ -382,6 +450,7 @@ final class UsageAnalyticsAggregator {
 }
 
 final class _UsageAccumulator {
+  final costs = <PricingCurrency, double>{};
   int promptTokens = 0;
   int cachedTokens = 0;
   int completionTokens = 0;

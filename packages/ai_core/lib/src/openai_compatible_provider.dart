@@ -10,6 +10,7 @@ import 'package:openai_dart/openai_dart.dart' as oai;
 
 import 'citations.dart';
 import 'llm_provider.dart';
+import 'model_pricing.dart';
 import 'llm_trace.dart';
 import 'step_ledger.dart';
 import 'structured_schemas.dart';
@@ -2648,23 +2649,57 @@ final class OpenAiCompatibleProvider
   }
 
   @override
-  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async {
+  Future<List<String>> listModels({LlmCancelToken? cancelToken}) async =>
+      List.unmodifiable(
+        (await listModelsWithMetadata(
+          cancelToken: cancelToken,
+        )).map((m) => m.id),
+      );
+
+  Future<List<DiscoveredModelInfo>> listModelsWithMetadata({
+    LlmCancelToken? cancelToken,
+  }) async {
     final trace = _trace('listModels', const [], null);
-    final httpClient = cancelToken == null ? null : _clientFactory();
-    final client = httpClient == null
-        ? _sharedClient
-        : _createOpenAiClient(httpClient: httpClient);
-    final detach = cancelToken?.addListener(() => httpClient?.close());
+    final client = _clientFactory();
     Object? failure;
     try {
-      if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
-      final result = await client.models.list();
-      if (cancelToken?.isCancelled == true) throw const LlmCancelledException();
-      final models = List<String>.unmodifiable(result.data.map((m) => m.id));
-      trace?.add(models.join(', '));
-      return models;
-    } on oai.NotFoundException {
-      return const [];
+      final base = Uri.parse(_baseUrl);
+      final url = base.replace(
+        path: "${base.path.replaceFirst(RegExp(r'/+$'), '')}/models",
+      );
+      final response = await cancellablePricingRequest(
+        cancelToken,
+        () => client
+            .get(
+              url,
+              headers: {
+                if (_apiKey.isNotEmpty) 'Authorization': 'Bearer $_apiKey',
+                'Accept': 'application/json',
+              },
+            )
+            .timeout(_timeout),
+        abort: client.close,
+      );
+      final status = response.statusCode;
+      if (status == 404) return const [];
+      if (status == 401 || status == 403) {
+        throw LlmAuthException('模型端点拒绝了 API Key，请检查密钥。', statusCode: status);
+      }
+      if (status == 429) {
+        throw LlmRateLimitException('请求频繁，请稍后再试', statusCode: status);
+      }
+      if (status != 200) {
+        throw LlmOtherException('获取模型列表失败（HTTP $status）', statusCode: status);
+      }
+      final payload =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+      final models = [
+        for (final row in payload['data'] as List<dynamic>)
+          if (row is Map<String, dynamic> && row['id'] is String)
+            DiscoveredModelInfo.fromJson(row),
+      ];
+      trace?.add(models.map((m) => m.id).join(', '));
+      return List.unmodifiable(models);
     } catch (e) {
       final error = cancelToken?.isCancelled == true
           ? const LlmCancelledException()
@@ -2672,8 +2707,7 @@ final class OpenAiCompatibleProvider
       failure = error;
       throw error;
     } finally {
-      detach?.call();
-      if (httpClient != null) client.close();
+      client.close();
       trace?.finish(failure);
     }
   }

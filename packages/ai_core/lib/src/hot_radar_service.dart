@@ -200,14 +200,14 @@ class HotRadarService {
       UsageRecord(
         timestamp: now,
         siteId: siteId,
-        provider: provider!.id,
+        provider: budget.ledgerProvider ?? provider!.id,
         model: model!,
         feature: AiFeature.hotRadar,
         estimatedPromptTokens: estimatedPrompt,
         promptTokens: actualUsage.promptTokens,
         completionTokens: actualUsage.completionTokens,
         cachedTokens: actualUsage.cachedTokens,
-        estimatedCost: budget.estimateCost(actualUsage),
+        estimatedCost: budget.ledgerEstimate(actualUsage),
       ),
     );
 
@@ -295,21 +295,7 @@ class HotRadarService {
     }
   }
 
-  Future<void> _checkBudgets() async {
-    final ledger = usageLedger;
-    if (ledger == null) return;
-    final now = _clock();
-    if (budget.dailyTokenLimit > 0) {
-      final start = DateTime.utc(now.year, now.month, now.day);
-      final used = await ledger.sumRange(
-        start,
-        start.add(const Duration(days: 1)),
-      );
-      if (used.totalTokens >= budget.dailyTokenLimit) {
-        throw LlmBudgetExceededException(
-          '今日 Token 用量已达上限（${used.totalTokens} / ${budget.dailyTokenLimit}）',
-        );
-      }
-    }
-  }
+  Future<void> _checkBudgets() => usageLedger == null
+      ? Future.value()
+      : AiBudgetGuardrailChecker(usageLedger!, budget).check(_clock());
 }

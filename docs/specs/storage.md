@@ -187,3 +187,9 @@
 - [ForumRepository._writeRead](../../packages/forum_store/lib/src/forum_repository.dart)以站点、本地日期、tid 读取当日行，按来源合并，单笔有效秒数限制 0–7200。active_seconds 分别保留历史总量与日合计。full_seconds 为该日本帖各入口完整阅读增量的 JSON 映射，read_state 镜像最近打开日，跨日重新开始。空串兼容旧时长，空对象表示仅消未读。普通速览写 peek，目录和破茧保留来源，均不增加阅读秒数或 reading_activity。两表用 Drift 类型化 upsert 同事务通知，旧库无日行时按原本地日回退。
 - markPeekRead 比较进入版本与元数据，在事务内保留两张表的完整可空前像和写后行。覆盖不明时只更新读态、最后打开及已见回复数，保留楼层 ID、排序键、末页与末楼。restoreReadSnapshot 按凭据站点、帖号、写入日核对两张写后行，原行不存在则删除，否则逐字段 replace，重复撤销无副作用。新写入冲突拒绝回滚。独立收藏、显式反馈和破茧线索不在撤销范围内。
 - [删除足迹](../../packages/forum_store/lib/src/profile_stats_store.dart)按站点与 tid 清理对应读态、日记录与破茧阅读线索。缓存淘汰不清阅读资产。[事务、迁移、跨日、并发和大批次回归](../../packages/forum_store/test/forum_store_test.dart)
+
+## AI 费用导出
+
+[encodeUsageCsv](../../packages/forum_store/lib/src/ai_stores.dart) 接受可选预算配置。未传配置时保留原始列和历史 USD 估值。传入时逐条使用 AiBudgetConfig.charge 重算 estimated_cost 并追加 currency，未计价行两列留空。账本复用既有 provider 与 model 列，价格与币种不新增 Drift 列。详见[计费契约](ai.md#原生币种单价用量和护栏)。
+
+[CSV 回归](../../packages/forum_store/test/ai_stores_test.dart) 验证原始导出兼容及人民币缓存读价。[v24 断点与 v25 阅读数据迁移测试](../../packages/forum_store/test/forum_store_test.dart) 独立打开、关闭和重开文件库，不与组级内存库同时存活。

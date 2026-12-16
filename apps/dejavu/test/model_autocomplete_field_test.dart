@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
@@ -97,7 +98,9 @@ class _MinimalForumAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
-Future<ProviderContainer> _createTestContainer() async {
+Future<ProviderContainer> _createTestContainer({
+  Future<ModelsDevCatalog> Function(LlmCancelToken, ProgressCallback)? fetch,
+}) async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final prefs = await SharedPreferences.getInstance();
   final db = DejavuDatabase(NativeDatabase.memory());
@@ -137,6 +140,7 @@ Future<ProviderContainer> _createTestContainer() async {
   });
   final container = ProviderContainer(
     overrides: [
+      if (fetch != null) modelsDevClientProvider.overrideWithValue(fetch),
       appDependenciesProvider.overrideWithValue(deps),
       appSettingsProvider.overrideWith(
         () => AppSettingsController(
@@ -152,6 +156,124 @@ Future<ProviderContainer> _createTestContainer() async {
 }
 
 void main() {
+  testWidgets(
+    'manual catalog lights up only quoted rows and shows native / locked source dots',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      var count = 0;
+      final c = await _createTestContainer(
+        fetch: (token, progress) async {
+          count++;
+          return ModelsDevCatalog.fromJson({
+            'openai': {
+              'models': {
+                'sample': {
+                  'cost': {'input': 3, 'output': 15},
+                },
+              },
+            },
+          });
+        },
+      );
+      const url = 'https://api.openai.com/v1';
+      final ctrl = c.read(appSettingsProvider.notifier);
+      const native = ModelPricing(
+        currency: PricingCurrency.usd,
+        inputPerMillion: 2,
+        outputPerMillion: 4,
+        source: ModelPricingSource.endpointNative,
+      );
+      await ctrl.saveEndpointPrices(url, {'native': native});
+      await ctrl.setModelPricing(
+        url,
+        'locked',
+        const ModelPricing(
+          currency: PricingCurrency.cny,
+          inputPerMillion: 6,
+          outputPerMillion: 9,
+          source: ModelPricingSource.manual,
+        ),
+      );
+      final text = TextEditingController();
+      addTearDown(text.dispose);
+      const t = DejavuThemeTokens.xuanPaper;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(t),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(
+                  MediaQuery.sizeOf(context).width < 400 ? 1.5 : 1,
+                ),
+              ),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SizedBox(
+                width: 780,
+                child: Consumer(
+                  builder: (context, ref, _) {
+                    // The production parent also watches settings on refresh.
+                    ref.watch(appSettingsProvider);
+                    return ModelAutocompleteField(
+                      controller: text,
+                      models: const ['sample', 'native', 'locked', 'missing'],
+                      endpoint: url,
+                      providerId: 'openai',
+                      fetchStatus: ModelCatalogFetchStatus.ready,
+                      onFetchModels: () {},
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('settings_model_dropdown')));
+      await tester.pumpAndSettle();
+      Color? dot(String id) =>
+          (tester
+                      .widget<Container>(find.byKey(ValueKey('price_dot_$id')))
+                      .decoration
+                  as BoxDecoration)
+              .color;
+      expect(find.text('目录未更新'), findsOneWidget);
+      expect(count, 0);
+      expect(find.text(r'$3.00 / $15.00'), findsNothing);
+      expect(dot('native'), t.semanticPositive);
+      expect(dot('locked'), t.accentPrimary);
+      await tester.tap(find.text('更新价格目录'), kind: PointerDeviceKind.mouse);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(ModelAutocompleteField.hasActivePopover, isTrue);
+      expect(count, 1);
+      expect(find.text(r'$3.00 / $15.00'), findsOneWidget);
+      expect(dot('sample'), t.accentAi);
+      expect(find.byKey(const ValueKey('price_dot_missing')), findsNothing);
+      expect(find.textContaining('未知'), findsNothing);
+      expect(c.read(appSettingsProvider).modelsDevSyncedAtMs, isNotNull);
+      ModelAutocompleteField.dismissActivePopover();
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(320, 740);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_model_dropdown')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('settings_model_mobile_sheet')),
+        findsOneWidget,
+      );
+      expect(find.text(r'$3.00 / $15.00'), findsOneWidget);
+      expect(find.text('更新价格目录'), findsOneWidget);
+      expect(count, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   group('ModelCatalogMatcher', () {
     test('ranks exact > prefix > boundary > multi-token > subsequence', () {
       const models = <String>[

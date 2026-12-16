@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
 > 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 6 工具切流 + Run 级调试台已实现
-> 核对日期：2026-12-15
+> 核对日期：2026-12-16
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 实现锚点
@@ -13,7 +13,19 @@
 | AI 日报「追平 + 日终回顾」工作台（零网络/零 Token 打开、手动「追平」条与 `EditorialStageProgressCard`、分期追平卡 + 议题折叠、来访游标 `seenUpToMs` 与「上次来访 HH:MM」分隔线、已追平/撤销不改阅读游标、过期/作废/失败/zeroToken 四态、楼层芯片长按预览与跳楼、过去某天冻结回顾与 24h 节律直方图、Expanded `276px`「本期依据」右栏、旧版 Markdown 活版只读折叠兼容、键盘 `R/J/K/Enter/E/Esc`） | [`intelligence_hub_page.dart`](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart)、[`daily_today_view.dart`](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart)、[`daily_catchup_card.dart`](../../apps/dejavu/lib/features/ai_studio/daily_catchup_card.dart)、[`daily_topic_group.dart`](../../apps/dejavu/lib/features/ai_studio/daily_topic_group.dart)、[`daily_recap_view.dart`](../../apps/dejavu/lib/features/ai_studio/daily_recap_view.dart)、[`daily_rail_panel.dart`](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) | `apps/dejavu/test/daily_catchup_hub_test.dart`、`apps/dejavu/test/ai_studio_test.dart`、`apps/dejavu/test/edge_regressions_test.dart` |
 | 「我的」精装个人档案室与方案 C 设置工作台（4D4Y `space.php` 档案、顶部「收藏 / 阅读足迹」单一入口资产卡、GitHub 星期对齐 12/16 周热力图与零长按读数条、昼夜光带 24h 节律直方图；复用主题收藏风格的阅读足迹工作台；关键词瞬时检索 + `2×2` 高频快捷控制带 + 三大工作台入口：模式 3 全画布排印预览与阅读行为双 Tab、AI 引擎/联网与提示词/用量预算三 Tab、本地缓存与账号） | [`settings_page.dart`](../../apps/dejavu/lib/features/settings/settings_page.dart)、[`settings_subpages.dart`](../../apps/dejavu/lib/features/settings/settings_subpages.dart)、[`typography_studio_panel.dart`](../../apps/dejavu/lib/features/settings/typography_studio_panel.dart)、[`profile_widgets.dart`](../../apps/dejavu/lib/features/profile/profile_widgets.dart)、[`footprint_page.dart`](../../apps/dejavu/lib/features/profile/footprint_page.dart)、[`archive_toolbar_widgets.dart`](../../apps/dejavu/lib/features/collections/archive_toolbar_widgets.dart) | `apps/dejavu/test/settings_test.dart` |
 | 他人成员档案三 Tab 精装人物志弹层/抽屉（`概览` 零 Token 统计基线/24h 节律与 AI 导语入口、`AI 画像` 报刊体流式 Markdown + `[P#]` 停靠证据坞 + 多轮追问、`本地发言 (N)` 全量缓存发帖与回帖筛选/搜索/直跳原楼；桌面支持 420px⇄680px 展宽） | [`member_dossier_sheet.dart`](../../apps/dejavu/lib/features/profile/member_dossier_sheet.dart)、[`member_dossier_widgets.dart`](../../apps/dejavu/lib/features/profile/member_dossier_widgets.dart) | `apps/dejavu/test/settings_test.dart`、`apps/dejavu/test/ai_studio_test.dart` |
-| AI 用量分析与预算账本（原型 3 倒金字塔：`今日`/`近 7 天`/`本月` 切换、条件 80%/100% 警示条、三枚 KPI 卡含估值与 Prompt Cache 命中率、双水位护栏 + 内联预算/单价实时编辑、近 14 日堆叠趋势图、按功能/按模型分布切换与 0 次/探针折叠、RFC 4180 CSV 导出） | [`usage_ledger_page.dart`](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)、[`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `apps/dejavu/test/settings_test.dart`、`packages/ai_core/test/usage_analytics_test.dart` |
+| AI 用量分析与预算账本（金额优先与双向互译：`今日`/`近 7 天`/`本月` 切换、条件 80%/100% 警示条、三枚 KPI 卡含估值与 Prompt Cache 命中率、双水位护栏 + 内联预算/单价实时编辑、近 14 日堆叠趋势图、按功能/按模型分布切换与 0 次/探针折叠、RFC 4180 CSV 导出） | [`usage_ledger_page.dart`](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart)、[`usage_analytics.dart`](../../packages/ai_core/lib/src/usage_analytics.dart) | `apps/dejavu/test/settings_test.dart`、`packages/ai_core/test/usage_analytics_test.dart` |
+
+## 模型价签与预算设置
+
+- [引擎连接](../../apps/dejavu/lib/features/settings/settings_subpages.dart) 仅在下拉列表中按当前表单的端点与模型展示价签，模型框下不设单价栏。保存连接后，在「用量与预算 → 调整预算与单价」的 [ModelPricePanel](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 编辑激活模型单价。按模型修改立即生效。币种、输入、可选缓存读取、含思考输出之外不设计价项。本地免费只显示状态。
+- [模型组合框](../../apps/dejavu/lib/features/settings/model_autocomplete_field.dart) 的 CachedModelCatalog 同时保存 endpointNativePricing 和 contextWindows。仅会话保留模型清单。切地址、切出连接页或销毁页面取消拉取。桌面浮层、移动抽屉保留筛选与高亮，模型列表顶栏与账本编辑器共用“更新价格目录”。主源显示同步日期，回退时标明镜像数据生成日期。有价行显示来源色点及原币输入、输出价，无价行留白。
+- [CatalogAction 与共享任务](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 合并同一设置页多个入口的在途更新，最后一个入口卸载时取消任务。桌面弹层和模型输入框共享点击区域，点击更新保持焦点与弹层。主源失败自动切换国内镜像，不增加来源选择器。更新目录时就地显示 2px EditorialAiHairline、EditorialStageProgressCard 和取消。原有已采纳报价显示“历史锁定”，旧版查价用量仅在有记录的窗口显示为归档项。修改单价或币种自动锁定，历史项可重置锁定。[组合框测试](../../apps/dejavu/test/model_autocomplete_field_test.dart) · [三主题、窄屏、手改及迁移测试](../../apps/dejavu/test/settings_test.dart)
+- [用量与预算](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的显示视角与实际护栏分别选择。有单价时优先费用，本地免费或完全无价优先 Token。费用视角显示原币消费、月末预计与日均、缓存命中与已省费用。混币分行，不汇兑，未计价请求单独提示。Token 视角保留三色堆叠。14 日趋势按当前视角绘制，费用混币时按币种筛选，点按或悬停显示当日调用、各币费用和输入、缓存、输出。功能与模型对比保留 Token 占比。[个人页](../../apps/dejavu/lib/features/settings/settings_page.dart) 同样按记录计费。
+- 云端护栏默认按金额，月限额取[币种预设](../../apps/dejavu/lib/core/settings_state.dart)最高档（USD 15 或 CNY 80），每日不限。只调整日限额不固定月限额。显式模式和自定义上限优先，本地免费与旧版自定义 Token 护栏默认按 Token。两套日、月限额独立保留，0 不限。按金额自动跟随激活模型币种，其他币种不参与拦截。缺单价时保留输入值并提供改用 Token 或设置单价。80% 预警，100% 拦截。编辑区的互译使用本机本月与近 14 日并集中的实际用量，无数据时按[领域默认占比](ai.md#原生币种单价用量和护栏)。换算和长帖数不影响实际限额。导出 CSV 保留原始 Token，重新按行核价并附 currency。
+
+[Linux 与 Android 走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart) 使用独立偏好、合成模型清单和内存账本。默认离线，显式传入 --dart-define=PRICING_LIVE=true 时模拟主站失败并真实读取 npmmirror，继而验证主源恢复、手改锁定及双源失败保旧。不会调用付费模型。
+
+[调试台模型探针](../../apps/dejavu/lib/features/debug/debug_ai_lab_tab.dart) 以探针选择的模型创建连接与预算配置，避免沿用其他模型的单价。回放不发起模型请求。
 
 ## 关键交互契约
 - 流式 SSE Delta 通过 `40ms` 合并缓冲（~25Hz）批量提交 UI，防止高频逐字符重排掉帧。

@@ -278,7 +278,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   ReadingInsightsSnapshot? _insights;
   int? _logicalCacheBytes;
-  UsageTotals _monthUsage = UsageTotals.zero;
+  List<UsageRecord> _monthRecords = const [];
+  UsageAnalyticsSnapshot? _snapshot;
+  AppSettings? _snapshotSettings;
+  UsageAnalyticsSnapshot _monthly(AppSettings s) {
+    if (_snapshot == null || _snapshotSettings != s) {
+      _snapshot = const UsageAnalyticsAggregator().aggregate(
+        _monthRecords,
+        range: UsageTimeRange.thisMonth,
+        budget: s.toBudgetConfig(),
+      );
+      _snapshotSettings = s;
+    }
+    return _snapshot!;
+  }
 
   CollectionCounts _collectionCounts = const CollectionCounts(
     favoriteCount: 0,
@@ -437,13 +450,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final results = await Future.wait<Object>(<Future<Object>>[
         deps.profileStatsStore.loadReadingInsights(siteId, heatmapWeeks: weeks),
         deps.cacheEvictor.computeLogicalCacheBytes(),
-        deps.usageLedger.sumRange(monthStart, nowUtc),
+        deps.usageLedger.exportRecords(
+          fromInclusive: monthStart,
+          toExclusive: nowUtc,
+        ),
       ]);
       if (!mounted || generation != _telemetryGeneration) return;
       setState(() {
         _insights = results[0] as ReadingInsightsSnapshot;
         _logicalCacheBytes = results[1] as int;
-        _monthUsage = results[2] as UsageTotals;
+        _monthRecords = results[2] as List<UsageRecord>;
+        _snapshot = null;
       });
     } catch (_) {}
   }
@@ -1156,8 +1173,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       DejavuThemePreference.xuanQi => '玄漆',
     };
 
-    final monthLimit = settings.monthlyTokenLimit;
-    final monthUsed = _monthUsage.totalTokens;
+    final data = _monthly(settings);
+    final money = budget.guardrailMode == BudgetGuardrailMode.cost;
+    final currency = budget.activeModelPricing?.currency;
+    final monthLimit = money
+        ? budget.monthlyCostLimit
+        : settings.monthlyTokenLimit;
+    final monthUsed = money
+        ? data.monthCostByCurrency[currency] ?? 0
+        : data.monthTokens;
+    final monthCost = data.monthCostByCurrency.formatted(preferred: currency);
     final monthRatio = monthLimit <= 0
         ? 0.0
         : (monthUsed / monthLimit).clamp(0.0, 1.0);
@@ -1169,13 +1194,6 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         : monthRatio >= 0.8
         ? tokens.semanticWarning
         : tokens.accentAi;
-    final monthCost = budget.estimateCost(
-      LlmUsage(
-        promptTokens: _monthUsage.promptTokens,
-        completionTokens: _monthUsage.completionTokens,
-      ),
-    );
-
     final tileTheme = _QuickTileCard(
       key: const Key('quick_tile_theme'),
       kicker: '纸面主题',
@@ -1350,7 +1368,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final tileBudget = _QuickTileCard(
       key: const Key('quick_tile_budget'),
       kicker: '本月 AI 预算',
-      headline: monthLimit > 0 ? '$monthPct%' : '无上限',
+      headline: money && currency == null
+          ? '未设单价'
+          : monthLimit > 0
+          ? '$monthPct%'
+          : '无上限',
       accent: meterColor,
       onTap: () => _selectSection(
         MeWorkspaceSection.ai,
@@ -1373,9 +1395,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            monthCost != null
-                ? '${formatCompactTokens(monthUsed)} tok · ≈\$${monthCost.toStringAsFixed(3)}'
-                : '${formatCompactTokens(monthUsed)} tok',
+            '${formatCompactTokens(data.monthTokens)} tok${monthCost.isEmpty ? '' : ' · $monthCost'}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: type.metaMono.copyWith(
@@ -1580,14 +1600,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final appearanceSubtitle =
         '$themeName · ${settings.bodyFontSize.toStringAsFixed(1)} px · ${settings.readingRhythm.label} · ${settings.readerMinimapEnabled ? '微图开' : '微图关'}';
 
-    final monthCost = settings.toBudgetConfig().estimateCost(
-      LlmUsage(
-        promptTokens: _monthUsage.promptTokens,
-        completionTokens: _monthUsage.completionTokens,
-      ),
+    final data = _monthly(settings);
+    final monthCost = data.monthCostByCurrency.formatted(
+      preferred: settings.activeModelPricing?.currency,
     );
-    final usageTag = _monthUsage.totalTokens > 0
-        ? ' · 本月 ${formatCompactTokens(_monthUsage.totalTokens)}${monthCost != null ? ' (\$${monthCost.toStringAsFixed(2)})' : ''}'
+    final usageTag = data.monthTokens > 0
+        ? ' · 本月 ${formatCompactTokens(data.monthTokens)}${monthCost.isEmpty ? '' : ' ($monthCost)'}'
         : '';
     final aiSubtitle = !settings.aiEnabled
         ? '已暂停$usageTag'

@@ -509,6 +509,17 @@ final dailyDigestStoreProvider = Provider<DailyDigestStore>(
   (ref) => ref.watch(appDependenciesProvider).dailyDigestStore,
 );
 
+final modelsDevClientProvider =
+    Provider<
+      Future<ModelsDevCatalog> Function(LlmCancelToken, ProgressCallback)
+    >(
+      (ref) =>
+          (token, onProgress) => const ModelsDevPricingClient().fetch(
+            cancelToken: token,
+            onProgress: onProgress,
+          ),
+    );
+
 final usageLedgerProvider = Provider<UsageLedger>(
   (ref) => ref.watch(appDependenciesProvider).usageLedger,
 );
@@ -1079,6 +1090,11 @@ final quickEditorialRequestProvider =
             s.maxOutputTokens,
             s.dailyTokenLimit,
             s.monthlyTokenLimit,
+            s.budgetGuardrailMode,
+            s.dailyCostLimit,
+            s.monthlyCostLimit,
+            s.modelPricingOverrides,
+            s.modelsDevCatalogCache,
             s.inputPricePerMillion,
             s.outputPricePerMillion,
           ),

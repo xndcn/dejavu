@@ -546,14 +546,15 @@ class DriftUsageLedger implements UsageLedger {
 }
 
 /// Encodes [UsageRecord] rows into standard RFC 4180 CSV (never includes post bodies or API keys).
-String encodeUsageCsv(List<UsageRecord> records) {
+String encodeUsageCsv(List<UsageRecord> records, {AiBudgetConfig? budget}) {
   final buffer = StringBuffer()
     ..writeln(
       'timestamp_utc,site_id,provider,model,feature,'
       'estimated_prompt_tokens,prompt_tokens,completion_tokens,'
-      'cached_tokens,estimated_cost',
+      'cached_tokens,estimated_cost${budget == null ? '' : ',currency'}',
     );
   for (final r in records) {
+    final charge = budget?.charge(r);
     final cells = <String>[
       r.timestamp.toUtc().toIso8601String(),
       r.siteId ?? '',
@@ -564,7 +565,9 @@ String encodeUsageCsv(List<UsageRecord> records) {
       '${r.promptTokens}',
       '${r.completionTokens}',
       r.cachedTokens == null ? '' : '${r.cachedTokens}',
-      r.estimatedCost == null ? '' : r.estimatedCost!.toStringAsFixed(6),
+      (budget == null ? r.estimatedCost : charge?.amount)?.toStringAsFixed(6) ??
+          '',
+      if (budget != null) charge?.currency.code ?? '',
     ];
     buffer.writeln(cells.map(_escapeCsvCell).join(','));
   }

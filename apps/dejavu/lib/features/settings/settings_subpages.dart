@@ -453,7 +453,19 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
       _connectionStatus = null;
     });
     try {
-      final models = await provider.listModels(cancelToken: cancelToken);
+      final metadata = provider is OpenAiCompatibleProvider
+          ? await provider.listModelsWithMetadata(cancelToken: cancelToken)
+          : [
+              for (final id in await provider.listModels(
+                cancelToken: cancelToken,
+              ))
+                DiscoveredModelInfo(id: id),
+            ];
+      final models = [for (final item in metadata) item.id];
+      final prices = {
+        for (final item in metadata)
+          if (item.pricing != null) item.id: item.pricing!,
+      };
       if (!mounted ||
           cancelToken.isCancelled ||
           normalizeModelCatalogBaseUrlKey(_baseUrlCtrl.text) != targetKey) {
@@ -463,12 +475,25 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
           ? ModelCatalogFetchStatus.notSupported
           : ModelCatalogFetchStatus.ready;
       if (targetKey.isNotEmpty) {
+        if (!isLocalFreeEndpoint(targetKey, providerId: draft.llmPresetId)) {
+          unawaited(
+            ref
+                .read(appSettingsProvider.notifier)
+                .saveEndpointPrices(targetKey, prices),
+          );
+        }
         ref
             .read(llmModelCatalogCacheProvider.notifier)
             .put(
               CachedModelCatalog(
                 normalizedBaseUrl: targetKey,
                 models: models,
+                endpointNativePricing: prices,
+                contextWindows: {
+                  for (final item in metadata)
+                    if (item.contextWindow != null)
+                      item.id: item.contextWindow!,
+                },
                 status: status,
                 fetchedAt: DateTime.now(),
               ),
@@ -619,6 +644,14 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
     final type = DejavuTypography.of(context);
     final settings = ref.watch(appSettingsProvider);
     final activeTab = ref.watch(aiSettingsTabProvider);
+    ref.listen(aiSettingsTabProvider, (_, next) {
+      if (next != AiSettingsTab.connection && _fetchModelsCancelToken != null) {
+        _fetchModelsCancelToken?.cancel();
+        _fetchModelsCancelToken = null;
+        _modelFetchStatus = ModelCatalogFetchStatus.idle;
+        _hydrateModelCatalogFromSessionCache(_baseUrlCtrl.text);
+      }
+    });
     ref.listen<int>(
       readerMemoryRevisionProvider,
       (_, _) => unawaited(_refreshMemoryProfile()),
@@ -814,6 +847,8 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
               ),
               const SizedBox(height: 12),
               ModelAutocompleteField(
+                endpoint: _baseUrlCtrl.text,
+                providerId: _presetId,
                 controller: _modelCtrl,
                 models: _discoveredModels,
                 fetchStatus: _modelFetchStatus,

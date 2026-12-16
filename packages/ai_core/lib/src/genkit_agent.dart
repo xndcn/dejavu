@@ -73,33 +73,10 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
   int get lastPromptTokens => _lastPromptTokens;
   int get turnCount => _turns;
 
-  Future<void> checkBudgets() async {
-    final now = clock().toUtc();
-    final dayStart = DateTime.utc(now.year, now.month, now.day);
-    final dayEnd = DateTime.utc(now.year, now.month, now.day + 1);
-    if (budget.dailyTokenLimit > 0) {
-      final used =
-          (await usageLedger.sumRange(dayStart, dayEnd)).totalTokens +
-          _accumulated.totalTokens;
-      if (used >= budget.dailyTokenLimit) {
-        throw LlmBudgetExceededException(
-          '今日 Token 用量已达上限（$used / ${budget.dailyTokenLimit}）',
-        );
-      }
-    }
-    if (budget.monthlyTokenLimit > 0) {
-      final monthStart = DateTime.utc(now.year, now.month);
-      final nextMonth = DateTime.utc(now.year, now.month + 1);
-      final used =
-          (await usageLedger.sumRange(monthStart, nextMonth)).totalTokens +
-          _accumulated.totalTokens;
-      if (used >= budget.monthlyTokenLimit) {
-        throw LlmBudgetExceededException(
-          '本月 Token 用量已达上限（$used / ${budget.monthlyTokenLimit}）',
-        );
-      }
-    }
-  }
+  Future<void> checkBudgets() => AiBudgetGuardrailChecker(
+    usageLedger,
+    budget,
+  ).check(clock(), accumulated: _accumulated);
 
   Future<void> flushToLedger() async {
     if (_recorded || (_turns == 0 && _accumulated.totalTokens == 0)) return;
@@ -115,7 +92,7 @@ class BudgetAndUsageMiddleware extends gk_core.GenerateMiddleware {
         promptTokens: _accumulated.promptTokens,
         completionTokens: _accumulated.completionTokens,
         cachedTokens: _accumulated.cachedTokens,
-        estimatedCost: budget.estimateCost(_accumulated),
+        estimatedCost: budget.ledgerEstimate(_accumulated),
       ),
     );
   }
@@ -870,14 +847,14 @@ class GenkitAgentRunner {
       budget.maxOutputTokens,
     );
     final calibration = await usageLedger.calibrationFactor(
-      provider.id,
+      budget.ledgerProvider ?? provider.id,
       modelName,
     );
 
     final budgetMw = BudgetAndUsageMiddleware(
       usageLedger: usageLedger,
       budget: budget,
-      providerId: provider.id,
+      providerId: budget.ledgerProvider ?? provider.id,
       modelName: modelName,
       feature: feature,
       siteId: siteId,
@@ -1258,14 +1235,14 @@ class GenkitAgentRunner {
         UsageRecord(
           timestamp: clock().toUtc(),
           siteId: siteId,
-          provider: provider.id,
+          provider: budget.ledgerProvider ?? provider.id,
           model: modelName,
           feature: feature,
           estimatedPromptTokens: estimate,
           promptTokens: finalUsage.promptTokens,
           completionTokens: finalUsage.completionTokens,
           cachedTokens: finalUsage.cachedTokens,
-          estimatedCost: budget.estimateCost(finalUsage),
+          estimatedCost: budget.ledgerEstimate(finalUsage),
         ),
       );
       usage = finalUsage;

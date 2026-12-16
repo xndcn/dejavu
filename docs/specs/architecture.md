@@ -44,3 +44,5 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 调试导出复用应用层的 [4d4y-snapshot-v1 编解码](../../apps/dejavu/lib/core/debug/forum_snapshot/)，原工具文件保持重导出。应用直接依赖工作区已有的 drift 用于本地关联行读取，无 Schema 变更。
 
 [阅读判定](../../packages/forum_core/lib/src/read_origin.dart)位于纯 Dart 核心，Drift 保留逐日证据，UI 只接收判定和语义色。[迁移](storage.md#schema-v26--日报阅读与撤销)[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+[按需价格目录](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 在纯 Dart 包中通过 http、crypto 与 archive 读取受限大小的数据包。Flutter 端只消费精简结果。应用的 http 开发依赖用于[双端走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart)注入可控的主源故障。

@@ -264,6 +264,23 @@ void main() {
         toExclusive: dayEnd,
       );
       expect(exported.length, 2);
+      final priced = encodeUsageCsv(
+        exported,
+        budget: const AiBudgetConfig(
+          pricingByModel: {
+            'openai|gpt-6.1-terra': ModelPricing(
+              currency: PricingCurrency.cny,
+              inputPerMillion: 2,
+              cacheReadPerMillion: .2,
+              outputPerMillion: 3,
+              source: ModelPricingSource.manual,
+            ),
+          },
+        ),
+      );
+      expect(priced, contains('estimated_cost,currency'));
+      expect(priced, contains('0.000324,CNY'));
+      expect(priced, contains('0.000860,CNY'));
       final csv = encodeUsageCsv(<UsageRecord>[
         ...exported,
         UsageRecord(

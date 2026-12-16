@@ -137,3 +137,14 @@
 桌面点击「净稿」或「校样」后焦点回到指令框。Enter 发送有内容的指令，Shift+Enter 换行，输入法组字时不抢 Enter。空指令时 Enter 可采纳已核验的纠错。移动端打开校样或运行判重时焦点移到书写坞内的非输入区域，释放键盘占用的空间并保留正文选区。
 
 [ThreadSelection](../../apps/dejavu/lib/core/providers.dart)默认 feed。readOrigin 与 readTopic 跟随完整阅读、切帖前保存、历史与旋屏快照，returnToDaily 只控制返回。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+## AI 模型价格偏好
+
+[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以 SharedPreferences 保存 budgetGuardrailMode、dailyCostLimit、monthlyCostLimit、modelPricingOverrides、modelsDevCatalogCache 和 modelsDevSyncedAtMs。价格键为去凭证、去查询参数、统一大小写和尾斜杠后的端点与模型。endpointPricing 保留锁定项下的端点报价。首次迁移绑定已有全局 USD 价格至当时模型，旧字段仍可读写，legacyPricingUntilMs 避免新模型沿用旧全局价。无新表。冷启动只读本地缓存。
+
+[AppSettings](../../apps/dejavu/lib/core/settings_state.dart) 在没有显式护栏方式时默认按金额。本地免费端点和曾自定义日或月 Token 限额的旧配置沿用 Token。旧连接保存时也会写入 300,000 / 5,000,000 的默认值，这组值本身不视为手动选择。未设置月金额时，随激活模型取最高档（USD 15、CNY 80），未设单价时暂用 USD 预设且不阻断。默认每日不限。修改日限额或保存连接不会写入默认月金额，显式月限额含 0 在重启后保留。
+
+[依赖注入](../../apps/dejavu/lib/core/providers.dart) 提供按需价格目录客户端，快捷请求随价格及预算配置更新。[键盘层](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先关闭模型浮层，输入失焦后再退出当前路由的单价和预算编辑区。[设置回归](../../apps/dejavu/test/settings_test.dart)
+
+
+[价格目录任务](../../apps/dejavu/lib/core/providers.dart) 透传同一取消令牌和真实阶段回调。缓存 JSON 与时间戳一起存储，旧缓存可继续读取独立的 modelsDevSyncedAtMs。镜像同时保留 snapshotAtMs 表示上游生成时间。镜像与主源共用本地价目表和锁定优先级。

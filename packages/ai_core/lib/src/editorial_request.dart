@@ -84,28 +84,8 @@ class EditorialRequest {
     );
   }
 
-  Future<void> checkBudget(DateTime now) async {
-    for (final window in [
-      (
-        DateTime.utc(now.year, now.month, now.day),
-        DateTime.utc(now.year, now.month, now.day + 1),
-        budget.dailyTokenLimit,
-        '今日',
-      ),
-      (
-        DateTime.utc(now.year, now.month),
-        DateTime.utc(now.year, now.month + 1),
-        budget.monthlyTokenLimit,
-        '本月',
-      ),
-    ]) {
-      if (window.$3 > 0 &&
-          (await usageLedger.sumRange(window.$1, window.$2)).totalTokens >=
-              window.$3) {
-        throw LlmBudgetExceededException('${window.$4} Token 用量已达上限');
-      }
-    }
-  }
+  Future<void> checkBudget(DateTime now) =>
+      AiBudgetGuardrailChecker(usageLedger, budget).check(now);
 
   Future<({String text, LlmUsage usage})> stream(
     String siteId,
@@ -127,7 +107,7 @@ class EditorialRequest {
     await checkBudget(now);
     final estimator = TokenEstimator(
       calibrationFactor: await usageLedger.calibrationFactor(
-        provider.id,
+        budget.ledgerProvider ?? provider.id,
         model,
       ),
     );
@@ -219,14 +199,14 @@ class EditorialRequest {
         UsageRecord(
           timestamp: now,
           siteId: siteId,
-          provider: provider.id,
+          provider: budget.ledgerProvider ?? provider.id,
           model: model,
           feature: feature,
           estimatedPromptTokens: estimate,
           promptTokens: usage.promptTokens,
           completionTokens: usage.completionTokens,
           cachedTokens: usage.cachedTokens,
-          estimatedCost: budget.estimateCost(usage),
+          estimatedCost: budget.ledgerEstimate(usage),
         ),
       );
     }

@@ -12,6 +12,7 @@ import '../features/feedback/quick_feedback_popover.dart';
 import '../features/reader/highlight_widgets.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/model_autocomplete_field.dart';
+import '../features/settings/model_price_panel.dart';
 import 'board_visibility_sheet.dart';
 import 'providers.dart';
 
@@ -201,6 +202,7 @@ class _DejavuKeyboardShortcutsLayerState
         return true;
       }
       if (HighlightInlineAnnotationDrawer.cancelFocusedEdit()) return true;
+      if (!isEditableTextFocused() && PricingEscape.dismissTop()) return true;
       if (modalOpen) {
         if (ref
                 .read(unifiedSearchKeyboardHandleProvider)

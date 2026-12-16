@@ -16,6 +16,8 @@ import 'package:dejavu/features/profile/member_dossier_sheet.dart';
 import 'package:dejavu/features/profile/profile_widgets.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/features/reader/reader_sheets.dart';
+import 'package:dejavu/features/settings/model_price_panel.dart';
+import 'package:dejavu/features/settings/usage_ledger_page.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -236,7 +238,319 @@ class _SettingsStubAdapter implements UserProfileAdapter {
   Future<void> close() async {}
 }
 
+class _PriceLedger implements UsageLedger {
+  @override
+  Future<void> record(UsageRecord entry) async {}
+  @override
+  Future<UsageTotals> sumRange(
+    DateTime fromInclusive,
+    DateTime toExclusive,
+  ) async => UsageTotals.zero;
+  @override
+  Future<double> calibrationFactor(String provider, String model) async => 1;
+  @override
+  Future<List<UsageRecord>> exportRecords({
+    DateTime? fromInclusive,
+    DateTime? toExclusive,
+  }) async => [
+    for (final id in ['m', 'legacy'])
+      UsageRecord(
+        timestamp: DateTime.now(),
+        provider: 'openai',
+        model: id,
+        feature: id == 'legacy'
+            ? AiFeature.priceLookup
+            : AiFeature.threadSummary,
+        estimatedPromptTokens: 1000000,
+        promptTokens: 1000000,
+        completionTokens: 100000,
+        cachedTokens: 200000,
+        estimatedCost: 1.42,
+      ),
+  ];
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<ProviderContainer> _pricingScope() async {
+  SharedPreferences.setMockInitialValues({'llmModel': 'm'});
+  final prefs = await SharedPreferences.getInstance();
+  final c = ProviderContainer(
+    overrides: [
+      appSettingsProvider.overrideWith(
+        () => AppSettingsController(
+          prefs: prefs,
+          initialSecretStore: MemorySecretStore(),
+        ),
+      ),
+      usageLedgerProvider.overrideWithValue(_PriceLedger()),
+    ],
+  );
+  addTearDown(c.dispose);
+  return c;
+}
+
+Widget _pricingHome(
+  ProviderContainer c,
+  DejavuThemeTokens tokens,
+  Widget body, {
+  double scale = 1,
+}) => UncontrolledProviderScope(
+  container: c,
+  child: MaterialApp(
+    theme: DejavuThemeFactory.materialTheme(tokens),
+    home: MediaQuery(
+      data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+      child: Scaffold(
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: body,
+        ),
+      ),
+    ),
+  ),
+);
+
 void main() {
+  test(
+    'default guardrails follow currency and preserve saved preferences',
+    () async {
+      final c = await _pricingScope();
+      final ctrl = c.read(appSettingsProvider.notifier);
+      final initial = c.read(appSettingsProvider);
+      expect(initial.budgetGuardrailMode, BudgetGuardrailMode.cost);
+      expect(initial.dailyCostLimit, 0);
+      expect(
+        initial.copyWith(llmPresetId: 'ollama').budgetGuardrailMode,
+        BudgetGuardrailMode.tokens,
+      );
+      expect(
+        initial.copyWith(dailyTokenLimit: 7500).budgetGuardrailMode,
+        BudgetGuardrailMode.tokens,
+      );
+      for (final currency in [PricingCurrency.cny, PricingCurrency.usd]) {
+        await ctrl.setModelPricing(
+          initial.llmBaseUrl,
+          'm',
+          ModelPricing(
+            currency: currency,
+            inputPerMillion: 1,
+            outputPerMillion: 2,
+            source: ModelPricingSource.manual,
+          ),
+        );
+        final budget = c.read(appSettingsProvider).toBudgetConfig();
+        expect(budget.guardrailMode, BudgetGuardrailMode.cost);
+        expect(
+          budget.monthlyCostLimit,
+          currency == PricingCurrency.cny ? 80 : 15,
+        );
+      }
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.containsKey('monthlyCostLimit'), isFalse);
+      await ctrl.setGuardrails(
+        mode: BudgetGuardrailMode.tokens,
+        monthlyCost: 0,
+      );
+      c.invalidate(appSettingsProvider);
+      final restored = c.read(appSettingsProvider);
+      expect(restored.budgetGuardrailMode, BudgetGuardrailMode.tokens);
+      expect(restored.monthlyCostLimit, 0);
+    },
+  );
+
+  test(
+    'legacy USD migrates once, switches isolate history, catalog and lock survive restart',
+    () async {
+      SharedPreferences.setMockInitialValues({
+        'llmModel': 'M',
+        'inputPricePerMillion': 3.0,
+        'outputPricePerMillion': 7.0,
+      });
+      final prefs = await SharedPreferences.getInstance();
+      ProviderContainer restart() {
+        final c = ProviderContainer(
+          overrides: [
+            appSettingsProvider.overrideWith(
+              () => AppSettingsController(
+                prefs: prefs,
+                initialSecretStore: MemorySecretStore(),
+              ),
+            ),
+          ],
+        );
+        addTearDown(c.dispose);
+        return c;
+      }
+
+      final c = restart();
+      final old = c.read(appSettingsProvider);
+      expect(old.activeModelPricing!.currency, PricingCurrency.usd);
+      expect(old.copyWith(llmModel: 'other').activeModelPricing, isNull);
+      final ctrl = c.read(appSettingsProvider.notifier);
+      await ctrl.saveEndpointPrices(old.llmBaseUrl, {
+        'm': const ModelPricing(
+          currency: PricingCurrency.usd,
+          inputPerMillion: 2,
+          outputPerMillion: 5,
+          source: ModelPricingSource.endpointNative,
+        ),
+      });
+      await ctrl.saveCatalog(
+        ModelsDevCatalog.fromJson({
+          'openai': {
+            'models': {
+              'm': {
+                'cost': {'input': 4, 'output': 9},
+              },
+            },
+          },
+        }, syncedAtMs: 101),
+      );
+      await ctrl.setGuardrails(
+        mode: BudgetGuardrailMode.cost,
+        dailyCost: 6,
+        monthlyCost: 35,
+      );
+      final restore = restart().read(appSettingsProvider);
+      expect(restore.activeModelPricing!.inputPerMillion, 3);
+      expect(
+        restore.toBudgetConfig().priceFor('openai', 'm')!.inputPerMillion,
+        3,
+      );
+      expect(restore.modelsDevSyncedAtMs, 101);
+      expect(
+        restore.modelsDevCatalogCache!.entries.values.single.inputPerMillion,
+        4,
+      );
+      expect(restore.budgetGuardrailMode, BudgetGuardrailMode.cost);
+      expect(restore.dailyCostLimit, 6);
+      expect(restore.monthlyCostLimit, 35);
+      await ctrl.setModelPricing(old.llmBaseUrl, 'm', null);
+      expect(
+        restart().read(appSettingsProvider).activeModelPricing!.inputPerMillion,
+        2,
+      );
+      expect(prefs.getDouble('inputPricePerMillion'), 3);
+    },
+  );
+
+  testWidgets('current model supports only catalog and manual price editing', (
+    tester,
+  ) async {
+    final c = await _pricingScope();
+    final s = c.read(appSettingsProvider);
+    await tester.pumpWidget(
+      _pricingHome(
+        c,
+        DejavuThemeTokens.xuanPaper,
+        ModelPricePanel(endpoint: s.llmBaseUrl, model: s.llmModel),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('未设单价'), findsOneWidget);
+    expect(find.text('更新价格目录'), findsOneWidget);
+    expect(find.text('联网查价'), findsNothing);
+    expect(find.text('采纳并锁定'), findsNothing);
+    await tester.enterText(
+      find.byKey(const Key('usage_input_price_field')),
+      '5',
+    );
+    await tester.enterText(
+      find.byKey(const Key('usage_output_price_field')),
+      '8',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('手改锁定'), findsOneWidget);
+    expect(c.read(appSettingsProvider).activeModelPricing!.inputPerMillion, 5);
+    expect(find.text('联网查价'), findsNothing);
+    await tester.tap(find.text('重置锁定'));
+    await tester.pumpAndSettle();
+    expect(c.read(appSettingsProvider).activeModelPricing, isNull);
+    expect(find.text('未设单价'), findsOneWidget);
+  });
+
+  for (final t in [
+    DejavuThemeTokens.xuanPaper,
+    DejavuThemeTokens.songYan,
+    DejavuThemeTokens.xuanQi,
+  ]) {
+    testWidgets('native amounts and dual budget at 320dp 1.5x ${t.bgCanvas}', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 850);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final c = await _pricingScope();
+      final ctrl = c.read(appSettingsProvider.notifier);
+      final s = c.read(appSettingsProvider);
+      await ctrl.setModelPricing(
+        s.llmBaseUrl,
+        'm',
+        const ModelPricing(
+          currency: PricingCurrency.cny,
+          inputPerMillion: 2,
+          cacheReadPerMillion: .5,
+          outputPerMillion: 3,
+          source: ModelPricingSource.manual,
+        ),
+      );
+      await tester.pumpWidget(
+        _pricingHome(c, t, const UsageLedgerCard(), scale: 1.5),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('多币种独立统计 · 不做汇兑'), findsOneWidget);
+      expect(find.text('模型查价（归档）'), findsOneWidget);
+      expect(find.text(r'+ $1.42'), findsWidgets);
+      expect(find.text('月末预计'), findsOneWidget);
+      Future<void> tap(String label) async {
+        final target = find.text(label).first;
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+
+      await tap('Token 视角');
+      expect(find.text('总消耗 TOKENS'), findsOneWidget);
+      await tap('费用视角');
+      expect(find.text('预算水位护栏 · 按金额 (CNY)'), findsOneWidget);
+      await tap('调整预算与单价');
+      final monthly = find.byKey(const Key('usage_monthly_limit_field'));
+      double monthlyValue() =>
+          double.parse(tester.widget<TextField>(monthly).controller!.text);
+      expect(monthlyValue(), 80);
+      await tap('按 Token');
+      expect(find.textContaining('按当前模型约合'), findsWidgets);
+      await tap('按金额（推荐）');
+      await tester.enterText(
+        find.byKey(const Key('usage_daily_limit_field')),
+        '3',
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('篇长帖总结'), findsWidgets);
+      expect(find.text('金额护栏仅统计当前模型同币种消费'), findsOneWidget);
+      expect(c.read(appSettingsProvider).dailyCostLimit, 3);
+      await tap(r'$ USD');
+      expect(monthlyValue(), 15);
+      await tap('¥ CNY');
+      expect(monthlyValue(), 80);
+      await tap('¥30/月');
+      expect(c.read(appSettingsProvider).monthlyCostLimit, 30);
+      await ctrl.setModelPricing(s.llmBaseUrl, 'm', null);
+      await tester.pumpAndSettle();
+      expect(find.text('当前模型尚未设单价，金额护栏暂不生效'), findsOneWidget);
+      expect(monthlyValue(), 30);
+      await tap('改用 Token 护栏');
+      expect(
+        c.read(appSettingsProvider).budgetGuardrailMode,
+        BudgetGuardrailMode.tokens,
+      );
+      expect(c.read(appSettingsProvider).dailyCostLimit, 3);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   test(
     'text-only capability uses endpoint and model key and expires after fourteen days',
     () async {
@@ -1102,6 +1416,11 @@ void main() {
       await tester.binding.setSurfaceSize(const Size(320, 720));
       tester.platformDispatcher.textScaleFactorTestValue = 1.5;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      final useTokens = find.text('改用 Token 护栏');
+      await tester.ensureVisible(useTokens);
+      await tester.pumpAndSettle();
+      await tester.tap(useTokens);
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('本月预算'));
       expect(find.textContaining('600 /'), findsWidgets);
@@ -3074,6 +3393,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings_list_models')), findsOneWidget);
+      expect(find.byType(ModelPricePanel), findsNothing);
 
       await tester.tap(
         find.descendant(
@@ -3521,6 +3842,10 @@ void main() {
       expect(find.text('预算护栏与单价已实时生效'), findsOneWidget);
 
       // Switch range to 今日 -> totalTokens updates to today's sum (3150)
+      await tester.ensureVisible(
+        find.byKey(const Key('usage_time_range_control')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.descendant(
           of: find.byKey(const Key('usage_time_range_control')),
@@ -3537,7 +3862,14 @@ void main() {
 
       // Tap 14d bar index 12 (yesterday) -> readout updates
       final dayBar = find.byKey(const ValueKey<String>('usage_day_bar_12'));
+      await tester.ensureVisible(
+        find.byKey(const Key('usage_toggle_guardrails_editor')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('usage_toggle_guardrails_editor')));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(dayBar);
+      await tester.pumpAndSettle();
       await tester.tap(dayBar);
       await tester.pumpAndSettle();
       expect(
@@ -3554,6 +3886,7 @@ void main() {
       expect(find.text('调试探针'), findsNothing);
       final toggleZero = find.byKey(const Key('usage_toggle_zero_features'));
       await tester.ensureVisible(toggleZero);
+      await tester.pumpAndSettle();
       await tester.tap(toggleZero);
       await tester.pumpAndSettle();
       expect(find.text('调试探针'), findsOneWidget);
@@ -3564,6 +3897,7 @@ void main() {
         matching: find.text('按模型对比'),
       );
       await tester.ensureVisible(modelTab);
+      await tester.pumpAndSettle();
       await tester.tap(modelTab);
       await tester.pumpAndSettle();
       expect(find.text('gpt-6.1-terra'), findsWidgets);

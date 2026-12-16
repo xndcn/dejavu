@@ -823,56 +823,6 @@ void main() {
       );
 
       test(
-        'v25 read migration and v26 missing column repair are idempotent',
-        () async {
-          final dir = await Directory.systemTemp.createTemp('daily26');
-          addTearDown(() => dir.delete(recursive: true));
-          final file = File('${dir.path}/db');
-          final seed = DejavuDatabase(NativeDatabase(file));
-          for (final table in ['read_state', 'daily_read_log']) {
-            for (final col in ['origin', 'full_seconds', 'read_version']) {
-              await seed.customStatement('ALTER TABLE $table DROP COLUMN $col');
-            }
-          }
-          await seed.customStatement(
-            "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms,last_tail_page,last_tail_post_id,active_seconds) VALUES('4d4y','a',1,2,'51',100)",
-          );
-          await seed.customStatement(
-            "INSERT INTO daily_read_log(site_id,thread_id,date_key,first_opened_at_ms,last_opened_at_ms,active_seconds) VALUES('4d4y','a','2026-11-26',1,2,88)",
-          );
-          await seed.customStatement('PRAGMA user_version=25');
-          await seed.close();
-          for (var i = 0; i < 3; i++) {
-            final fresh = DejavuDatabase(NativeDatabase(file));
-            final state = await fresh.select(fresh.readStateTable).getSingle();
-            final log = await fresh.select(fresh.dailyReadLogTable).getSingle();
-            expect(
-              [
-                state.origin,
-                state.lastTailPage,
-                state.lastTailPostId,
-                state.activeSeconds,
-                state.lastReadPostId,
-              ],
-              ['feed', 2, '51', 100, null],
-            );
-            expect(
-              [log.origin, log.activeSeconds, log.fullSeconds],
-              ['feed', 88, ''],
-            );
-            if (i == 0) {
-              await fresh.customStatement(
-                'ALTER TABLE daily_read_log DROP COLUMN origin',
-              );
-              await fresh.customStatement(
-                'ALTER TABLE read_state DROP COLUMN full_seconds',
-              );
-            }
-            await fresh.close();
-          }
-        },
-      );
-      test(
         'same day merge, day reset and reversible preview preserve both images and versions',
         () async {
           const id = '501';
@@ -1052,82 +1002,6 @@ void main() {
           expect(await repo.loadDailyReads(receipt.dayAfter.dateKey), isEmpty);
         },
       );
-      test(
-        'v24 read_state migration keeps the bookmark without guessing a historical tail',
-        () async {
-          final dir = await Directory.systemTemp.createTemp(
-            'dejavu-reply-migration',
-          );
-          addTearDown(() => dir.delete(recursive: true));
-          final file = File('${dir.path}/db');
-          final seed = DejavuDatabase(NativeDatabase(file));
-          await seed.customStatement(
-            'ALTER TABLE read_state DROP COLUMN last_tail_post_id',
-          );
-          await seed.customStatement(
-            'ALTER TABLE read_state DROP COLUMN last_tail_page',
-          );
-          await seed.customStatement(
-            "INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_opened_at_ms,last_read_reply_count) VALUES ('4d4y','thread','42',123,29999)",
-          );
-          await seed.customStatement('PRAGMA user_version=24');
-          await seed.close();
-
-          ForumRepository open() => ForumRepository(
-            adapter: adapter,
-            db: DejavuDatabase(NativeDatabase(file)),
-            scheduler: scheduler,
-            clock: () => now,
-          );
-          final migrated = open();
-          final entry = await migrated.loadReadProgress('thread');
-          expect(entry?.lastReadPostId, '42');
-          expect(entry?.lastOpenedAt.millisecondsSinceEpoch, 123);
-          expect(entry?.lastReadReplyCount, 29999);
-          expect(entry?.lastTailPage, isNull);
-          expect(entry?.lastTailPostId, isNull);
-          final requested = <PageLocator>[];
-          adapter.onPage = (id, loc) async {
-            requested.add(loc);
-            final page = (loc as PageNumber).page;
-            return ThreadPage(
-              threadId: id,
-              title: id,
-              page: page,
-              totalPages: 601,
-              posts: [
-                if (page == 600)
-                  _makePost(30000, 'last', postedAt: entry!.lastOpenedAt)
-                else
-                  _makePost(30001, 'first new', postedAt: now),
-              ],
-            );
-          };
-          final result = await migrated.resolveReplyLanding(
-            'thread',
-            entry: entry,
-            refreshTail: true,
-          );
-          expect(result.postId, '30001');
-          expect(requested, [const PageNumber(600), const PageNumber(601)]);
-          expect(
-            (await migrated.loadReadProgress('thread'))?.lastTailPage,
-            isNull,
-          );
-          await migrated.saveReadProgress(
-            threadId: 'thread',
-            lastReadPostId: '43',
-          );
-          await migrated.db.close();
-          final reopened = open();
-          addTearDown(reopened.db.close);
-          final after = await reopened.loadReadProgress('thread');
-          expect(after?.lastReadPostId, '43');
-          expect(after?.lastTailPage, 601);
-          expect(after?.lastTailPostId, '30001');
-        },
-      );
-
       test(
         'reply landing bounds long chronological searches and finds an interior boundary',
         () async {
@@ -2482,6 +2356,83 @@ void main() {
     },
   );
   test(
+    'v24 read_state migration keeps the bookmark without guessing a historical tail',
+    () async {
+      final adapter = _FakeAdapter();
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      addTearDown(scheduler.close);
+      final now = DateTime.utc(2026, 11, 26, 12);
+      final dir = await Directory.systemTemp.createTemp(
+        'dejavu-reply-migration',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/db');
+      final seed = DejavuDatabase(NativeDatabase(file));
+      await seed.customStatement(
+        'ALTER TABLE read_state DROP COLUMN last_tail_post_id',
+      );
+      await seed.customStatement(
+        'ALTER TABLE read_state DROP COLUMN last_tail_page',
+      );
+      await seed.customStatement(
+        "INSERT INTO read_state(site_id,thread_id,last_read_post_id,last_opened_at_ms,last_read_reply_count) VALUES ('4d4y','thread','42',123,29999)",
+      );
+      await seed.customStatement('PRAGMA user_version=24');
+      await seed.close();
+
+      ForumRepository open() => ForumRepository(
+        adapter: adapter,
+        db: DejavuDatabase(NativeDatabase(file)),
+        scheduler: scheduler,
+        clock: () => now,
+      );
+      final migrated = open();
+      final entry = await migrated.loadReadProgress('thread');
+      expect(entry?.lastReadPostId, '42');
+      expect(entry?.lastOpenedAt.millisecondsSinceEpoch, 123);
+      expect(entry?.lastReadReplyCount, 29999);
+      expect(entry?.lastTailPage, isNull);
+      expect(entry?.lastTailPostId, isNull);
+      final requested = <PageLocator>[];
+      adapter.onPage = (id, loc) async {
+        requested.add(loc);
+        final page = (loc as PageNumber).page;
+        return ThreadPage(
+          threadId: id,
+          title: id,
+          page: page,
+          totalPages: 601,
+          posts: [
+            if (page == 600)
+              _makePost(30000, 'last', postedAt: entry!.lastOpenedAt)
+            else
+              _makePost(30001, 'first new', postedAt: now),
+          ],
+        );
+      };
+      final result = await migrated.resolveReplyLanding(
+        'thread',
+        entry: entry,
+        refreshTail: true,
+      );
+      expect(result.postId, '30001');
+      expect(requested, [const PageNumber(600), const PageNumber(601)]);
+      expect((await migrated.loadReadProgress('thread'))?.lastTailPage, isNull);
+      await migrated.saveReadProgress(threadId: 'thread', lastReadPostId: '43');
+      await migrated.db.close();
+      final reopened = open();
+      addTearDown(reopened.db.close);
+      final after = await reopened.loadReadProgress('thread');
+      expect(after?.lastReadPostId, '43');
+      expect(after?.lastTailPage, 601);
+      expect(after?.lastTailPostId, '30001');
+    },
+  );
+
+  test(
     'v26 upgrade and partial v27 repair preserve the original checkpoint',
     () async {
       final dir = await Directory.systemTemp.createTemp('unread27');
@@ -2516,6 +2467,54 @@ void main() {
       await restart.close();
     },
   );
+
+  test('v25 read migration and v26 missing column repair are idempotent', () async {
+    final dir = await Directory.systemTemp.createTemp('daily26');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/db');
+    final seed = DejavuDatabase(NativeDatabase(file));
+    for (final table in ['read_state', 'daily_read_log']) {
+      for (final col in ['origin', 'full_seconds', 'read_version']) {
+        await seed.customStatement('ALTER TABLE $table DROP COLUMN $col');
+      }
+    }
+    await seed.customStatement(
+      "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms,last_tail_page,last_tail_post_id,active_seconds) VALUES('4d4y','a',1,2,'51',100)",
+    );
+    await seed.customStatement(
+      "INSERT INTO daily_read_log(site_id,thread_id,date_key,first_opened_at_ms,last_opened_at_ms,active_seconds) VALUES('4d4y','a','2026-11-26',1,2,88)",
+    );
+    await seed.customStatement('PRAGMA user_version=25');
+    await seed.close();
+    for (var i = 0; i < 3; i++) {
+      final fresh = DejavuDatabase(NativeDatabase(file));
+      final state = await fresh.select(fresh.readStateTable).getSingle();
+      final log = await fresh.select(fresh.dailyReadLogTable).getSingle();
+      expect(
+        [
+          state.origin,
+          state.lastTailPage,
+          state.lastTailPostId,
+          state.activeSeconds,
+          state.lastReadPostId,
+        ],
+        ['feed', 2, '51', 100, null],
+      );
+      expect(
+        [log.origin, log.activeSeconds, log.fullSeconds],
+        ['feed', 88, ''],
+      );
+      if (i == 0) {
+        await fresh.customStatement(
+          'ALTER TABLE daily_read_log DROP COLUMN origin',
+        );
+        await fresh.customStatement(
+          'ALTER TABLE read_state DROP COLUMN full_seconds',
+        );
+      }
+      await fresh.close();
+    }
+  });
 
   group('Board list snapshot migrations', () {
     test(

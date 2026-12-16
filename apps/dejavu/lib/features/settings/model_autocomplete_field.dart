@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart' show FLucideIcons;
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/providers.dart';
+import 'model_price_panel.dart';
 
 /// Fetch lifecycle status for an endpoint's in-memory model catalog.
 enum ModelCatalogFetchStatus {
@@ -28,6 +32,8 @@ class CachedModelCatalog {
     required this.models,
     required this.status,
     required this.fetchedAt,
+    this.endpointNativePricing = const {},
+    this.contextWindows = const {},
     this.errorMessage,
   });
 
@@ -35,14 +41,14 @@ class CachedModelCatalog {
   final List<String> models;
   final ModelCatalogFetchStatus status;
   final DateTime fetchedAt;
+  final Map<String, ModelPricing> endpointNativePricing;
+  final Map<String, int> contextWindows;
   final String? errorMessage;
 }
 
 /// Normalizes a `Base URL` into a stable in-memory cache key (without secrets).
 String normalizeModelCatalogBaseUrlKey(String baseUrl) {
-  final trimmed = baseUrl.trim().toLowerCase();
-  if (trimmed.isEmpty) return '';
-  return trimmed.replaceFirst(RegExp(r'/+$'), '');
+  return normalizePricingEndpoint(baseUrl);
 }
 
 /// Session-only Riverpod store mapping normalized `baseUrl` -> [CachedModelCatalog].
@@ -337,6 +343,8 @@ class ModelAutocompleteField extends StatefulWidget {
     this.errorMessage,
     this.onModelChanged,
     this.openSignal = 0,
+    this.endpoint,
+    this.providerId,
     super.key,
   });
 
@@ -350,6 +358,7 @@ class ModelAutocompleteField extends StatefulWidget {
   /// Incremented by the parent when an explicit user fetch succeeds and should
   /// reveal the autocomplete list (desktop popover / mobile bottom sheet).
   final int openSignal;
+  final String? endpoint, providerId;
 
   /// True while any desktop model autocomplete popover is mounted in overlay.
   static bool get hasActivePopover => _ModelPopoverRegistry.hasActivePopover;
@@ -410,10 +419,18 @@ class _ModelAutocompleteFieldState extends State<ModelAutocompleteField> {
       };
     }
 
-    if (widget.models.isEmpty && _isPopoverOpen) {
-      _closePopover();
-    } else if (_isPopoverOpen) {
-      _rebuildPopover();
+    // Saving the catalog rebuilds the settings page. The OverlayEntry is
+    // outside that subtree and cannot be dirtied during this build.
+    if (_isPopoverOpen) {
+      final entry = _popoverEntry;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !identical(entry, _popoverEntry)) return;
+        if (widget.models.isEmpty) {
+          _closePopover();
+        } else {
+          _rebuildPopover();
+        }
+      });
     }
 
     if (widget.openSignal != oldWidget.openSignal &&
@@ -658,12 +675,11 @@ class _ModelAutocompleteFieldState extends State<ModelAutocompleteField> {
     _mobileSheetOpen = true;
     var triggerRefreshAfterClose = false;
     try {
-      final picked = await showModalBottomSheet<String>(
+      final picked = await showEditorialAdaptiveSheet<String>(
         context: context,
-        useSafeArea: true,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (sheetCtx) => _MobileModelPickerSheet(
+        builder: (sheetCtx, _) => _MobileModelPickerSheet(
+          endpoint: widget.endpoint,
+          providerId: widget.providerId,
           initialModel: widget.controller.text,
           models: widget.models,
           isLoading: _isLoading,
@@ -799,8 +815,24 @@ class _ModelAutocompleteFieldState extends State<ModelAutocompleteField> {
                                             ),
                                           ),
                                         ),
+                                        if (widget.endpoint != null &&
+                                            !isLocalFreeEndpoint(
+                                              widget.endpoint!,
+                                              providerId: widget.providerId,
+                                            ))
+                                          const Expanded(
+                                            flex: 2,
+                                            child: Align(
+                                              alignment: Alignment.centerRight,
+                                              child: CatalogAction(
+                                                header: true,
+                                              ),
+                                            ),
+                                          ),
                                         if (anchorSize.width >=
-                                            320) ...<Widget>[
+                                            (widget.endpoint == null
+                                                ? 320
+                                                : 590)) ...<Widget>[
                                           const SizedBox(width: 8),
                                           const KeyCapBadge('↑↓'),
                                           const SizedBox(width: 4),
@@ -880,6 +912,8 @@ class _ModelAutocompleteFieldState extends State<ModelAutocompleteField> {
                                               if (index < matches.length) {
                                                 final item = matches[index];
                                                 return _ModelOptionRow(
+                                                  endpoint: widget.endpoint,
+                                                  providerId: widget.providerId,
                                                   item: item,
                                                   selected:
                                                       item.id ==
@@ -1224,6 +1258,7 @@ class _ModelAutocompleteFieldState extends State<ModelAutocompleteField> {
                   data: DejavuThemeFactory.studioEditorTheme(context),
                   child: TextField(
                     key: const Key('settings_model'),
+                    groupId: _tapRegionGroupId,
                     controller: widget.controller,
                     focusNode: _focusNode,
                     autocorrect: false,
@@ -1450,9 +1485,12 @@ class _ModelOptionRow extends StatelessWidget {
     required this.highlighted,
     required this.onTap,
     this.minHeight = 34,
+    this.endpoint,
+    this.providerId,
   });
 
   final ModelMatchResult item;
+  final String? endpoint, providerId;
   final bool selected;
   final bool highlighted;
   final VoidCallback onTap;
@@ -1461,11 +1499,29 @@ class _ModelOptionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
+
     final bg = selected
         ? tokens.accentAiSoft
         : (highlighted ? tokens.bgSubtle : Colors.transparent);
 
+    if (endpoint == null ||
+        isLocalFreeEndpoint(endpoint!, providerId: providerId)) {
+      return _row(context, null, bg);
+    }
+    return Consumer(
+      builder: (context, ref, _) => _row(
+        context,
+        ref
+            .watch(appSettingsProvider)
+            .pricingFor(endpoint!, item.id, providerId: providerId),
+        bg,
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, ModelPricing? price, Color bg) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
     return Material(
       color: bg,
       borderRadius: BorderRadius.circular(6),
@@ -1513,6 +1569,42 @@ class _ModelOptionRow extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
+                    if (price != null)
+                      Flexible(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Wrap(
+                            spacing: 4,
+                            alignment: WrapAlignment.end,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Container(
+                                key: ValueKey('price_dot_${item.id}'),
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: pricingColor(tokens, price),
+                                ),
+                              ),
+                              Text(
+                                '${price.currency.formatAmount(price.inputPerMillion)} / ${price.currency.formatAmount(price.outputPerMillion)}',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.semanticPositive,
+                                ),
+                              ),
+                              Text(
+                                '/1M',
+                                style: type.metaMono.copyWith(
+                                  fontSize: 10,
+                                  color: tokens.inkMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     if (item.isNonChat) ...<Widget>[
                       const SizedBox(width: 6),
                       Container(
@@ -1671,6 +1763,8 @@ TextSpan _buildHighlightedModelSpan({
 class _MobileModelPickerSheet extends StatefulWidget {
   const _MobileModelPickerSheet({
     required this.initialModel,
+    this.endpoint,
+    this.providerId,
     required this.models,
     required this.isLoading,
     required this.initialShowNonChat,
@@ -1679,6 +1773,7 @@ class _MobileModelPickerSheet extends StatefulWidget {
   });
 
   final String initialModel;
+  final String? endpoint, providerId;
   final List<String> models;
   final bool isLoading;
   final bool initialShowNonChat;
@@ -1837,48 +1932,63 @@ class _MobileModelPickerSheetState extends State<_MobileModelPickerSheet> {
                   ),
                 ],
               ),
+              if (widget.endpoint != null &&
+                  !isLocalFreeEndpoint(
+                    widget.endpoint!,
+                    providerId: widget.providerId,
+                  ))
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  child: CatalogAction(header: true),
+                ),
               // Scrollable options (explicit maxHeight keeps Column bounded
               // inside EditorialSheetContainer's min-size Column).
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: listMaxHeight),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: const EdgeInsets.all(6),
-                  itemCount:
-                      matches.length +
-                      (showCustom ? 1 : 0) +
-                      (matches.isEmpty && !showCustom ? 1 : 0),
-                  itemBuilder: (ctx, index) {
-                    if (matches.isEmpty && !showCustom) {
-                      return Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Text(
-                          '暂无可用模型',
-                          textAlign: TextAlign.center,
-                          style: type.uiLabel.copyWith(color: tokens.inkMuted),
-                        ),
-                      );
-                    }
-                    if (index < matches.length) {
-                      final item = matches[index];
-                      return _ModelOptionRow(
-                        item: item,
-                        selected: item.id == widget.initialModel.trim(),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: listMaxHeight),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.all(6),
+                    itemCount:
+                        matches.length +
+                        (showCustom ? 1 : 0) +
+                        (matches.isEmpty && !showCustom ? 1 : 0),
+                    itemBuilder: (ctx, index) {
+                      if (matches.isEmpty && !showCustom) {
+                        return Padding(
+                          padding: const EdgeInsets.all(20),
+                          child: Text(
+                            '暂无可用模型',
+                            textAlign: TextAlign.center,
+                            style: type.uiLabel.copyWith(
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        );
+                      }
+                      if (index < matches.length) {
+                        final item = matches[index];
+                        return _ModelOptionRow(
+                          endpoint: widget.endpoint,
+                          providerId: widget.providerId,
+                          item: item,
+                          selected: item.id == widget.initialModel.trim(),
+                          highlighted: false,
+                          minHeight: 44,
+                          onTap: () => Navigator.of(context).pop(item.id),
+                        );
+                      }
+                      return _buildCustomOptionRow(
+                        tokens: tokens,
+                        type: type,
+                        typed: query,
                         highlighted: false,
+                        showKeyCap: false,
                         minHeight: 44,
-                        onTap: () => Navigator.of(context).pop(item.id),
+                        onTap: () => Navigator.of(context).pop(query),
                       );
-                    }
-                    return _buildCustomOptionRow(
-                      tokens: tokens,
-                      type: type,
-                      typed: query,
-                      highlighted: false,
-                      showKeyCap: false,
-                      minHeight: 44,
-                      onTap: () => Navigator.of(context).pop(query),
-                    );
-                  },
+                    },
+                  ),
                 ),
               ),
               // Footer

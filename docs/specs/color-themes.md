@@ -155,3 +155,7 @@ Dejavu 的色彩系统服务于 **Digital Broadsheet meets Precision Studio（�
 [划线原语](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) 沿用 `accentAi` 虚线、`accentAiSoft` 底与 `accentAiBorder` 边。展开态 0.16 纸染固定，`expandedAiInk` 仅在需要时调整 `inkPrimary` 的 HSL 明度，无新增存储色。[三主题双表面回归](../../packages/dejavu_ui/test/dejavu_ui_test.dart) 验证正文至少 11:1，按钮文字至少 4.5:1。
 
 [日报读态](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart)只在确认钩和进度使用 semanticPositive，退墨用 inkSecondary 或 inkMuted，书脊用 borderSubtle。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+## 价格语义
+
+[模型价签](../../apps/dejavu/lib/features/settings/model_autocomplete_field.dart)、[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 和[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 复用原有色彩。semanticPositive 表示金额、缓存节省、端点原价，accentAi 表示目录与激活项，accentPrimary 表示手改锁定和输出柱段。未计价的金额护栏与达到 80% 的预算用 semanticWarning，达到 100% 用 semanticDanger。无需新增存储色。
