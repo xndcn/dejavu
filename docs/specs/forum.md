@@ -99,3 +99,19 @@
 ## 阅读来源与独立证据
 
 [ReadOrigin、fullReadSeconds 与 classifyRead](../../packages/forum_core/lib/src/read_origin.dart) 由 [forum_core](../../packages/forum_core/lib/forum_core.dart) 导出。持久值按同日优先级从高至低为 `feed`、`daily_catalog`、`daily_serendipity`、`daily_brief`、`peek`。旧值、空值和未知值回退 feed。只用优先级合并来源标签，[资格](ai.md#日报选稿与阅读记忆)逐项看有效证据，不用最大来源乘累计时长。[编解码、混合来源和阈值](../../packages/forum_core/test/read_origin_test.dart)
+
+## 提醒与私人消息的协议样本（2026-12-16）
+
+[取样顺序与请求](../../packages/discuz7_adapter/test/fixtures/README.md) · [离线契约测试](../../packages/discuz7_adapter/test/message_fixtures_test.dart)。生产实现见 [InboxForumAdapter](../../packages/forum_core/lib/src/inbox.dart)、[Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 和 [InboxParser](../../packages/discuz7_adapter/lib/src/inbox_parser.dart)。
+
+- 已登录首页和版块页的 `#myprompt.new` 是综合信号。分类读取 `#myprompt_menu #prompt_pm` 与 `#prompt_threads`，其余为公共、系统、好友消息。未观测到非空帖子提醒，不能推断它只包含他人回复主帖或一定有楼层链接。
+- 打开 `filter=newpm` 后下一次首页的私人消息数已归零，`filter=privatepm` 的两行 `.cite img[alt=NEW]` 均保留。查看一人后另一行仍未读。菜单数、未读会话、消息条数须分开。禁止用有已读副作用的页面做预取。
+- 列表按 `.to` 链接的 uid 关联联系人，列表行 ID 与会话消息 ID 实测不同。会话以 `#pmlist li.self` 辨认发件方向，自己的回执也可能含 NEW。快速回复与新建表单字段不同。发送回执中的消息 ID 与历史行对应，首次立即回读最近三天暂缺该消息，随后全部记录和再次回读都可见。缺行不能作为重发依据。没有验证新建 POST、失败回执和多页分页。
+
+[排版样本](../../packages/discuz7_adapter/test/fixtures/d-pm-rich.html)与[离线测试](../../packages/discuz7_adapter/test/message_fixtures_test.dart)验证私信新建和快速回复的 `.editor_tb .tb_img` 均只插入 `[img]网址[/img]`。一次真实回执与历史正文均将粗体、斜体、URL、引用、代码、图片转为 DOM，`[s]划线[/s]` 保持原文。两种表单未观察到文件上传入口。公开回帖的图片上传凭据、附件 ID 和权限不适用于这份证据。
+
+### 收件箱实现与回执边界
+
+[适配器回放](../../packages/discuz7_adapter/test/inbox_test.dart) 通过真实的 GBK、Isolate 和 DOM 链路读取样本。常规 HTML 在 PageGuard 确认身份后复用当前 DOM 提取两类计数，旧请求迟到、缺菜单和调试探针不覆盖新提示。注销重置最后快照。读取时核对页头账号和回复表单的收件 UID，按消息 ID 合并历史，方向只认 `li.self`。仅在有可验证的会话回复表单时允许发送。Markdown 编译为 BBCode，GBK 表单提交后只接受带本人消息节点和 appendpmnode 脚本标志的 AJAX 回执，不执行脚本。生产代码已在已有会话中对照一次真实发送回执与后续历史，消息 ID、方向、正文一致。新建表单的独立 POST 路径未启用。
+
+帖子提醒只根据 `notice.php?filter=threads` 中有明确数字 tid 或 ptid 的主题链接提供跳转，有 pid 才定位楼层。非空样式目前仅有合成回归，无法识别时保留计数并显示重试。

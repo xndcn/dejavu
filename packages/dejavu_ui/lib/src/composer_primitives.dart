@@ -330,6 +330,7 @@ class EditorialComposerToolbar extends StatelessWidget {
     this.onToggleFormatting,
     this.allowSplit = false,
     this.canAttach = true,
+    this.privateMessage = false,
     this.attachmentCount = 0,
     this.aiActive = false,
     this.aiAvailable = true,
@@ -346,6 +347,7 @@ class EditorialComposerToolbar extends StatelessWidget {
   final VoidCallback? onToggleFormatting;
   final bool allowSplit;
   final bool canAttach;
+  final bool privateMessage;
   final int attachmentCount;
   final bool aiActive, aiAvailable;
   final VoidCallback? onToggleAi;
@@ -368,41 +370,46 @@ class EditorialComposerToolbar extends StatelessWidget {
         tooltip: '斜体 (Ctrl+I)',
         onTap: () => onFormatAction(MarkdownFormatAction.italic),
       ),
-      _ToolbarIconButton(
-        icon: FLucideIcons.strikethrough,
-        tooltip: '删除线',
-        onTap: () => onFormatAction(MarkdownFormatAction.strike),
-      ),
-      _ToolbarIconButton(
-        icon: FLucideIcons.heading2,
-        tooltip: '小节标题',
-        onTap: () => onFormatAction(MarkdownFormatAction.heading),
-      ),
+      if (!privateMessage)
+        _ToolbarIconButton(
+          icon: FLucideIcons.strikethrough,
+          tooltip: '删除线',
+          onTap: () => onFormatAction(MarkdownFormatAction.strike),
+        ),
+      if (!privateMessage)
+        _ToolbarIconButton(
+          icon: FLucideIcons.heading2,
+          tooltip: '小节标题',
+          onTap: () => onFormatAction(MarkdownFormatAction.heading),
+        ),
       _ToolbarIconButton(
         icon: FLucideIcons.quote,
         tooltip: '引用块',
         onTap: () => onFormatAction(MarkdownFormatAction.quote),
       ),
-      _ToolbarIconButton(
-        icon: FLucideIcons.code,
-        tooltip: '行内代码 (Ctrl+E)',
-        onTap: () => onFormatAction(MarkdownFormatAction.inlineCode),
-      ),
+      if (!privateMessage)
+        _ToolbarIconButton(
+          icon: FLucideIcons.code,
+          tooltip: '行内代码 (Ctrl+E)',
+          onTap: () => onFormatAction(MarkdownFormatAction.inlineCode),
+        ),
       _ToolbarIconButton(
         icon: FLucideIcons.squareCode,
         tooltip: '代码块',
         onTap: () => onFormatAction(MarkdownFormatAction.codeBlock),
       ),
-      _ToolbarIconButton(
-        icon: FLucideIcons.list,
-        tooltip: '无序列表',
-        onTap: () => onFormatAction(MarkdownFormatAction.bulletList),
-      ),
-      _ToolbarIconButton(
-        icon: FLucideIcons.listOrdered,
-        tooltip: '有序列表',
-        onTap: () => onFormatAction(MarkdownFormatAction.orderedList),
-      ),
+      if (!privateMessage)
+        _ToolbarIconButton(
+          icon: FLucideIcons.list,
+          tooltip: '无序列表',
+          onTap: () => onFormatAction(MarkdownFormatAction.bulletList),
+        ),
+      if (!privateMessage)
+        _ToolbarIconButton(
+          icon: FLucideIcons.listOrdered,
+          tooltip: '有序列表',
+          onTap: () => onFormatAction(MarkdownFormatAction.orderedList),
+        ),
       _ToolbarIconButton(
         icon: FLucideIcons.link,
         tooltip: '插入链接 (Ctrl+K)',

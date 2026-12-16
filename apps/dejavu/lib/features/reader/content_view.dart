@@ -67,6 +67,7 @@ class PostContentView extends StatelessWidget {
     this.dimImagesInDarkMode = true,
     this.mergeConsecutiveImages = true,
     this.isInsideQuote = false,
+    this.shrinkWrapText = false,
     this.imageBaseIndex = 0,
     this.threadId,
     this.replyTargets,
@@ -109,6 +110,7 @@ class PostContentView extends StatelessWidget {
   final bool dimImagesInDarkMode;
   final bool mergeConsecutiveImages;
   final bool isInsideQuote;
+  final bool shrinkWrapText;
   final int imageBaseIndex;
   final String? threadId;
   final ReaderReplyTargets? replyTargets;
@@ -350,6 +352,12 @@ class PostContentView extends StatelessWidget {
       );
     }
 
+    if (shrinkWrapText &&
+        blocks.length == 1 &&
+        blocks.single is TextBlock &&
+        children.length == 1) {
+      return children.single;
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: children,

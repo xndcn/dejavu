@@ -4,6 +4,7 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../features/ai_studio/ai_task_companion_widgets.dart';
+import '../features/profile/inbox_controller.dart';
 import 'ai_task_orchestrator.dart';
 import 'idle_editorial_cover.dart';
 import 'providers.dart';
@@ -368,6 +369,9 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
               ((activeTab == 0 || activeTab == 1) &&
                   ref.watch(mobileChromeHiddenProvider));
           final aiState = ref.watch(aiTaskOrchestratorProvider);
+          final showMeDot = ref.watch(
+            inboxProvider.select((box) => box.total > 0),
+          );
           final showIntelDot = aiState.hasAnyAttention;
           final intelDotRunning = aiState.hasActiveTasks;
           final showCompanionPill =
@@ -453,6 +457,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                                     ),
                                     _MobileNavItem(
                                       icon: FLucideIcons.user,
+                                      showAttentionDot: showMeDot,
                                       label: '我的',
                                       selected: activeTab == 2,
                                       onTap: () => selectTab(2),
@@ -486,6 +491,7 @@ class _DesktopIconRail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
     return Container(
@@ -514,6 +520,7 @@ class _DesktopIconRail extends ConsumerWidget {
           const Spacer(),
           _RailButton(
             icon: FLucideIcons.user,
+            showAttentionDot: showMeDot,
             tooltip: '我的档案与偏好设置',
             selected: activeIndex == 2,
             accentColor: tokens.accentPrimary,
@@ -543,6 +550,7 @@ class _TouchSideRail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
     return ColoredBox(
@@ -598,6 +606,7 @@ class _TouchSideRail extends ConsumerWidget {
                           ],
                           _TouchRailButton(
                             icon: FLucideIcons.user,
+                            showAttentionDot: showMeDot,
                             label: '我的',
                             selected: activeIndex == 2,
                             accentColor: tokens.accentPrimary,
@@ -688,10 +697,10 @@ class _TouchRailButton extends StatelessWidget {
                 Positioned(
                   top: 4,
                   right: 5,
-                  child: AiStatusBreathingDot(
-                    key: const Key('touch_rail_ai_dot'),
+                  child: _NavAttentionDot(
+                    community: icon == FLucideIcons.user,
                     running: attentionDotRunning,
-                    size: 6,
+                    placement: 'touch_rail',
                   ),
                 ),
             ],
@@ -866,10 +875,10 @@ class _RailButtonState extends State<_RailButton> {
                 Positioned(
                   top: 4,
                   right: 4,
-                  child: AiStatusBreathingDot(
-                    key: const Key('desktop_rail_ai_dot'),
+                  child: _NavAttentionDot(
+                    community: widget.icon == FLucideIcons.user,
                     running: widget.attentionDotRunning,
-                    size: 6,
+                    placement: 'desktop_rail',
                   ),
                 ),
             ],
@@ -931,10 +940,10 @@ class _MobileNavItem extends StatelessWidget {
                     Positioned(
                       top: -2,
                       right: -3,
-                      child: AiStatusBreathingDot(
-                        key: const Key('mobile_nav_ai_dot'),
+                      child: _NavAttentionDot(
+                        community: icon == FLucideIcons.user,
                         running: attentionDotRunning,
-                        size: 6,
+                        placement: 'mobile_nav',
                       ),
                     ),
                 ],
@@ -1095,5 +1104,24 @@ class _PaneDragDividerState extends State<_PaneDragDivider> {
         ),
       ),
     );
+  }
+}
+
+class _NavAttentionDot extends StatelessWidget {
+  const _NavAttentionDot({
+    required this.community,
+    required this.running,
+    required this.placement,
+  });
+  final bool community, running;
+  final String placement;
+  @override
+  Widget build(BuildContext context) {
+    final dot = AiStatusBreathingDot(
+      key: Key('${placement}_${community ? 'me' : 'ai'}_dot'),
+      running: !community && running,
+      color: community ? DejavuThemeTokens.of(context).accentPrimary : null,
+    );
+    return community ? Semantics(label: '有未读提醒', child: dot) : dot;
   }
 }

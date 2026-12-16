@@ -99,3 +99,9 @@
 - 升级后不降级：唯一的用户调用方离开后，任务仍留在用户队列。
 
 [日报速览](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart)只复用目标页 SWR。断点检查、目录与反馈限本地，禁止为自动已读补抓其他页。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+## 提醒与会话
+
+[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 对话列表、帖子提醒和单人历史各自通过 RequestScheduler 和 SingleFlight 调度，键包含当前账号和页码，历史还包括收件人。用户刷新不加入已派发请求，写入不参与合并，限流不自动重发。菜单观察不增加请求，列表、会话及通知只在用户显式打开或刷新时获取。成员头像默认档案不会读取私信，宽屏不自动打开首封。
+
+[InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 按站点与登录 UID 隔离，已有列表与历史先展示，网络失败保留原记录。快速关闭再打开同一联系人会等待原请求，展示成功才移除对应会话的未读，完整列表返回时用 NEW 校准。只在内存合并已确认回执，避免短时漏行导致重复发送。切换账号销毁订阅并取消该作用域请求。[请求次数与故障回归](../../apps/dejavu/test/inbox_controller_test.dart) · [调度门禁](../../apps/dejavu/test/network_access_rules_test.dart)。

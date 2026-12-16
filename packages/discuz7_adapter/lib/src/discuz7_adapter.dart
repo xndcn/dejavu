@@ -13,6 +13,7 @@ import 'package:forum_core/forum_core.dart';
 import 'forum_link_parser.dart';
 import 'favorites_parser.dart';
 import 'gbk.dart';
+import 'inbox_parser.dart';
 import 'http_client_factory.dart';
 import 'markdown_compose_compiler.dart';
 import 'my_activity_parser.dart';
@@ -27,6 +28,7 @@ import 'user_threads_parser.dart';
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
 class Discuz7Adapter
     implements
+        InboxForumAdapter,
         WritableForumAdapter,
         EditableForumAdapter,
         MyActivityForumAdapter,
@@ -181,9 +183,114 @@ class Discuz7Adapter
     }
   }
 
+  final _hints = StreamController<InboxHint>.broadcast();
+  int _hintSequence = 0;
+  InboxHint? _latest;
+  @override
+  InboxHint? get latestInboxHint => _latest;
+  @override
+  Stream<InboxHint> get inboxHints => _hints.stream;
+
+  @override
+  Future<InboxPage<ConversationSummary>> fetchConversations(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    final response = await _sendRequest(
+      'pm.php?filter=privatepm&page=$page',
+      cancellation: cancellation,
+    );
+    return _parse(
+      response,
+      (doc, _, _) => InboxParser.conversations(doc, owner, page),
+    );
+  }
+
+  @override
+  Future<InboxPage<ThreadNotice>> fetchThreadNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    final response = await _sendRequest(
+      'notice.php?filter=threads&page=$page',
+      cancellation: cancellation,
+    );
+    return _parse(
+      response,
+      (doc, _, _) => InboxParser.notices(doc, owner, page),
+    );
+  }
+
+  @override
+  Future<PrivateConversation> fetchConversation(
+    String owner,
+    String uid, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    if (owner == uid || !RegExp(r'^[1-9]\d*$').hasMatch(uid)) {
+      throw ArgumentError('无效收件人');
+    }
+    final response = await _sendRequest(
+      'pm.php?uid=$uid&daterange=5&page=$page',
+      cancellation: cancellation,
+    );
+    return _parse(
+      response,
+      (doc, _, _) => InboxParser.conversation(doc, owner, uid, page),
+    );
+  }
+
+  @override
+  Future<PrivateMessage> sendPrivateMessage(
+    PrivateReplyTarget target,
+    String markdown, {
+    ForumCancellation? cancellation,
+  }) async {
+    if (target is! DiscuzReplyTarget ||
+        target.owner == target.uid ||
+        !RegExp(r'^[1-9]\d*$').hasMatch(target.uid)) {
+      throw ArgumentError('无效收件人');
+    }
+    if (inspectGbkCompatibility(markdown).hasAstralEmoji) {
+      throw const FormatException('论坛无法完整保存部分表情，请移除后再发送');
+    }
+    final compiled = MarkdownComposeCompiler.compileToBbcode(markdown.trim());
+    if (compiled.bbcode.trim().isEmpty ||
+        compiled.unresolvedAttachmentIds.isNotEmpty ||
+        RegExp(
+          r'(?:file|attach|data):[/\w]|\[attach(?:img)?\]',
+          caseSensitive: false,
+        ).hasMatch(compiled.bbcode)) {
+      throw const FormatException('请检查消息内容，配图仅支持图片网址');
+    }
+    final response = await _sendRequest(
+      'pm.php?action=send&uid=${target.uid}&pmsubmit=yes&infloat=yes&inajax=1',
+      method: 'POST',
+      followRedirects: false,
+      cancellation: cancellation,
+      data: encodeGbkFormBody({
+        'formhash': target.hash,
+        'handlekey': 'pmreply',
+        'lastdaterange': target.date,
+        'message': compiled.bbcode,
+      }, preserveBmpEntities: true),
+      contentType: 'application/x-www-form-urlencoded',
+    );
+    return _readAjaxMutation(response, InboxParser.receipt);
+  }
+
+  static bool _privateUri(Uri uri) => uri.pathSegments.any(
+    (s) => const {'pm.php', 'notice.php'}.contains(s.toLowerCase()),
+  );
+
   @override
   Future<void> logout() async {
     _cachedFormhash = null;
+    _latest = null;
+    _hintSequence = _RawResponse._next;
     await _cookieJar.deleteAll();
   }
 
@@ -1303,6 +1410,7 @@ class Discuz7Adapter
   @override
   Future<void> close() async {
     _dio.close(force: true);
+    await _hints.close();
     await _sessionController.close();
   }
 
@@ -1349,6 +1457,15 @@ class Discuz7Adapter
     );
     try {
       final parsed = _useIsolate ? await Isolate.run(job.run) : job.run();
+      final hint = parsed.hint;
+      if (hint != null &&
+          !response.probe &&
+          !_hints.isClosed &&
+          int.parse(response.id) > _hintSequence) {
+        _hintSequence = int.parse(response.id);
+        _latest = hint;
+        _hints.add(hint);
+      }
       if (parsed.formhash != null && parsed.formhash!.isNotEmpty) {
         _cachedFormhash = parsed.formhash;
       }
@@ -1395,6 +1512,7 @@ class Discuz7Adapter
       throw ArgumentError('探针路径无效');
     }
     final uri = baseUri.resolveUri(input);
+    if (_privateUri(uri)) throw ArgumentError('探针不可读取私人消息');
     if (uri.scheme != baseUri.scheme ||
         uri.host != baseUri.host ||
         uri.port != baseUri.port ||
@@ -1467,6 +1585,7 @@ class Discuz7Adapter
     String guard = 'skipped',
     Object? error,
   }) {
+    if (_privateUri(r.uri)) return;
     final observer = networkObserver;
     if (observer == null || !captureDiagnostics(observer)) return;
     observer.onTrace(
@@ -1660,7 +1779,14 @@ final class _ParseJob<T> {
   final List<int> bytes;
   final bool requireAuth, observe;
   final T Function(Document, String, int) parse;
-  ({T value, String guard, String snippet, int decoded, String? formhash})
+  ({
+    T value,
+    String guard,
+    String snippet,
+    int decoded,
+    String? formhash,
+    InboxHint? hint,
+  })
   run() {
     final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
     final html = gbkCodec.decode(payload);
@@ -1673,6 +1799,7 @@ final class _ParseJob<T> {
           ? 'authRequired'
           : 'authenticated(uid=${inspected.identity!.userId})';
       return (
+        hint: InboxParser.hint(inspected.document, inspected.identity?.userId),
         value: parse(inspected.document, guard, payload.length),
         guard: guard,
         snippet: sample,

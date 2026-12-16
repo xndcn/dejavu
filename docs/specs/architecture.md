@@ -48,3 +48,11 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 [按需价格目录](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 在纯 Dart 包中通过 http、crypto 与 archive 读取受限大小的数据包。Flutter 端只消费精简结果。应用的 http 开发依赖用于[双端走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart)注入可控的主源故障。
 
 日报多帖短报的合成材料由[评测驱动](../../tool/eval_driver.dart)在内存生成。[程序判分](../../tool/eval_checks.dart)核对实际归档的来源和引楼，独立判定首发、破茧和禁止误拼。参见[评测说明](ai-evals.md#首发与破茧多帖评测)。
+
+## 提醒与私信样本的审核边界
+
+[GBK 最小节选及顺序](../../packages/discuz7_adapter/test/fixtures/README.md)仅用于离线测试。[scrub_fixture.dart](../../tool/scrub_fixture.dart) 对这组私信样本先校验人工复核后的 SHA-256，再执行 GBK 与残留敏感字段检查。仅无页头的 AJAX 回执 `d-pm-send.xml` 免于 HTML 身份检查。禁止加入真实私信文本、Cookie、原始页面或可用提交凭据。
+
+[私信排版样本说明](../../packages/discuz7_adapter/test/fixtures/README.md)补充新建工具栏与会话排版回读。私信组共 11 份，均经 [SHA-256 登记](../../tool/scrub_fixture.dart)及 GBK 校验，图片及链接替换为保留域 example.invalid，测试不联网。
+
+[Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 的 pm.php 和 notice.php 请求跳过 HTTP 调试跟踪并拒绝直接调试探针。正文不出现在诊断样本或错误提示，[离线回放](../../packages/discuz7_adapter/test/inbox_test.dart) 校验收件人、认证与跟踪边界。

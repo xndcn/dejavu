@@ -1,12 +1,10 @@
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/streaming_markdown.dart';
 import 'composer_ai_proof.dart';
@@ -14,7 +12,7 @@ import 'composer_ai_controls.dart';
 
 enum _Command { proofread, titles, custom }
 
-class ComposerAiDrawer extends ConsumerStatefulWidget {
+class ComposerAiDrawer extends StatefulWidget {
   const ComposerAiDrawer({
     required this.input,
     required this.proof,
@@ -30,6 +28,8 @@ class ComposerAiDrawer extends ConsumerStatefulWidget {
     required this.onResult,
     required this.offline,
     required this.desktop,
+    required this.request,
+    this.instructionHint,
     super.key,
   });
   final ComposerAiInput Function() input;
@@ -40,15 +40,17 @@ class ComposerAiDrawer extends ConsumerStatefulWidget {
   final ValueChanged<LlmReasoningEffort> onEffort;
   final TextEditingController body;
   final bool showTitles, offline, desktop;
+  final EditorialRequest? Function() request;
+  final String? instructionHint;
   final VoidCallback onClose, onResult;
   final bool Function(ComposerRevision revision, bool append) onAccept;
   final ValueChanged<String> onTitle;
 
   @override
-  ConsumerState<ComposerAiDrawer> createState() => ComposerAiDrawerState();
+  State<ComposerAiDrawer> createState() => ComposerAiDrawerState();
 }
 
-class ComposerAiDrawerState extends ConsumerState<ComposerAiDrawer> {
+class ComposerAiDrawerState extends State<ComposerAiDrawer> {
   final _instruction = TextEditingController();
   final _focus = FocusNode();
   final _stream = AiTextBuffer();
@@ -120,9 +122,7 @@ class ComposerAiDrawerState extends ConsumerState<ComposerAiDrawer> {
 
     try {
       if (widget.offline) throw const LlmNetworkException('当前离线，联网后可使用书写坞 AI');
-      final request = ref.read(
-        quickEditorialRequestProvider(AiFeature.composerAssist),
-      );
+      final request = widget.request();
       if (request == null) {
         throw const LlmAuthException(composerAiNotConfigured);
       }
@@ -508,7 +508,7 @@ class ComposerAiDrawerState extends ConsumerState<ComposerAiDrawer> {
                   decoration: InputDecoration(
                     isDense: true,
                     filled: false,
-                    hintText: '自由指令，例如「翻译成英文」',
+                    hintText: widget.instructionHint ?? '自由指令，例如「翻译成英文」',
                     hintMaxLines: 1,
                     hintStyle: type.uiLabel.copyWith(
                       fontSize: 12.5,

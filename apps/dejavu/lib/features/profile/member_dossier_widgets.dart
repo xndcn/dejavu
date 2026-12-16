@@ -12,8 +12,7 @@ import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import 'profile_widgets.dart';
 
-/// Compact single-line identity strip displayed when viewing AI Profile or
-/// Local Posts tabs inside Member Dossier so content gets maximum vertical room.
+/// Compact single-line identity strip displayed on all secondary tabs inside Member Dossier so content gets maximum vertical room.
 class CompactMemberIdentityStrip extends StatelessWidget {
   const CompactMemberIdentityStrip({
     required this.userId,
@@ -106,9 +105,11 @@ class CompactMemberIdentityStrip extends StatelessWidget {
   }
 }
 
-/// Borderless editorial underline 3-tab strip (`概览` / `AI 画像` / `本地发言 (N)`).
+/// Borderless editorial underline tab strip (`概览` / `AI 画像` / `本地发言 (N)`).
 class MemberDossierTabBar extends StatelessWidget {
   const MemberDossierTabBar({
+    this.hasMail = false,
+    this.showMail = false,
     required this.activeIndex,
     required this.cachedPostCount,
     required this.hasAiProfile,
@@ -117,6 +118,7 @@ class MemberDossierTabBar extends StatelessWidget {
     super.key,
   });
 
+  final bool hasMail, showMail;
   final int activeIndex;
   final int cachedPostCount;
   final bool hasAiProfile;
@@ -203,16 +205,32 @@ class MemberDossierTabBar extends StatelessWidget {
                     )
                   : null,
             ),
+            if (showMail)
+              buildTab(
+                key: const Key('member_dossier_tab_mail'),
+                index: 2,
+                label: '消息',
+                isAiVoice: false,
+                trailing: hasMail
+                    ? Semantics(
+                        label: '有未读提醒',
+                        child: AiStatusBreathingDot(
+                          running: false,
+                          color: tokens.accentPrimary,
+                        ),
+                      )
+                    : null,
+              ),
             buildTab(
               key: const Key('member_dossier_tab_posts'),
-              index: 2,
+              index: 3,
               label: '本地发言',
               isAiVoice: false,
               trailing: Text(
                 '($cachedPostCount)',
                 style: type.metaMono.copyWith(
                   fontSize: 11,
-                  color: activeIndex == 2
+                  color: activeIndex == 3
                       ? tokens.accentPrimary
                       : tokens.inkMuted,
                 ),

@@ -114,6 +114,7 @@ enum MeWorkspaceSection {
   overview,
   collections,
   activity,
+  alerts,
   footprint,
   appearance,
   ai,
@@ -364,6 +365,7 @@ final class AppDependencies {
   LlmProvider? createLlmProvider(
     AppSettings settings, {
     String? featureTag,
+    bool privateText = false,
     LlmReasoningEffort? reasoningEffortOverride,
     AiWebSearchConfig? webSearchConfigOverride,
     void Function(String baseUrl, String model, LlmResolvedProtocol protocol)?
@@ -372,7 +374,7 @@ final class AppDependencies {
   }) {
     if (!settings.aiEnabled || !settings.isLlmConfigured) return null;
     return OpenAiCompatibleProvider(
-      traceObserver: debugHub,
+      traceObserver: privateText ? null : debugHub,
       featureTag: featureTag,
       apiKey: settings.apiKey,
       baseUrl: settings.llmBaseUrl,
@@ -1072,60 +1074,75 @@ final hudHandlesBackProvider = Provider<bool>(
 
 /// Short local-context calls and composer research share the same settings, budget and prompt store.
 final quickEditorialRequestProvider =
-    Provider.family<EditorialRequest?, AiFeature>((ref, feature) {
-      // Appearance changes, including the inline toggle, should not close a live client.
-      ref.watch(
-        appSettingsProvider.select(
-          (s) => (
-            s.aiEnabled,
-            s.llmPresetId,
-            s.llmBaseUrl,
-            s.llmApiMode,
-            s.llmModel,
-            researchEffort: feature == AiFeature.prePostDuplicateCheck
-                ? s.llmReasoningEffort
-                : null,
-            s.apiKey,
-            s.contextWindow,
-            s.maxOutputTokens,
-            s.dailyTokenLimit,
-            s.monthlyTokenLimit,
-            s.budgetGuardrailMode,
-            s.dailyCostLimit,
-            s.monthlyCostLimit,
-            s.modelPricingOverrides,
-            s.modelsDevCatalogCache,
-            s.inputPricePerMillion,
-            s.outputPricePerMillion,
-          ),
+    Provider.family<EditorialRequest?, AiFeature>(
+      (ref, feature) => _editorialRequest(ref, feature),
+    );
+
+// Use the normal prompt, quota, and ledger, but never record a private draft
+// or its corrected text in the HTTP debug inspector.
+final privateComposerRequestProvider = Provider<EditorialRequest?>(
+  (ref) => _editorialRequest(ref, AiFeature.composerAssist, privateText: true),
+);
+
+EditorialRequest? _editorialRequest(
+  Ref ref,
+  AiFeature feature, {
+  bool privateText = false,
+}) {
+  // Appearance changes, including the inline toggle, should not close a live client.
+  ref.watch(
+    appSettingsProvider.select(
+      (s) => (
+        s.aiEnabled,
+        s.llmPresetId,
+        s.llmBaseUrl,
+        s.llmApiMode,
+        s.llmModel,
+        researchEffort: feature == AiFeature.prePostDuplicateCheck
+            ? s.llmReasoningEffort
+            : null,
+        s.apiKey,
+        s.contextWindow,
+        s.maxOutputTokens,
+        s.dailyTokenLimit,
+        s.monthlyTokenLimit,
+        s.budgetGuardrailMode,
+        s.dailyCostLimit,
+        s.monthlyCostLimit,
+        s.modelPricingOverrides,
+        s.modelsDevCatalogCache,
+        s.inputPricePerMillion,
+        s.outputPricePerMillion,
+      ),
+    ),
+  );
+  final settings = ref.read(appSettingsProvider);
+  if (settings.apiKey.trim().isEmpty) return null;
+  final provider = ref
+      .watch(appDependenciesProvider)
+      .createLlmProvider(
+        settings,
+        featureTag: feature.name,
+        privateText: privateText,
+        reasoningEffortOverride: feature == AiFeature.prePostDuplicateCheck
+            ? null
+            : LlmReasoningEffort.none,
+        webSearchConfigOverride: const AiWebSearchConfig(
+          mode: AiWebSearchMode.off,
         ),
       );
-      final settings = ref.read(appSettingsProvider);
-      if (settings.apiKey.trim().isEmpty) return null;
-      final provider = ref
-          .watch(appDependenciesProvider)
-          .createLlmProvider(
-            settings,
-            featureTag: feature.name,
-            reasoningEffortOverride: feature == AiFeature.prePostDuplicateCheck
-                ? null
-                : LlmReasoningEffort.none,
-            webSearchConfigOverride: const AiWebSearchConfig(
-              mode: AiWebSearchMode.off,
-            ),
-          );
-      if (provider == null) return null;
-      ref.onDispose(provider.close);
-      return EditorialRequest(
-        provider: provider,
-        model: settings.llmModel,
-        usageLedger: ref.watch(usageLedgerProvider),
-        budget: settings.toBudgetConfig(),
-        prompts: ref
-            .watch(boardIntelligenceProvider)
-            .prompts(store: ref.watch(promptOverrideStoreProvider)),
-      );
-    });
+  if (provider == null) return null;
+  ref.onDispose(provider.close);
+  return EditorialRequest(
+    provider: provider,
+    model: settings.llmModel,
+    usageLedger: ref.watch(usageLedgerProvider),
+    budget: settings.toBudgetConfig(),
+    prompts: ref
+        .watch(boardIntelligenceProvider)
+        .prompts(store: ref.watch(promptOverrideStoreProvider)),
+  );
+}
 
 final selectionExplainServiceProvider = Provider<SelectionExplainService?>((
   ref,

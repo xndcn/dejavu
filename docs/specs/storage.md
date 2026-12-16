@@ -197,3 +197,7 @@
 ### 日报多帖短报的存储投影
 
 [日报模型](../../packages/ai_core/lib/src/daily_catchup.dart)以现有 LivingArtifact JSON 可选 related 字段记录首发和破茧的其他原帖入口，无表迁移。[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)向历史日报正文投影两栏短报及合稿各来源编号和标题。单帖微摘要不采纳合稿。见[日报契约](ai.md#首发与破茧多帖短报)及[真实 Drift 回读](../../packages/forum_store/test/agent_sql_executor_test.dart)。
+
+## 私信草稿隔离
+
+[InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 复用 [ComposeDraftStore](../../packages/forum_store/lib/src/compose_draft_store.dart)，siteId 使用 `pm:<站点>:<登录 UID>`，草稿 ID 追加收件 UID。正文按本机草稿存储，离开和后台切换刷写，成功才清稿。公开草稿计数及搜索不包含该命名空间，[存储检查器](../../packages/forum_store/lib/src/storage_inspector.dart) 的记录和检索结果排除这些行，Agent 无草稿表权限。偏好中按账号保存未读计数、隐藏预览选项。消息记录、联系人列表及回复凭据不写入帖子缓存。无需迁移 schema。

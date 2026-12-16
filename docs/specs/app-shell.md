@@ -134,7 +134,7 @@
 
 [组合根](../../apps/dejavu/lib/core/providers.dart) 按功能提供带预算和提示词工坊的请求，判重继承全局推理深度，书写助手默认极速，按当前书写坞选择的档位发送请求。[书写坞](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 在桌面用 Ctrl+J 切换并聚焦校样，Esc 先收起校样并停止在途判重，再交给[阅读器](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 或弹窗处理。关闭、最小化、切换草稿、提交或卸载取消当前请求。两项即时辅助都不进入后台任务队列。[快捷键、取消及草稿回归](../../apps/dejavu/test/compose_test.dart)
 
-桌面点击「净稿」或「校样」后焦点回到指令框。Enter 发送有内容的指令，Shift+Enter 换行，输入法组字时不抢 Enter。空指令时 Enter 可采纳已核验的纠错。移动端打开校样或运行判重时焦点移到书写坞内的非输入区域，释放键盘占用的空间并保留正文选区。
+私信与回帖共用 [ComposerAiDrawer](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 的快捷键与焦点逻辑。桌面点击「净稿」或「校样」后焦点回到指令框。Enter 发送有内容的指令，Shift+Enter 换行，输入法组字时不抢 Enter。空指令时 Enter 可采纳已核验的纠错。移动端打开校样或运行判重时焦点移到书写坞内的非输入区域，释放键盘占用的空间并保留正文选区。
 
 [ThreadSelection](../../apps/dejavu/lib/core/providers.dart)默认 feed。readOrigin 与 readTopic 跟随完整阅读、切帖前保存、历史与旋屏快照，returnToDaily 只控制返回。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
 
@@ -148,3 +148,7 @@
 
 
 [价格目录任务](../../apps/dejavu/lib/core/providers.dart) 透传同一取消令牌和真实阶段回调。缓存 JSON 与时间戳一起存储，旧缓存可继续读取独立的 modelsDevSyncedAtMs。镜像同时保留 snapshotAtMs 表示上游生成时间。镜像与主源共用本地价目表和锁定优先级。
+
+## 我的 · 提醒与私信
+
+[导航栏](../../apps/dejavu/lib/core/adaptive_shell.dart) 的「我的」与「情报」共用 6dp 状态点和各档定位。私信点固定为社区强调色，无呼吸动效。[设置](../../apps/dejavu/lib/features/settings/settings_page.dart) 的「提醒」在「足迹」之前，有未读时显示固定[书脊](../../apps/dejavu/lib/features/settings/reminder_marker.dart)，保留个人空间外链。[提醒页](../../apps/dejavu/lib/features/profile/inbox_page.dart) 分回复与消息两栏，无发送按钮。会话行打开成员档案的消息页，头像打开概览。可用宽度达到 724 时列表与档案并排，较窄时推入会话。桌面 [Esc](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先处理遮罩和焦点，再依次退出会话与提醒。[双端走查](../../apps/dejavu/integration_test/inbox_walkthrough_test.dart) 使用独立内存库与模拟服务。

@@ -9,6 +9,7 @@ import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/ai_studio/intelligence_hub_page.dart';
 import '../features/feed/feed_page.dart';
 import '../features/feedback/quick_feedback_popover.dart';
+import '../features/profile/inbox_controller.dart';
 import '../features/reader/highlight_widgets.dart';
 import '../features/reader/thread_reader_pane.dart';
 import '../features/settings/model_autocomplete_field.dart';
@@ -225,6 +226,18 @@ class _DejavuKeyboardShortcutsLayerState
                 ?.call() ??
             false) {
           return true;
+        }
+        return true;
+      }
+      if (ref.read(activeNavTabProvider) == 2 &&
+          ref.read(meWorkspaceSectionProvider) == MeWorkspaceSection.alerts) {
+        final action = ref.read(inboxProvider).closeConversation;
+        if (action != null) {
+          action();
+        } else {
+          ref
+              .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.overview);
         }
         return true;
       }

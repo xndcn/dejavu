@@ -19,11 +19,13 @@ import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/markdown_editorial_view.dart';
 import '../ai_studio/streaming_markdown.dart';
 import '../debug/debug_ai_run_inspector.dart';
+import 'inbox_controller.dart';
 import 'member_dossier_widgets.dart';
+import 'private_chat.dart';
 import 'profile_widgets.dart';
 
 /// Active tab inside [MemberDossierView].
-enum MemberDossierTab { overview, aiProfile, localPosts }
+enum MemberDossierTab { overview, aiProfile, messages, localPosts }
 
 /// Opens the three-tab editorial Member Dossier for another forum user:
 /// - Compact mobile (<760px): architectural `DraggableScrollableSheet`
@@ -371,6 +373,7 @@ class MemberDossierView extends ConsumerStatefulWidget {
 
 class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
   late int _tabIndex;
+  int _chatRefresh = 0;
   UserProfile? _profile;
   bool _loadingProfile = true;
   String? _profileError;
@@ -419,8 +422,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
         setState(() => _qaHasText = next);
       }
     });
-    _loadProfile(force: false);
-    unawaited(_loadLocalData());
+    if (_tabIndex != 2) _ensureProfile();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _orchestratorRef = ref.read(aiTaskOrchestratorProvider.notifier);
@@ -437,6 +439,14 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
     _qaFocus.dispose();
     _postSearchCtrl.dispose();
     super.dispose();
+  }
+
+  bool _started = false;
+  void _ensureProfile() {
+    if (_started) return;
+    _started = true;
+    _loadProfile(force: false);
+    unawaited(_loadLocalData());
   }
 
   void _loadProfile({required bool force}) {
@@ -784,13 +794,32 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
     final hasLlmConfigured =
         widget.providerBuilderOverride != null ||
         (settings.aiEnabled && settings.isLlmConfigured);
+    final (account, canMessage, hasMail) = ref.watch(
+      inboxProvider.select(
+        (box) => (
+          box.account,
+          box.canMessage(widget.userId),
+          box.unread.contains(widget.userId),
+        ),
+      ),
+    );
+    final messaging =
+        _tabIndex == MemberDossierTab.messages.index && canMessage;
+    final chatBusy =
+        messaging &&
+        ref.watch(
+          inboxProvider.select(
+            (box) =>
+                box.loading.contains(widget.userId) ||
+                box.sending.contains(widget.userId),
+          ),
+        );
     final cachedTotalCount =
         _stats?.cachedTotalPosts ?? _intersection?.cachedPostCount ?? 0;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // Top Masthead Bar + zero-footprint 2px EditorialAiHairline overlay
         Stack(
           children: <Widget>[
             Container(
@@ -828,17 +857,23 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                       onPressed: widget.onToggleDesktopExpand,
                     ),
                   IconButton(
-                    tooltip: '刷新空间资料',
+                    tooltip: messaging ? '刷新会话' : '刷新空间资料',
                     visualDensity: VisualDensity.compact,
                     icon: Icon(
                       FLucideIcons.refreshCw,
                       size: 16,
                       color: tokens.inkSecondary,
                     ),
-                    onPressed: () {
-                      _loadProfile(force: true);
-                      unawaited(_loadLocalData());
-                    },
+                    onPressed: chatBusy
+                        ? null
+                        : () {
+                            if (messaging) {
+                              setState(() => _chatRefresh++);
+                              return;
+                            }
+                            _loadProfile(force: true);
+                            unawaited(_loadLocalData());
+                          },
                   ),
                   IconButton(
                     tooltip: '在浏览器打开 space.php',
@@ -877,20 +912,24 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           ],
         ),
 
-        // Compact single-line identity strip on AI Profile & Local Posts tabs
-        if (_tabIndex != 0)
+        if (_tabIndex != MemberDossierTab.overview.index)
           CompactMemberIdentityStrip(
             userId: widget.userId,
             username: widget.username,
             avatarCache: avatarCache,
             avatarUri: adapter.avatarUri(widget.userId),
             profile: _profile,
-            cachedPostCount: cachedTotalCount,
+            cachedPostCount:
+                messaging && _stats == null && _intersection == null
+                ? null
+                : cachedTotalCount,
             distinctThreadCount: _stats?.distinctThreadCount,
           ),
 
-        // Borderless editorial underline 3-tab strip
+        // Borderless editorial underline tab strip
         MemberDossierTabBar(
+          hasMail: hasMail,
+          showMail: canMessage,
           activeIndex: _tabIndex,
           cachedPostCount: cachedTotalCount,
           hasAiProfile:
@@ -899,6 +938,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           aiRunning: isAnyAiRunning,
           onSelect: (idx) {
             if (idx == _tabIndex) return;
+            if (idx != 2) _ensureProfile();
             unawaited(HapticFeedback.selectionClick());
             setState(() {
               _tabIndex = idx;
@@ -929,6 +969,12 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
               qaTask: qaTask,
               isProfileRunning: isProfileRunning,
               isQaRunning: isQaRunning,
+            ),
+            2 when canMessage => PrivateChat(
+              refreshRevision: _chatRefresh,
+              key: ValueKey('$account:${widget.userId}'),
+              uid: widget.userId,
+              name: widget.username,
             ),
             _ => _buildLocalPostsTab(tokens, type),
           },

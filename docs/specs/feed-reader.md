@@ -222,6 +222,12 @@
 
 日报的目标楼层在定位条展示，底部统一写「完整阅读 →」，窄屏也保留动作含义。进入时仍携带原始目标楼号和帖子 ID。显式传入的动作标签及独立速览原有文案不变。[首发回归](../../apps/dejavu/test/daily_catchup_hub_test.dart) 检查正文可见后的按钮及实际标记行为。
 
+## 私信书写坞
+
+[PrivateChat](../../apps/dejavu/lib/features/profile/private_chat.dart) 与[阅读器回帖](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 共用移动端 MobileReplyDock、桌面端 showReplyEditorDialog 以及 [EditorialComposerWorkspace](../../apps/dejavu/lib/features/compose/editorial_composer.dart)。展开时读取实际保存的草稿时间，正文和选区以当前输入为准。只移动光标或改变选区不标为待保存。工具栏、书写助手、预览和草稿状态共用回帖布局。私信保留收件人提示、独立草稿键与发送目标，跳过公开发帖表单、签名、关注选项和未支持格式的快捷键。插图入口只接受 HTTPS 图片网址。AI 面板打开时可以插图，插入后返回正文。未采纳的校样不会自动发送，存在待审建议时禁用发私信。
+
+消息和预览都用 [PostContentView](../../apps/dejavu/lib/features/reader/content_view.dart)。单段文字可以按内容收窄气泡。论坛图片域名的 HTTPS 配图在可见时通过原有 ForumImageStore 获取，复用正文的暗色压暗、长图、多图排布和 [ImageGalleryPage](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)。不传入私信地址、收件人或楼层上下文。第三方配图先显示一行加载链接，点击后才加入正文和画廊。[双端回归](../../apps/dejavu/integration_test/inbox_walkthrough_test.dart) 用本地图片响应验证预览、发送和看图复用同一份下载。[编辑器回归](../../apps/dejavu/test/compose_test.dart)覆盖 320dp 键盘占位、三主题与站外配图按需加载。
+
 ### 速览操作与历史未读
 
 [日报定位条](../../apps/dejavu/lib/features/reader/daily_peek.dart) 将位置和主操作并排，空间不足时追更、破茧等辅助动作整体下移。[标题元信息](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) 展示缓存状态，来源沿用入口原文。单页完整展示时标明主楼或总楼数，增量只计断点后的实际楼层，其他情况显示目标楼与页码。倒计时与 2px 进度线来自同一有效阅读时钟，主动滚底从 6 秒切至 3 秒门槛。减弱动效停用进度线和颜色过渡，保留离散秒数。

@@ -70,7 +70,7 @@
 
 [EditorialComposerToolbar](../../packages/dejavu_ui/lib/src/composer_primitives.dart) 接受可选的 `onToggleAi`、`aiActive` 和 `aiAvailable`。回调存在时固定配图与星芒操作，长格式条独立横滚。AI 入口使用 `accentAiSoft`、`accentAiBorder` 与 `accentAi`，紧凑或可用宽度不足 520 时只保留星芒和提示。底栏保持发布声道。[三主题、320dp 和 1.5 倍字号回归](../../packages/dejavu_ui/test/composer_primitives_test.dart)
 
-[双行输入坞](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 采用 `bgCanvas`、`rMd` 和聚焦时的 `accentAi` 细框。指令与底行动作用一根发丝线分隔。窄屏优先保留动作文字、思考深度与发送区。校样和净稿用下划线表示当前视图，新增与删除只在[正文](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart)内分别标注正向与危险语义色，并以删除线区分。原有社区发布栏不添加 AI 操作。
+[双行输入坞](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart) 采用 `bgCanvas`、`rMd` 和聚焦时的 `accentAi` 细框。指令与底行动作用一根发丝线分隔。窄屏优先保留动作文字、思考深度与发送区。校样和净稿用下划线表示当前视图，新增与删除只在[正文](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart)内分别标注正向与危险语义色，并以删除线区分。原有社区发布栏不添加 AI 操作。私信与回帖复用同一输入坞。私信通过输入框提示说明 AI 的提交范围。[组件对照测试](../../apps/dejavu/test/compose_test.dart) 核对面板、输入框、纠错、深度和发送控件的边界。
 
 [AiCitationChip](../../packages/dejavu_ui/lib/src/primitives.dart) 的 muted 使用 bgSubtle、borderSubtle、inkMuted，不判断业务读态。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
 
@@ -79,3 +79,7 @@
 [EditorialSegmentedControl](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 可通过 activeColor 指定选中项文字与图标颜色，未传沿用 inkPrimary。[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 与[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的 AI 分段选中态使用 accentAi，金额和互译使用 metaMono，三格表单按可用宽度和文字缩放换行。
 
 [EditorialButton](../../packages/dejavu_ui/lib/src/primitives.dart) 的 monospace 参数默认关闭，预算预设与带数量的历史入口启用后按 metaMono 排版。
+
+## 提醒与私信格式条
+
+[ReminderEntry](../../apps/dejavu/lib/features/settings/reminder_marker.dart) 在现有左留白中绘制 3 × 24 的 accentPrimary 书脊，独立铃铛随图标高度显示短书脊，无未读时移除且布局不变。未读状态同时以语义标签和计数表达。[底栏和侧栏](../../apps/dejavu/lib/core/adaptive_shell.dart) 复用 AiStatusBreathingDot 的默认尺寸和同一偏移，私信不额外增加描边或底圈。[EditorialComposerToolbar](../../packages/dejavu_ui/lib/src/composer_primitives.dart) 的 privateMessage 模式复用加粗、斜体、引用、代码块、链接、配图与预览，隐藏未验证格式及公开发帖选项。

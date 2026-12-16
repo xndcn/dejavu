@@ -21,7 +21,7 @@ const _allowedRefreshCallers = <String, String>{
 final _adapterReads = RegExp(
   r'\.(fetchThreadPage|fetchThreadList|searchThreads|fetchUserProfile|'
   r'fetchUserThreads|resolvePostLocation|fetchMyThreads|fetchMyPosts|'
-  r'fetchFavoriteThreads)\(',
+  r'fetchFavoriteThreads|fetchConversations|fetchConversation|fetchThreadNotices)\(',
 );
 const _scheduledAdapterCallers = <String>{
   'lib/features/profile/my_activity_page.dart',

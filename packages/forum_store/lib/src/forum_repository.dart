@@ -490,6 +490,71 @@ class ForumRepository {
     return (pages: pages, fresh: fresh);
   }
 
+  final _conversations = SingleFlight<String, InboxPage<ConversationSummary>>();
+  final _notices = SingleFlight<String, InboxPage<ThreadNotice>>();
+  final _messages = SingleFlight<String, PrivateConversation>();
+  InboxForumAdapter get _inbox => adapter as InboxForumAdapter;
+
+  Future<InboxPage<ConversationSummary>> loadConversations(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+    bool refresh = false,
+  }) => _coalesce(
+    _conversations,
+    '$owner:$page',
+    (shared) =>
+        _inbox.fetchConversations(owner, page: page, cancellation: shared),
+    cancellation: cancellation,
+    joinDispatched: !refresh,
+  );
+
+  Future<InboxPage<ThreadNotice>> loadThreadNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+    bool refresh = false,
+  }) => _coalesce(
+    _notices,
+    '$owner:$page',
+    (shared) =>
+        _inbox.fetchThreadNotices(owner, page: page, cancellation: shared),
+    cancellation: cancellation,
+    joinDispatched: !refresh,
+  );
+
+  Future<PrivateConversation> loadConversation(
+    String owner,
+    String uid, {
+    int page = 1,
+    ForumCancellation? cancellation,
+    bool refresh = false,
+  }) => _coalesce(
+    _messages,
+    '$owner:$uid:$page',
+    (shared) =>
+        _inbox.fetchConversation(owner, uid, page: page, cancellation: shared),
+    cancellation: cancellation,
+    joinDispatched: !refresh,
+  );
+
+  Future<PrivateMessage> sendPrivateMessage(
+    PrivateReplyTarget target,
+    String markdown, {
+    ForumCancellation? cancellation,
+  }) => scheduler.schedule(() async {
+    try {
+      return await _inbox.sendPrivateMessage(
+        target,
+        markdown,
+        cancellation: cancellation,
+      );
+    } on RateLimitedException {
+      // A write can have reached the server. Never replay it in the scheduler.
+      throw const NetworkException('发送受限，请核对会话');
+    }
+  }, cancellation: cancellation);
+
   Future<UserThreadsPage> refreshMemberTopics(
     String userId, {
     required int page,

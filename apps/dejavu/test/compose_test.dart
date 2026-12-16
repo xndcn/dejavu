@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:ai_core/ai_core.dart';
@@ -13,6 +14,9 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/collections/collections_page.dart';
 import 'package:dejavu/features/compose/editorial_composer.dart';
+import 'package:dejavu/features/compose/private_media.dart';
+import 'package:dejavu/features/reader/content_view.dart';
+import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
 import 'package:dejavu/features/profile/footprint_page.dart';
 import 'package:dejavu/features/profile/my_activity_page.dart';
@@ -303,6 +307,7 @@ Future<AppDependencies> _createDeps(_FakeWritableAdapter adapter) async {
 
 class _WritingModel implements LlmProvider {
   String output = '再';
+  String? lastInput;
   LlmOptions? options;
   bool wait = false;
   int calls = 0;
@@ -316,6 +321,7 @@ class _WritingModel implements LlmProvider {
     LlmCancelToken? cancelToken,
   }) async* {
     calls++;
+    lastInput = messages.last.content;
     options = opts;
     token = cancelToken;
     if (wait) {
@@ -431,6 +437,7 @@ Widget _appShell(
   EdgeInsets viewPadding = EdgeInsets.zero,
   EdgeInsets viewInsets = EdgeInsets.zero,
   _WritingModel? writingModel,
+  _WritingModel? privateModel,
   _SearchAgent? agent,
 }) {
   final effectiveTokens = tokens ?? DejavuThemeTokens.xuanPaper;
@@ -445,6 +452,14 @@ Widget _appShell(
   return ProviderScope(
     overrides: [
       appDependenciesProvider.overrideWithValue(deps),
+      if (privateModel != null)
+        privateComposerRequestProvider.overrideWithValue(
+          EditorialRequest(
+            provider: privateModel,
+            usageLedger: deps.usageLedger,
+            model: 'private-fixture',
+          ),
+        ),
       if (writingModel != null)
         quickEditorialRequestProvider(
           AiFeature.composerAssist,
@@ -513,6 +528,156 @@ ThreadPage _sampleThreadPage() => ThreadPage(
 );
 
 void main() {
+  testWidgets(
+    'Private messages use post layout, isolate external images and retain the reader image settings',
+    (tester) async {
+      final deps = await _createDeps(_FakeWritableAdapter(threadPages: {}));
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        deps.scheduler.close();
+        deps.disposeImages();
+        await tester.runAsync(deps.database.close);
+      });
+      const cdn = 'https://img02.4d4y.com/forum/attachments/album.png';
+      const remote = 'https://img02.4d4y.com.example.org/tracker.gif';
+      await tester.binding.setSurfaceSize(const Size(320, 680));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        _appShell(
+          deps,
+          SingleChildScrollView(
+            child: PrivateContent(
+              id: 'private',
+              content: Content([
+                TextBlock(const [TextRun('你好')]),
+                const ImageBlock(url: cdn, thumbUrl: remote),
+                QuoteBlock(const [ImageBlock(url: remote)]),
+                const ImageBlock(url: 'file:///private.jpg'),
+              ]),
+            ),
+          ),
+          size: const Size(320, 680),
+          textScale: 1.5,
+          tokens: DejavuThemeTokens.xuanQi,
+        ),
+      );
+      await tester.pump();
+      final body = tester.widget<PostContentView>(
+        find.byType(PostContentView).first,
+      );
+      expect(body.imageWidgetBuilder, isNull);
+      expect(body.imageEnvironment?.store, same(deps.imageStore));
+      expect(body.imageEnvironment?.referer, isNull);
+      expect(body.content.collectImages(), const [ImageBlock(url: cdn)]);
+      expect(find.byType(PostImage), findsOneWidget);
+      expect(find.textContaining('加载外部图片', findRichText: true), findsOneWidget);
+      expect(
+        find.textContaining('不支持的图片地址', findRichText: true),
+        findsOneWidget,
+      );
+      body.onOpenUrl!(remote);
+      await tester.pump();
+      expect(find.byType(PostImage), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Private reply dock keeps the shared toolbar and send action above the IME at 320dp',
+    (tester) async {
+      final deps = await _createDeps(_FakeWritableAdapter(threadPages: {}));
+      const size = Size(320, 620);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.binding.setSurfaceSize(null);
+        deps.scheduler.close();
+        deps.disposeImages();
+        await tester.runAsync(deps.database.close);
+      });
+      final now = DateTime.utc(2026);
+      final draft = ComposeDraft(
+        id: 'pm:4d4y:1:2',
+        siteId: 'pm:4d4y:1',
+        kind: ComposeDraftKind.reply,
+        boardId: 'private',
+        createdAt: now,
+        updatedAt: now,
+      );
+      for (final tokens in [
+        DejavuThemeTokens.xuanPaper,
+        DejavuThemeTokens.songYan,
+        DejavuThemeTokens.xuanQi,
+      ]) {
+        await tester.pumpWidget(
+          _appShell(
+            deps,
+            LayoutBuilder(
+              builder: (_, bounds) => MobileReplyDock(
+                isWide: false,
+                isExpanded: true,
+                availableBodyHeight: bounds.maxHeight,
+                onCollapse: () {},
+                child: EditorialComposerWorkspace(
+                  kind: ComposeDraftKind.reply,
+                  boardId: 'private',
+                  boardName: '私信',
+                  isExpanded: true,
+                  isMobile: true,
+                  allowSplit: false,
+                  onToggleExpand: () {},
+                  onClose: () {},
+                  initialDraft: draft,
+                  privateTarget: (
+                    name: '松间客',
+                    initial: TextEditingValue.empty,
+                    offline: false,
+                    changed: (_) {},
+                    submit: () {},
+                  ),
+                ),
+              ),
+            ),
+            size: size,
+            viewInsets: const EdgeInsets.only(bottom: 260),
+            tokens: tokens,
+            textScale: 1.5,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.byType(EditorialComposerToolbar), findsOneWidget);
+        expect(
+          find.byKey(const Key('composer_toolbar_ai_btn')).hitTestable(),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('还原高度').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('添加配图').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('发帖选项（签名/关注回复等）'), findsNothing);
+        expect(find.byTooltip('删除线'), findsNothing);
+        expect(find.byTooltip('小节标题'), findsNothing);
+        expect(
+          tester
+              .getBottomRight(find.byKey(const Key('composer_submit_button')))
+              .dy,
+          lessThanOrEqualTo(360),
+        );
+        await tester.tap(find.byKey(const Key('composer_toolbar_ai_btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const Key('composer_ai_instruction')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const Key('composer_ai_effort')), findsOneWidget);
+        expect(find.byKey(const Key('composer_ai_send')), findsOneWidget);
+        expect(find.text('纠错'), findsOneWidget);
+        expect(find.text('帮拟标题'), findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.tap(find.byKey(const Key('composer_toolbar_ai_btn')));
+        await tester.pumpAndSettle();
+      }
+    },
+  );
+
   group('Composer AI', () {
     final ai = find.byKey(const Key('composer_toolbar_ai_btn'));
     final body = find.byKey(const Key('composer_markdown_input'));
@@ -644,6 +809,119 @@ void main() {
 
     String value(WidgetTester tester, Finder finder) =>
         tester.widget<TextField>(finder).controller!.text;
+
+    testWidgets(
+      'Private and forum replies share the AI dock, focus, selection and effort',
+      (tester) async {
+        final deps = await _createDeps(
+          _FakeWritableAdapter(threadPages: {1: _sampleThreadPage()}),
+        );
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          deps.scheduler.close();
+          deps.disposeImages();
+          await tester.runAsync(deps.database.close);
+        });
+        final publicModel = _WritingModel();
+        final privateModel = _WritingModel()..output = '明天';
+        const text = '保密前文，今天见';
+        final now = DateTime.utc(2026);
+        final effort = find.byKey(const Key('composer_ai_effort'));
+        final send = find.byKey(const Key('composer_ai_send'));
+        final controls = [
+          find.byKey(const Key('composer_ai_drawer')),
+          instruction,
+          find.text('纠错'),
+          effort,
+          send,
+        ];
+        Future<List<Rect>> open(bool private) async {
+          final draft = ComposeDraft(
+            id: private ? 'pm:4d4y:1:2' : 'reply:4d4y:3479930',
+            siteId: private ? 'pm:4d4y:1' : '4d4y',
+            kind: ComposeDraftKind.reply,
+            boardId: private ? 'private' : '2',
+            createdAt: now,
+            updatedAt: now,
+            markdownBody: text,
+          );
+          await tester.pumpWidget(
+            _appShell(
+              deps,
+              EditorialComposerWorkspace(
+                key: ValueKey(private),
+                kind: ComposeDraftKind.reply,
+                boardId: draft.boardId,
+                boardName: '不应外传的版块',
+                threadTitle: '不应外传的标题',
+                threadId: private ? null : '3479930',
+                isFullModal: true,
+                initialDraft: draft,
+                privateTarget: private
+                    ? (
+                        name: '收件人',
+                        initial: const TextEditingValue(text: text),
+                        changed: (_) {},
+                        submit: () => fail('AI must not send mail'),
+                        offline: false,
+                      )
+                    : null,
+              ),
+              writingModel: publicModel,
+              privateModel: privateModel,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.textContaining('已存草稿'), findsOneWidget);
+          tester.widget<TextField>(body).controller!.selection =
+              const TextSelection(baseOffset: 5, extentOffset: 7);
+          await ctrlJ(tester);
+          expect(
+            tester.widget<TextField>(instruction).focusNode!.hasFocus,
+            isTrue,
+          );
+          expect(find.text('帮拟标题'), findsNothing);
+          expect(find.text('局部选区 · 2 字'), findsOneWidget);
+          return controls.map(tester.getRect).toList();
+        }
+
+        final replyLayout = await open(false);
+        expect(await open(true), replyLayout);
+        await tap(tester, effort);
+        await tap(tester, find.text('深度'));
+        await tester.enterText(instruction, '改成明天');
+        expect(privateModel.calls, 0);
+        await tap(tester, send);
+        expect(publicModel.calls, 0);
+        expect(privateModel.options!.reasoningEffort, LlmReasoningEffort.high);
+        expect(jsonDecode(privateModel.lastInput!), {
+          'board': '私信',
+          'thread_title': '',
+          'instruction': '改成明天',
+          'selection': [5, 7],
+          'text': '今天',
+        });
+        await tap(tester, find.text('净稿'));
+        expect(
+          tester.widget<TextField>(instruction).focusNode!.hasFocus,
+          isTrue,
+        );
+        await tap(tester, find.text('采纳替换'));
+        expect(value(tester, body), '保密前文，明天见');
+        await tap(tester, find.text('撤回原文'));
+        expect(value(tester, body), text);
+        await ctrlJ(tester);
+        expect(find.text('深度'), findsOneWidget);
+        privateModel.wait = true;
+        await tester.tap(find.text('纠错'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.tap(find.byKey(const Key('composer_ai_stop')));
+        await tester.pumpAndSettle();
+        expect(privateModel.token!.isCancelled, isTrue);
+        expect(value(tester, body), text);
+      },
+    );
 
     testWidgets(
       'Ctrl+J, local selection, diff, clean copy, Enter adoption, undo and no errors',

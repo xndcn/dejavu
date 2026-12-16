@@ -1812,84 +1812,28 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         ? _boardId
         : (widget.selection.boardId ?? '2');
     final boardName = ref.read(boardCatalogProvider).label(boardId);
-    final res = await showDialog<PostSubmitResult>(
+    final res = await showReplyEditorDialog<PostSubmitResult>(
       context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.42),
-      builder: (dialogCtx) {
-        final tokens = DejavuThemeTokens.of(dialogCtx);
-        final type = DejavuTypography.of(dialogCtx);
-        final size = MediaQuery.sizeOf(dialogCtx);
-        return Dialog(
-          backgroundColor: Colors.transparent,
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 28,
-            vertical: 28,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: 880,
-              maxHeight: (size.height * 0.86).clamp(440, 780),
-            ),
-            child: DejavuSurface(
-              elevated: true,
-              borderRadius: DejavuThemeTokens.rLg,
-              borderColor: tokens.isDark
-                  ? tokens.borderStrong
-                  : tokens.borderSubtle,
-              child: Column(
-                children: <Widget>[
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
-                    child: Row(
-                      children: <Widget>[
-                        Icon(
-                          FLucideIcons.penLine,
-                          size: 15,
-                          color: tokens.accentPrimary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            '回复：$_title',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: type.uiLabel.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const KeyCapBadge('Ctrl+Enter 发送'),
-                      ],
-                    ),
-                  ),
-                  Divider(height: 1, color: tokens.borderSubtle),
-                  Expanded(
-                    child: EditorialComposerWorkspace(
-                      kind: ComposeDraftKind.reply,
-                      boardId: boardId,
-                      boardName: boardName,
-                      threadId: widget.selection.threadId,
-                      threadTitle: _title,
-                      initialDraft: draft ?? _threadDraft,
-                      initialTarget: _pendingReplyTarget,
-                      initialTargetMode: _pendingReplyMode,
-                      compact: false,
-                      isMobile: false,
-                      allowSplit: true,
-                      isFullModal: true,
-                      onDraftSaved: (saved) {
-                        if (mounted) _threadDraft = saved;
-                      },
-                      onSubmitted: (r) => Navigator.of(dialogCtx).pop(r),
-                      onClose: () => Navigator.of(dialogCtx).pop(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+      title: '回复：$_title',
+      builder: (dialogCtx) => EditorialComposerWorkspace(
+        kind: ComposeDraftKind.reply,
+        boardId: boardId,
+        boardName: boardName,
+        threadId: widget.selection.threadId,
+        threadTitle: _title,
+        initialDraft: draft ?? _threadDraft,
+        initialTarget: _pendingReplyTarget,
+        initialTargetMode: _pendingReplyMode,
+        compact: false,
+        isMobile: false,
+        allowSplit: true,
+        isFullModal: true,
+        onDraftSaved: (saved) {
+          if (mounted) _threadDraft = saved;
+        },
+        onSubmitted: (r) => Navigator.of(dialogCtx).pop(r),
+        onClose: () => Navigator.of(dialogCtx).pop(),
+      ),
     );
     if (res != null && mounted) {
       await _handleReplySubmitted(res);
@@ -6568,121 +6512,45 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         ? _boardId
         : (widget.selection.boardId ?? '2');
     final boardName = ref.read(boardCatalogProvider).label(boardId);
-    final reduce = MediaQuery.disableAnimationsOf(context);
 
     final profile = DejavuLayoutProfile.of(context);
     final useCompactTouchDock =
         !widget.isWide || profile.prefersFullscreenCompactModals;
     if (useCompactTouchDock) {
-      // Mobile & short-viewport touch: perspective quick-reply dock pinned
-      // above IME or expanded sheet capped to the exact remaining body height.
-      final maxAvail = availableBodyHeight.isFinite
-          ? math.max(0.0, availableBodyHeight)
-          : media.size.height * 0.90;
-      final compactCap = math.min(
-        maxAvail,
-        math.max(
-          profile.isShortViewport ? 100.0 : 220.0,
-          availableBodyHeight * (profile.isShortViewport ? 0.92 : 0.62),
+      return MobileReplyDock(
+        availableBodyHeight: availableBodyHeight,
+        isWide: widget.isWide,
+        isExpanded: isExpanded,
+        onExpand: () => setState(() => _replyDockMode = ReplyDockMode.expanded),
+        onCollapse: () => setState(
+          () => _replyDockMode = isExpanded
+              ? ReplyDockMode.compact
+              : ReplyDockMode.resting,
         ),
-      );
-      // The compact column hugs its content. With the IME hidden, leave
-      // enough headroom for two proof lines plus the command and action rows.
-      final reviewCap = media.viewInsets.bottom == 0
-          ? math.max(compactCap, math.min(maxAvail * .84, 460.0))
-          : compactCap;
-      final targetHeight = isExpanded ? maxAvail : reviewCap;
-      return AnimatedContainer(
-        key: const Key('mobile_reply_dock'),
-        duration: reduce ? Duration.zero : DejavuMotion.standard(context),
-        curve: DejavuMotion.standardCurve,
-        height: isExpanded ? targetHeight : null,
-        constraints: BoxConstraints(maxHeight: targetHeight),
-        decoration: BoxDecoration(
-          color: tokens.bgSurface,
-          borderRadius: const BorderRadius.vertical(
-            top: Radius.circular(DejavuThemeTokens.rLg),
-          ),
-          border: Border(
-            top: BorderSide(
-              color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
-            ),
-          ),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: tokens.floatingShadowColor,
-              blurRadius: tokens.isDark ? 24 : 18,
-              offset: const Offset(0, -4),
-            ),
-          ],
-        ),
-        child: SafeArea(
-          top: false,
-          left: !widget.isWide,
-          right: !profile.isDesktopPlatform,
-          bottom: media.viewInsets.bottom == 0,
-          child: Column(
-            mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
-            children: <Widget>[
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onVerticalDragEnd: (details) {
-                  final v = details.primaryVelocity ?? 0;
-                  if (v < -250 && !isExpanded) {
-                    setState(() => _replyDockMode = ReplyDockMode.expanded);
-                  } else if (v > 250) {
-                    setState(() {
-                      _replyDockMode = isExpanded
-                          ? ReplyDockMode.compact
-                          : ReplyDockMode.resting;
-                    });
-                  }
-                },
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 7, bottom: 2),
-                  child: Center(
-                    child: Container(
-                      width: 34,
-                      height: 3.5,
-                      decoration: BoxDecoration(
-                        color: tokens.borderStrong,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Flexible(
-                fit: isExpanded ? FlexFit.tight : FlexFit.loose,
-                child: EditorialComposerWorkspace(
-                  key: _composerKey,
-                  kind: ComposeDraftKind.reply,
-                  boardId: boardId,
-                  boardName: boardName,
-                  threadId: widget.selection.threadId,
-                  threadTitle: _title,
-                  initialDraft: _threadDraft,
-                  initialTarget: _pendingReplyTarget,
-                  initialTargetMode: _pendingReplyMode,
-                  compact: !isExpanded,
-                  isMobile: true,
-                  allowSplit: false,
-                  isExpanded: isExpanded,
-                  onDraftSaved: (saved) {
-                    if (mounted) _threadDraft = saved;
-                  },
-                  onToggleExpand: () => setState(() {
-                    _replyDockMode = isExpanded
-                        ? ReplyDockMode.compact
-                        : ReplyDockMode.expanded;
-                  }),
-                  onClose: () =>
-                      setState(() => _replyDockMode = ReplyDockMode.resting),
-                  onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
-                ),
-              ),
-            ],
-          ),
+        child: EditorialComposerWorkspace(
+          key: _composerKey,
+          kind: ComposeDraftKind.reply,
+          boardId: boardId,
+          boardName: boardName,
+          threadId: widget.selection.threadId,
+          threadTitle: _title,
+          initialDraft: _threadDraft,
+          initialTarget: _pendingReplyTarget,
+          initialTargetMode: _pendingReplyMode,
+          compact: !isExpanded,
+          isMobile: true,
+          allowSplit: false,
+          isExpanded: isExpanded,
+          onDraftSaved: (saved) {
+            if (mounted) _threadDraft = saved;
+          },
+          onToggleExpand: () => setState(() {
+            _replyDockMode = isExpanded
+                ? ReplyDockMode.compact
+                : ReplyDockMode.expanded;
+          }),
+          onClose: () => setState(() => _replyDockMode = ReplyDockMode.resting),
+          onSubmitted: (res) => unawaited(_handleReplySubmitted(res)),
         ),
       );
     }

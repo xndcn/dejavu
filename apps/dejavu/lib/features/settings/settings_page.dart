@@ -16,9 +16,12 @@ import '../../core/settings_state.dart';
 import '../collections/collections_page.dart';
 import '../debug/debug_workbench_page.dart';
 import '../profile/footprint_page.dart';
+import '../profile/inbox_controller.dart';
+import '../profile/inbox_page.dart';
 import '../profile/my_activity_page.dart';
 import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
+import 'reminder_marker.dart';
 import 'settings_subpages.dart';
 import 'usage_ledger_page.dart' show formatCompactTokens;
 
@@ -69,6 +72,11 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       'posts',
       'threads',
     ],
+  ),
+  _SettingsSearchTarget(
+    section: MeWorkspaceSection.alerts,
+    subTabLabel: '提醒',
+    keywords: ['消息', '回复', '私信', '提醒'],
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.footprint,
@@ -495,6 +503,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onBack: _closeMobileSection,
         onOpenThread: widget.onOpenThread,
       ),
+      MeWorkspaceSection.alerts => InboxPageView(
+        key: ValueKey(ref.read(inboxProvider).account),
+        onBack: _closeMobileSection,
+        openThread: widget.onOpenThread,
+      ),
       MeWorkspaceSection.footprint => FootprintPage(
         onBack: _closeMobileSection,
         onOpenThread: widget.onOpenThread,
@@ -584,17 +597,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
-  void _openSelfSpaceInBrowser(Session? session) {
-    if (session == null) return;
-    final adapter = ref.read(forumAdapterProvider);
-    if (adapter is! UserProfileAdapter) return;
-    final uri = adapter.userProfileWebUri(session.userId);
-    unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
+    ref.watch(inboxProvider.select((m) => (m.account, m.summary)));
     final session = ref.watch(currentSessionProvider);
     final activeSection = ref.watch(meWorkspaceSectionProvider);
     final hudHandlesBack = ref.watch(hudHandlesBackProvider);
@@ -658,6 +664,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  void _openSelfSpaceInBrowser(Session? session) {
+    if (session == null) return;
+    final adapter = ref.read(forumAdapterProvider);
+    if (adapter is! UserProfileAdapter) return;
+    final uri = adapter.userProfileWebUri(session.userId);
+    unawaited(launchUrl(uri, mode: LaunchMode.externalApplication));
+  }
+
+  Widget _reminderShortcut() {
+    final inbox = ref.read(inboxProvider);
+    return IconButton(
+      key: const Key('me_reminder_shortcut'),
+      tooltip: inbox.total == 0 ? '查看提醒' : '查看提醒 · ${inbox.description}',
+      onPressed: () => _selectSection(MeWorkspaceSection.alerts),
+      icon: ReminderBell(unread: inbox.total > 0, size: 18, standalone: true),
+    );
+  }
+
   Widget _buildDesktopWorkbench(
     BuildContext context, {
     required Session? session,
@@ -671,13 +695,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final isPhoneLandscape = DejavuLayoutProfile.of(context).isPhoneLandscape;
     final masterWidth = isPhoneLandscape ? 280.0 : 344.0;
     final detailGutter = isPhoneLandscape ? 10.0 : 28.0;
-    final detailWidth =
-        (activeSection == MeWorkspaceSection.debug ||
-            activeSection == MeWorkspaceSection.collections ||
-            activeSection == MeWorkspaceSection.activity ||
-            activeSection == MeWorkspaceSection.footprint)
-        ? 1060.0
-        : 760.0;
+    const detailWidth = 1060.0;
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -722,18 +740,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                           onPressed: () => unawaited(_refreshProfile()),
                         ),
-                      if (session != null)
+                      if (session != null && adapter is UserProfileAdapter)
                         IconButton(
                           tooltip: '在浏览器打开 space.php',
+                          visualDensity: VisualDensity.compact,
                           icon: Icon(
                             FLucideIcons.externalLink,
                             size: 16,
                             color: tokens.inkSecondary,
                           ),
-                          onPressed: adapter is UserProfileAdapter
-                              ? () => _openSelfSpaceInBrowser(session)
-                              : null,
+                          onPressed: () => _openSelfSpaceInBrowser(session),
                         ),
+                      if (session != null && ref.read(inboxProvider).available)
+                        _reminderShortcut(),
                     ],
                   ),
                   const SizedBox(height: 12),
@@ -780,7 +799,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             VerticalDivider(width: 1, color: tokens.borderSubtle),
             // Right Detail Column
             Expanded(
-              child: activeSection == MeWorkspaceSection.collections
+              child: activeSection == MeWorkspaceSection.alerts
+                  ? InboxPageView(
+                      key: ValueKey(ref.read(inboxProvider).account),
+                      openThread: widget.onOpenThread,
+                    )
+                  : activeSection == MeWorkspaceSection.collections
                   ? CollectionsPage(
                       onReturnToFeed: _returnFromCollectionsToFeed,
                       onOpenThread: widget.onOpenThread,
@@ -807,7 +831,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       child: Align(
                         alignment: Alignment.topLeft,
                         child: ConstrainedBox(
-                          constraints: BoxConstraints(maxWidth: detailWidth),
+                          constraints: const BoxConstraints(
+                            maxWidth: detailWidth,
+                          ),
                           child: const AppearanceSettingsPanel(
                             fillViewport: true,
                           ),
@@ -825,7 +851,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         Align(
                           alignment: Alignment.topLeft,
                           child: ConstrainedBox(
-                            constraints: BoxConstraints(maxWidth: detailWidth),
+                            constraints: const BoxConstraints(
+                              maxWidth: detailWidth,
+                            ),
                             child: switch (activeSection) {
                               MeWorkspaceSection.debug =>
                                 const DebugWorkbenchPage(),
@@ -837,6 +865,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               MeWorkspaceSection.activity => MyActivityPage(
                                 onOpenThread: widget.onOpenThread,
                                 embeddedInDesktopWorkbench: true,
+                              ),
+                              MeWorkspaceSection.alerts => InboxPageView(
+                                key: ValueKey(ref.read(inboxProvider).account),
+                                onBack: _closeMobileSection,
+                                openThread: widget.onOpenThread,
                               ),
                               MeWorkspaceSection.footprint => FootprintPage(
                                 onOpenThread: widget.onOpenThread,
@@ -924,18 +957,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       color: tokens.inkSecondary,
                     ),
                   ),
-                  if (session != null)
+                  if (session != null && adapter is UserProfileAdapter)
                     IconButton(
                       tooltip: '在浏览器打开 space.php',
-                      onPressed: adapter is UserProfileAdapter
-                          ? () => _openSelfSpaceInBrowser(session)
-                          : null,
+                      visualDensity: VisualDensity.compact,
                       icon: Icon(
                         FLucideIcons.externalLink,
-                        size: 17,
+                        size: 16,
                         color: tokens.inkSecondary,
                       ),
+                      onPressed: () => _openSelfSpaceInBrowser(session),
                     ),
+                  if (session != null && ref.read(inboxProvider).available)
+                    _reminderShortcut(),
                   const SizedBox(width: 4),
                   EditorialSearchAnchorButton(
                     buttonKey: const Key('me_search_anchor_btn'),
@@ -949,7 +983,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               ),
               const SizedBox(height: 10),
               EditorialDatelineRule(
-                leading: '${adapter.displayName} · SPACE & LOCAL TELEMETRY',
+                leading: adapter.displayName,
                 trailing: 'DÉJÀ VU',
               ),
               const SizedBox(height: 16),
@@ -1025,7 +1059,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     return LayoutBuilder(
       builder: (context, constraints) {
         final scale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
-        final twoPlusOne = constraints.maxWidth < 400 * scale;
+        final twoPlusOne = constraints.maxWidth < 552 * scale;
 
         final collectionsCard = _MeAssetCard(
           key: const Key('me_asset_card_collections'),
@@ -1067,8 +1101,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           onTap: () => _selectSection(MeWorkspaceSection.footprint),
         );
 
+        final box = ref.read(inboxProvider);
+        final alertCard = _MeAssetCard(
+          key: const Key('me_inbox'),
+          inbox: box,
+          iconWidget: ReminderBell(unread: box.total > 0, size: 16),
+          title: '提醒',
+          countLabel: box.total == 0 ? '' : box.total.toString(),
+          subtitle: box.summary,
+          accentColor: tokens.accentPrimary,
+          onTap: () => _selectSection(MeWorkspaceSection.alerts),
+        );
         if (twoPlusOne) {
-          final stackAll = constraints.maxWidth < 260 * scale;
+          final stackAll = constraints.maxWidth < 218 * scale;
           if (stackAll) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1076,6 +1121,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 collectionsCard,
                 const SizedBox(height: 8),
                 activityCard,
+                const SizedBox(height: 8),
+                alertCard,
                 const SizedBox(height: 8),
                 footprintCard,
               ],
@@ -1095,7 +1142,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ),
               const SizedBox(height: 8),
-              footprintCard,
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: alertCard),
+                    const SizedBox(width: 8),
+                    Expanded(child: footprintCard),
+                  ],
+                ),
+              ),
             ],
           );
         }
@@ -1106,6 +1162,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               Expanded(child: collectionsCard),
               const SizedBox(width: 8),
               Expanded(child: activityCard),
+              const SizedBox(width: 8),
+              Expanded(child: alertCard),
               const SizedBox(width: 8),
               Expanded(child: footprintCard),
             ],
@@ -1666,6 +1724,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           title: title,
           subtitle: subtitle,
           matchedTag: matched?.subTabLabel,
+          inbox: section == MeWorkspaceSection.alerts
+              ? ref.read(inboxProvider)
+              : null,
           selected: activeSection == section,
           onTap: () => _selectSection(
             section,
@@ -1717,6 +1778,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       final totalThreadsRead = _insights?.totalThreadsRead ?? 0;
       final weekThreadsOpened = _insights?.weekThreadsOpened ?? 0;
+      final inbox = ref.read(inboxProvider);
+      addEntry(
+        key: const Key('me_menu_inbox'),
+        section: MeWorkspaceSection.alerts,
+        icon: FLucideIcons.bell,
+        iconColor: tokens.accentPrimary,
+        iconBg: inbox.total > 0 ? tokens.accentPrimarySoft : tokens.bgSubtle,
+        title: '提醒',
+        subtitle: inbox.summary,
+      );
       addEntry(
         key: const Key('me_menu_footprint'),
         section: MeWorkspaceSection.footprint,
@@ -1912,12 +1983,14 @@ class _MeMenuRow extends StatelessWidget {
     required this.onTap,
     this.matchedTag,
     super.key,
+    this.inbox,
   });
 
   final IconData icon;
   final Color iconColor;
   final Color iconBg;
   final String title;
+  final InboxState? inbox;
   final String subtitle;
   final String? matchedTag;
   final bool selected;
@@ -1927,85 +2000,97 @@ class _MeMenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return InkWell(
+    return ReminderEntry(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
-        decoration: BoxDecoration(
-          color: selected ? tokens.bgSubtle : Colors.transparent,
-          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-        ),
-        child: Row(
-          children: <Widget>[
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: iconBg,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              ),
-              child: Icon(icon, size: 16, color: iconColor),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 2,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: <Widget>[
-                      Text(
-                        title,
-                        style: type.uiLabel.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+      inbox: inbox,
+      inset: 0,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 11),
+          decoration: BoxDecoration(
+            color: selected ? tokens.bgSubtle : Colors.transparent,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+                ),
+                child: inbox == null
+                    ? Icon(icon, size: 16, color: iconColor)
+                    : Center(
+                        child: ReminderBell(unread: inbox!.total > 0, size: 17),
                       ),
-                      if (matchedTag != null)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 1.5,
-                          ),
-                          decoration: BoxDecoration(
-                            color: iconBg,
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rPill,
-                            ),
-                          ),
-                          child: Text(
-                            '直达 · $matchedTag',
-                            style: type.metaMono.copyWith(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w600,
-                              color: iconColor,
-                            ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: <Widget>[
+                        Text(
+                          title,
+                          style: type.uiLabel.copyWith(
+                            color: (inbox?.total ?? 0) == 0
+                                ? tokens.inkPrimary
+                                : tokens.accentPrimary,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    subtitle,
-                    style: type.metaMono.copyWith(
-                      fontSize: 11,
-                      color: tokens.inkMuted,
+                        if (matchedTag != null)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: iconBg,
+                              borderRadius: BorderRadius.circular(
+                                DejavuThemeTokens.rPill,
+                              ),
+                            ),
+                            child: Text(
+                              '直达 · $matchedTag',
+                              style: type.metaMono.copyWith(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w600,
+                                color: iconColor,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: type.metaMono.copyWith(
+                        fontSize: 11,
+                        color: tokens.inkMuted,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            Icon(
-              FLucideIcons.chevronRight,
-              size: 16,
-              color: selected ? tokens.inkPrimary : tokens.inkMuted,
-            ),
-          ],
+              const SizedBox(width: 6),
+              Icon(
+                FLucideIcons.chevronRight,
+                size: 16,
+                color: selected ? tokens.inkPrimary : tokens.inkMuted,
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -2053,6 +2138,7 @@ class _MiniStatPill extends StatelessWidget {
 class _MeAssetCard extends StatelessWidget {
   const _MeAssetCard({
     super.key,
+    this.inbox,
     required this.iconWidget,
     required this.title,
     required this.countLabel,
@@ -2063,6 +2149,7 @@ class _MeAssetCard extends StatelessWidget {
 
   final Widget iconWidget;
   final String title;
+  final InboxState? inbox;
   final String countLabel;
   final String subtitle;
   final Color accentColor;
@@ -2073,65 +2160,71 @@ class _MeAssetCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    return TactilePress(
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
-        child: DejavuSurface(
-          padding: const EdgeInsets.fromLTRB(13, 12, 12, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Row(
-                children: <Widget>[
-                  iconWidget,
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: type.uiLabel.copyWith(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.inkPrimary,
+    return ReminderEntry(
+      onTap: onTap,
+      inbox: inbox,
+      child: TactilePress(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+          child: DejavuSurface(
+            padding: const EdgeInsets.fromLTRB(13, 12, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    iconWidget,
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: (inbox?.total ?? 0) == 0
+                              ? tokens.inkPrimary
+                              : tokens.accentPrimary,
+                        ),
                       ),
                     ),
-                  ),
-                  Text(
-                    countLabel,
-                    style: type.metaMono.copyWith(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: accentColor,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    Text(
+                      countLabel,
                       style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.inkMuted,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: accentColor,
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 4),
-                  Icon(
-                    FLucideIcons.chevronRight,
-                    size: 13,
-                    color: tokens.inkMuted,
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.metaMono.copyWith(
+                          fontSize: 10.5,
+                          color: tokens.inkMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(
+                      FLucideIcons.chevronRight,
+                      size: 13,
+                      color: tokens.inkMuted,
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),

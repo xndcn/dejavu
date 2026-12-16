@@ -117,9 +117,12 @@ class StorageInspector {
     final columns = _table(tableName).$columns;
     if (limit < 1 || limit > 100 || offset < 0) throw ArgumentError('分页范围无效');
     final filtering = search != null && search.isNotEmpty;
-    final where = filtering
-        ? 'WHERE ${columns.map((c) => 'instr(lower(cast("${c.$name}" as text)),lower(?1)) > 0').join(' OR ')}'
-        : '';
+    final conditions = [
+      if (tableName == 'compose_draft') "site_id NOT LIKE 'pm:%'",
+      if (filtering)
+        '(${columns.map((c) => 'instr(lower(cast("${c.$name}" as text)),lower(?1)) > 0').join(' OR ')})',
+    ];
+    final where = conditions.isEmpty ? '' : 'WHERE ${conditions.join(' AND ')}';
     final variables = [if (filtering) Variable.withString(search)];
     return db.transaction(() async {
       final count = await db

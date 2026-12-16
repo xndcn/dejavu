@@ -15,6 +15,7 @@ export 'src/content_validate.dart';
 export 'src/exceptions.dart';
 export 'src/favorites.dart';
 export 'src/highlights.dart';
+export 'src/inbox.dart';
 export 'src/notes_markdown_exporter.dart';
 export 'src/forum_adapter.dart';
 export 'src/forum_link.dart';

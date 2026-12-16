@@ -1,11 +1,39 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:enough_convert/enough_convert.dart';
 import 'package:html/parser.dart' as html_parser;
 
 import 'forum_fixture.dart';
 
-const _expectedFixtures = <String>[
+// Private messages must contain reviewed synthetic text only.
+const _messageDigests = <String, String>{
+  'd-notice-threads-empty.html':
+      'b22c7b799bb2be08d6c9a28a0ef977b8843c50a02f6399d9007a7710a680c242',
+  'd-pm-compose.html':
+      '95c39c12ace6eeb1226dc85294003ab15ad8612ea6b138bf6808d31422b904e6',
+  'd-pm-new.html':
+      '2d92df2c32547513a55a96d1f2d091ea726c9cbabc9f66b75ea00ff46c12ee50',
+  'd-pm-private-after.html':
+      'ef63dc19dd590ac32b01445ff787e1da8e6c68b2f0a485582108c0290af5ea83',
+  'd-pm-private.html':
+      'a7ce0b1540c673ab1423689cca34dba50e470c139d16d8b7fd2c51b320d929e3',
+  'd-pm-rich.html':
+      '3eab2a81efc32b691e9af270866a7c4d804b897e7b6f3618d5f742ab4d9ffed6',
+  'd-pm-send.xml':
+      '04e2236117bfcc5a2e24b40152bb5fa16f00fbe39f233bc844b45d00181b0e97',
+  'd-pm-view-sent.html':
+      '806e7ad0f61cccd1e9fbf0f4f16b2bc0d3c304d0662479c9e3775d57ef714b21',
+  'd-pm-view-unread.html':
+      '102b186f95e24c3af597af1792f067f18d90381201380d59e58616c5a41ac6ca',
+  'd-prompt-home-cleared.html':
+      'ba0744525cf224c1958d00af0e8ba3a664cc6da1285e75e3ddc74279462a29d2',
+  'd-prompt-home-new.html':
+      '5625c2f10150b8df08c8bf8a49ebb99667c30ccdd4ef89e861fa010cd8a1ed7f',
+};
+
+final _expectedFixtures = <String>[
+  ..._messageDigests.keys,
   'd-fid2.html',
   'd-fid2-digest.html',
   'd-fid2-guest.html',
@@ -118,6 +146,12 @@ Future<void> main(List<String> args) async {
       continue;
     }
     final bytes = file.readAsBytesSync();
+    final digest = _messageDigests[filename];
+    if (digest != null && sha256.convert(bytes).toString() != digest) {
+      stderr.writeln('Unreviewed message fixture: $filename');
+      failed = true;
+      continue;
+    }
     final html = const GbkCodec(allowInvalid: false).decode(bytes);
     if (_residualFormhash.hasMatch(html)) {
       stderr.writeln('Residual unscrubbed formhash in $filename');
@@ -131,7 +165,8 @@ Future<void> main(List<String> args) async {
       stderr.writeln('Residual unscrubbed attachment token in $filename');
       failed = true;
     }
-    if (!filename.contains('guest') &&
+    if (filename != 'd-pm-send.xml' &&
+        !filename.contains('guest') &&
         filename != 'logging.html' &&
         filename != 'login-result.html') {
       final link = html_parser

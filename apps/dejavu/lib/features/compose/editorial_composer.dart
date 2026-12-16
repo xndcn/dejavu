@@ -20,6 +20,7 @@ import 'composer_ai_controls.dart';
 import 'composer_ai_drawer.dart';
 import 'composer_ai_proof.dart';
 import 'composer_duplicate_strip.dart';
+import 'private_media.dart';
 
 /// Dock presentation state for Scheme A reply composer.
 enum ReplyDockMode {
@@ -62,6 +63,15 @@ class _ComposeCancellation implements ForumCancellation {
   }
 }
 
+/// Private mode uses the reply editor without ever obtaining a public form.
+typedef PrivateComposerTarget = ({
+  String name,
+  TextEditingValue initial,
+  ValueChanged<TextEditingValue> changed,
+  VoidCallback submit,
+  bool offline,
+});
+
 /// Core reusable Scheme A editorial composer surface shared by:
 /// 1. Desktop bottom-docked reply composer (compact / expanded split / modal)
 /// 2. Mobile透视快回 bottom dock & 92% fullscreen sheet
@@ -69,6 +79,7 @@ class _ComposeCancellation implements ForumCancellation {
 class EditorialComposerWorkspace extends ConsumerStatefulWidget {
   const EditorialComposerWorkspace({
     required this.kind,
+    this.privateTarget,
     required this.boardId,
     required this.boardName,
     super.key,
@@ -94,6 +105,7 @@ class EditorialComposerWorkspace extends ConsumerStatefulWidget {
     this.autofocus = true,
   });
   final ComposeDraftKind kind;
+  final PrivateComposerTarget? privateTarget;
   final String boardId;
   final String boardName;
   final String? threadId;
@@ -200,15 +212,18 @@ class EditorialComposerWorkspaceState
 
   ComposerAiInput _aiInput() {
     final selection = _bodyController.selection;
+    final isPrivate = widget.privateTarget != null;
     return ComposerAiInput(
-      siteId: _siteId,
-      boardName: widget.boardName,
-      typeName: _typeName,
+      siteId: ref.read(forumAdapterProvider).siteId,
+      boardName: isPrivate ? '私信' : widget.boardName,
+      typeName: isPrivate ? null : _typeName,
       body: _bodyController.text,
-      threadTitle: showsSubjectRow
+      threadTitle: isPrivate
+          ? ''
+          : showsSubjectRow
           ? _subjectController.text
           : widget.threadTitle,
-      replyExcerpt: _target?.excerpt,
+      replyExcerpt: isPrivate ? null : _target?.excerpt,
       selectionStart: selection.start,
       selectionEnd: selection.end,
     );
@@ -374,6 +389,14 @@ class EditorialComposerWorkspaceState
             ? ComposerAiDrawer(
                 key: _drawerKey,
                 input: _aiInput,
+                request: () => widget.privateTarget == null
+                    ? ref.read(
+                        quickEditorialRequestProvider(AiFeature.composerAssist),
+                      )
+                    : ref.read(privateComposerRequestProvider),
+                instructionHint: widget.privateTarget == null
+                    ? null
+                    : '自由指令 · 执行时将选区或正文发给 AI',
                 proof: _proof,
                 clean: _cleanProof,
                 onProof: _setProof,
@@ -492,7 +515,9 @@ class EditorialComposerWorkspaceState
   @override
   void initState() {
     super.initState();
-    _siteId = ref.read(forumAdapterProvider).siteId;
+    _siteId = widget.privateTarget == null
+        ? ref.read(forumAdapterProvider).siteId
+        : widget.initialDraft!.siteId;
     _draftStore = ref.read(composeDraftStoreProvider);
     _imageProcessor = ref.read(composeImageProcessorProvider);
     _subjectController = TextEditingController();
@@ -529,6 +554,13 @@ class EditorialComposerWorkspaceState
     _persistedInStore = draft != null;
     _subjectController.text = draft?.subject ?? '';
     _bodyController.text = draft?.markdownBody ?? '';
+    if (widget.privateTarget case final target?) {
+      _bodyController.value = target.initial.copyWith(
+        composing: TextRange.empty,
+      );
+      _persistedInStore = draft?.hasContent ?? false;
+      _hasUnsavedChanges = target.initial.text != (draft?.markdownBody ?? '');
+    }
     _lastSubjectText = _subjectController.text;
     _lastBodyText = _bodyController.text;
     _target = isEditPost
@@ -549,7 +581,7 @@ class EditorialComposerWorkspaceState
       draft?.attachments ?? const <ComposeAttachment>[],
     );
     _options = draft?.options ?? const ComposeOptions();
-    _lastSavedAt = draft?.updatedAt;
+    _lastSavedAt = _persistedInStore ? draft?.updatedAt : null;
     _formSpec = null;
     _formError = null;
     _submitError = null;
@@ -628,6 +660,7 @@ class EditorialComposerWorkspaceState
       _aiOpen = false;
     }
     if (_submitting || _submittedOrDiscarded || !_hasUnsavedChanges) return;
+
     final snapshot = _buildDraftSnapshot();
     _hasUnsavedChanges = false;
     if (_hasPersistableContent(snapshot)) {
@@ -640,7 +673,9 @@ class EditorialComposerWorkspaceState
       _lastSavedAt = null;
       widget.onDraftSaved?.call(null);
       unawaited(_draftStore.deleteDraft(_draftId));
-      unawaited(_imageProcessor.cleanupDraftFiles(_draftId));
+      if (widget.privateTarget == null) {
+        unawaited(_imageProcessor.cleanupDraftFiles(_draftId));
+      }
     }
   }
 
@@ -648,6 +683,9 @@ class EditorialComposerWorkspaceState
     if (_suppressTextListener) return;
     final subjectChanged = _subjectController.text != _lastSubjectText;
     final bodyChanged = _bodyController.text != _lastBodyText;
+    if (bodyChanged || _bodyController.selection.isValid) {
+      widget.privateTarget?.changed(_bodyController.value);
+    }
     if (!subjectChanged && !bodyChanged) return;
     if (_undoAi case final undo?) {
       if (undo.controller.text != undo.after) _undoAi = null;
@@ -669,7 +707,7 @@ class EditorialComposerWorkspaceState
       siteId: _siteId,
       kind: widget.kind,
       boardId: widget.boardId,
-      boardName: widget.boardName,
+      boardName: widget.privateTarget?.name ?? widget.boardName,
       threadId: widget.threadId,
       threadTitle: widget.threadTitle,
       typeId: _selectedTypeId,
@@ -691,7 +729,9 @@ class EditorialComposerWorkspaceState
       if (_persistedInStore) {
         try {
           await _draftStore.deleteDraft(_draftId);
-          await _imageProcessor.cleanupDraftFiles(_draftId);
+          if (widget.privateTarget == null) {
+            await _imageProcessor.cleanupDraftFiles(_draftId);
+          }
         } catch (_) {
           return;
         }
@@ -719,6 +759,7 @@ class EditorialComposerWorkspaceState
   }
 
   Future<void> _loadFormSpec() async {
+    if (widget.privateTarget != null) return;
     final adapter = ref.read(forumAdapterProvider);
     if (isEditPost) {
       if (adapter is! EditableForumAdapter) {
@@ -861,6 +902,26 @@ class EditorialComposerWorkspaceState
         _loadingForm = false;
         _formError = isEditPost ? '加载编辑表单失败：$e' : '准备发帖表单失败：$e';
       });
+    }
+  }
+
+  Future<void> _privateImages() async {
+    _bodyFocus.unfocus();
+    final choice = await choosePrivateImage(context);
+    if (!mounted || choice == null) return;
+    if (choice.startsWith('https://')) {
+      if (_aiOpen) _toggleAi();
+      final current = _bodyController.value;
+      final sel = current.selection;
+      final from = sel.isValid ? sel.start : current.text.length;
+      final to = sel.isValid ? sel.end : current.text.length;
+      final token = '\n![图片]($choice)\n';
+      _bodyController.value = TextEditingValue(
+        text: current.text.replaceRange(from, to, token),
+        selection: TextSelection.collapsed(offset: from + token.length),
+      );
+      _bodyFocus.requestFocus();
+      return;
     }
   }
 
@@ -1179,7 +1240,9 @@ class EditorialComposerWorkspaceState
       _lastSavedAt = null;
       widget.onDraftSaved?.call(null);
       await _draftStore.deleteDraft(_draftId);
-      await _imageProcessor.cleanupDraftFiles(_draftId);
+      if (widget.privateTarget == null) {
+        await _imageProcessor.cleanupDraftFiles(_draftId);
+      }
       final activityStore = ref.read(myActivityStoreProvider);
       await activityStore.deleteAuthoredSource(_siteId, _effectiveEditPostId);
       if (firstPost && (widget.threadId?.isNotEmpty ?? false)) {
@@ -1229,6 +1292,20 @@ class EditorialComposerWorkspaceState
 
   Future<void> _submit() async {
     if (_submitting || _cooldownSeconds > 0) return;
+    if (widget.privateTarget case final target?) {
+      if (_proof != null ||
+          (_bodyController.text.trim().isEmpty && _attachments.isEmpty) ||
+          !_bodyController.value.composing.isCollapsed) {
+        return;
+      }
+      _persistOnLeave();
+      if (target.offline) {
+        widget.onClose?.call();
+        return;
+      }
+      target.submit();
+      return;
+    }
     if (_isOffline) {
       await _persistDraftNow();
       return;
@@ -1567,7 +1644,9 @@ class EditorialComposerWorkspaceState
       _lastSavedAt = null;
       widget.onDraftSaved?.call(null);
       await _draftStore.deleteDraft(_draftId);
-      await _imageProcessor.cleanupDraftFiles(_draftId);
+      if (widget.privateTarget == null) {
+        await _imageProcessor.cleanupDraftFiles(_draftId);
+      }
       unawaited(HapticFeedback.lightImpact());
       if (!mounted) return;
       setState(() => _submitting = false);
@@ -1633,14 +1712,18 @@ class EditorialComposerWorkspaceState
       desktopMaxWidth: 380,
       builder: (sheetCtx, isDialog) => EditorialSheetContainer(
         title: '丢弃当前草稿？',
-        subtitle: '正文与本地暂存配图将被清空且无法恢复',
+        subtitle: widget.privateTarget != null
+            ? '清空这封私信的草稿'
+            : '正文与本地暂存配图将被清空且无法恢复',
         isDialog: isDialog,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             Text(
-              '如果稍后还想继续编辑，可直接收起书写坞，草稿会自动保存在「我的 → 发言 → 本地草稿」。',
+              widget.privateTarget != null
+                  ? '想稍后再写，可以收起编辑器。草稿会留在当前会话。'
+                  : '如果稍后还想继续编辑，可直接收起书写坞，草稿会自动保存在「我的 → 发言 → 本地草稿」。',
               style: type.readingBody.copyWith(
                 fontSize: 13.5,
                 color: tokens.inkSecondary,
@@ -1675,7 +1758,9 @@ class EditorialComposerWorkspaceState
     _lastSavedAt = null;
     widget.onDraftSaved?.call(null);
     await _draftStore.deleteDraft(_draftId);
-    await _imageProcessor.cleanupDraftFiles(_draftId);
+    if (widget.privateTarget == null) {
+      await _imageProcessor.cleanupDraftFiles(_draftId);
+    }
     _subjectController.clear();
     _bodyController.clear();
     setState(() {
@@ -1802,19 +1887,47 @@ class EditorialComposerWorkspaceState
                 Divider(height: 1, color: tokens.borderSubtle),
                 const SizedBox(height: 12),
               ],
-              PostContentView(
-                content: compiled.content,
-                postId: 'compose_preview_$_draftId',
-                threadId: widget.threadId,
-                dimImagesInDarkMode: settings.dimImagesInDarkMode,
-                mergeConsecutiveImages: settings.mergeConsecutiveImages,
-                onLocatePost: (_) {},
-                onOpenImage: (_, _) {},
-                imageWidgetBuilder: (ctx, block, w, h) {
-                  if (block.url.startsWith('file://')) {
-                    final localFile = File(Uri.parse(block.url).toFilePath());
-                    Widget imgWidget = Image.file(
-                      localFile,
+              if (widget.privateTarget != null)
+                PrivateContent(
+                  content: compiled.content,
+                  id: 'preview_$_draftId',
+                )
+              else
+                PostContentView(
+                  content: compiled.content,
+                  postId: 'compose_preview_$_draftId',
+                  threadId: widget.threadId,
+                  dimImagesInDarkMode: settings.dimImagesInDarkMode,
+                  mergeConsecutiveImages: settings.mergeConsecutiveImages,
+                  onLocatePost: (_) {},
+                  onOpenImage: (_, _) {},
+                  imageWidgetBuilder: (ctx, block, w, h) {
+                    if (block.url.startsWith('file://')) {
+                      final localFile = File(Uri.parse(block.url).toFilePath());
+                      Widget imgWidget = Image.file(
+                        localFile,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => ColoredBox(
+                          color: tokens.bgSubtle,
+                          child: Center(
+                            child: Icon(
+                              FLucideIcons.imageOff,
+                              size: 20,
+                              color: tokens.inkMuted,
+                            ),
+                          ),
+                        ),
+                      );
+                      if (tokens.isDark && settings.dimImagesInDarkMode) {
+                        imgWidget = ColorFiltered(
+                          colorFilter: DejavuThemeTokens.darkPhotoFilter,
+                          child: imgWidget,
+                        );
+                      }
+                      return imgWidget;
+                    }
+                    return Image.network(
+                      block.url,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => ColoredBox(
                         color: tokens.bgSubtle,
@@ -1827,30 +1940,8 @@ class EditorialComposerWorkspaceState
                         ),
                       ),
                     );
-                    if (tokens.isDark && settings.dimImagesInDarkMode) {
-                      imgWidget = ColorFiltered(
-                        colorFilter: DejavuThemeTokens.darkPhotoFilter,
-                        child: imgWidget,
-                      );
-                    }
-                    return imgWidget;
-                  }
-                  return Image.network(
-                    block.url,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => ColoredBox(
-                      color: tokens.bgSubtle,
-                      child: Center(
-                        child: Icon(
-                          FLucideIcons.imageOff,
-                          size: 20,
-                          color: tokens.inkMuted,
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
+                  },
+                ),
             ],
           ),
         ),
@@ -1859,7 +1950,9 @@ class EditorialComposerWorkspaceState
   }
 
   Widget _buildEditorField(DejavuThemeTokens tokens, DejavuTypography type) {
-    final hint = isEditPost
+    final hint = widget.privateTarget != null
+        ? '写给 ${widget.privateTarget!.name}…（支持 Markdown，Ctrl+Enter 发送）'
+        : isEditPost
         ? (_bbcodeMode
               ? '正在以 BBCode 无损模式编辑原帖正文（保留既有标签与排版）…'
               : '正在以 Markdown 模式编辑原帖正文…')
@@ -1888,7 +1981,8 @@ class EditorialComposerWorkspaceState
             !HardwareKeyboard.instance.isShiftPressed &&
             !HardwareKeyboard.instance.isAltPressed &&
             !_bodyController.value.composing.isValid) {
-          if (_bodyController.handleEnterListContinuation()) {
+          if (widget.privateTarget == null &&
+              _bodyController.handleEnterListContinuation()) {
             return KeyEventResult.handled;
           }
         }
@@ -1911,10 +2005,12 @@ class EditorialComposerWorkspaceState
               _bodyController.applyFormat(MarkdownFormatAction.link),
           const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
               _bodyController.applyFormat(MarkdownFormatAction.link),
-          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
-          const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+          if (widget.privateTarget == null) ...{
+            const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+                _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+            const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
+                _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+          },
         },
         child: Theme(
           data: Theme.of(context).copyWith(
@@ -2078,6 +2174,7 @@ class EditorialComposerWorkspaceState
       canPop: !_aiOpen && !_checking,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) {
+          if (widget.privateTarget != null) _persistOnLeave();
           _cancelAi();
         } else {
           handleAiEscape();
@@ -2088,6 +2185,11 @@ class EditorialComposerWorkspaceState
           if (!widget.isMobile)
             const SingleActivator(LogicalKeyboardKey.keyJ, control: true):
                 _toggleAi,
+          if (!_aiOpen && widget.privateTarget != null)
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              _persistOnLeave();
+              widget.onClose?.call();
+            },
           if (_aiOpen || _checking)
             const SingleActivator(LogicalKeyboardKey.escape): handleAiEscape,
         },
@@ -2106,7 +2208,9 @@ class EditorialComposerWorkspaceState
         MarkdownComposeCompiler.extractReferencedAttachmentIds(
           _bodyController.text,
         );
-    final minChars = _formSpec?.minChars ?? 5;
+    final minChars = widget.privateTarget != null
+        ? 1
+        : _formSpec?.minChars ?? 5;
     final bodyLen = _bodyController.text.trim().runes.length;
     final needsType =
         showsSubjectRow &&
@@ -2189,11 +2293,11 @@ class EditorialComposerWorkspaceState
             ? boxConstraints.maxHeight
             : 540.0;
         final topSections = <Widget>[
-          // Top toolbar (T1 single-row adaptive)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 6, 10, 5),
             child: EditorialComposerToolbar(
               viewMode: _viewMode,
+              privateMessage: widget.privateTarget != null,
               compact: widget.compact,
               showFormatting: _showCompactFormatting,
               onToggleFormatting: widget.compact
@@ -2212,7 +2316,11 @@ class EditorialComposerWorkspaceState
                 _bodyController.applyFormat(a);
                 _bodyFocus.requestFocus();
               },
-              onPickImage: _submitting ? null : _pickImages,
+              onPickImage: _submitting
+                  ? null
+                  : widget.privateTarget != null
+                  ? _privateImages
+                  : _pickImages,
               aiActive: _aiOpen,
               aiAvailable: !_submitting,
               onToggleAi: _toggleAi,
@@ -2550,11 +2658,12 @@ class EditorialComposerWorkspaceState
                       const SizedBox(width: 8),
                     ],
                     const SizedBox(width: 4),
-                    _SmallIconAction(
-                      icon: FLucideIcons.slidersHorizontal,
-                      tooltip: '发帖选项（签名/关注回复等）',
-                      onTap: _openOptionsSheet,
-                    ),
+                    if (widget.privateTarget == null)
+                      _SmallIconAction(
+                        icon: FLucideIcons.slidersHorizontal,
+                        tooltip: '发帖选项（签名/关注回复等）',
+                        onTap: _openOptionsSheet,
+                      ),
                     if (isEditPost && (_persistedInStore || _hasUnsavedChanges))
                       _SmallIconAction(
                         key: const Key('composer_discard_edit_draft_btn'),
@@ -2590,20 +2699,28 @@ class EditorialComposerWorkspaceState
                     else
                       EditorialButton(
                         key: const Key('composer_submit_button'),
-                        label: _isOffline
+                        label: widget.privateTarget != null
+                            ? (widget.privateTarget!.offline ? '存草稿' : '发私信')
+                            : _isOffline
                             ? '暂存离线草稿'
                             : _cooldownSeconds > 0
                             ? '冷却 ${_cooldownSeconds}s'
                             : isEditPost
                             ? '保存修改'
                             : (isNewThread ? '发布主题' : '发送回复'),
-                        icon: _isOffline
+                        icon:
+                            (_isOffline ||
+                                widget.privateTarget?.offline == true)
                             ? FLucideIcons.save
                             : (isEditPost
                                   ? FLucideIcons.check
                                   : FLucideIcons.send),
                         compact: true,
-                        onPressed: (_isOffline || canSend) ? _submit : null,
+                        onPressed:
+                            (_isOffline || canSend) &&
+                                (widget.privateTarget == null || _proof == null)
+                            ? _submit
+                            : null,
                       ),
                   ],
                 );
@@ -3549,3 +3666,169 @@ class _FullscreenCompactComposerPage extends StatelessWidget {
     );
   }
 }
+
+/// The reply dock owns the safe area, drag handle and IME height cap.
+class MobileReplyDock extends StatelessWidget {
+  const MobileReplyDock({
+    required this.availableBodyHeight,
+    required this.isExpanded,
+    required this.isWide,
+    required this.onCollapse,
+    this.onExpand,
+    required this.child,
+    super.key,
+  });
+  final double availableBodyHeight;
+  final bool isWide, isExpanded;
+  final VoidCallback onCollapse;
+  final VoidCallback? onExpand;
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final media = MediaQuery.of(context);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final profile = DejavuLayoutProfile.of(context);
+    // Mobile & short-viewport touch: perspective quick-reply dock pinned
+    // above IME or expanded sheet capped to the exact remaining body height.
+    final maxAvail = availableBodyHeight.isFinite
+        ? math.max(0.0, availableBodyHeight)
+        : media.size.height * 0.90;
+    final compactCap = math.min(
+      maxAvail,
+      math.max(
+        profile.isShortViewport ? 100.0 : 220.0,
+        availableBodyHeight * (profile.isShortViewport ? 0.92 : 0.62),
+      ),
+    );
+    // The compact column hugs its content. With the IME hidden, leave
+    // enough headroom for two proof lines plus the command and action rows.
+    final reviewCap = media.viewInsets.bottom == 0
+        ? math.max(compactCap, math.min(maxAvail * .84, 460.0))
+        : compactCap;
+    final targetHeight = isExpanded ? maxAvail : reviewCap;
+    return AnimatedContainer(
+      key: const Key('mobile_reply_dock'),
+      duration: reduce ? Duration.zero : DejavuMotion.standard(context),
+      curve: DejavuMotion.standardCurve,
+      height: isExpanded ? targetHeight : null,
+      constraints: BoxConstraints(maxHeight: targetHeight),
+      decoration: BoxDecoration(
+        color: tokens.bgSurface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(DejavuThemeTokens.rLg),
+        ),
+        border: Border(
+          top: BorderSide(
+            color: tokens.isDark ? tokens.borderStrong : tokens.borderSubtle,
+          ),
+        ),
+        boxShadow: <BoxShadow>[
+          BoxShadow(
+            color: tokens.floatingShadowColor,
+            blurRadius: tokens.isDark ? 24 : 18,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        left: !isWide,
+        right: !profile.isDesktopPlatform,
+        bottom: media.viewInsets.bottom == 0,
+        child: Column(
+          mainAxisSize: isExpanded ? MainAxisSize.max : MainAxisSize.min,
+          children: <Widget>[
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onVerticalDragEnd: (details) {
+                final v = details.primaryVelocity ?? 0;
+                if (v < -250 && !isExpanded) onExpand?.call();
+                if (v > 250) onCollapse();
+              },
+              child: Padding(
+                padding: const EdgeInsets.only(top: 7, bottom: 2),
+                child: Center(
+                  child: Container(
+                    width: 34,
+                    height: 3.5,
+                    decoration: BoxDecoration(
+                      color: tokens.borderStrong,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Flexible(
+              fit: isExpanded ? FlexFit.tight : FlexFit.loose,
+              child: child,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Both replies and private messages use this full-size desktop editor.
+Future<T?> showReplyEditorDialog<T>({
+  required BuildContext context,
+  required String title,
+  required WidgetBuilder builder,
+}) => showDialog<T>(
+  context: context,
+  barrierColor: Colors.black.withValues(alpha: 0.42),
+  builder: (dialogCtx) {
+    final tokens = DejavuThemeTokens.of(dialogCtx);
+    final type = DejavuTypography.of(dialogCtx);
+    final size = MediaQuery.sizeOf(dialogCtx);
+    return Dialog(
+      backgroundColor: Colors.transparent,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28, vertical: 28),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 880,
+          maxHeight: (size.height * 0.86).clamp(440, 780),
+        ),
+        child: DejavuSurface(
+          elevated: true,
+          borderRadius: DejavuThemeTokens.rLg,
+          borderColor: tokens.isDark
+              ? tokens.borderStrong
+              : tokens.borderSubtle,
+          child: Column(
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      FLucideIcons.penLine,
+                      size: 15,
+                      color: tokens.accentPrimary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type.uiLabel.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const KeyCapBadge('Ctrl+Enter 发送'),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: tokens.borderSubtle),
+              Expanded(child: builder(dialogCtx)),
+            ],
+          ),
+        ),
+      ),
+    );
+  },
+);

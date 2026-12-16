@@ -57,3 +57,26 @@ dart run tool/scrub_fixture.dart --verify --root "$PWD"
 脚本从 `div#umenu` 动态识别当前登录身份，替换用户名、uid、formhash 和附件下载 token；验证结构计数及敏感值残留。基准值见 `docs/plan.md` §1.3，脱敏不得改变这些解析结果。附件 token 使用 `SCRUBBED`，formhash 使用 `00000000`，当前登录用户使用 `testuser` / uid `1`；其他作者的公开论坛名称和 ID 保留，以免破坏样本基准。
 
 `login-result.html` 只包含成功样本。登录失败、Cloudflare 质询、投票等尚未抓取的边界由手写单元测试覆盖，不能伪造为真实抓取样本。
+
+## 2026-12-16 提醒与私信
+
+真实 GBK 响应的最小 DOM 节选，按原请求顺序回放。账号、正文、标识及时间为替代值，删去头像资源、删除操作、好友候选和无关页面结构。请勿执行脚本或在线提交表单。列表只截取前三行以内。
+
+| 样本 | 请求与证据 |
+|---|---|
+| `d-prompt-home-new.html` | `index.php` 与普通版块页的菜单一致。私人消息 2，帖子消息 0 |
+| `d-pm-new.html` | `pm.php?filter=newpm` 首次响应仍带 2，两名联系人均有 NEW |
+| `d-prompt-home-cleared.html` | 紧随其后的首页菜单为 0，此时尚未查看任一会话 |
+| `d-notice-threads-empty.html` | `notice.php?filter=threads` 返回“暂无数据”，未采到真实回复行 |
+| `d-pm-private.html` | `pm.php?filter=privatepm` 仍有两行 NEW，其余历史行只保留一行 |
+| `d-pm-view-unread.html` | 跟随第一行 `.to`，会话内出现 `a[name=new]`、日期范围与快速回复表单 |
+| `d-pm-send.xml` | 回复表单 action 追加 `&inajax=1`，GBK 表单 POST 一次。XML 的 CDATA 包含 `li.self` 与脚本 |
+| `d-pm-view-sent.html` | `pm.php?uid=2&daterange=5` 回读双方发言。自己发送的行仍可带 NEW |
+| `d-pm-private-after.html` | 再取私人消息，第二行仍带 NEW，第一行预览仍为对方来信 |
+| `d-pm-compose.html` | `pm.php?action=new&uid=2` 指定成员新建表单，仅采集 GET，未提交 |
+
+[离线证据测试](../message_fixtures_test.dart)校验上述关键状态。[校验工具](../../../../tool/scrub_fixture.dart)按 SHA-256 限定已审核的 11 份文件，新增样本须逐项复核正文和标识后再登记。
+
+### 排版与图片补采
+
+2026-12-16 补全 `d-pm-compose.html` 的新建工具栏，新增 `d-pm-rich.html`，复用历史页脱敏外壳并保留真实快速回复工具栏和排版回读片段。给获准的测试联系人发出一条消息，使用论坛自有的小图标网址，未上传本地文件。发送回执与再次读取会话的正文结构一致，已替换正文开头、链接、图片地址及身份等，删除外部脚本。图标按钮只插入 BBCode。保留字面量删除线作为反例。严禁执行页面脚本或联网抓图。
