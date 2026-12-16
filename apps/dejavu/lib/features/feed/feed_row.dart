@@ -1963,7 +1963,11 @@ class _ReplyBadge extends StatelessWidget {
     final caughtUp = readState == ThreadReadVisualState.caughtUp;
     final (background, foreground, border, weight) = switch (count) {
       _ when caughtUp => (
-        Colors.transparent,
+        // Keep muted text legible even over the selected row's darker paper.
+        Color.alphaBlend(
+          tokens.bgSubtle.withValues(alpha: 0.65),
+          tokens.bgSurface,
+        ),
         tokens.inkMuted,
         null,
         FontWeight.w400,
@@ -1988,13 +1992,13 @@ class _ReplyBadge extends StatelessWidget {
       ),
     };
     return Container(
-      constraints: caughtUp ? null : const BoxConstraints(minWidth: 34),
+      constraints: const BoxConstraints(minWidth: 34),
       height: _replyBadgeHeight,
-      padding: caughtUp ? null : const EdgeInsets.symmetric(horizontal: 7),
+      padding: const EdgeInsets.symmetric(horizontal: 7),
       decoration: BoxDecoration(
         color: background,
         border: border == null ? null : Border.all(color: border),
-        borderRadius: caughtUp ? null : BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(5),
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
