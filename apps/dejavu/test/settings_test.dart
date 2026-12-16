@@ -1028,9 +1028,13 @@ void main() {
         totalBytes: images.store.cached(photo.fullUrl)!.bytes,
       ));
       await tester.runAsync(() => tester.tap(find.text('确认执行')));
-      await settleImageFrames(tester);
+      // Deleting real files can outlast a single frame batch on busy runners.
+      final cleared = find.text('已清空图片缓存');
+      for (var i = 0; i < 50 && cleared.evaluate().isEmpty; i++) {
+        await settleImageFrames(tester);
+      }
+      expect(cleared, findsOneWidget);
       expect(find.textContaining('· 0 张'), findsOneWidget);
-      expect(find.text('已清空图片缓存'), findsOneWidget);
       expect(
         (await tester.runAsync(
           () => repo.loadReadProgress('t_keep'),
