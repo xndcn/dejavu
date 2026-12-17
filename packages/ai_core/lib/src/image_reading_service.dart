@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show min;
 
 import 'package:forum_core/forum_core.dart';
 
@@ -9,6 +10,8 @@ import 'llm_trace.dart';
 import 'progress.dart';
 import 'prompt_registry.dart';
 import 'stores.dart';
+
+part 'image_ocr.dart';
 
 /// Only the host and the VFS can construct targets. Tool input never supplies a URL.
 final class AiImageTarget {
@@ -159,7 +162,7 @@ final class ImageReadingService {
     if (prepared.isEmpty) {
       throw LlmOtherException(failures.join('、'));
     }
-    // Keep the original refs when preparing the request and archive only those
+    // Keep the original refs through every OCR round and archive only those
     // images whose pixels were actually submitted.
     final targets = prepared.keys.toList();
     final attachments = prepared.values.toList();
@@ -179,23 +182,72 @@ final class ImageReadingService {
     final prompt = await request.prompts.resolve(
       AiPromptKey.imageReadingPrompt,
     );
-    final response = await request.stream(
-      siteId,
-      AiFeature.imageReading,
-      [
-        LlmMessage.system(prompt.text),
-        LlmMessage.user(
-          '图片顺序：${targets.map((t) => t.ref).join('、')}\n$scope$question',
-        ),
-      ],
-      images: attachments,
-      responseFormat: const LlmResponseFormat.jsonObject(),
-      streaming: false,
-      cancelToken: cancelToken,
-      stageLabel: 'AI 读图',
-      runTraceController: trace,
-    );
-    cancelToken.check();
+    final ocr = switch (loader) {
+      AiImageOcr host when host.ocrEnabled => _OcrInspection(
+        host,
+        targets,
+        cancelToken,
+        onProgress,
+      ),
+      _ => null,
+    };
+    var raw = '';
+    Map<String, dynamic>? json;
+    Future<void> ask(
+      String rules,
+      String stage, {
+      bool includeEvidence = false,
+    }) async {
+      cancelToken.check();
+      final evidence = includeEvidence ? ocr! : null;
+      Future<({String text, LlmUsage usage})> send(LlmCancelToken token) =>
+          request.stream(
+            siteId,
+            AiFeature.imageReading,
+            [
+              LlmMessage.system('${prompt.text}$rules'),
+              LlmMessage.user(
+                '图片顺序：${targets.map((t) => t.ref).join('、')}\n$scope$question\n'
+                '${evidence?.evidence ?? ""}\n只输出 JSON。',
+              ),
+            ],
+            images: [...attachments, ...?evidence?.crops.values],
+            responseFormat: const LlmResponseFormat.jsonObject(),
+            streaming: false,
+            cancelToken: token,
+            beforeDispatch: evidence?.checkAccess,
+            stageLabel: stage,
+            runTraceController: trace,
+          );
+      final response =
+          await (evidence?.withEvidence(send) ?? send(cancelToken));
+      cancelToken.check();
+      raw = response.text.trim();
+      json = _decode(raw);
+    }
+
+    await ask(ocr == null ? '' : imageOcrReadRules, 'AI 读图');
+    final read = json?['read_image_text'];
+    if (ocr != null && read is List && read.isNotEmpty) {
+      await ocr.read(read);
+      await ask(
+        ocr.pages.isEmpty ? imageOcrFinishRules : imageOcrZoomRules,
+        '核对端侧文字',
+        includeEvidence: true,
+      );
+      final zoom = json?['zoom_lines'];
+      if (ocr.pages.isNotEmpty && zoom is List && zoom.isNotEmpty) {
+        await ocr.zoom(zoom);
+        await ask(imageOcrFinishRules, '核对原图局部', includeEvidence: true);
+      }
+    }
+    // An invalid or repeated request is not a reading, even if a provider
+    // also supplied a partial draft. Never publish its tool text or edits.
+    if ((json == null && (raw.startsWith('{') || raw.startsWith('```json'))) ||
+        json?.containsKey('read_image_text') == true ||
+        json?.containsKey('zoom_lines') == true) {
+      throw const LlmOtherException('读图结果不完整，请重试。');
+    }
     onProgress?.call(
       const AiStageProgress(
         stepIndex: 3,
@@ -204,38 +256,33 @@ final class ImageReadingService {
         title: '保存读图档案',
       ),
     );
-    final raw = response.text.trim();
-    Map<String, dynamic>? json;
-    final start = raw.indexOf('{'), end = raw.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try {
-        final parsed = jsonDecode(raw.substring(start, end + 1));
-        if (parsed is Map<String, dynamic>) json = parsed;
-      } on FormatException {
-        /* small models can return plain text */
-      }
-    }
     final answer = DiagnosticText.redact(
-      json?['answer']?.toString() ?? (json == null ? raw : ''),
+      // The generic credentials scrubber treats a JSON 'answer' as a login
+      // challenge reply. Prefer 'finding', retaining old-provider compatibility.
+      json?['finding']?.toString() ??
+          json?['answer']?.toString() ??
+          (json == null ? raw : ''),
     );
     final entries = json?['readings'];
     final readings = <StoredImageReading>[];
     final now = request.clock().millisecondsSinceEpoch;
     for (final target in targets) {
-      final entry = entries is List
+      final matches = entries is List
           ? entries
                 .whereType<Map<String, dynamic>>()
                 .where((e) => e['ref'] == target.ref)
-                .firstOrNull
-          : null;
+                .take(2)
+                .toList()
+          : const <Map<String, dynamic>>[];
+      final entry = matches.firstOrNull;
       // Never associate an unlabelled multi-image answer with a specific image.
       if (entry == null && requested.length > 1) continue;
       final summary = _clip(
         entry?['summary'] ?? (requested.length == 1 ? answer : ''),
         160,
       );
-      final ocr = _clip(entry?['ocr'], 3000);
-      if (summary.isEmpty && ocr.isEmpty) continue;
+      final excerpt = _clip(entry?['ocr'], 3000);
+      if (summary.isEmpty && excerpt.isEmpty) continue;
       final label = _clip(entry?['short_label'], 18);
       final old = await store.loadByKey(siteId, target.key);
       final high = detail == LlmImageDetail.high;
@@ -249,10 +296,10 @@ final class ImageReadingService {
         floor: target.floor,
         imageIndex: target.imageIndex,
         shortLabel: label.isEmpty
-            ? _clip(summary.isEmpty ? ocr : summary, 18)
+            ? _clip(summary.isEmpty ? excerpt : summary, 18)
             : label,
         summaryText: summary,
-        ocrText: ocr,
+        ocrText: excerpt,
         detailLevel: high ? 'high' : 'standard',
         source: manual ? 'manual' : 'auto_tool',
         model: request.model,
@@ -263,12 +310,28 @@ final class ImageReadingService {
       if (manual || old == null || (high && old.detailLevel != 'high')) {
         await store.upsert(reading);
       }
+      if (matches.length == 1) {
+        await ocr?.save(target, matches.single['corrections']);
+      }
       readings.add(reading);
     }
     if (readings.isEmpty && manual) {
       throw const LlmOtherException('未得到有效图注，请重试。');
     }
     return (answer: answer, readings: readings, failures: failures);
+  }
+
+  static Map<String, dynamic>? _decode(String raw) {
+    final start = raw.indexOf('{'), end = raw.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        final parsed = jsonDecode(raw.substring(start, end + 1));
+        if (parsed is Map<String, dynamic>) return parsed;
+      } on FormatException {
+        // Preserve single-image plain text compatibility.
+      }
+    }
+    return null;
   }
 
   static String _clip(Object? text, int n) => String.fromCharCodes(

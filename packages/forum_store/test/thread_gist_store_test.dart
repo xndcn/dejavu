@@ -35,7 +35,7 @@ void main() {
               .get()),
           hasLength(1),
         );
-        expect(db.schemaVersion, 32);
+        expect(db.schemaVersion, 33);
         if (attempt == 0) await DriftThreadGistStore(db).save(gist(5, 10));
       }
       expect(kProtectedTables, contains('ai_thread_gist'));

@@ -1906,7 +1906,7 @@ void main() {
       await tester.pumpAndSettle();
       final iconXs = <double>{};
       final titleXs = <double>{};
-      for (final name in ['appearance', 'ai', 'storage']) {
+      for (final name in ['appearance', 'on_device', 'ai', 'storage']) {
         final row = find.byKey(Key('me_menu_$name'));
         iconXs.add(
           tester
@@ -4004,6 +4004,23 @@ void main() {
 
       // 5. Keyword search filters domains and jumps directly to matched sub-tab ("微图" -> behaviorAndExtensions)
       final searchInput = find.byKey(const Key('settings_keyword_search'));
+      final ocrMenu = find.byKey(const Key('me_menu_on_device'));
+      expect(
+        tester.getTopLeft(ocrMenu).dy,
+        lessThan(tester.getTopLeft(find.byKey(const Key('me_menu_ai'))).dy),
+      );
+      await tester.enterText(searchInput, 'OCR');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('me_menu_ai')), findsNothing);
+      await tester.ensureVisible(ocrMenu);
+      await tester.tap(ocrMenu);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(meWorkspaceSectionProvider),
+        MeWorkspaceSection.onDevice,
+      );
+      expect(find.text('内置测试图'), findsOneWidget);
+      expect(find.text('下载并启用'), findsNWidgets(2));
       await tester.enterText(searchInput, '微图');
       await tester.pumpAndSettle();
       expect(find.textContaining('直达 · 行为、微图与扩展'), findsOneWidget);

@@ -40,6 +40,8 @@ part 'database.g.dart';
     AiThreadGistTable,
     ThreadNoticeTable,
     PendingNoticeVisitTable,
+    LocalImageTextTable,
+    LocalImageSourceTable,
     ImageIndexTable,
     VideoMetadataTable,
     AiTaskDraftTable,
@@ -49,7 +51,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 32;
+  int get schemaVersion => 33;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -403,6 +405,8 @@ class DejavuDatabase extends _$DejavuDatabase {
           pendingNoticeVisitTable,
         );
       }
+      // Mainline v32 has media caches but may not have either OCR table.
+      if (from < 33) await _upgradeOcr(m);
       if (from < 32) {
         for (final table in <TableInfo<Table, Object?>>[
           imageIndexTable,
@@ -411,6 +415,15 @@ class DejavuDatabase extends _$DejavuDatabase {
         ]) {
           await _createTableIfMissing(m, table.actualTableName, table);
         }
+      }
+      if (from < 33) {
+        await _addColumnIfMissing(
+          m,
+          'local_image_source',
+          localImageSourceTable,
+          localImageSourceTable.thumbnail,
+          'thumbnail',
+        );
       }
     },
     beforeOpen: (details) async {
@@ -805,9 +818,49 @@ class DejavuDatabase extends _$DejavuDatabase {
     }
   }
 
+  Future<void> _upgradeOcr(Migrator m) async {
+    final legacy = (await customSelect(
+      'PRAGMA table_info(local_image_text)',
+    ).get()).any((column) => column.read<String>('name') == 'image_key');
+    await transaction(() async {
+      if (legacy) {
+        for (final op in const ['ai', 'au', 'ad']) {
+          await customStatement(
+            'DROP TRIGGER IF EXISTS local_image_text_fts_$op',
+          );
+        }
+        await customStatement('DROP TABLE IF EXISTS local_image_text_fts');
+        await customStatement('ALTER TABLE local_image_text RENAME TO ocr_v30');
+      }
+      await _createTableIfMissing(m, 'local_image_text', localImageTextTable);
+      await _createTableIfMissing(
+        m,
+        'local_image_source',
+        localImageSourceTable,
+        indices: [localImageSourceThreadIdx, localImageSourceArchiveIdx],
+      );
+      if (!legacy) return;
+      // v30 only knew the URL key and display text. Keep it searchable
+      // until the next recognition supplies geometry.
+      await customStatement("""
+        INSERT OR IGNORE INTO local_image_text
+          (site_id,image_hash,model,revision,original_text,metadata_json,updated_at_ms)
+        SELECT site_id,image_key,'v30','v30',ocr_text,'{}',updated_at_ms
+        FROM ocr_v30 ORDER BY updated_at_ms DESC
+      """);
+      await customStatement("""
+        INSERT INTO local_image_source
+          (site_id,image_key,image_url,thread_id,post_id,floor,image_index,image_hash,model)
+        SELECT site_id,image_key,image_url,thread_id,post_id,floor,image_index,image_key,'v30'
+        FROM ocr_v30
+      """);
+      await customStatement('DROP TABLE ocr_v30');
+    });
+  }
+
   Future<void> _ensureImageSearch() async {
     final existing = (await customSelect(
-      "SELECT name FROM sqlite_master WHERE name LIKE 'ai_image_reading%'",
+      "SELECT name FROM sqlite_master WHERE name LIKE 'ai_image_reading%' OR name LIKE 'local_image_text%'",
     ).get()).map((row) => row.read<String>('name')).toSet();
     final m = createMigrator();
     if (!existing.contains('ai_image_reading')) {
@@ -820,10 +873,26 @@ class DejavuDatabase extends _$DejavuDatabase {
     ]) {
       if (!existing.contains(index.entityName)) await m.createIndex(index);
     }
-    const fts = 'ai_image_reading_fts';
+    await _ensureImageFts(existing, 'ai_image_reading', [
+      'short_label',
+      'summary_text',
+      'ocr_text',
+    ]);
+    await _ensureImageFts(existing, 'local_image_text', ['ocr_text']);
+  }
+
+  Future<void> _ensureImageFts(
+    Set<String> existing,
+    String table,
+    List<String> fields,
+  ) async {
+    final fts = '${table}_fts';
+    final columns = fields.join(',');
+    final values = fields.map((name) => 'new.$name').join(',');
+    final old = fields.map((name) => 'old.$name').join(',');
     try {
       await customStatement(
-        "CREATE VIRTUAL TABLE IF NOT EXISTS $fts USING fts5(short_label,summary_text,ocr_text,content='ai_image_reading',content_rowid='rowid',tokenize='trigram')",
+        "CREATE VIRTUAL TABLE IF NOT EXISTS $fts USING fts5($columns,content='$table',content_rowid='rowid',tokenize='trigram')",
       );
     } catch (e) {
       if (e.toString().contains('no such module') ||
@@ -832,20 +901,24 @@ class DejavuDatabase extends _$DejavuDatabase {
       }
       rethrow;
     }
-    const insert =
-        'INSERT INTO $fts(rowid,short_label,summary_text,ocr_text) VALUES(new.rowid,new.short_label,new.summary_text,new.ocr_text);';
-    const remove =
-        "INSERT INTO $fts($fts,rowid,short_label,summary_text,ocr_text) VALUES('delete',old.rowid,old.short_label,old.summary_text,old.ocr_text);";
+    final insert =
+        'INSERT INTO $fts(rowid,$columns) VALUES(new.rowid,$values);';
+    final remove =
+        "INSERT INTO $fts($fts,rowid,$columns) VALUES('delete',old.rowid,$old);";
     var rebuild = !existing.contains(fts);
-    for (final (suffix, event, body) in const [
+    for (final (suffix, event, body) in [
       ('ai', 'INSERT', insert),
       ('ad', 'DELETE', remove),
-      ('au', 'UPDATE OF short_label,summary_text,ocr_text', '$remove $insert'),
+      (
+        'au',
+        'UPDATE OF ${table == "local_image_text" ? "original_text,corrected_text" : columns}',
+        '$remove $insert',
+      ),
     ]) {
       final name = '${fts}_$suffix';
       if (!existing.contains(name)) {
         await customStatement(
-          'CREATE TRIGGER IF NOT EXISTS $name AFTER $event ON ai_image_reading BEGIN $body END',
+          'CREATE TRIGGER IF NOT EXISTS $name AFTER $event ON $table BEGIN $body END',
         );
         rebuild = true;
       }

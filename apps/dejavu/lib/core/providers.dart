@@ -117,6 +117,7 @@ enum MeWorkspaceSection {
   alerts,
   footprint,
   appearance,
+  onDevice,
   ai,
   storage,
   debug,

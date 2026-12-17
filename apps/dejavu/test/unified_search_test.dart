@@ -545,6 +545,44 @@ void main() {
       await readings.deleteByKey('4d4y', key);
       await tester.pumpAndSettle();
       expect(result, findsNothing);
+      final local = LocalImageTextStore(h.deps.database, '4d4y');
+      Future<bool> writeText(String text) => local.save(
+        LocalImageTextRow(
+          siteId: '4d4y',
+          imageHash: 'hash',
+          model: 'tiny',
+          revision: text,
+          originalText: text,
+          ocrText: text,
+          metadataJson: '{}',
+          updatedAtMs: 1,
+        ),
+        [
+          (
+            url: url,
+            postId: '75010001',
+            threadId: '3479812',
+            floor: 1,
+            imageIndex: 2,
+          ),
+        ],
+      );
+      await writeText('AX9000');
+      await tester.pumpAndSettle();
+      final localHit = find.byKey(Key('search_hit_ocr_75010001_$key'));
+      expect(localHit, findsOneWidget);
+      expect(find.textContaining('图片文字 · #1 楼图 2'), findsOneWidget);
+      await tester.ensureVisible(localHit);
+      await tester.tap(localHit);
+      expect(opened?.spotlightOnEnter, isTrue);
+      expect(opened?.spotlightIsAi, isFalse);
+      expect((opened?.locator as ContainingPost).postId, '75010001');
+      opened = null;
+      await writeText('AX9001');
+      await tester.pumpAndSettle();
+      expect(localHit, findsNothing);
+      expect(h.adapter.lastQuery, isNull);
+
       // 1. Typing searches local 6 sources instantly without firing remote search.php.
       await tester.enterText(
         find.byKey(const Key('unified_search_input')),

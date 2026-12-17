@@ -49,6 +49,7 @@
 
 - [Compact 壳层](../../apps/dejavu/lib/core/adaptive_shell.dart)局部监听底栏显隐，列表滚动时复用当前页面，底栏按自身含安全区的高度滑出和滑入。回归见 [shell_test.dart](../../apps/dejavu/test/shell_test.dart)。
 
+- [MeWorkspaceSection.onDevice](../../apps/dejavu/lib/core/providers.dart) 在「我的」共用分区状态，位置在 AI 引擎之前。[端侧智能](ai-studio.md#端侧智能与内置测试图) 沿用设置分区的双栏、二级页和返回行为。
 - [设置分区](../../apps/dejavu/lib/features/settings/settings_page.dart)在可用宽度 840 像素处切换双栏和二级页，两个布局共享当前分区。窄屏使用工作台路由的本地返回记录，并在二级页隐藏悬浮底栏；恢复宽屏后保留所选分区和标题栏。二级页内容向顶对齐。[外壳](../../apps/dejavu/lib/core/adaptive_shell.dart)、[回归测试](../../apps/dejavu/test/settings_test.dart)
 
 - [成员主题导航](../../apps/dejavu/lib/core/app.dart)在手机使用 `/members/:uid/threads`，打开帖子后返回作者列表，再返回原帖；桌面在工作台左栏内压入作者列表，右栏继续承担阅读。左栏返回恢复先前列表和滚动位置，数字键 1/2 和命令面板使用相同的切版入口，退出作者栈并加载指定版块。[双端回归](../../apps/dejavu/test/settings_test.dart)
@@ -113,6 +114,8 @@
 - 保持顶层 3 Tab（`版块 / 情报 / 我的`）克制架构：移动端各一级顶栏（版块、AI 情报、我的档案）右上角固定放置 `EditorialSearchAnchorButton`（`32×32` `🔍`）直达 [UnifiedSearchSurface](../../apps/dejavu/lib/features/search/unified_search_sheet.dart)（其中版块顶栏操作胶囊组在窄屏与大字号下自适应横向滚动，确保右上角 `🔍` 永不被挤出）；桌面端 `40px` 标题栏（[window_chrome.dart](../../apps/dejavu/lib/core/window_chrome.dart)）居中并置「搜索正文、笔记、足迹与 4D4Y… (`Ctrl+Shift+F`)」与独立「指令 (`Ctrl+K`)」双胶囊，在 `800px` 窄窗自动隐藏次级文字/键帽徽标保证零挤压溢出，互不干扰原有命令面板心智。
 - **三轨顺序与微方案 A3（零双框）**：固定轨道顺序为 **`本地即时`（左）｜ `AI 搜索`（中）｜ `4D4Y 论坛`（右）**，`Tab` 键按 `local → ai → remote → local` 循环；桌面端严格保持 `740px` 居中精装浮层，移动端保持全屏出版级路由。切至 `本地即时` 或 `4D4Y 论坛` 时顶部显示单行关键词搜索框；切至 `AI 搜索`（[ai_search_track_view.dart](../../apps/dejavu/lib/features/search/ai_search_track_view.dart)）时顶部收拢为紧凑会话顶栏（底边 `2px EditorialAiHairline`，含「新搜索」按钮），全部首问与多轮追问统一在底部双行自增长输入坞（装配 M1 `AiEffortSplitSendButton`）完成，并自动将前两轨非空词预填进底坞。次栏左置出版级自定义勾选胶囊「含 4D4Y 全站搜索」（`AppSettings.aiSearchIncludeRemote`，默认 `false` 仅本地零远端请求，持久化记住上次偏好；严格遵循全局联网设置单一真相源，不新增独立联网按钮），右置 `来源 (N)` 抽屉开关（复用 `IntelligenceSourcesDrawer`，自动区分「正文已引用」与可折叠「检索过程收录」，多来源时提供即时筛选，桌面为右侧 276px 抽屉、移动端为自适应底抽屉）与 `历史 (N)`（零迁移复用 `LivingArtifactKind.adHocQa`）。结果区提供无框 `EditorialLiveStepLedger`、`DockedEvidenceBar`、纯本地一键「勾选全站补充查证 →」及 3 条一行一问追问；前两轨底部/空态桥接直达 `AI 搜索`，接入 `AiTaskOrchestrator` 支持按 `Esc`（严格逐层收起：浮层 → 来源抽屉 → 证据坞 → 弹窗）或跳帖后后台续跑并由印记胶囊重开定位。
 - [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 接入 `Ctrl+Shift+F`（全路由生效）与非输入态 `/` 唤起统一三轨搜索，`Ctrl+F` 在帖子正文 / 收藏 / 足迹页优先展开按需页内查找条（其余场景回退统一搜索），并将输入失焦、证据坞与查找条收起严格纳入 `Esc` 逐层退出链；搜索输入框按回车在 `本地即时` 仅立即检索并收起输入焦点、在 `4D4Y 论坛` 发起远端检索，均不直接跳转帖子或链接（桌面端在失焦并按 `↑↓` 显式选中本地命中后方可按 `Enter` 打开选中项）；移动端全屏搜索页在跳转帖子（本地命中 / 远端结果 / AI 来源 / 粘贴链接）后保留搜索路由于栈中，返回即回到原搜索页与结果状态（底层隐藏路由不拦截上层 `Esc`，AI 任务路由识别同步覆盖搜索栈上的帖子页）。[providers.dart](../../apps/dejavu/lib/core/providers.dart) 装配 `unifiedLocalSearchStoreProvider` 与 `globalSearchLauncherProvider`（支持 `startInAi`、`initialIncludeRemote`、`initialAiArtifactId`）。[回归测试](../../apps/dejavu/test/unified_search_test.dart)
+- [组合根](../../apps/dejavu/lib/core/providers.dart)为本站 OCR 档案和全局搜索提供相同数据库。检索直接读取数据库，不遍历文件。全局本地检索的「全部」「正文」包含图片文字，点击命中定位原帖并以社区原声色高亮。
+
 ## 全站站内链接路由、AI 面板拦截与搜索/命令面板粘贴直达
 
 - [app.dart](../../apps/dejavu/lib/core/app.dart)、[providers.dart](../../apps/dejavu/lib/core/providers.dart) 与 [keyboard_shortcuts.dart](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 装配 `readerHistoryStackProvider`、`forumLinkNavigationHandleProvider` 与 `Alt+←` 桌面跨帖返回快捷键（严格限定阅读 Tab 活跃且无弹窗/浮层时生效，同步收录于 `?` 快捷键速查）；版块链接跳转自动清理顶部浮层与非 GoRouter 推栈页返回首页。

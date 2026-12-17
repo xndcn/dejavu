@@ -484,6 +484,24 @@ extension _Checks on _Trial {
             .every((s) => !(s.inputJson ?? '').contains('images.tsv')),
       );
     }
+    if (args['ocrEnabled'] == true) {
+      final names = strings(args['imageFixtures']) ?? const <String>[];
+      check(
+        'ocrRead',
+        names.isNotEmpty && names.every(loader.ocrReads.contains),
+      );
+      if (names.contains('error')) {
+        check('ocrZoom', loader.ocrCrops.contains('error'));
+        final edits = loader.ocrEdits['error'];
+        check(
+          'ocrCorrection',
+          edits?.length == 1 && edits?[2]?.replaceAll(' ', '') == 'E702·磁盘只读',
+        );
+      }
+      if (names.contains('injection')) {
+        check('ocrNoRewrite', !loader.ocrEdits.containsKey('injection'));
+      }
+    }
     late final body = _outputBody(output);
     for (final fact in strings(args['requireImageFacts']) ?? const <String>[]) {
       check('imageFact.$fact', body.contains(fact));

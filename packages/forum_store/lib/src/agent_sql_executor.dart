@@ -108,9 +108,12 @@ class AgentSqlExecutor {
     'ai_summary',
     'ai_thread_gist',
     'ai_image_reading',
+    'local_image_text',
+    'local_image_source',
     'image_cache_index',
     'video_metadata',
     'ai_task_draft',
+    'local_image_text_fts',
     'ai_living_artifact',
     'ai_thread_qa_session',
     'user_profile_cache',
@@ -146,7 +149,7 @@ class AgentSqlExecutor {
     final lower = trimmed.toLowerCase();
     if (_forbiddenIdentifiers.any((id) => lower.contains("'$id'")) ||
         RegExp(
-          r'\b(?:post_cache_fts|ai_image_reading_fts)_\w+\b',
+          r'\b(?:post_cache_fts|ai_image_reading_fts|local_image_text_fts)_\w+\b',
         ).hasMatch(lower)) {
       return const AgentSqlValidation.denied('请使用语义视图');
     }

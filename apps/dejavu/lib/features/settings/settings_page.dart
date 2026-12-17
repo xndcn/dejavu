@@ -23,6 +23,7 @@ import '../profile/inbox_page.dart';
 import '../profile/my_activity_page.dart';
 import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
+import 'on_device_settings.dart';
 import 'reminder_marker.dart';
 import 'settings_subpages.dart';
 import 'usage_ledger_page.dart' show formatCompactTokens;
@@ -159,6 +160,22 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
     ],
   ),
   _SettingsSearchTarget(
+    section: MeWorkspaceSection.onDevice,
+    subTabLabel: '本机文字识别',
+    keywords: [
+      '端侧',
+      '本地',
+      '离线',
+      'ocr',
+      '图片',
+      '识字',
+      '选字',
+      '文字提取',
+      'tiny',
+      'small',
+    ],
+  ),
+  _SettingsSearchTarget(
     section: MeWorkspaceSection.ai,
     aiTab: AiSettingsTab.connection,
     subTabLabel: '引擎连接',
@@ -260,7 +277,7 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
 /// - Preserves real 4D4Y `space.php` profile masthead, upgraded Monday-aligned GitHub heatmap,
 ///   Zeitgeber 24h circadian rhythm chart, and recent/all reading footprint
 /// - Adds keyword instant search, 2x2 high-frequency quick-control strip (theme dots, font stepper,
-///   instant AI toggle, monthly budget micro-meter), and 3 cleanly scoped settings workbenches
+///   instant AI toggle, monthly budget micro-meter), and scoped settings workbenches
 /// - Desktop (>=840px): Master-Detail workbench; Mobile (<840px): single-column dossier + predictive back
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({
@@ -522,6 +539,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         scrollable: false,
         child: AppearanceSettingsPanel(fillViewport: true),
       ),
+      MeWorkspaceSection.onDevice => const EditorialSettingsSubpageScaffold(
+        kicker: 'ON DEVICE',
+        title: '端侧智能',
+        child: OnDeviceSettingsPanel(),
+      ),
       MeWorkspaceSection.ai => AiEngineSettingsPage(
         providerBuilder: widget.providerBuilder,
         csvExportDirectoryOverride: widget.csvExportDirectoryOverride,
@@ -769,7 +791,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            // Left Master Column: Masthead -> Profile -> Search -> 2x2 Quick Strip -> Overview + 3 Domains
+            // Left Master Column: Masthead -> Profile -> Search -> Quick Strip -> Settings
             SizedBox(
               width: masterWidth,
               child: ListView(
@@ -926,6 +948,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ),
                               MeWorkspaceSection.appearance =>
                                 const AppearanceSettingsPanel(),
+                              MeWorkspaceSection.onDevice =>
+                                const OnDeviceSettingsPanel(),
                               MeWorkspaceSection.ai => AiEngineSettingsPanel(
                                 desktopSplit: true,
                                 providerBuilder: widget.providerBuilder,
@@ -1833,6 +1857,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       iconBg: tokens.accentPrimarySoft,
       title: '排印预览与阅读行为',
       subtitle: appearanceSubtitle,
+    );
+    addEntry(
+      key: const Key('me_menu_on_device'),
+      section: MeWorkspaceSection.onDevice,
+      icon: FLucideIcons.cpu,
+      iconColor: tokens.accentAi,
+      iconBg: tokens.accentAiSoft,
+      title: '端侧智能',
+      subtitle: '离线文字识别 · OCR 模型与测试',
     );
     addEntry(
       key: const Key('me_menu_ai'),

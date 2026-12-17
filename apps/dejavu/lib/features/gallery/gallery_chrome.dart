@@ -27,25 +27,46 @@ class _GalleryGradient extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = DejavuThemeTokens.of(context).bgCanvas;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: top ? Alignment.topCenter : Alignment.bottomCenter,
-          end: top ? Alignment.bottomCenter : Alignment.topCenter,
-          colors: [
-            dark.withValues(alpha: .97),
-            dark.withValues(alpha: .78),
-            dark.withValues(alpha: 0),
-          ],
-          stops: const [0, .70, 1],
+    // The fade must finish before the first label. A percentage of the
+    // whole bar also fades the metadata when actions wrap or a filmstrip opens.
+    const fadeHeight = 16.0;
+    final shade = dark.withValues(alpha: .93);
+    final fade = SizedBox(
+      height: fadeHeight,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: top ? Alignment.topCenter : Alignment.bottomCenter,
+            end: top ? Alignment.bottomCenter : Alignment.topCenter,
+            colors: [shade, dark.withValues(alpha: 0)],
+          ),
         ),
       ),
-      child: SafeArea(
-        top: top,
-        bottom: !top,
-        minimum: EdgeInsets.fromLTRB(12, top ? 4 : 16, 12, top ? 14 : 8),
-        child: child,
-      ),
+    );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!top) fade,
+              Expanded(child: ColoredBox(color: shade)),
+              if (top) fade,
+            ],
+          ),
+        ),
+        SafeArea(
+          top: top,
+          bottom: !top,
+          minimum: EdgeInsets.fromLTRB(
+            12,
+            top ? 4 : fadeHeight,
+            12,
+            top ? fadeHeight : 8,
+          ),
+          child: child,
+        ),
+      ],
     );
   }
 }
@@ -74,6 +95,7 @@ class _GalleryControls extends StatelessWidget {
   const _GalleryControls({
     required this.buttons,
     required this.transfer,
+    required this.ocrProgress,
     required this.dimensions,
     required this.scale,
     required this.desktop,
@@ -86,6 +108,7 @@ class _GalleryControls extends StatelessWidget {
   });
 
   final ImageTransfer transfer;
+  final double? ocrProgress;
   final ImageDimensions? dimensions;
   final double scale;
   final bool desktop, saving, saved;
@@ -100,14 +123,26 @@ class _GalleryControls extends StatelessWidget {
         file?.bytes ??
         transfer.totalBytes ??
         (transfer.receivedBytes > 0 ? transfer.receivedBytes : null);
-    final fraction = transfer.fraction;
+    final scanning = file != null && ocrProgress != null;
+    final fraction = scanning ? ocrProgress : transfer.fraction;
     final percent = imagePercent(fraction);
     final zoomed = (scale - 1).abs() > .02;
     final failed = transfer.phase == ImageTransferPhase.failed;
-    final long =
-        dimensions != null && dimensions!.height / dimensions!.width > 1.35;
+    final viewport = MediaQuery.sizeOf(context);
+    final fitScale = dimensions == null
+        ? 1.0
+        : math.max(
+            1.0,
+            viewport.width *
+                dimensions!.height /
+                (viewport.height * dimensions!.width),
+          );
+    final canFit =
+        (fitScale - scale).abs() > .02 && (zoomed || fitScale > 1.05);
     final metadata = [
-      if (file != null)
+      if (scanning)
+        '识别文字 $percent'
+      else if (file != null)
         '原图就绪'
       else if (failed)
         '原图加载失败'
@@ -131,8 +166,8 @@ class _GalleryControls extends StatelessWidget {
             key: const Key('gallery_progress_ring'),
             ring: true,
             fraction: fraction,
-            complete: file != null,
-            animating: transfer.phase == ImageTransferPhase.loading,
+            complete: file != null && !scanning,
+            animating: scanning || transfer.phase == ImageTransferPhase.loading,
           ),
         const SizedBox(width: 8),
         Expanded(
@@ -156,7 +191,7 @@ class _GalleryControls extends StatelessWidget {
           foreground: zoomed ? tokens.accentPrimary : tokens.inkPrimary,
           onTap: resetZoom,
         ),
-        if (long || zoomed) _GalleryPill(label: '适应宽', onTap: fitWidth),
+        if (canFit) _GalleryPill(label: '适应宽', onTap: fitWidth),
         _GalleryPill(
           key: const Key('gallery_save_original'),
           label: saved
@@ -191,7 +226,7 @@ class _GalleryControls extends StatelessWidget {
           children: [
             Expanded(child: stats),
             const SizedBox(width: 12),
-            actions,
+            Flexible(flex: 2, child: actions),
           ],
         );
       },

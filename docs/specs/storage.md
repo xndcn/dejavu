@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v32（媒体缓存与 AI 中断任务，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v31 数据库升级）
+> 状态：Schema v33（正文 OCR 来源质量，v32 媒体缓存与 AI 中断任务，v31 图片文字档案，v30 端侧图片文字检索，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v32 数据库升级）
 > 核对日期：2026-12-17
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -16,7 +16,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 35 表定义与数据库（Schema v32，支持 v1–v31 数据库升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 37 表定义与数据库（Schema v33，支持 v1–v32 数据库升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 图片尺寸、缩略图角色和视频元数据 | [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) | [数据库重开与隔离](../../packages/forum_store/test/runtime_storage_test.dart)、[图片](../../apps/dejavu/test/forum_image_store_test.dart)、[视频](../../apps/dejavu/test/editorial_video_test.dart) |
 | AI 中断任务 | [AiRuntimeStore](../../packages/forum_store/lib/src/ai_runtime_store.dart) | [事务和失败恢复](../../packages/forum_store/test/runtime_storage_test.dart)、[任务生命周期](../../apps/dejavu/test/ai_task_lifecycle_test.dart)、[价格与偏好](../../apps/dejavu/test/settings_test.dart) |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
@@ -231,6 +231,15 @@
 [NoticeHistory](../../packages/forum_store/lib/src/notice_history.dart) 通过 [forum_store](../../packages/forum_store/lib/forum_store.dart) 导出。按站点、账号、tid 聚合完整本机计数，以最新提醒时间排序。每个主题只取最新一条元信息及最多两条候选预览，优先 NEW，避免被历史数据的分页边界截断。预览通过 site、tid、pid 左连接有效正文，投影楼号和最多 320 字符的纯文本。没有缓存时不猜楼号，不复制正文到提醒表。
 
 单帖查询将范围、字面搜索、排序及页码限制放在 SQLite 侧，同一事务内计算匹配条数、校正页码并读取一页。支持按提醒键重新定位分页。隐私模式排除作者、楼号和正文匹配。沿用 v29，无额外表。[长帖、删除、搜索和淘汰测试](../../packages/forum_store/test/notice_history_test.dart)
+
+从主线 v32 升级时，先补建可能缺少的图片文字和来源表，再补充缩略图标记。已有识别档案继续保留。
+
+## Schema v31 · 端侧图片文字档案与来源
+
+- [表定义](../../packages/forum_store/lib/src/tables.dart)和[迁移](../../packages/forum_store/lib/src/database.dart)将 v30 的逐楼文字拆为两张受[存储检查器](../../packages/forum_store/lib/src/storage_inspector.dart)保护的表。local_image_text 以站点、原图 SHA-256 和模型版本为主键，保存 original_text、可空 corrected_text、metadata_json、revision 和更新时间。ocr_text 是 COALESCE(corrected_text, original_text) 虚拟列，不另存第三份文字。local_image_source 按站点、图片键、帖子 PID 记录图序、楼层、URL 和当前档案键。
+- 原数据库中的 v30 文字和来源在升级事务里保留为可搜索的临时档案，以 v30 标记隔离，不能用于选字。再次识别同图后转接来源并清除该占位。没有数据库记录的原图按需识别。旧 JSON 文件不参与升级。
+- [LocalImageTextStore](../../packages/forum_store/lib/src/local_image_text_store.dart)把档案、来源、全文索引更新放在同一事务内。写入校对前核对快照版本，提交前检查取消。仅绑定新来源不会覆盖校对或刷新排序。外部内容 FTS5 trigram 对生效文字建立索引，更新原文或校对列时同步，短词及无 trigram 时回退 INSTR。
+- [UnifiedLocalSearchStore](../../packages/forum_store/lib/src/unified_search_store.dart)在 SQL 侧关联来源，仅投影文字与定位字段。站点、版块、删除过滤与图证一致，帖内查找要求仍有楼层缓存。已识别图片优先匹配当前文字，保留 AI 图注和摘要检索。同图同楼同时命中优先展示图片文字。[升级和索引回归](../../packages/forum_store/test/local_image_text_test.dart)覆盖 v29、v30、事务回滚、短词、多词、跨站与跨版块隔离、FTS 修复及 SQL 边界。
 
 ## Schema v32 · 媒体与 AI 本地状态
 

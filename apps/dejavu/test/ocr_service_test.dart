@@ -1,0 +1,483 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:dejavu/core/ai_image_loader_bridge.dart';
+import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/ocr/archive.dart';
+import 'package:dejavu/core/ocr/engine.dart';
+import 'package:dejavu/core/ocr/models.dart';
+import 'package:dejavu/core/ocr_service.dart';
+import 'package:drift/native.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:image/image.dart' as im;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/image_fixtures.dart';
+
+class _Installed extends OcrModelStore {
+  _Installed(super.root);
+  @override
+  Future<bool> verified(OcrModel model) async => true;
+}
+
+class _DelayedPreferences implements SharedPreferences {
+  final values = <String, String>{};
+  final saving = Completer<void>();
+  final release = Completer<void>();
+  bool writable = true;
+  @override
+  String? getString(String key) => values[key];
+  @override
+  bool? getBool(String key) => null;
+  @override
+  Future<bool> setString(String key, String value) async {
+    if (!saving.isCompleted) {
+      saving.complete();
+      await release.future;
+    }
+    if (writable) values[key] = value;
+    return writable;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+const _url = 'https://forum.test/ocr.png';
+const _target = AiImageTarget(
+  threadId: '1',
+  postId: '2',
+  floor: 1,
+  imageIndex: 1,
+  image: ImageBlock(url: _url),
+  ref: '#1·1',
+);
+const _doc = OcrDocument(
+  width: 240,
+  height: 200,
+  lines: [
+    OcrLine(
+      original: '2340',
+      rect: Rect.fromLTRB(70, 60, 150, 80),
+      edges: [70, 90, 110, 130, 150],
+    ),
+    OcrLine(
+      original: '例',
+      rect: Rect.fromLTRB(60, 120, 80, 140),
+      edges: [60, 80],
+    ),
+  ],
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  late SharedPreferences prefs;
+  var calls = 0;
+  late ImageStoreFixture fixture;
+  late DejavuDatabase database;
+  OcrService create({OcrRunner? runner, LocalImageTextStore? search}) {
+    final s = OcrService(
+      prefs,
+      dir,
+      models: _Installed(dir),
+      archive: search ?? LocalImageTextStore(database, '4d4y'),
+      runner:
+          runner ??
+          (d, m, bytes, avif, progress, token) async {
+            calls++;
+            progress(.6);
+            return _doc;
+          },
+    );
+    addTearDown(s.dispose);
+    return s;
+  }
+
+  setUp(() async {
+    dir = await Directory.systemTemp.createTemp('ocr-test');
+    addTearDown(() => dir.delete(recursive: true));
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+    database = DejavuDatabase(NativeDatabase.memory());
+    addTearDown(() => database.close());
+    calls = 0;
+    fixture = await ImageStoreFixture.create();
+    addTearDown(fixture.dispose);
+    fixture.http.reply(_url, await photoBytes(240, 200));
+  });
+
+  test(
+    'opting out during preference commit never re-enables OCR on restart',
+    () async {
+      final delayed = _DelayedPreferences();
+      prefs = delayed;
+      final s = create();
+      final enabling = s.activate(OcrModel.small);
+      await delayed.saving.future;
+      final disable = s.disable();
+      await Future<void>.delayed(Duration.zero);
+      delayed.release.complete();
+      await Future.wait([enabling, disable]);
+      expect(s.enabled, isFalse);
+      final restored = create();
+      await restored.initialized;
+      expect(restored.enabled, isFalse);
+      await restored.activate(OcrModel.tiny);
+      expect(restored.enabled, isTrue);
+      delayed.writable = false;
+      await restored.disable();
+      expect(restored.error, isNotNull);
+    },
+  );
+
+  test(
+    'render rows and wrapped Chinese without changing evidence line IDs',
+    () {
+      const doc = OcrDocument(
+        width: 100,
+        height: 100,
+        lines: [
+          OcrLine(
+            original: '新闻',
+            rect: Rect.fromLTRB(2, 0, 24, 10),
+            edges: [2, 13, 24],
+          ),
+          OcrLine(
+            original: '作者',
+            rect: Rect.fromLTRB(31, 1, 52, 11),
+            edges: [31, 41, 52],
+          ),
+          OcrLine(
+            original: '黑',
+            rect: Rect.fromLTRB(2, 18, 96, 28),
+            edges: [2, 96],
+          ),
+          OcrLine(
+            original: '龙江',
+            rect: Rect.fromLTRB(2, 34, 36, 44),
+            edges: [2, 19, 36],
+          ),
+        ],
+      );
+      expect(doc.text, '新闻 作者\n黑龙江');
+      expect(doc.lines, hasLength(4));
+      // A full-width headline and a byline separated by almost one
+      // line-height are distinct, even when their left edges align.
+      expect(
+        doc.separator(
+          const Rect.fromLTRB(5, 10, 95, 30),
+          const Rect.fromLTRB(3, 49, 80, 65),
+        ),
+        '\n',
+      );
+    },
+  );
+
+  test(
+    'metadata has ranges without text and restores supplementary characters after a length change',
+    () {
+      final doc = OcrDocument(
+        width: 240,
+        height: 200,
+        lines: [
+          _doc.lines.first.edit('340'),
+          const OcrLine(
+            original: '🔍好',
+            rect: Rect.fromLTRB(60, 120, 100, 140),
+            edges: [60, 80, 100],
+          ),
+        ],
+      );
+      final record = encodeArchive(doc, '4d4y', 'abcd', 'tiny', 'abcd:1', 1);
+      expect(record.metadataJson, isNot(contains('🔍')));
+      expect(record.metadataJson, isNot(contains('2340')));
+      expect(record.originalText, '2340\n🔍好');
+      expect(record.correctedText, '340\n🔍好');
+      final restored = decodeArchive(record);
+      expect(restored.text, doc.text);
+      expect(restored.lines.last.correction, isNull);
+      expect(restored.lines.first.edges, _doc.lines.first.edges);
+    },
+  );
+
+  test(
+    'different URLs share a persisted recognition and edits across a database restart',
+    () async {
+      final file = File('${dir.path}/test.sqlite');
+      await database.close();
+      var db = database = DejavuDatabase(NativeDatabase(file));
+      final service = create(search: LocalImageTextStore(db, '4d4y'));
+      await service.activate(OcrModel.tiny);
+      final image = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      await service.recognize(_url, image, origin: _target.ocrOrigin);
+      const alias = 'https://forum.test/other.png';
+      const origin = (
+        url: alias,
+        threadId: '2',
+        postId: '3',
+        floor: 2,
+        imageIndex: 1,
+      );
+      await service.recognize(alias, image, origin: origin);
+      expect(calls, 1);
+      expect(await db.select(db.localImageTextTable).get(), hasLength(1));
+      expect(await db.select(db.localImageSourceTable).get(), hasLength(2));
+      await service.correct(_url, service.page(_url)!.revision, {
+        1: '340',
+      }, LlmCancelToken());
+      expect(service.page(alias)!.lines.first, '340');
+      await db.close();
+      db = database = DejavuDatabase(NativeDatabase(file));
+      final reopened = create(search: LocalImageTextStore(db, '4d4y'));
+      final saved = await reopened.recognize(alias, image, origin: origin);
+      expect(saved!.lines.first.correction, '340');
+      await reopened.restore(alias);
+      expect(
+        (await UnifiedLocalSearchStore(
+          db,
+          siteId: '4d4y',
+        ).searchAll('2340')).hits,
+        hasLength(2),
+      );
+      expect(calls, 1);
+    },
+  );
+
+  test(
+    'gallery indexing, correction and restoration store no standalone files',
+    () async {
+      final db = database;
+      final index = LocalImageTextStore(db, '4d4y');
+      final search = UnifiedLocalSearchStore(db, siteId: '4d4y');
+      final service = create(search: index);
+      await service.activate(OcrModel.tiny);
+      final image = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      await service.recognize(_url, image, origin: _target.ocrOrigin);
+      expect((await search.searchAll('2340')).hits.single.postId, '2');
+      expect(
+        await DriftImageReadingStore(db).loadByKey('4d4y', _target.key),
+        isNull,
+      );
+      final loader = AiImageLoaderBridge(
+        fixture.store,
+        (id) => Uri.parse('https://forum.test/'),
+        ocr: service,
+      );
+      final token = LlmCancelToken();
+      final page = (await loader.readText(_target, token))!;
+      await loader.correctText(_target, page, {1: '340'}, token);
+      expect((await search.searchAll('2340')).hits, isEmpty);
+      expect(
+        (await search.searchAll('340')).hits.single.snippet,
+        contains('340'),
+      );
+      await service.restore(_url);
+      expect((await search.searchAll('2340')).hits, hasLength(1));
+      await service.disable();
+      expect((await search.searchAll('2340')).hits, hasLength(1));
+      expect(calls, 1);
+
+      final record = await db.select(db.localImageTextTable).getSingle();
+      expect(record.originalText, '2340\n例');
+      expect(record.correctedText, isNull);
+      expect(record.metadataJson, isNot(contains('例')));
+      expect(Directory('${dir.path}/text').existsSync(), isFalse);
+      expect(fixture.http.requests, hasLength(1));
+      expect(calls, 1);
+    },
+  );
+
+  test(
+    'disabled by default, single flight across gallery and AI, revision-bound crops, edits and durable restore',
+    () async {
+      final service = create();
+      final loader = AiImageLoaderBridge(
+        fixture.store,
+        (id) => Uri.parse('https://forum.test/'),
+        ocr: service,
+      );
+      final token = LlmCancelToken();
+      expect(await loader.readText(_target, token), isNull);
+      expect(fixture.http.requests, isEmpty);
+      await service.activate(OcrModel.tiny);
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      final status = service.watch(_url);
+      final progress = <double?>[];
+      status.addListener(() => progress.add(status.value.progress));
+      final (doc, page) = await (
+        service.recognize(_url, original),
+        loader.readText(_target, token),
+      ).wait;
+      expect(doc!.text, '2340\n例');
+      expect(page!.lines, ['2340', '例']);
+      expect(calls, 1);
+      expect(progress, [0, .6, null]);
+      final image = (await loader.zoomLines(_target, page, 1, 1, token))!;
+      final crop = im.decodeJpg(base64Decode(image.base64Data))!;
+      expect(crop.width, 108);
+      expect(crop.height, 48);
+      expect(crop.exif.isEmpty, isTrue);
+      expect(await loader.zoomLines(_target, page, 0, 2, token), isNull);
+      expect(await loader.zoomLines(_target, page, 1, 3, token), isNull);
+      await loader.correctText(_target, page, {1: '340'}, token);
+      expect(status.value.document!.text, '340\n例');
+      expect(status.value.document!.originalText, '2340\n例');
+      await loader.correctText(_target, page, {1: '999'}, token);
+      expect(status.value.document!.text, '340\n例');
+      expect(await loader.zoomLines(_target, page, 1, 1, token), isNull);
+      expect(fixture.http.requests, hasLength(1));
+      final after = create();
+      final saved = (await after.recognize(_url, original))!;
+      expect(saved.corrected, isTrue);
+      expect(saved.lines.first.edges, _doc.lines.first.edges);
+      expect(calls, 1);
+      await after.restore(_url);
+      expect((await create().recognize(_url, original))!.text, _doc.text);
+      expect(calls, 1);
+      await after.activate(OcrModel.small);
+      expect(after.watch(_url).value.document, isNull);
+      await after.recognize(_url, original);
+      expect(calls, 2);
+      await after.disable();
+      expect(await after.recognize(_url, original), isNull);
+      expect(calls, 2);
+    },
+  );
+
+  test(
+    'a changed original triggers fresh OCR before evidence is sent, even for the same cache object',
+    () async {
+      final replacement = im.encodePng(im.Image(width: 240, height: 200));
+      final s = create(
+        runner: (d, m, bytes, avif, progress, token) async {
+          calls++;
+          return base64Encode(bytes) == base64Encode(replacement)
+              ? const OcrDocument(
+                  width: 240,
+                  height: 200,
+                  lines: [
+                    OcrLine(
+                      original: '其他',
+                      rect: Rect.fromLTRB(20, 30, 60, 50),
+                      edges: [20, 40, 60],
+                    ),
+                  ],
+                )
+              : _doc;
+        },
+      );
+      await s.activate(OcrModel.tiny);
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      final loader = AiImageLoaderBridge(
+        fixture.store,
+        (id) => Uri.parse('https://forum.test/'),
+        ocr: s,
+      );
+      final token = LlmCancelToken();
+      final page = (await loader.readText(_target, token))!;
+      expect(page.lines, ['2340', '例']);
+      await original.file.writeAsBytes(replacement);
+      expect(await loader.zoomLines(_target, page, 1, 1, token), isNull);
+      await loader.correctText(_target, page, {1: '340'}, token);
+      expect(s.watch(_url).value.document!.corrected, isFalse);
+      final refreshed = (await loader.readText(_target, token))!;
+      expect(refreshed.lines, ['其他']);
+      expect(refreshed.revision, isNot(page.revision));
+      expect(calls, 2);
+      expect(fixture.http.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'disabling while recognition is running cancels and does not publish partial results',
+    () async {
+      final started = Completer<LlmCancelToken>(), release = Completer<void>();
+      final s = create(
+        runner: (d, m, bytes, avif, progress, token) async {
+          started.complete(token);
+          await release.future;
+          return _doc;
+        },
+      );
+      await s.activate(OcrModel.small);
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      final op = s.recognize(_url, original);
+      final token = await started.future;
+      await s.disable();
+      release.complete();
+      expect(token.isCancelled, isTrue);
+      expect(await op, isNull);
+      expect(s.watch(_url).value.document, isNull);
+      expect(Directory('${dir.path}/text').existsSync(), isFalse);
+    },
+  );
+
+  test('invalid downloaded weights never replace the active model', () async {
+    final fake = ImageHttpFixture();
+    final asset = OcrModel.tiny.assets.first;
+    fake.reply(asset.url(OcrModel.tiny), Uint8List(asset.bytes));
+    final store = OcrModelStore(dir, client: Dio()..httpClientAdapter = fake);
+    final s = OcrService(
+      prefs,
+      dir,
+      archive: LocalImageTextStore(database, '4d4y'),
+      models: store,
+    );
+    addTearDown(s.dispose);
+    await s.activate(OcrModel.tiny);
+    expect(s.error, isNotNull);
+    expect(s.enabled, isFalse);
+    expect(s.installed(OcrModel.tiny), isFalse);
+    expect(await store.directory(OcrModel.tiny).exists(), isFalse);
+    expect(fake.requests, hasLength(1));
+    expect(fake.requests.single.headers.containsKey('Cookie'), isFalse);
+    expect(fake.requests.single.headers.containsKey('Authorization'), isFalse);
+  });
+
+  test(
+    'DB components, CTC repeated characters, blank separator and column order',
+    () {
+      final mask = Float32List(100 * 40);
+      for (var y = 8; y < 19; y++) {
+        mask.fillRange(y * 100 + 10, y * 100 + 80, .9);
+      }
+      final region = detectRegions(mask, 100, 40, .4).single;
+      expect(region.contains(const Offset(10, 8)), isTrue);
+      final line = decodeLine(
+        Float32List.fromList([0, 1, 0, 1, 1, 0, 0, 1]),
+        ['', '好'],
+        region,
+        1,
+      )!;
+      expect(line.original, '好好');
+      expect(line.edges, hasLength(3));
+      final boxes = [
+        for (var y = 0; y < 6; y++)
+          for (final x in [10, 120])
+            Rect.fromLTWH(x.toDouble(), y * 20, 60, 18),
+      ];
+      expect(
+        readingOrder(boxes, 200).take(6).every((r) => r.left == 10),
+        isTrue,
+      );
+    },
+  );
+}

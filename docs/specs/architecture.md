@@ -85,3 +85,9 @@ age -d -i "$SYMBOLS_IDENTITY" "$SYMBOLS_ARCHIVE" |
   tar -xz -C apps/dejavu/build/app/outputs/symbols
 ./tool/symbolize_report.sh "$REPORT"
 ```
+
+## 端侧 OCR 运行时
+
+应用层依赖 [onnxruntime_v2](https://pub.dev/packages/onnxruntime_v2) 1.23.2+2，Linux x64 随插件打包 libonnxruntime.so.1.22.0，Android 引用 Microsoft 1.23.2 AAR。[FFI 适配](../../apps/dejavu/lib/core/ocr/ort.dart) 限定为单输入输出的浮点张量，借用原生缓冲区时禁止逃逸回调，升级插件时同时复测 C API 和原生包。纯 Dart 层只看 [AiImageOcr](../../packages/ai_core/lib/src/image_ocr.dart)，不加载 Flutter 或原生库。
+
+[模型清单](../../apps/dejavu/lib/core/ocr/models.dart) 固定 PaddlePaddle 发布的 [PP-OCRv6](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html) Tiny 或 Small 两个 ONNX 文件和识别字典配置的字节数、SHA-256 与上游修订。模型不入库、不随 APK 分发，使用独立的 HTTPS 客户端访问 Hugging Face，连接失败、收流中断或长度不足时可回退同一发布方的魔搭仓库。两边使用同一校验值。取消、超量或完整文件哈希不符时不换源。清除未完成的文件，重试复用已校验的完整文件。全部校验成功才发布模型目录。见[传输异常与取消回归](../../apps/dejavu/test/ocr_models_test.dart)。内置测试图为[合成活动通知](../../apps/dejavu/assets/images/ocr_sample.png)。[原生冒烟测试](../../apps/dejavu/integration_test/ocr_smoke_test.dart) 需要显式联网开关，可在 apps/dejavu 运行 `flutter test -d linux --dart-define=DEJAVU_LIVE_OCR=true integration_test/ocr_smoke_test.dart`，也可指定 Android 设备 ID。默认门禁只使用离线用例。

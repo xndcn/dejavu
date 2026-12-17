@@ -1095,6 +1095,13 @@ class PostNoteSnapshotDetailPaneState
     final items = <GalleryImageItem>[
       for (var i = 0; i < images.length; i++)
         GalleryImageItem(
+          ocrOrigin: (
+            url: images[i].url,
+            threadId: _activeNote.threadId,
+            postId: _activeNote.postId,
+            floor: _activeNote.floor,
+            imageIndex: i + 1,
+          ),
           url: images[i].url,
           thumbUrl: images[i].thumbUrl,
           heroTag: 'snapshot_${_activeNote.postId}_$i',

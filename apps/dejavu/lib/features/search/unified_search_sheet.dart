@@ -253,7 +253,14 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         .read(forumRepositoryProvider)
         .db
         .tableUpdates()
-        .where((events) => events.any((e) => e.table == 'ai_image_reading'))
+        .where(
+          (events) => events.any(
+            (e) =>
+                e.table == 'ai_image_reading' ||
+                e.table == 'local_image_text' ||
+                e.table == 'local_image_source',
+          ),
+        )
         .listen((_) {
           if (mounted && _queryCtrl.text.trim().isNotEmpty) {
             unawaited(_runLocalSearch(_queryCtrl.text));
@@ -932,7 +939,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         threadId: tid,
         initialTitle: hit.title,
         spotlightOnEnter: hit.imageKey != null,
-        spotlightIsAi: hit.imageKey != null,
+        spotlightIsAi: hit.imageKey != null && hit.isAiChannel,
         boardId: hit.boardId.isEmpty ? null : hit.boardId,
         locator: locator,
       ),
@@ -3181,7 +3188,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                         Text(
                           '${hit.metaLabel} · ${_boardLabel(hit.boardId, hit.boardName)}',
                           style: type.metaMono.copyWith(
-                            color: tokens.accentAi,
+                            color: isAi
+                                ? tokens.accentAi
+                                : tokens.accentPrimary,
                             fontSize: 10.5,
                           ),
                         )
