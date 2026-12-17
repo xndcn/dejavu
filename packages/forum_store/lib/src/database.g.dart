@@ -21553,6 +21553,1169 @@ class PendingNoticeVisitTableCompanion
   }
 }
 
+class $ImageIndexTableTable extends ImageIndexTable
+    with TableInfo<$ImageIndexTableTable, ImageIndexRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ImageIndexTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageKeyMeta = const VerificationMeta(
+    'imageKey',
+  );
+  @override
+  late final GeneratedColumn<String> imageKey = GeneratedColumn<String>(
+    'image_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _widthMeta = const VerificationMeta('width');
+  @override
+  late final GeneratedColumn<int> width = GeneratedColumn<int>(
+    'width',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _heightMeta = const VerificationMeta('height');
+  @override
+  late final GeneratedColumn<int> height = GeneratedColumn<int>(
+    'height',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mimeExtMeta = const VerificationMeta(
+    'mimeExt',
+  );
+  @override
+  late final GeneratedColumn<String> mimeExt = GeneratedColumn<String>(
+    'mime_ext',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _animatedMeta = const VerificationMeta(
+    'animated',
+  );
+  @override
+  late final GeneratedColumn<bool> animated = GeneratedColumn<bool>(
+    'animated',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("animated" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _thumbnailMeta = const VerificationMeta(
+    'thumbnail',
+  );
+  @override
+  late final GeneratedColumn<bool> thumbnail = GeneratedColumn<bool>(
+    'thumbnail',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("thumbnail" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _fileBytesMeta = const VerificationMeta(
+    'fileBytes',
+  );
+  @override
+  late final GeneratedColumn<int> fileBytes = GeneratedColumn<int>(
+    'file_bytes',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _layoutOrderMeta = const VerificationMeta(
+    'layoutOrder',
+  );
+  @override
+  late final GeneratedColumn<int> layoutOrder = GeneratedColumn<int>(
+    'layout_order',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    imageKey,
+    width,
+    height,
+    mimeExt,
+    animated,
+    thumbnail,
+    fileBytes,
+    layoutOrder,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'image_cache_index';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ImageIndexRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('image_key')) {
+      context.handle(
+        _imageKeyMeta,
+        imageKey.isAcceptableOrUnknown(data['image_key']!, _imageKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageKeyMeta);
+    }
+    if (data.containsKey('width')) {
+      context.handle(
+        _widthMeta,
+        width.isAcceptableOrUnknown(data['width']!, _widthMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_widthMeta);
+    }
+    if (data.containsKey('height')) {
+      context.handle(
+        _heightMeta,
+        height.isAcceptableOrUnknown(data['height']!, _heightMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_heightMeta);
+    }
+    if (data.containsKey('mime_ext')) {
+      context.handle(
+        _mimeExtMeta,
+        mimeExt.isAcceptableOrUnknown(data['mime_ext']!, _mimeExtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mimeExtMeta);
+    }
+    if (data.containsKey('animated')) {
+      context.handle(
+        _animatedMeta,
+        animated.isAcceptableOrUnknown(data['animated']!, _animatedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_animatedMeta);
+    }
+    if (data.containsKey('thumbnail')) {
+      context.handle(
+        _thumbnailMeta,
+        thumbnail.isAcceptableOrUnknown(data['thumbnail']!, _thumbnailMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_thumbnailMeta);
+    }
+    if (data.containsKey('file_bytes')) {
+      context.handle(
+        _fileBytesMeta,
+        fileBytes.isAcceptableOrUnknown(data['file_bytes']!, _fileBytesMeta),
+      );
+    }
+    if (data.containsKey('layout_order')) {
+      context.handle(
+        _layoutOrderMeta,
+        layoutOrder.isAcceptableOrUnknown(
+          data['layout_order']!,
+          _layoutOrderMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, imageKey};
+  @override
+  ImageIndexRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ImageIndexRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      imageKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_key'],
+      )!,
+      width: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}width'],
+      )!,
+      height: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}height'],
+      )!,
+      mimeExt: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mime_ext'],
+      )!,
+      animated: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}animated'],
+      )!,
+      thumbnail: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}thumbnail'],
+      )!,
+      fileBytes: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}file_bytes'],
+      ),
+      layoutOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}layout_order'],
+      ),
+    );
+  }
+
+  @override
+  $ImageIndexTableTable createAlias(String alias) {
+    return $ImageIndexTableTable(attachedDatabase, alias);
+  }
+}
+
+class ImageIndexRow extends DataClass implements Insertable<ImageIndexRow> {
+  final String siteId;
+  final String imageKey;
+  final int width;
+  final int height;
+  final String mimeExt;
+  final bool animated;
+  final bool thumbnail;
+  final int? fileBytes;
+  final int? layoutOrder;
+  const ImageIndexRow({
+    required this.siteId,
+    required this.imageKey,
+    required this.width,
+    required this.height,
+    required this.mimeExt,
+    required this.animated,
+    required this.thumbnail,
+    this.fileBytes,
+    this.layoutOrder,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['image_key'] = Variable<String>(imageKey);
+    map['width'] = Variable<int>(width);
+    map['height'] = Variable<int>(height);
+    map['mime_ext'] = Variable<String>(mimeExt);
+    map['animated'] = Variable<bool>(animated);
+    map['thumbnail'] = Variable<bool>(thumbnail);
+    if (!nullToAbsent || fileBytes != null) {
+      map['file_bytes'] = Variable<int>(fileBytes);
+    }
+    if (!nullToAbsent || layoutOrder != null) {
+      map['layout_order'] = Variable<int>(layoutOrder);
+    }
+    return map;
+  }
+
+  ImageIndexTableCompanion toCompanion(bool nullToAbsent) {
+    return ImageIndexTableCompanion(
+      siteId: Value(siteId),
+      imageKey: Value(imageKey),
+      width: Value(width),
+      height: Value(height),
+      mimeExt: Value(mimeExt),
+      animated: Value(animated),
+      thumbnail: Value(thumbnail),
+      fileBytes: fileBytes == null && nullToAbsent
+          ? const Value.absent()
+          : Value(fileBytes),
+      layoutOrder: layoutOrder == null && nullToAbsent
+          ? const Value.absent()
+          : Value(layoutOrder),
+    );
+  }
+
+  factory ImageIndexRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ImageIndexRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      imageKey: serializer.fromJson<String>(json['imageKey']),
+      width: serializer.fromJson<int>(json['width']),
+      height: serializer.fromJson<int>(json['height']),
+      mimeExt: serializer.fromJson<String>(json['mimeExt']),
+      animated: serializer.fromJson<bool>(json['animated']),
+      thumbnail: serializer.fromJson<bool>(json['thumbnail']),
+      fileBytes: serializer.fromJson<int?>(json['fileBytes']),
+      layoutOrder: serializer.fromJson<int?>(json['layoutOrder']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'imageKey': serializer.toJson<String>(imageKey),
+      'width': serializer.toJson<int>(width),
+      'height': serializer.toJson<int>(height),
+      'mimeExt': serializer.toJson<String>(mimeExt),
+      'animated': serializer.toJson<bool>(animated),
+      'thumbnail': serializer.toJson<bool>(thumbnail),
+      'fileBytes': serializer.toJson<int?>(fileBytes),
+      'layoutOrder': serializer.toJson<int?>(layoutOrder),
+    };
+  }
+
+  ImageIndexRow copyWith({
+    String? siteId,
+    String? imageKey,
+    int? width,
+    int? height,
+    String? mimeExt,
+    bool? animated,
+    bool? thumbnail,
+    Value<int?> fileBytes = const Value.absent(),
+    Value<int?> layoutOrder = const Value.absent(),
+  }) => ImageIndexRow(
+    siteId: siteId ?? this.siteId,
+    imageKey: imageKey ?? this.imageKey,
+    width: width ?? this.width,
+    height: height ?? this.height,
+    mimeExt: mimeExt ?? this.mimeExt,
+    animated: animated ?? this.animated,
+    thumbnail: thumbnail ?? this.thumbnail,
+    fileBytes: fileBytes.present ? fileBytes.value : this.fileBytes,
+    layoutOrder: layoutOrder.present ? layoutOrder.value : this.layoutOrder,
+  );
+  ImageIndexRow copyWithCompanion(ImageIndexTableCompanion data) {
+    return ImageIndexRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      imageKey: data.imageKey.present ? data.imageKey.value : this.imageKey,
+      width: data.width.present ? data.width.value : this.width,
+      height: data.height.present ? data.height.value : this.height,
+      mimeExt: data.mimeExt.present ? data.mimeExt.value : this.mimeExt,
+      animated: data.animated.present ? data.animated.value : this.animated,
+      thumbnail: data.thumbnail.present ? data.thumbnail.value : this.thumbnail,
+      fileBytes: data.fileBytes.present ? data.fileBytes.value : this.fileBytes,
+      layoutOrder: data.layoutOrder.present
+          ? data.layoutOrder.value
+          : this.layoutOrder,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImageIndexRow(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('mimeExt: $mimeExt, ')
+          ..write('animated: $animated, ')
+          ..write('thumbnail: $thumbnail, ')
+          ..write('fileBytes: $fileBytes, ')
+          ..write('layoutOrder: $layoutOrder')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    imageKey,
+    width,
+    height,
+    mimeExt,
+    animated,
+    thumbnail,
+    fileBytes,
+    layoutOrder,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ImageIndexRow &&
+          other.siteId == this.siteId &&
+          other.imageKey == this.imageKey &&
+          other.width == this.width &&
+          other.height == this.height &&
+          other.mimeExt == this.mimeExt &&
+          other.animated == this.animated &&
+          other.thumbnail == this.thumbnail &&
+          other.fileBytes == this.fileBytes &&
+          other.layoutOrder == this.layoutOrder);
+}
+
+class ImageIndexTableCompanion extends UpdateCompanion<ImageIndexRow> {
+  final Value<String> siteId;
+  final Value<String> imageKey;
+  final Value<int> width;
+  final Value<int> height;
+  final Value<String> mimeExt;
+  final Value<bool> animated;
+  final Value<bool> thumbnail;
+  final Value<int?> fileBytes;
+  final Value<int?> layoutOrder;
+  final Value<int> rowid;
+  const ImageIndexTableCompanion({
+    this.siteId = const Value.absent(),
+    this.imageKey = const Value.absent(),
+    this.width = const Value.absent(),
+    this.height = const Value.absent(),
+    this.mimeExt = const Value.absent(),
+    this.animated = const Value.absent(),
+    this.thumbnail = const Value.absent(),
+    this.fileBytes = const Value.absent(),
+    this.layoutOrder = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ImageIndexTableCompanion.insert({
+    required String siteId,
+    required String imageKey,
+    required int width,
+    required int height,
+    required String mimeExt,
+    required bool animated,
+    required bool thumbnail,
+    this.fileBytes = const Value.absent(),
+    this.layoutOrder = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       imageKey = Value(imageKey),
+       width = Value(width),
+       height = Value(height),
+       mimeExt = Value(mimeExt),
+       animated = Value(animated),
+       thumbnail = Value(thumbnail);
+  static Insertable<ImageIndexRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? imageKey,
+    Expression<int>? width,
+    Expression<int>? height,
+    Expression<String>? mimeExt,
+    Expression<bool>? animated,
+    Expression<bool>? thumbnail,
+    Expression<int>? fileBytes,
+    Expression<int>? layoutOrder,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (imageKey != null) 'image_key': imageKey,
+      if (width != null) 'width': width,
+      if (height != null) 'height': height,
+      if (mimeExt != null) 'mime_ext': mimeExt,
+      if (animated != null) 'animated': animated,
+      if (thumbnail != null) 'thumbnail': thumbnail,
+      if (fileBytes != null) 'file_bytes': fileBytes,
+      if (layoutOrder != null) 'layout_order': layoutOrder,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ImageIndexTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? imageKey,
+    Value<int>? width,
+    Value<int>? height,
+    Value<String>? mimeExt,
+    Value<bool>? animated,
+    Value<bool>? thumbnail,
+    Value<int?>? fileBytes,
+    Value<int?>? layoutOrder,
+    Value<int>? rowid,
+  }) {
+    return ImageIndexTableCompanion(
+      siteId: siteId ?? this.siteId,
+      imageKey: imageKey ?? this.imageKey,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      mimeExt: mimeExt ?? this.mimeExt,
+      animated: animated ?? this.animated,
+      thumbnail: thumbnail ?? this.thumbnail,
+      fileBytes: fileBytes ?? this.fileBytes,
+      layoutOrder: layoutOrder ?? this.layoutOrder,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (imageKey.present) {
+      map['image_key'] = Variable<String>(imageKey.value);
+    }
+    if (width.present) {
+      map['width'] = Variable<int>(width.value);
+    }
+    if (height.present) {
+      map['height'] = Variable<int>(height.value);
+    }
+    if (mimeExt.present) {
+      map['mime_ext'] = Variable<String>(mimeExt.value);
+    }
+    if (animated.present) {
+      map['animated'] = Variable<bool>(animated.value);
+    }
+    if (thumbnail.present) {
+      map['thumbnail'] = Variable<bool>(thumbnail.value);
+    }
+    if (fileBytes.present) {
+      map['file_bytes'] = Variable<int>(fileBytes.value);
+    }
+    if (layoutOrder.present) {
+      map['layout_order'] = Variable<int>(layoutOrder.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ImageIndexTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('mimeExt: $mimeExt, ')
+          ..write('animated: $animated, ')
+          ..write('thumbnail: $thumbnail, ')
+          ..write('fileBytes: $fileBytes, ')
+          ..write('layoutOrder: $layoutOrder, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $VideoMetadataTableTable extends VideoMetadataTable
+    with TableInfo<$VideoMetadataTableTable, VideoMetadataRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $VideoMetadataTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cacheKeyMeta = const VerificationMeta(
+    'cacheKey',
+  );
+  @override
+  late final GeneratedColumn<String> cacheKey = GeneratedColumn<String>(
+    'cache_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _cacheOrderMeta = const VerificationMeta(
+    'cacheOrder',
+  );
+  @override
+  late final GeneratedColumn<int> cacheOrder = GeneratedColumn<int>(
+    'cache_order',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _metadataJsonMeta = const VerificationMeta(
+    'metadataJson',
+  );
+  @override
+  late final GeneratedColumn<String> metadataJson = GeneratedColumn<String>(
+    'metadata_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    cacheKey,
+    cacheOrder,
+    metadataJson,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'video_metadata';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<VideoMetadataRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('cache_key')) {
+      context.handle(
+        _cacheKeyMeta,
+        cacheKey.isAcceptableOrUnknown(data['cache_key']!, _cacheKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_cacheKeyMeta);
+    }
+    if (data.containsKey('cache_order')) {
+      context.handle(
+        _cacheOrderMeta,
+        cacheOrder.isAcceptableOrUnknown(data['cache_order']!, _cacheOrderMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_cacheOrderMeta);
+    }
+    if (data.containsKey('metadata_json')) {
+      context.handle(
+        _metadataJsonMeta,
+        metadataJson.isAcceptableOrUnknown(
+          data['metadata_json']!,
+          _metadataJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_metadataJsonMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, cacheKey};
+  @override
+  VideoMetadataRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return VideoMetadataRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      cacheKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}cache_key'],
+      )!,
+      cacheOrder: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}cache_order'],
+      )!,
+      metadataJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata_json'],
+      )!,
+    );
+  }
+
+  @override
+  $VideoMetadataTableTable createAlias(String alias) {
+    return $VideoMetadataTableTable(attachedDatabase, alias);
+  }
+}
+
+class VideoMetadataRow extends DataClass
+    implements Insertable<VideoMetadataRow> {
+  final String siteId;
+  final String cacheKey;
+  final int cacheOrder;
+  final String metadataJson;
+  const VideoMetadataRow({
+    required this.siteId,
+    required this.cacheKey,
+    required this.cacheOrder,
+    required this.metadataJson,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['cache_key'] = Variable<String>(cacheKey);
+    map['cache_order'] = Variable<int>(cacheOrder);
+    map['metadata_json'] = Variable<String>(metadataJson);
+    return map;
+  }
+
+  VideoMetadataTableCompanion toCompanion(bool nullToAbsent) {
+    return VideoMetadataTableCompanion(
+      siteId: Value(siteId),
+      cacheKey: Value(cacheKey),
+      cacheOrder: Value(cacheOrder),
+      metadataJson: Value(metadataJson),
+    );
+  }
+
+  factory VideoMetadataRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return VideoMetadataRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      cacheKey: serializer.fromJson<String>(json['cacheKey']),
+      cacheOrder: serializer.fromJson<int>(json['cacheOrder']),
+      metadataJson: serializer.fromJson<String>(json['metadataJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'cacheKey': serializer.toJson<String>(cacheKey),
+      'cacheOrder': serializer.toJson<int>(cacheOrder),
+      'metadataJson': serializer.toJson<String>(metadataJson),
+    };
+  }
+
+  VideoMetadataRow copyWith({
+    String? siteId,
+    String? cacheKey,
+    int? cacheOrder,
+    String? metadataJson,
+  }) => VideoMetadataRow(
+    siteId: siteId ?? this.siteId,
+    cacheKey: cacheKey ?? this.cacheKey,
+    cacheOrder: cacheOrder ?? this.cacheOrder,
+    metadataJson: metadataJson ?? this.metadataJson,
+  );
+  VideoMetadataRow copyWithCompanion(VideoMetadataTableCompanion data) {
+    return VideoMetadataRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      cacheKey: data.cacheKey.present ? data.cacheKey.value : this.cacheKey,
+      cacheOrder: data.cacheOrder.present
+          ? data.cacheOrder.value
+          : this.cacheOrder,
+      metadataJson: data.metadataJson.present
+          ? data.metadataJson.value
+          : this.metadataJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoMetadataRow(')
+          ..write('siteId: $siteId, ')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('cacheOrder: $cacheOrder, ')
+          ..write('metadataJson: $metadataJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(siteId, cacheKey, cacheOrder, metadataJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is VideoMetadataRow &&
+          other.siteId == this.siteId &&
+          other.cacheKey == this.cacheKey &&
+          other.cacheOrder == this.cacheOrder &&
+          other.metadataJson == this.metadataJson);
+}
+
+class VideoMetadataTableCompanion extends UpdateCompanion<VideoMetadataRow> {
+  final Value<String> siteId;
+  final Value<String> cacheKey;
+  final Value<int> cacheOrder;
+  final Value<String> metadataJson;
+  final Value<int> rowid;
+  const VideoMetadataTableCompanion({
+    this.siteId = const Value.absent(),
+    this.cacheKey = const Value.absent(),
+    this.cacheOrder = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  VideoMetadataTableCompanion.insert({
+    required String siteId,
+    required String cacheKey,
+    required int cacheOrder,
+    required String metadataJson,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       cacheKey = Value(cacheKey),
+       cacheOrder = Value(cacheOrder),
+       metadataJson = Value(metadataJson);
+  static Insertable<VideoMetadataRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? cacheKey,
+    Expression<int>? cacheOrder,
+    Expression<String>? metadataJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (cacheKey != null) 'cache_key': cacheKey,
+      if (cacheOrder != null) 'cache_order': cacheOrder,
+      if (metadataJson != null) 'metadata_json': metadataJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  VideoMetadataTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? cacheKey,
+    Value<int>? cacheOrder,
+    Value<String>? metadataJson,
+    Value<int>? rowid,
+  }) {
+    return VideoMetadataTableCompanion(
+      siteId: siteId ?? this.siteId,
+      cacheKey: cacheKey ?? this.cacheKey,
+      cacheOrder: cacheOrder ?? this.cacheOrder,
+      metadataJson: metadataJson ?? this.metadataJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (cacheKey.present) {
+      map['cache_key'] = Variable<String>(cacheKey.value);
+    }
+    if (cacheOrder.present) {
+      map['cache_order'] = Variable<int>(cacheOrder.value);
+    }
+    if (metadataJson.present) {
+      map['metadata_json'] = Variable<String>(metadataJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('VideoMetadataTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('cacheKey: $cacheKey, ')
+          ..write('cacheOrder: $cacheOrder, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AiTaskDraftTableTable extends AiTaskDraftTable
+    with TableInfo<$AiTaskDraftTableTable, AiTaskDraftRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AiTaskDraftTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _taskIdMeta = const VerificationMeta('taskId');
+  @override
+  late final GeneratedColumn<String> taskId = GeneratedColumn<String>(
+    'task_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _draftJsonMeta = const VerificationMeta(
+    'draftJson',
+  );
+  @override
+  late final GeneratedColumn<String> draftJson = GeneratedColumn<String>(
+    'draft_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [siteId, taskId, draftJson];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'ai_task_draft';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AiTaskDraftRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('task_id')) {
+      context.handle(
+        _taskIdMeta,
+        taskId.isAcceptableOrUnknown(data['task_id']!, _taskIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_taskIdMeta);
+    }
+    if (data.containsKey('draft_json')) {
+      context.handle(
+        _draftJsonMeta,
+        draftJson.isAcceptableOrUnknown(data['draft_json']!, _draftJsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_draftJsonMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, taskId};
+  @override
+  AiTaskDraftRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AiTaskDraftRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      taskId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}task_id'],
+      )!,
+      draftJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}draft_json'],
+      )!,
+    );
+  }
+
+  @override
+  $AiTaskDraftTableTable createAlias(String alias) {
+    return $AiTaskDraftTableTable(attachedDatabase, alias);
+  }
+}
+
+class AiTaskDraftRow extends DataClass implements Insertable<AiTaskDraftRow> {
+  final String siteId;
+  final String taskId;
+  final String draftJson;
+  const AiTaskDraftRow({
+    required this.siteId,
+    required this.taskId,
+    required this.draftJson,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['task_id'] = Variable<String>(taskId);
+    map['draft_json'] = Variable<String>(draftJson);
+    return map;
+  }
+
+  AiTaskDraftTableCompanion toCompanion(bool nullToAbsent) {
+    return AiTaskDraftTableCompanion(
+      siteId: Value(siteId),
+      taskId: Value(taskId),
+      draftJson: Value(draftJson),
+    );
+  }
+
+  factory AiTaskDraftRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AiTaskDraftRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      taskId: serializer.fromJson<String>(json['taskId']),
+      draftJson: serializer.fromJson<String>(json['draftJson']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'taskId': serializer.toJson<String>(taskId),
+      'draftJson': serializer.toJson<String>(draftJson),
+    };
+  }
+
+  AiTaskDraftRow copyWith({
+    String? siteId,
+    String? taskId,
+    String? draftJson,
+  }) => AiTaskDraftRow(
+    siteId: siteId ?? this.siteId,
+    taskId: taskId ?? this.taskId,
+    draftJson: draftJson ?? this.draftJson,
+  );
+  AiTaskDraftRow copyWithCompanion(AiTaskDraftTableCompanion data) {
+    return AiTaskDraftRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      taskId: data.taskId.present ? data.taskId.value : this.taskId,
+      draftJson: data.draftJson.present ? data.draftJson.value : this.draftJson,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiTaskDraftRow(')
+          ..write('siteId: $siteId, ')
+          ..write('taskId: $taskId, ')
+          ..write('draftJson: $draftJson')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(siteId, taskId, draftJson);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AiTaskDraftRow &&
+          other.siteId == this.siteId &&
+          other.taskId == this.taskId &&
+          other.draftJson == this.draftJson);
+}
+
+class AiTaskDraftTableCompanion extends UpdateCompanion<AiTaskDraftRow> {
+  final Value<String> siteId;
+  final Value<String> taskId;
+  final Value<String> draftJson;
+  final Value<int> rowid;
+  const AiTaskDraftTableCompanion({
+    this.siteId = const Value.absent(),
+    this.taskId = const Value.absent(),
+    this.draftJson = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AiTaskDraftTableCompanion.insert({
+    required String siteId,
+    required String taskId,
+    required String draftJson,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       taskId = Value(taskId),
+       draftJson = Value(draftJson);
+  static Insertable<AiTaskDraftRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? taskId,
+    Expression<String>? draftJson,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (taskId != null) 'task_id': taskId,
+      if (draftJson != null) 'draft_json': draftJson,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AiTaskDraftTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? taskId,
+    Value<String>? draftJson,
+    Value<int>? rowid,
+  }) {
+    return AiTaskDraftTableCompanion(
+      siteId: siteId ?? this.siteId,
+      taskId: taskId ?? this.taskId,
+      draftJson: draftJson ?? this.draftJson,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (taskId.present) {
+      map['task_id'] = Variable<String>(taskId.value);
+    }
+    if (draftJson.present) {
+      map['draft_json'] = Variable<String>(draftJson.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AiTaskDraftTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('taskId: $taskId, ')
+          ..write('draftJson: $draftJson, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -21621,6 +22784,14 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $ThreadNoticeTableTable(this);
   late final $PendingNoticeVisitTableTable pendingNoticeVisitTable =
       $PendingNoticeVisitTableTable(this);
+  late final $ImageIndexTableTable imageIndexTable = $ImageIndexTableTable(
+    this,
+  );
+  late final $VideoMetadataTableTable videoMetadataTable =
+      $VideoMetadataTableTable(this);
+  late final $AiTaskDraftTableTable aiTaskDraftTable = $AiTaskDraftTableTable(
+    this,
+  );
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -21746,6 +22917,9 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiThreadGistTable,
     threadNoticeTable,
     pendingNoticeVisitTable,
+    imageIndexTable,
+    videoMetadataTable,
+    aiTaskDraftTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -32882,6 +34056,689 @@ typedef $$PendingNoticeVisitTableTableProcessedTableManager =
       PendingNoticeVisit,
       PrefetchHooks Function()
     >;
+typedef $$ImageIndexTableTableCreateCompanionBuilder =
+    ImageIndexTableCompanion Function({
+      required String siteId,
+      required String imageKey,
+      required int width,
+      required int height,
+      required String mimeExt,
+      required bool animated,
+      required bool thumbnail,
+      Value<int?> fileBytes,
+      Value<int?> layoutOrder,
+      Value<int> rowid,
+    });
+typedef $$ImageIndexTableTableUpdateCompanionBuilder =
+    ImageIndexTableCompanion Function({
+      Value<String> siteId,
+      Value<String> imageKey,
+      Value<int> width,
+      Value<int> height,
+      Value<String> mimeExt,
+      Value<bool> animated,
+      Value<bool> thumbnail,
+      Value<int?> fileBytes,
+      Value<int?> layoutOrder,
+      Value<int> rowid,
+    });
+
+class $$ImageIndexTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $ImageIndexTableTable> {
+  $$ImageIndexTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get width => $composableBuilder(
+    column: $table.width,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get height => $composableBuilder(
+    column: $table.height,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mimeExt => $composableBuilder(
+    column: $table.mimeExt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get animated => $composableBuilder(
+    column: $table.animated,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get thumbnail => $composableBuilder(
+    column: $table.thumbnail,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get fileBytes => $composableBuilder(
+    column: $table.fileBytes,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get layoutOrder => $composableBuilder(
+    column: $table.layoutOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ImageIndexTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $ImageIndexTableTable> {
+  $$ImageIndexTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get width => $composableBuilder(
+    column: $table.width,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get height => $composableBuilder(
+    column: $table.height,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mimeExt => $composableBuilder(
+    column: $table.mimeExt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get animated => $composableBuilder(
+    column: $table.animated,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get thumbnail => $composableBuilder(
+    column: $table.thumbnail,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get fileBytes => $composableBuilder(
+    column: $table.fileBytes,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get layoutOrder => $composableBuilder(
+    column: $table.layoutOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ImageIndexTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $ImageIndexTableTable> {
+  $$ImageIndexTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get imageKey =>
+      $composableBuilder(column: $table.imageKey, builder: (column) => column);
+
+  GeneratedColumn<int> get width =>
+      $composableBuilder(column: $table.width, builder: (column) => column);
+
+  GeneratedColumn<int> get height =>
+      $composableBuilder(column: $table.height, builder: (column) => column);
+
+  GeneratedColumn<String> get mimeExt =>
+      $composableBuilder(column: $table.mimeExt, builder: (column) => column);
+
+  GeneratedColumn<bool> get animated =>
+      $composableBuilder(column: $table.animated, builder: (column) => column);
+
+  GeneratedColumn<bool> get thumbnail =>
+      $composableBuilder(column: $table.thumbnail, builder: (column) => column);
+
+  GeneratedColumn<int> get fileBytes =>
+      $composableBuilder(column: $table.fileBytes, builder: (column) => column);
+
+  GeneratedColumn<int> get layoutOrder => $composableBuilder(
+    column: $table.layoutOrder,
+    builder: (column) => column,
+  );
+}
+
+class $$ImageIndexTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $ImageIndexTableTable,
+          ImageIndexRow,
+          $$ImageIndexTableTableFilterComposer,
+          $$ImageIndexTableTableOrderingComposer,
+          $$ImageIndexTableTableAnnotationComposer,
+          $$ImageIndexTableTableCreateCompanionBuilder,
+          $$ImageIndexTableTableUpdateCompanionBuilder,
+          (
+            ImageIndexRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $ImageIndexTableTable,
+              ImageIndexRow
+            >,
+          ),
+          ImageIndexRow,
+          PrefetchHooks Function()
+        > {
+  $$ImageIndexTableTableTableManager(
+    _$DejavuDatabase db,
+    $ImageIndexTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ImageIndexTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ImageIndexTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ImageIndexTableTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> imageKey = const Value.absent(),
+                Value<int> width = const Value.absent(),
+                Value<int> height = const Value.absent(),
+                Value<String> mimeExt = const Value.absent(),
+                Value<bool> animated = const Value.absent(),
+                Value<bool> thumbnail = const Value.absent(),
+                Value<int?> fileBytes = const Value.absent(),
+                Value<int?> layoutOrder = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ImageIndexTableCompanion(
+                siteId: siteId,
+                imageKey: imageKey,
+                width: width,
+                height: height,
+                mimeExt: mimeExt,
+                animated: animated,
+                thumbnail: thumbnail,
+                fileBytes: fileBytes,
+                layoutOrder: layoutOrder,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String imageKey,
+                required int width,
+                required int height,
+                required String mimeExt,
+                required bool animated,
+                required bool thumbnail,
+                Value<int?> fileBytes = const Value.absent(),
+                Value<int?> layoutOrder = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ImageIndexTableCompanion.insert(
+                siteId: siteId,
+                imageKey: imageKey,
+                width: width,
+                height: height,
+                mimeExt: mimeExt,
+                animated: animated,
+                thumbnail: thumbnail,
+                fileBytes: fileBytes,
+                layoutOrder: layoutOrder,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ImageIndexTableTable, ImageIndexRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $ImageIndexTableTable,
+                    ImageIndexRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ImageIndexTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $ImageIndexTableTable,
+      ImageIndexRow,
+      $$ImageIndexTableTableFilterComposer,
+      $$ImageIndexTableTableOrderingComposer,
+      $$ImageIndexTableTableAnnotationComposer,
+      $$ImageIndexTableTableCreateCompanionBuilder,
+      $$ImageIndexTableTableUpdateCompanionBuilder,
+      (
+        ImageIndexRow,
+        BaseReferences<_$DejavuDatabase, $ImageIndexTableTable, ImageIndexRow>,
+      ),
+      ImageIndexRow,
+      PrefetchHooks Function()
+    >;
+typedef $$VideoMetadataTableTableCreateCompanionBuilder =
+    VideoMetadataTableCompanion Function({
+      required String siteId,
+      required String cacheKey,
+      required int cacheOrder,
+      required String metadataJson,
+      Value<int> rowid,
+    });
+typedef $$VideoMetadataTableTableUpdateCompanionBuilder =
+    VideoMetadataTableCompanion Function({
+      Value<String> siteId,
+      Value<String> cacheKey,
+      Value<int> cacheOrder,
+      Value<String> metadataJson,
+      Value<int> rowid,
+    });
+
+class $$VideoMetadataTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $VideoMetadataTableTable> {
+  $$VideoMetadataTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get cacheOrder => $composableBuilder(
+    column: $table.cacheOrder,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$VideoMetadataTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $VideoMetadataTableTable> {
+  $$VideoMetadataTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get cacheKey => $composableBuilder(
+    column: $table.cacheKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get cacheOrder => $composableBuilder(
+    column: $table.cacheOrder,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$VideoMetadataTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $VideoMetadataTableTable> {
+  $$VideoMetadataTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get cacheKey =>
+      $composableBuilder(column: $table.cacheKey, builder: (column) => column);
+
+  GeneratedColumn<int> get cacheOrder => $composableBuilder(
+    column: $table.cacheOrder,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => column,
+  );
+}
+
+class $$VideoMetadataTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $VideoMetadataTableTable,
+          VideoMetadataRow,
+          $$VideoMetadataTableTableFilterComposer,
+          $$VideoMetadataTableTableOrderingComposer,
+          $$VideoMetadataTableTableAnnotationComposer,
+          $$VideoMetadataTableTableCreateCompanionBuilder,
+          $$VideoMetadataTableTableUpdateCompanionBuilder,
+          (
+            VideoMetadataRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $VideoMetadataTableTable,
+              VideoMetadataRow
+            >,
+          ),
+          VideoMetadataRow,
+          PrefetchHooks Function()
+        > {
+  $$VideoMetadataTableTableTableManager(
+    _$DejavuDatabase db,
+    $VideoMetadataTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$VideoMetadataTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$VideoMetadataTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$VideoMetadataTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> cacheKey = const Value.absent(),
+                Value<int> cacheOrder = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => VideoMetadataTableCompanion(
+                siteId: siteId,
+                cacheKey: cacheKey,
+                cacheOrder: cacheOrder,
+                metadataJson: metadataJson,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String cacheKey,
+                required int cacheOrder,
+                required String metadataJson,
+                Value<int> rowid = const Value.absent(),
+              }) => VideoMetadataTableCompanion.insert(
+                siteId: siteId,
+                cacheKey: cacheKey,
+                cacheOrder: cacheOrder,
+                metadataJson: metadataJson,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$VideoMetadataTableTable, VideoMetadataRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $VideoMetadataTableTable,
+                    VideoMetadataRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$VideoMetadataTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $VideoMetadataTableTable,
+      VideoMetadataRow,
+      $$VideoMetadataTableTableFilterComposer,
+      $$VideoMetadataTableTableOrderingComposer,
+      $$VideoMetadataTableTableAnnotationComposer,
+      $$VideoMetadataTableTableCreateCompanionBuilder,
+      $$VideoMetadataTableTableUpdateCompanionBuilder,
+      (
+        VideoMetadataRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $VideoMetadataTableTable,
+          VideoMetadataRow
+        >,
+      ),
+      VideoMetadataRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AiTaskDraftTableTableCreateCompanionBuilder =
+    AiTaskDraftTableCompanion Function({
+      required String siteId,
+      required String taskId,
+      required String draftJson,
+      Value<int> rowid,
+    });
+typedef $$AiTaskDraftTableTableUpdateCompanionBuilder =
+    AiTaskDraftTableCompanion Function({
+      Value<String> siteId,
+      Value<String> taskId,
+      Value<String> draftJson,
+      Value<int> rowid,
+    });
+
+class $$AiTaskDraftTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $AiTaskDraftTableTable> {
+  $$AiTaskDraftTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get taskId => $composableBuilder(
+    column: $table.taskId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get draftJson => $composableBuilder(
+    column: $table.draftJson,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AiTaskDraftTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $AiTaskDraftTableTable> {
+  $$AiTaskDraftTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get taskId => $composableBuilder(
+    column: $table.taskId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get draftJson => $composableBuilder(
+    column: $table.draftJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AiTaskDraftTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $AiTaskDraftTableTable> {
+  $$AiTaskDraftTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get taskId =>
+      $composableBuilder(column: $table.taskId, builder: (column) => column);
+
+  GeneratedColumn<String> get draftJson =>
+      $composableBuilder(column: $table.draftJson, builder: (column) => column);
+}
+
+class $$AiTaskDraftTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $AiTaskDraftTableTable,
+          AiTaskDraftRow,
+          $$AiTaskDraftTableTableFilterComposer,
+          $$AiTaskDraftTableTableOrderingComposer,
+          $$AiTaskDraftTableTableAnnotationComposer,
+          $$AiTaskDraftTableTableCreateCompanionBuilder,
+          $$AiTaskDraftTableTableUpdateCompanionBuilder,
+          (
+            AiTaskDraftRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $AiTaskDraftTableTable,
+              AiTaskDraftRow
+            >,
+          ),
+          AiTaskDraftRow,
+          PrefetchHooks Function()
+        > {
+  $$AiTaskDraftTableTableTableManager(
+    _$DejavuDatabase db,
+    $AiTaskDraftTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AiTaskDraftTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AiTaskDraftTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AiTaskDraftTableTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> taskId = const Value.absent(),
+                Value<String> draftJson = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AiTaskDraftTableCompanion(
+                siteId: siteId,
+                taskId: taskId,
+                draftJson: draftJson,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String taskId,
+                required String draftJson,
+                Value<int> rowid = const Value.absent(),
+              }) => AiTaskDraftTableCompanion.insert(
+                siteId: siteId,
+                taskId: taskId,
+                draftJson: draftJson,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AiTaskDraftTableTable, AiTaskDraftRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $AiTaskDraftTableTable,
+                    AiTaskDraftRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AiTaskDraftTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $AiTaskDraftTableTable,
+      AiTaskDraftRow,
+      $$AiTaskDraftTableTableFilterComposer,
+      $$AiTaskDraftTableTableOrderingComposer,
+      $$AiTaskDraftTableTableAnnotationComposer,
+      $$AiTaskDraftTableTableCreateCompanionBuilder,
+      $$AiTaskDraftTableTableUpdateCompanionBuilder,
+      (
+        AiTaskDraftRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $AiTaskDraftTableTable,
+          AiTaskDraftRow
+        >,
+      ),
+      AiTaskDraftRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -32974,4 +34831,10 @@ class $DejavuDatabaseManager {
         _db,
         _db.pendingNoticeVisitTable,
       );
+  $$ImageIndexTableTableTableManager get imageIndexTable =>
+      $$ImageIndexTableTableTableManager(_db, _db.imageIndexTable);
+  $$VideoMetadataTableTableTableManager get videoMetadataTable =>
+      $$VideoMetadataTableTableTableManager(_db, _db.videoMetadataTable);
+  $$AiTaskDraftTableTableTableManager get aiTaskDraftTable =>
+      $$AiTaskDraftTableTableTableManager(_db, _db.aiTaskDraftTable);
 }

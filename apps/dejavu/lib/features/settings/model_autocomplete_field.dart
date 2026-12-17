@@ -1512,8 +1512,17 @@ class _ModelOptionRow extends StatelessWidget {
       builder: (context, ref, _) => _row(
         context,
         ref
-            .watch(appSettingsProvider)
-            .pricingFor(endpoint!, item.id, providerId: providerId),
+                .watch(appSettingsProvider)
+                .pricingFor(endpoint!, item.id, providerId: providerId) ??
+            ref
+                .watch(modelPricePreviewProvider)
+                .asData
+                ?.value
+                ?.match(
+                  baseUrl: endpoint!,
+                  modelId: item.id,
+                  providerId: providerId,
+                ),
         bg,
       ),
     );

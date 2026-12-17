@@ -40,13 +40,16 @@ part 'database.g.dart';
     AiThreadGistTable,
     ThreadNoticeTable,
     PendingNoticeVisitTable,
+    ImageIndexTable,
+    VideoMetadataTable,
+    AiTaskDraftTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 29;
+  int get schemaVersion => 32;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -399,6 +402,15 @@ class DejavuDatabase extends _$DejavuDatabase {
           'pending_notice_visit',
           pendingNoticeVisitTable,
         );
+      }
+      if (from < 32) {
+        for (final table in <TableInfo<Table, Object?>>[
+          imageIndexTable,
+          videoMetadataTable,
+          aiTaskDraftTable,
+        ]) {
+          await _createTableIfMissing(m, table.actualTableName, table);
+        }
       }
     },
     beforeOpen: (details) async {

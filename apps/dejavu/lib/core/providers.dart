@@ -215,6 +215,7 @@ final class AppDependencies {
   final StorageInspector storageInspector;
   final ForumAdapter adapter;
   final DejavuDatabase database;
+  late final aiRuntimeStore = AiRuntimeStore(database, adapter.siteId);
   final RequestScheduler scheduler;
   final ForumRepository repository;
   final Prefetcher prefetcher;
@@ -282,36 +283,27 @@ final class AppDependencies {
 
     Directory? avatarDir;
     var imageDir = Directory(p.join(supportDir.path, 'post_images'));
-    var videoMetaDir = Directory(p.join(supportDir.path, 'video_meta'));
     try {
       final cacheDir = await getApplicationCacheDirectory();
       avatarDir = Directory(p.join(cacheDir.path, 'avatars'));
       imageDir = Directory(p.join(cacheDir.path, 'post_images'));
-      videoMetaDir = Directory(p.join(cacheDir.path, 'video_meta'));
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(exception: error, stack: stackTrace),
       );
     }
 
+    final media = MediaCacheStore(db, adapter.siteId);
     final images = ForumImageStore(
       imageDir,
+      indexStore: media,
       forumBase: adapter.baseUri,
       cookieHeader: forumCookieHeader,
       adoptAfter: () => WidgetsBinding.instance.waitUntilFirstFrameRasterized,
     );
-    // Not awaited: the image store gates its own lookups on the index read,
-    // so the first frame does not wait for a directory scan.
-    unawaited(images.initialize());
     final videoResolver = VideoMediaResolver(
-      persistence: FileVideoMetadataCachePersistence(videoMetaDir),
+      persistence: DriftVideoMetadataCachePersistence(media),
     );
-    // Each init handles its own failures. Waiting for both in parallel keeps
-    // the launch wait at the slower one rather than their sum.
-    await (
-      videoResolver.initialize(),
-      initializeBoardDirectory(repository, prefs),
-    ).wait;
     final deps = AppDependencies(
       debugHub: hub,
       adapter: adapter,
@@ -337,6 +329,21 @@ final class AppDependencies {
       prefs: prefs,
       secretStore: PlatformSecretStore(),
       supportDirPath: supportDir.path,
+    );
+
+    // Load task recovery before the first provider read. The price directory
+    // is used only when configuring prices or opening the model picker.
+    await (
+      videoResolver.initialize(),
+      initializeBoardDirectory(repository, prefs),
+      deps.aiRuntimeStore.initialize(),
+    ).wait;
+    // Avoid competing with the first forum queries on the same database.
+    // An image requested earlier still starts the shared read via ready.
+    unawaited(
+      WidgetsBinding.instance.waitUntilFirstFrameRasterized.then(
+        (_) => images.initialize(),
+      ),
     );
 
     // Delayed non-blocking background maintenance (cache eviction & history pruning).
@@ -1110,7 +1117,7 @@ EditorialRequest? _editorialRequest(
         s.dailyCostLimit,
         s.monthlyCostLimit,
         s.modelPricingOverrides,
-        s.modelsDevCatalogCache,
+        s.endpointPricing,
         s.inputPricePerMillion,
         s.outputPricePerMillion,
       ),

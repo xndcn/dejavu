@@ -202,7 +202,7 @@ class _UsageLedgerCardState extends ConsumerState<UsageLedgerCard>
       _records,
       _range,
       settings.modelPricingOverrides,
-      settings.modelsDevCatalogCache,
+      settings.endpointPricing,
       settings.llmBaseUrl,
       settings.llmModel,
       settings.inputPricePerMillion,

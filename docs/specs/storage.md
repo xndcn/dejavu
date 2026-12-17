@@ -1,14 +1,24 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v29（回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v28 无损升级）
-> 核对日期：2026-12-16
+> 状态：Schema v32（媒体缓存与 AI 中断任务，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v31 数据库升级）
+> 核对日期：2026-12-17
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
+
+## 持久化边界
+
+论坛业务数据及其派生数据优先使用 SQLite，由 Drift 管理表结构和升级。该约定涵盖可查询内容、媒体索引、元数据、可恢复的 AI 任务等结构化缓存。按查询、更新和淘汰的粒度分行，复杂字段可在表内编码为 JSON。SharedPreferences 用于用户偏好，新增业务缓存不写入偏好。
+
+**如果要把这类数据单独保存为文件，必须先取得开发者明确确认。** 确认前说明为什么需要文件、保存位置、敏感性、容量上限以及清理和恢复方式。现有图片和模型资源、Cookie 与密钥存储、崩溃记录、临时文件及用户主动导出的文件沿用各自契约。
+
+**开发者确认的例外**　公共模型价格目录由 [ModelPriceCatalogFile](../../apps/dejavu/lib/core/model_price_catalog_file.dart) 存在应用支持目录 `models.dev.json`，供离线切换模型查价。上限 24 MiB，只存公共报价、提供方主机映射、同步时间和可选镜像时间，禁止写入用户端点配置、凭证或论坛内容。手动更新时在同一文件系统暂存、刷盘后重命名替换，仅保留一份当前目录。失败或取消时清理暂存文件并保留旧版本。缺失、损坏或超限时仍可使用已保存的单价，用户可再次手动更新。无旧缓存导入。[目录回归](../../apps/dejavu/test/model_price_catalog_file_test.dart)
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 32 表定义与数据库（Schema v29，支持 v1–v28 无损升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 35 表定义与数据库（Schema v32，支持 v1–v31 数据库升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| 图片尺寸、缩略图角色和视频元数据 | [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) | [数据库重开与隔离](../../packages/forum_store/test/runtime_storage_test.dart)、[图片](../../apps/dejavu/test/forum_image_store_test.dart)、[视频](../../apps/dejavu/test/editorial_video_test.dart) |
+| AI 中断任务 | [AiRuntimeStore](../../packages/forum_store/lib/src/ai_runtime_store.dart) | [事务和失败恢复](../../packages/forum_store/test/runtime_storage_test.dart)、[任务生命周期](../../apps/dejavu/test/ai_task_lifecycle_test.dart)、[价格与偏好](../../apps/dejavu/test/settings_test.dart) |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
 | 响应式 Repository 与 SWR | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart)、[`revalidation_policy.dart`](../../packages/forum_store/lib/src/revalidation_policy.dart) | `forum_store_test.dart` |
 | `ForumRepository.resolveReplyLanding` 从上次已知末页按打开时间找首条新回、末楼回退与离线缓存 | [`forum_repository.dart`](../../packages/forum_store/lib/src/forum_repository.dart) | `forum_store_test.dart` |
@@ -73,9 +83,9 @@
 
 ## 应用侧配图缓存
 
-[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。后台 isolate 按访问时更新的文件时间扫描，独立执行默认 300 MiB 的容量限制。启动不等待配图缓存：组合根只发起索引读取（后台 isolate 读 `size-index.json` 并列目录），读完前同步查询（`cached`、`imageInfo`、`watch`）返回空，所有请求、登记、容量修剪与清空都先等待 `ready`，所以已落盘的文件不会被重新下载，也不会在清空后被迟到的索引合并复活。索引合入后，早先发出的 `watch` 监听切换为就绪并递增 `revision`。索引未描述的文件（旧版本或损坏的索引）在首帧光栅化后逐个空闲校验，校验后重写一次索引；某个 URL 在校验前被请求时先校验该文件，通过即复用，不通过才下载。AVIF 以容器标记识别，后台完成首帧校验并向正文与画廊提供解码后的首帧，缓存和导出继续共用原始容器。
+[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 在应用缓存目录的 `post_images/` 保存附件图像。下载写入临时文件，核对已知响应长度、PNG/WebP 文件结构与首帧可解码性，原子重命名后才发布就绪状态。复用就绪状态时核对文件存在性和字节数，失效文件参与同一 URL 的重新下载。已落盘原图优先于缩略图，晋升时清理仅作缩略图的文件和 Flutter 解码缓存。一个 URL 同时用作另一附件的原图时，保留其文件与已持久化的原图角色。尺寸索引独立于字节淘汰，持久保存有限条目的纵横比与格式信息供首帧布局。初始化统计图片字节数，纳入待校验文件，下载替换、失效和删除按字节差维护总量。保存后仅在超过默认 300 MiB 时触发按文件访问时间修剪。显式维护和设置页统计仍以实际目录为准。启动不等待配图缓存：组合根在首帧光栅化后发起索引读取，提前到达的显式请求可先触发读取（SQLite 查询本站索引，后台 isolate 列目录并按文件键和字节数核对），读完前同步查询（`cached`、`imageInfo`、`watch`）返回空，所有请求、登记、容量修剪与清空都先等待 `ready`，所以已落盘的文件不会被重新下载，也不会在清空后被迟到的索引合并复活。索引合入后，早先发出的 `watch` 监听切换为就绪并递增 `revision`。索引未描述的文件（旧版本或损坏的索引）在首帧光栅化后逐个空闲校验，校验后批量写入变更项；某个 URL 在校验前被请求时先校验该文件，通过即复用，不通过才下载。AVIF 以容器标记识别，后台完成首帧校验并向正文与画廊提供解码后的首帧，缓存和导出继续共用原始容器。
 
-正文可见任务、画廊查看和手动保存以规范化 URL 共享在途请求及字节状态。缩略图独立并发，原图队列最多两路，手动与画廊优先于可见正文，可见正文优先于后台。离开视口的未开始自动升级可以取消。设置页订阅缓存变更并提供字节数、张数、容量条及二次确认清理。清理范围限定在应用图片目录和对应解码缓存。[存储回归](../../apps/dejavu/test/forum_image_store_test.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)
+正文可见任务、画廊查看和手动保存以规范化 URL 共享在途请求及字节状态。缩略图独立并发，原图队列最多两路，手动与画廊优先于可见正文，可见正文优先于后台。离开视口的未开始自动升级可以取消。设置页订阅缓存变更并提供字节数、张数、容量条及二次确认清理。清理范围限定在应用图片缓存文件、对应解码缓存和本站图片索引。[清理入口](../../apps/dejavu/lib/features/settings/settings_subpages.dart)等待本站索引删除成功再清文件。SQLite 失败时保留文件和索引并提示重试，文件部分删除时核对存留项并重建索引。两者之间若进程退出，下次启动会重新校验仍有效的文件。[存储回归](../../apps/dejavu/test/forum_image_store_test.dart) · [设置回归](../../apps/dejavu/test/settings_test.dart)
 
 [档案统计](../../packages/forum_store/lib/src/profile_stats_store.dart)按原始版块 ID 汇总已读数。足迹在 SQL 中先按显式选择的 ID 集合过滤，再按时间和主题 ID 分页。Schema v7 将关注主题主键改为 site_id + id，v5/v6 旧关注项归属 4D4Y，保留关键词、范围、次序与启用状态。既有摘要、提示词覆盖、断点和追问会话沿用原记录。[迁移](../../packages/forum_store/lib/src/database.dart) · [跨站与升级回归](../../packages/forum_store/test/intelligence_stores_test.dart)
 
@@ -221,3 +231,15 @@
 [NoticeHistory](../../packages/forum_store/lib/src/notice_history.dart) 通过 [forum_store](../../packages/forum_store/lib/forum_store.dart) 导出。按站点、账号、tid 聚合完整本机计数，以最新提醒时间排序。每个主题只取最新一条元信息及最多两条候选预览，优先 NEW，避免被历史数据的分页边界截断。预览通过 site、tid、pid 左连接有效正文，投影楼号和最多 320 字符的纯文本。没有缓存时不猜楼号，不复制正文到提醒表。
 
 单帖查询将范围、字面搜索、排序及页码限制放在 SQLite 侧，同一事务内计算匹配条数、校正页码并读取一页。支持按提醒键重新定位分页。隐私模式排除作者、楼号和正文匹配。沿用 v29，无额外表。[长帖、删除、搜索和淘汰测试](../../packages/forum_store/test/notice_history_test.dart)
+
+## Schema v32 · 媒体与 AI 本地状态
+
+[三张新表](../../packages/forum_store/lib/src/tables.dart)通过[升级逻辑](../../packages/forum_store/lib/src/database.dart)幂等建表。升级时不扫描旧 JSON，不读取旧偏好中的任务或价格目录，不补发网络请求。旧记录原地保留。三表不开放给 Agent SQL，正文缓存淘汰不触及它们。
+
+| 表 | 主键 | 更新与恢复 |
+|---|---|---|
+| `image_cache_index` | 站点、图片键 | 宽高、格式、动图标志、文件字节数、缩略图角色、排版访问顺序。文件与尺寸可分别淘汰，文件字节数为空时仅作布局提示。最多持有 2048 条布局提示。下载、晋升、校验及修剪按变更键批量提交。 |
+| `video_metadata` | 站点、视频缓存键 | 按缓存顺序恢复，逐视频存放稳定元数据。只写变化项，移除过期出列的键。直播、不可用结果和临时播放字段不入库。 |
+| `ai_task_draft` | 站点、任务 ID | 每条只存轻量恢复描述。按调用顺序对比最近成功提交的快照，变更与删除在同一批事务执行。完成、取消和丢弃后移除。 |
+
+[迁移和故障测试](../../packages/forum_store/test/runtime_storage_test.dart)覆盖 v29 升级、原有阅读记录、跨站隔离、冷重开、写入顺序、失败回滚和重试。[双端走查](../../apps/dejavu/integration_test/sqlite_runtime_walkthrough_test.dart)使用独立文件库和离线样本，在 Linux、Android 上验证重开后的中断队列、视频封面命中、目录更新、清理失败与重试，最后重新打开三张 SQLite 表并独立核对 JSON 目录与已保存的单价。

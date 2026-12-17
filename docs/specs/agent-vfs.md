@@ -119,7 +119,7 @@
 11. `v_image_readings` 暴露 `rowid, image_key, tid, post_id, floor, image_index, short_label, summary_text, ocr_text, detail_level, source, model, updated_at, updated_ms`。图片 FTS 仅暴露本站内容，禁止访问物理表或指定 main 库绕开隔离。
 
 ### 四重安全与性能护栏
-1. **引擎级只读与并发互斥**：通过单库异步互斥锁串行化 TEMP 视图建立与 `PRAGMA query_only = ON` 执行（`finally` 复位），避免多任务并发（编排器上限 3 槽位）时 `PRAGMA query_only` 与 `TEMP VIEW` 竞态，物理禁止任何写操作。
+1. **引擎级只读与并发互斥**：[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart) 用 Drift 的 `exclusively` 独占同一连接，在该作用域中建立 TEMP 视图和临时 FTS 表，执行前开启 `PRAGMA query_only`，在 `finally` 中复位并移除临时 FTS 表。普通查询与缓存、草稿写入等待连接释放，避免继承临时表或只读状态。[并发回归](../../packages/forum_store/test/agent_sql_executor_test.dart)覆盖内存库和后台文件库。
 2. **严格语法与标识白名单**：
    - 仅允许单条 `SELECT` 或 `WITH ... SELECT`；拒绝多语句分号、`PRAGMA`、`ATTACH`、`DETACH`、`VACUUM`、`INSERT`/`UPDATE`/`DELETE`/`DROP`/`ALTER`/`CREATE`/`REPLACE`、`sqlite_master`/`sqlite_schema`/`sqlite_temp_master`；
    - 仅放行 11 个 `v_*` 视图名、`post_cache_fts`、`ai_image_reading_fts` 及当前查询内定义的 CTE 别名；默认彻底隔离 `compose_draft`、`llm_usage_log`、`ai_prompt_override` 及其他站点的行。
@@ -273,3 +273,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 [ForumVfsFocus.postCutoffMs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 在回顾的帖子正文文件中只挂载目标日结束前的楼层。未指定截止时间的会话沿用原有可见范围。该参数仅约束正文投影，SQL 视图仍依站点、可见版块与只读白名单授权。 [回顾管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 仅将 renderedPostIds 与截止日内实际缓存楼层的交集补进可引楼集合。目录命中、元数据和同步回执不能升级证据。今日续刊重读整页同样不能重新授权旧楼。参见 [VFS 回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart) 和 [驱动回放](../../apps/dejavu/test/eval_driver_test.dart)。
 
 [历史日报正文投影](../../packages/forum_store/lib/src/agent_sql_executor.dart)包含首发 gist 与破茧 angle，合稿列出各来源标题与当期编号。旧刊编号只在该期内有效，不能直接充当本轮引用。详见[存储投影](storage.md#日报多帖短报的存储投影)。
+
+### 媒体与 AI 运行数据隔离
+
+[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)禁止直接查询图片尺寸、视频元数据和 AI 中断草稿三张内部表。不增加语义视图，不向助手暴露恢复参数。[SQL 隔离回归](../../packages/forum_store/test/runtime_storage_test.dart)

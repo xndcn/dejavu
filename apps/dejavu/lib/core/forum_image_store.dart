@@ -10,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/painting.dart';
 import 'package:forum_core/forum_core.dart'
     show forumImageKey, normalizeImageUrl, ForumCancellation;
+import 'package:forum_store/forum_store.dart'
+    show DejavuDatabase, MediaCacheStore, ImageIndexRow;
 import 'package:path/path.dart' as p;
 
 import 'deferred_work.dart';
@@ -85,7 +87,17 @@ final class ImageTransfer {
       phase == ImageTransferPhase.queued || phase == ImageTransferPhase.loading;
 }
 
-typedef _UnindexedFile = ({File file, FileStat stat, String? extensionHint});
+typedef _UnindexedFile = ({File file, FileStat stat});
+
+typedef _ImageIndex = ({
+  int bytes,
+  Map<String, ForumImageInfo> dimensions,
+  Map<String, int> orders,
+  Map<String, CachedForumImage> images,
+  Set<String> originals,
+  Set<String> stale,
+  Map<String, _UnindexedFile> unindexed,
+});
 
 final class _InFlightImageTask {
   _InFlightImageTask(this.source, this.url, this.thumbnail, this.priority);
@@ -104,7 +116,7 @@ final class _InFlightImageTask {
 /// exports. Viewport demand owns only queued automatic requests.
 ///
 /// Startup never waits for the cache. [initialize] (or the first request)
-/// reads the disk index in a background isolate, and the store becomes
+/// joins the SQLite index with a background directory scan and becomes
 /// [isReady] when that read is merged:
 /// - Before then, synchronous lookups ([cached], [imageInfo], [watch]) report
 ///   nothing, and every request, registration, trim and clear waits for
@@ -124,6 +136,7 @@ final class ForumImageStore {
     this.fullConcurrency = 2,
     this.thumbnailConcurrency = 4,
     this.adoptAfter,
+    this.indexStore,
   }) : assert(fullConcurrency > 0 && thumbnailConcurrency > 0),
        _dio =
            dio ??
@@ -137,7 +150,10 @@ final class ForumImageStore {
 
   static const defaultMaxBytes = 300 * 1024 * 1024;
   static const _dimensionLimit = 2048;
-  static const _indexVersion = 2;
+  final MediaCacheStore? indexStore;
+  var _dirty = <String>{};
+  var _layoutOrders = <String, int>{};
+  var _layoutClock = 0;
 
   final Directory? directory;
   final Dio _dio;
@@ -155,15 +171,17 @@ final class ForumImageStore {
 
   final _tasks = <String, _InFlightImageTask>{};
   final _states = <String, ValueNotifier<ImageTransfer>>{};
-  final _images = <String, CachedForumImage>{};
-  final _dimensions = <String, ForumImageInfo>{};
+  var _images = <String, CachedForumImage>{};
+  var _dimensions = <String, ForumImageInfo>{};
   final _thumbs = <String, Set<String>>{};
-  final _originalKeys = <String>{};
+  var _originalKeys = <String>{};
   final _visible = <String, Set<Object>>{};
   final _gallery = <String, Set<Object>>{};
   final _providers = <String, Set<ImageProvider<Object>>>{};
   final _lastTouch = <String, DateTime>{};
-  final _unindexed = <String, _UnindexedFile>{};
+  var _unindexed = <String, _UnindexedFile>{};
+  // Includes files awaiting validation. Explicit trims still check the disk.
+  int _accountedBytes = 0;
   final _adopting = <String, Future<CachedForumImage?>>{};
   final _revision = ValueNotifier<int>(0);
   ValueListenable<int> get revision => _revision;
@@ -212,8 +230,8 @@ final class ForumImageStore {
     final key = fileKey(source.fullUrl);
     final cachedInfo = cached(source.fullUrl)?.info;
     if (cachedInfo != null) return cachedInfo;
-    final info = _dimensions.remove(key);
-    if (info != null) _dimensions[key] = info;
+    final info = _dimensions[key];
+    if (info != null) _remember(key, info);
     return info;
   }
 
@@ -235,6 +253,7 @@ final class ForumImageStore {
         _images.containsKey(key)) {
       unawaited(
         _onDisk(() async {
+          if (newOriginal) _dirty.add(key);
           await _retireThumbnails(full);
           await _writeIndex();
         }),
@@ -269,14 +288,16 @@ final class ForumImageStore {
 
   Future<void> _load() async {
     try {
-      final index = await compute(_readIndex, directory!.path);
+      final index = await _loadIndex(directory!.path, indexStore);
       if (!_closed) {
-        _dimensions.addAll(index.dimensions);
-        _images.addAll(index.images);
-        _originalKeys.addAll(index.originals);
-        for (final entry in index.unindexed) {
-          _unindexed[p.basenameWithoutExtension(entry.file.path)] = entry;
-        }
+        _dimensions = index.dimensions;
+        _layoutOrders = index.orders;
+        if (_layoutOrders.isNotEmpty) _layoutClock = _layoutOrders.values.last;
+        _dirty = index.stale;
+        _images = index.images;
+        _accountedBytes = index.bytes;
+        _originalKeys = index.originals;
+        _unindexed = index.unindexed;
       }
     } catch (error) {
       // A purged or unavailable cache starts empty.
@@ -299,7 +320,12 @@ final class ForumImageStore {
 
   /// Checks files the index does not describe, one per idle moment.
   Future<void> _adoptUnindexed() async {
-    if (_unindexed.isEmpty) return;
+    if (_unindexed.isEmpty) {
+      if (_dirty.isNotEmpty && !_clearing && !_closed) {
+        await _onDisk(_writeIndex);
+      }
+      return;
+    }
     await adoptAfter?.call();
     while (!_closed && !_clearing && _unindexed.isNotEmpty) {
       await _idle();
@@ -333,13 +359,12 @@ final class ForumImageStore {
         if (entry == null || _closed) return _images[key];
         final ForumImageInfo info;
         try {
-          info = await _describe(
-            entry.file,
-            entry.file.path,
-            extensionHint: entry.extensionHint,
-          );
+          info = await _describe(entry.file, entry.file.path);
         } catch (_) {
-          if (_unindexed.remove(key) != null) await _delete(entry.file);
+          if (_unindexed.remove(key) != null) {
+            _accountedBytes -= entry.stat.size;
+            await _delete(entry.file);
+          }
           return null;
         }
         // A trim or clear can forget the file while it is being checked.
@@ -347,6 +372,7 @@ final class ForumImageStore {
         final image = CachedForumImage(entry.file, entry.stat.size, info);
         _images[key] = image;
         _originalKeys.add(key);
+        _remember(key, info);
         final state = _states[key];
         if (state != null && state.value.phase == ImageTransferPhase.idle) {
           state.value = _ready(image);
@@ -711,7 +737,8 @@ final class ForumImageStore {
         if (thumbnailOnly && cached(task.source.fullUrl) != null) return null;
         final file = await part.rename(p.join(dir.path, '$key.image'));
         final image = CachedForumImage(file, received, info);
-        _unindexed.remove(key);
+        _accountedBytes -= _unindexed.remove(key)?.stat.size ?? 0;
+        _accountedBytes += received - (_images[key]?.bytes ?? 0);
         _images[key] = image;
         _remember(key, info);
         final fullKey = fileKey(task.source.fullUrl);
@@ -728,7 +755,7 @@ final class ForumImageStore {
     } finally {
       await _delete(part);
       _finish(task, saved);
-      if (saved != null) unawaited(enforceCap());
+      if (saved != null && _accountedBytes > maxBytes) unawaited(enforceCap());
       if (task.thumbnail) {
         _thumbRunning--;
       } else {
@@ -847,8 +874,9 @@ final class ForumImageStore {
   }
 
   void _forgetFile(String key) {
-    _images.remove(key);
-    _unindexed.remove(key);
+    _dirty.add(key);
+    _accountedBytes -= _images.remove(key)?.bytes ?? 0;
+    _accountedBytes -= _unindexed.remove(key)?.stat.size ?? 0;
     _lastTouch.remove(key);
     final cache = PaintingBinding.instance.imageCache;
     for (final provider
@@ -866,112 +894,132 @@ final class ForumImageStore {
   void _remember(String key, ForumImageInfo info) {
     _dimensions.remove(key);
     _dimensions[key] = info;
+    _layoutOrders[key] = ++_layoutClock;
+    _dirty.add(key);
     if (_dimensions.length > _dimensionLimit) {
-      _dimensions.remove(_dimensions.keys.first);
+      final oldest = _dimensions.keys.first;
+      _dimensions.remove(oldest);
+      _layoutOrders.remove(oldest);
+      _dirty.add(oldest);
     }
   }
 
+  // Serialized with file operations. Only flush touched keys, never rebuild
+  // every row when one image downloads. Failed batches can retry later.
   Future<void> _writeIndex() async {
-    final dir = directory!;
-    final part = File(p.join(dir.path, 'size-index.part'));
-    try {
-      await part.writeAsString(
-        jsonEncode({
-          'version': _indexVersion,
-          'thumbnailFiles': _images.keys
-              .where((key) => !_originalKeys.contains(key))
-              .toList(),
-          'sizes': {
-            for (final e in _dimensions.entries) e.key: _encodeInfo(e.value),
-          },
-          'files': {
-            for (final e in _images.entries) e.key: _encodeInfo(e.value.info),
-          },
-        }),
-        flush: true,
+    if (_dirty.isEmpty) return;
+    final store = indexStore;
+    final keys = _dirty.toList();
+    _dirty.clear();
+    if (store == null) return;
+    final changed = <ImageIndexRow>[];
+    final removed = <String>{};
+    for (final key in keys) {
+      final image = _images[key];
+      final info = image?.info ?? _dimensions[key];
+      if (info == null) {
+        removed.add(key);
+        continue;
+      }
+      changed.add(
+        ImageIndexRow(
+          siteId: store.siteId,
+          imageKey: key,
+          width: info.dimensions.width,
+          height: info.dimensions.height,
+          mimeExt: info.mimeExt,
+          animated: info.animated,
+          thumbnail: image != null && !_originalKeys.contains(key),
+          fileBytes: image?.bytes,
+          layoutOrder: _layoutOrders[key],
+        ),
       );
-      await part.rename(p.join(dir.path, 'size-index.json'));
-    } on FileSystemException {
-      // Files are still usable in this process if the index could not be saved.
-      await _delete(part);
+    }
+    try {
+      await store.patchImages(changed, removed);
+    } on Exception {
+      _dirty.addAll(keys);
     }
   }
 
-  // The disk index preserves image geometry even after byte eviction.
-  static List<Object> _encodeInfo(ForumImageInfo info) => [
-    info.dimensions.width,
-    info.dimensions.height,
-    info.mimeExt,
-    info.animated,
-  ];
+  // Read through the existing Drift connection on the same worker that
+  // checks the files. No full result set crosses the UI isolate twice.
+  static Future<_ImageIndex> _loadIndex(
+    String path,
+    MediaCacheStore? store,
+  ) async {
+    if (store != null) {
+      final siteId = store.siteId;
+      try {
+        return await store.db.computeWithDatabase<_ImageIndex, DejavuDatabase>(
+          connect: DejavuDatabase.new,
+          computation: (db) async {
+            final rows = await MediaCacheStore(db, siteId).images();
+            return _readIndex((path: path, rows: rows));
+          },
+        );
+      } on Exception {
+        // Even without SQLite the bytes can be verified and reused.
+      }
+    }
+    return compute(_readIndex, (path: path, rows: const <ImageIndexRow>[]));
+  }
 
-  static ({
-    Map<String, ForumImageInfo> dimensions,
-    Map<String, CachedForumImage> images,
-    Set<String> originals,
-    List<_UnindexedFile> unindexed,
-  })
-  _readIndex(String path) {
+  static _ImageIndex _readIndex(
+    ({String path, List<ImageIndexRow> rows}) input,
+  ) {
     final dimensions = <String, ForumImageInfo>{};
-    final files = <String, ForumImageInfo>{};
-    final thumbnails = <String>{};
+    final orders = <String, int>{};
     final originals = <String>{};
     final images = <String, CachedForumImage>{};
-    final unindexed = <_UnindexedFile>[];
-    var verified = false;
-
-    void readInfo(Object? raw, Map<String, ForumImageInfo> target) {
-      if (raw is! Map<String, dynamic>) return;
-      for (final MapEntry(:key, :value) in raw.entries) {
-        if (value case [
-          final int w,
-          final int h,
-          final String ext,
-          final bool animated,
-        ] when w > 0 && h > 0) {
-          target[key] = ForumImageInfo((width: w, height: h), ext, animated);
-        }
+    final stale = <String>{};
+    final files = {
+      for (final item in _diskImages(input.path))
+        p.basenameWithoutExtension(item.file.path): item,
+    };
+    final bytes = files.values.fold<int>(
+      0,
+      (sum, file) => sum + file.stat.size,
+    );
+    for (final row in input.rows) {
+      final key = row.imageKey;
+      if (row.width <= 0 || row.height <= 0 || row.mimeExt.isEmpty) {
+        stale.add(key);
+        continue;
       }
-    }
-
-    try {
-      final raw = jsonDecode(
-        File(p.join(path, 'size-index.json')).readAsStringSync(),
+      final info = ForumImageInfo(
+        (width: row.width, height: row.height),
+        row.mimeExt,
+        row.animated,
       );
-      if (raw is Map<String, dynamic>) {
-        readInfo(raw['sizes'], dimensions);
-        readInfo(raw['files'], files);
-        verified = raw['version'] == _indexVersion;
-        if (verified) {
-          if (raw['thumbnailFiles'] case final List<dynamic> keys) {
-            thumbnails.addAll(keys.whereType<String>());
-          }
+      if (row.layoutOrder case final order?) {
+        dimensions[key] = info;
+        orders[key] = order;
+        if (dimensions.length > _dimensionLimit) {
+          final oldest = dimensions.keys.first;
+          dimensions.remove(oldest);
+          orders.remove(oldest);
+          stale.add(oldest);
         }
       }
-    } on FileSystemException {
-      // The first read can precede cache creation.
-    } on FormatException {
-      // Recover files from their own headers.
-    }
-    for (final entry in _diskImages(path)) {
-      final key = p.basenameWithoutExtension(entry.file.path);
-      final info = files[key];
-      if (!verified || info == null) {
-        unindexed.add((
-          file: entry.file,
-          stat: entry.stat,
-          extensionHint: info?.mimeExt,
-        ));
-      } else {
-        images[key] = CachedForumImage(entry.file, entry.stat.size, info);
-        if (!thumbnails.contains(key)) originals.add(key);
+      if (row.fileBytes == null) continue;
+      final item = files[key];
+      if (item == null || item.stat.size != row.fileBytes) {
+        stale.add(key);
+        continue;
       }
+      files.remove(key);
+      images[key] = CachedForumImage(item.file, item.stat.size, info);
+      if (!row.thumbnail) originals.add(key);
     }
     return (
+      bytes: bytes,
       dimensions: dimensions,
+      orders: orders,
       images: images,
       originals: originals,
-      unindexed: unindexed,
+      stale: stale,
+      unindexed: files,
     );
   }
 
@@ -992,14 +1040,18 @@ final class ForumImageStore {
         while (_trimRequested && !_clearing && !_closed) {
           _trimRequested = false;
           await _onDisk(() async {
-            final removed = await compute(_trimFiles, (
+            final (:removed, :bytes) = await compute(_trimFiles, (
               path: dir.path,
               limit: maxBytes,
             ));
             for (final key in removed) {
               _forgetFile(key);
             }
-            if (removed.isNotEmpty) _revision.value++;
+            _accountedBytes = bytes;
+            if (removed.isNotEmpty) {
+              await _writeIndex();
+              _revision.value++;
+            }
           });
         }
       } finally {
@@ -1028,14 +1080,39 @@ final class ForumImageStore {
       }
       await Future.wait(tasks.map((task) => task.result.future));
       await _onDisk(() async {
-        await compute(_clearFiles, dir.path);
+        // Files without index rows are recoverable on the next startup.
+        // If SQLite refuses the clear, leave both disk and memory untouched.
+        await indexStore?.clearImages();
+        try {
+          await compute(_clearFiles, dir.path);
+        } on FileSystemException {
+          // Only some deletes may have succeeded. Reindex survivors.
+          final files = await compute(_diskImages, dir.path);
+          final remaining = {
+            for (final item in files)
+              p.basenameWithoutExtension(item.file.path),
+          };
+          for (final key in {
+            ..._images.keys,
+            ..._unindexed.keys,
+          }.difference(remaining)) {
+            _forgetFile(key);
+          }
+          _dirty.addAll(_images.keys);
+          _dirty.addAll(_dimensions.keys);
+          await _writeIndex();
+          rethrow;
+        }
         for (final key in _images.keys.toList()) {
           _forgetFile(key);
         }
         _dimensions.clear();
+        _layoutOrders.clear();
+        _dirty.clear();
         _unindexed.clear();
         _thumbs.clear();
         _originalKeys.clear();
+        _accountedBytes = 0;
         for (final state in _states.values) {
           state.value = const ImageTransfer(ImageTransferPhase.idle);
         }
@@ -1063,6 +1140,7 @@ final class ForumImageStore {
     final key = p.basenameWithoutExtension(image.file.path);
     if (!identical(_images[key], image)) return;
     await _removeCached(key);
+    await _writeIndex();
     _revision.value++;
   });
 
@@ -1083,7 +1161,7 @@ final class ForumImageStore {
     }
   }
 
-  static List<({File file, FileStat stat})> _diskImages(String path) {
+  static List<_UnindexedFile> _diskImages(String path) {
     try {
       return Directory(path)
           .listSync(followLinks: false)
@@ -1105,7 +1183,9 @@ final class ForumImageStore {
     );
   }
 
-  static List<String> _trimFiles(({String path, int limit}) args) {
+  static ({List<String> removed, int bytes}) _trimFiles(
+    ({String path, int limit}) args,
+  ) {
     final files = _diskImages(args.path)
       ..sort((a, b) => a.stat.modified.compareTo(b.stat.modified));
     var bytes = files.fold(0, (sum, entry) => sum + entry.stat.size);
@@ -1120,16 +1200,14 @@ final class ForumImageStore {
         continue;
       }
     }
-    return removed;
+    return (removed: removed, bytes: bytes);
   }
 
   static void _clearFiles(String path) {
     final dir = Directory(path);
     if (!dir.existsSync()) return;
     for (final file in dir.listSync(followLinks: false).whereType<File>()) {
-      if (file.path.endsWith('.image') ||
-          file.path.endsWith('.part') ||
-          p.basename(file.path) == 'size-index.json') {
+      if (file.path.endsWith('.image') || file.path.endsWith('.part')) {
         try {
           file.deleteSync();
         } on PathNotFoundException {
@@ -1139,18 +1217,14 @@ final class ForumImageStore {
     }
   }
 
-  static Future<ForumImageInfo> _describe(
-    File file,
-    String url, {
-    String? extensionHint,
-  }) async {
+  static Future<ForumImageInfo> _describe(File file, String url) async {
     final headerFile = await file.open();
     final Uint8List header;
     final String ext;
     try {
       header = await headerFile.read(32);
       final format = _magicImageExtension(header);
-      ext = format ?? extensionHint ?? _extensionFromUrl(url);
+      ext = format ?? _extensionFromUrl(url);
       if (format == 'png') await _validatePng(headerFile);
       if (format == 'webp') {
         final length = ByteData.sublistView(

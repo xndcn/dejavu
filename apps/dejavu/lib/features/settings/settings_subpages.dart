@@ -1487,18 +1487,19 @@ class _StorageAccountSettingsPanelState
   Future<void> _clearImageCache() async {
     if (!await confirmDebug(context, '清空图片缓存') || !mounted) return;
     setState(() => _clearingImages = true);
-    var failed = false;
+    var cleared = false;
     try {
       await _images.clearAll();
+      cleared = true;
       await _readImageStats();
-    } on FileSystemException {
-      failed = true;
+    } on Exception {
+      // A database error can also prevent clearing the cache.
     } finally {
       if (mounted) {
         setState(() {
           _clearingImages = false;
-          _noticeFailed = failed;
-          _notice = failed ? '图片缓存清理失败' : '已清空图片缓存';
+          _noticeFailed = !cleared;
+          _notice = cleared ? '已清空图片缓存' : '图片缓存清理失败，请重试';
         });
       }
     }

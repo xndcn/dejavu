@@ -26,6 +26,7 @@
 [视频分享样本](../../packages/discuz7_adapter/test/fixtures/d-video-shares.html)（20 楼 GBK 节选）在 [脱敏工具](../../tool/scrub_fixture.dart) 登记。该 GBK 样本由多个帖子的局部 DOM 组合，原链接标识和分享尾码均替换，离线测试禁止跟随短链。应用组合根（`apps/dejavu`）通过 `video_player` + `fvp`（libmdk）提供 Android 与 Linux 双端应用内视频与直播流播放；纯 Dart 核心包继续保持零 Flutter 依赖。
 
 ## 约束
+- **数据库优先。** 论坛业务记录、索引、元数据、可恢复的任务状态和目录缓存优先通过 `forum_store` 写入 SQLite。需要单独存文件时，须在动手前说明原因、路径和清理策略，并取得开发者明确确认。结构化载荷可以使用表内 JSON 列。具体边界见[存储规范](storage.md#持久化边界)。
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。
 - 仓库 [`.gitignore`](../../.gitignore) 严格忽略签名密钥、口令文件、age 私钥、Dart 符号、 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。
 
@@ -46,7 +47,7 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 
 [阅读判定](../../packages/forum_core/lib/src/read_origin.dart)位于纯 Dart 核心，Drift 保留逐日证据，UI 只接收判定和语义色。[迁移](storage.md#schema-v26--日报阅读与撤销)[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
 
-[按需价格目录](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 在纯 Dart 包中通过 http、crypto 与 archive 读取受限大小的数据包。Flutter 端只消费精简结果。应用的 http 开发依赖用于[双端走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart)注入可控的主源故障。
+[按需价格目录](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 在纯 Dart 包中通过 http、crypto 与 archive 读取受限大小的数据包。[应用侧](../../apps/dejavu/lib/core/model_price_catalog_file.dart)保存精简的公共 JSON，AI 核心预算和用量统计只接收已保存的模型单价。应用的 http 开发依赖用于[双端走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart)注入可控的主源故障。
 
 日报多帖短报的合成材料由[评测驱动](../../tool/eval_driver.dart)在内存生成。[程序判分](../../tool/eval_checks.dart)核对实际归档的来源和引楼，独立判定首发、破茧和禁止误拼。参见[评测说明](ai-evals.md#首发与破茧多帖评测)。
 

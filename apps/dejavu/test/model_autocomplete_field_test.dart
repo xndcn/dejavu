@@ -247,13 +247,33 @@ void main() {
       expect(find.text(r'$3.00 / $15.00'), findsNothing);
       expect(dot('native'), t.semanticPositive);
       expect(dot('locked'), t.accentPrimary);
+      Future<void> waitForPreview() async {
+        // File I/O and the decoding isolate need real time between fake frames.
+        for (
+          var i = 0;
+          i < 200 && find.text(r'$3.00 / $15.00').evaluate().isEmpty;
+          i++
+        ) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        await tester.pumpAndSettle();
+      }
+
       await tester.tap(find.text('更新价格目录'), kind: PointerDeviceKind.mouse);
-      await tester.pumpAndSettle();
+      await waitForPreview();
       expect(tester.takeException(), isNull);
       expect(ModelAutocompleteField.hasActivePopover, isTrue);
       expect(count, 1);
       expect(find.text(r'$3.00 / $15.00'), findsOneWidget);
       expect(dot('sample'), t.accentAi);
+      expect(c.read(appSettingsProvider).pricingFor(url, 'sample'), isNull);
+      expect(
+        c.read(appSettingsProvider).toBudgetConfig().priceFor(url, 'sample'),
+        isNull,
+      );
       expect(find.byKey(const ValueKey('price_dot_missing')), findsNothing);
       expect(find.textContaining('未知'), findsNothing);
       expect(c.read(appSettingsProvider).modelsDevSyncedAtMs, isNotNull);
@@ -262,7 +282,7 @@ void main() {
       tester.view.physicalSize = const Size(320, 740);
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings_model_dropdown')));
-      await tester.pumpAndSettle();
+      await waitForPreview();
       expect(
         find.byKey(const Key('settings_model_mobile_sheet')),
         findsOneWidget,
@@ -745,7 +765,7 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         // Save baseUrl into settings so remount starts on same URL.
-        await container
+        final saving = container
             .read(appSettingsProvider.notifier)
             .saveLlmConfig(
               aiEnabled: true,
@@ -761,6 +781,20 @@ void main() {
               outputPricePerMillion: 0,
               apiKey: 'sk-test',
             );
+        var done = false;
+        unawaited(
+          saving.whenComplete(() {
+            done = true;
+          }),
+        );
+        for (var i = 0; i < 100 && !done; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        expect(done, isTrue);
+        expect(await saving, isTrue);
         await pumpSettings();
         expect(fetchCount, 1);
         expect(

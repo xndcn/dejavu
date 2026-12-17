@@ -4,11 +4,13 @@ import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:forum_core/forum_core.dart';
+
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'model_price_catalog_file.dart';
 import 'network_policy_monitor.dart';
 
 enum SecretFallbackMode { secure, memoryOnly, file0600 }
@@ -142,6 +144,8 @@ extension MonthlyBudgetPresets on PricingCurrency {
   };
 }
 
+typedef CatalogStamp = ({int syncedAtMs, int? snapshotAtMs});
+
 class AppSettings {
   static const defaultReasoningEffort = LlmReasoningEffort.medium;
   static const defaultDailyTokens = 300000;
@@ -190,7 +194,7 @@ class AppSettings {
     double? monthlyCostLimit,
     this.modelPricingOverrides = const {},
     this.endpointPricing = const {},
-    this.modelsDevCatalogCache,
+    this.catalogStamp,
     this.legacyUntilMs,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
@@ -270,7 +274,7 @@ class AppSettings {
 
   final Map<String, ModelPricing> modelPricingOverrides;
   final Map<String, ModelPricing> endpointPricing;
-  final ModelsDevCatalog? modelsDevCatalogCache;
+  final CatalogStamp? catalogStamp;
   final int? legacyUntilMs;
   final double? inputPricePerMillion;
   final double? outputPricePerMillion;
@@ -320,7 +324,7 @@ class AppSettings {
     return List<Board>.unmodifiable(roots);
   }
 
-  int? get modelsDevSyncedAtMs => modelsDevCatalogCache?.syncedAtMs;
+  int? get modelsDevSyncedAtMs => catalogStamp?.syncedAtMs;
 
   String get ledgerProviderId {
     if (llmPresetId == 'ollama') return 'ollama';
@@ -337,13 +341,7 @@ class AppSettings {
       return ModelPricing.localFree;
     }
     final key = modelPricingKey(endpoint, model);
-    return modelPricingOverrides[key] ??
-        endpointPricing[key] ??
-        modelsDevCatalogCache?.match(
-          baseUrl: endpoint,
-          providerId: providerId,
-          modelId: model,
-        );
+    return modelPricingOverrides[key] ?? endpointPricing[key];
   }
 
   ModelPricing? get activeModelPricing =>
@@ -374,7 +372,6 @@ class AppSettings {
       ledgerProvider: ledgerProviderId,
       activeModelPricing: active,
       pricingByModel: prices,
-      catalog: modelsDevCatalogCache,
       legacyUntilMs: legacyUntilMs,
       guardrailMode: budgetGuardrailMode,
       dailyCostLimit: dailyCostLimit,
@@ -433,7 +430,7 @@ class AppSettings {
     double? monthlyCostLimit,
     Map<String, ModelPricing>? modelPricingOverrides,
     Map<String, ModelPricing>? endpointPricing,
-    ModelsDevCatalog? modelsDevCatalogCache,
+    CatalogStamp? catalogStamp,
     int? legacyUntilMs,
     double? inputPricePerMillion,
     bool clearInputPrice = false,
@@ -497,8 +494,7 @@ class AppSettings {
       modelPricingOverrides:
           modelPricingOverrides ?? this.modelPricingOverrides,
       endpointPricing: endpointPricing ?? this.endpointPricing,
-      modelsDevCatalogCache:
-          modelsDevCatalogCache ?? this.modelsDevCatalogCache,
+      catalogStamp: catalogStamp ?? this.catalogStamp,
       legacyUntilMs: legacyUntilMs ?? this.legacyUntilMs,
       inputPricePerMillion: clearInputPrice
           ? null
@@ -535,6 +531,10 @@ class AppSettingsController extends Notifier<AppSettings> {
 
   final SharedPreferences prefs;
   final String? supportDirPath;
+  late final _catalogFile = supportDirPath == null || supportDirPath!.isEmpty
+      ? null
+      : ModelPriceCatalogFile(supportDirPath!);
+  Future<void> _pendingPrices = Future.value();
   final SecretStore _initialSecretStore;
   final DateTime Function() _clock;
   SecretStore _secretStore;
@@ -766,34 +766,132 @@ class AppSettingsController extends Notifier<AppSettings> {
     return prices;
   }
 
-  ModelsDevCatalog? _readCatalog() {
-    final data = prefs.getString('modelsDevCatalogCache');
-    final time = prefs.getInt('modelsDevSyncedAtMs');
-    if (data == null) return null;
-    try {
-      final payload = jsonDecode(data) as Map<String, dynamic>;
-      final stamp = payload['syncedAtMs'] as int? ?? time;
-      if (stamp == null) return null;
-      return ModelsDevCatalog.fromCache(payload, stamp);
-    } catch (_) {
-      return null;
+  // Keep just the date label available in the budget editor. Neither startup
+  // nor reading the ledger requires the catalog file.
+  CatalogStamp? _readCatalogStamp() {
+    final dates = prefs.getStringList('priceCatalogDates');
+    if (dates == null || dates.isEmpty) return null;
+    final time = int.tryParse(dates.first);
+    if (time == null) return null;
+    return (
+      syncedAtMs: time,
+      snapshotAtMs: dates.length > 1 ? int.tryParse(dates[1]) : null,
+    );
+  }
+
+  Future<ModelsDevCatalog?> readPriceCatalog() async => _catalogFile?.read();
+
+  // Serialize changes to the same saved quotes. Never let a slow file read
+  // publish an older model or overwrite a manual edit.
+  Future<T> _withPriceWrite<T>(Future<T> Function() change) {
+    final result = _pendingPrices.then((_) => change());
+    _pendingPrices = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  String? _providerFor(String endpoint) {
+    if (normalizePricingEndpoint(state.llmBaseUrl) == endpoint) {
+      return state.llmPresetId;
+    }
+    return LlmEndpointPreset.all
+        .where(
+          (p) =>
+              p.baseUrl.isNotEmpty &&
+              normalizePricingEndpoint(p.baseUrl) == endpoint,
+        )
+        .firstOrNull
+        ?.id;
+  }
+
+  Future<void> _savePrices(Map<String, ModelPricing> prices) async {
+    if (!await prefs.setString('modelPricingOverrides', jsonEncode(prices))) {
+      throw const LlmOtherException('模型单价保存失败');
     }
   }
 
-  Future<void> saveCatalog(ModelsDevCatalog catalog) async {
-    final raw = jsonEncode(catalog.toCache());
-    // The payload includes its timestamp. Older clients read the second key.
-    if (!await prefs.setString('modelsDevCatalogCache', raw)) {
+  Map<String, ModelPricing> _refreshCatalogPrices(ModelsDevCatalog catalog) {
+    final prices = {...state.modelPricingOverrides};
+    final keys = {
+      for (final e in prices.entries)
+        if (e.value.source == ModelPricingSource.modelsDev && !e.value.locked)
+          e.key,
+      if (state.llmBaseUrl.trim().isNotEmpty &&
+          state.llmModel.trim().isNotEmpty)
+        modelPricingKey(state.llmBaseUrl, state.llmModel),
+    };
+    for (final key in keys) {
+      final old = prices[key];
+      if (old != null &&
+          (old.locked || old.source != ModelPricingSource.modelsDev)) {
+        continue;
+      }
+      if (state.endpointPricing.containsKey(key)) continue;
+      final split = key.indexOf('|');
+      if (split < 1) continue;
+      final endpoint = key.substring(0, split);
+      final provider = _providerFor(endpoint);
+      if (isLocalFreeEndpoint(endpoint, providerId: provider)) continue;
+      final price = catalog.match(
+        baseUrl: endpoint,
+        providerId: provider,
+        modelId: key.substring(split + 1),
+      );
+      // Missing or ambiguous matches never erase an existing quote.
+      if (price != null) prices[key] = price;
+    }
+    return prices;
+  }
+
+  Future<void> saveCatalog(
+    ModelsDevCatalog catalog, {
+    LlmCancelToken? cancelToken,
+  }) => _withPriceWrite(() async {
+    final file = _catalogFile;
+    if (file == null) throw const LlmOtherException('价格目录存储不可用');
+    final old = state.modelPricingOverrides;
+    Map<String, ModelPricing>? changed;
+    try {
+      await file.replace(
+        catalog,
+        cancelToken: cancelToken,
+        beforeCommit: (prepared) async {
+          final prices = _refreshCatalogPrices(prepared);
+          changed = prices;
+          await _savePrices(prices);
+        },
+      );
+    } catch (error) {
+      if (changed != null) await _savePrices(old);
+      if (error is LlmCancelledException) rethrow;
       throw const LlmOtherException('价格目录保存失败');
     }
-    if (ref.mounted) state = state.copyWith(modelsDevCatalogCache: catalog);
-    await prefs.setInt('modelsDevSyncedAtMs', catalog.syncedAtMs);
-  }
+    final stamp = (
+      syncedAtMs: catalog.syncedAtMs,
+      snapshotAtMs: catalog.snapshotAtMs,
+    );
+    if (ref.mounted) {
+      state = state.copyWith(
+        modelPricingOverrides: changed,
+        catalogStamp: stamp,
+      );
+    }
+    try {
+      await prefs.setStringList('priceCatalogDates', [
+        '${stamp.syncedAtMs}',
+        if (stamp.snapshotAtMs != null) '${stamp.snapshotAtMs}',
+      ]);
+    } on Exception {
+      // The display label is optional. The catalog and prices already committed.
+    }
+  });
 
   Future<void> saveEndpointPrices(
     String baseUrl,
     Map<String, ModelPricing> entries,
-  ) async {
+  ) => _withPriceWrite(() async {
     if (entries.isEmpty) return;
     // Store a second quote only while a lock hides the native price.
     final native = {...state.endpointPricing};
@@ -814,13 +912,13 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.setString('endpointPricing', jsonEncode(native)),
       prefs.setString('modelPricingOverrides', jsonEncode(prices)),
     ]);
-  }
+  });
 
   Future<void> setModelPricing(
     String endpoint,
     String model,
     ModelPricing? price,
-  ) async {
+  ) => _withPriceWrite(() async {
     if (model.trim().isEmpty || endpoint.trim().isEmpty) return;
     final key = modelPricingKey(endpoint, model);
     final prices = {...state.modelPricingOverrides};
@@ -828,7 +926,18 @@ class AppSettingsController extends Notifier<AppSettings> {
     final old = prices[key];
     if (price == null) {
       prices.remove(key);
-      if (native.containsKey(key)) prices[key] = native.remove(key)!;
+      final provider = _providerFor(normalizePricingEndpoint(endpoint));
+      final nativePrice = native.remove(key);
+      if (nativePrice != null) {
+        prices[key] = nativePrice;
+      } else if (!isLocalFreeEndpoint(endpoint, providerId: provider)) {
+        final price = (await readPriceCatalog())?.match(
+          baseUrl: endpoint,
+          providerId: provider,
+          modelId: model,
+        );
+        if (price != null) prices[key] = price;
+      }
     } else {
       if (old?.source == ModelPricingSource.endpointNative) native[key] = old!;
       prices[key] = price.withLock();
@@ -841,7 +950,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       prefs.setString('modelPricingOverrides', jsonEncode(prices)),
       prefs.setString('endpointPricing', jsonEncode(native)),
     ]);
-  }
+  });
 
   Future<void> setGuardrails({
     BudgetGuardrailMode? mode,
@@ -966,7 +1075,7 @@ class AppSettingsController extends Notifier<AppSettings> {
       legacyUntilMs: cutoff,
       modelPricingOverrides: prices,
       endpointPricing: _readPrices('endpointPricing'),
-      modelsDevCatalogCache: _readCatalog(),
+      catalogStamp: _readCatalogStamp(),
       budgetGuardrailMode: switch (prefs.getString('budgetGuardrailMode')) {
         'cost' => BudgetGuardrailMode.cost,
         'tokens' => BudgetGuardrailMode.tokens,
@@ -1336,11 +1445,35 @@ class AppSettingsController extends Notifier<AppSettings> {
     String? lastExternalAiPackage,
     String? lastExternalAiName,
     String? apiKey,
-  }) async {
+  }) => _withPriceWrite(() async {
     final window = contextWindow.clamp(4000, 1000000);
     final trimmedUrl = baseUrl.trim();
     final trimmedModel = model.trim();
+    Map<String, ModelPricing>? newPrices;
+    final changedModel =
+        state.llmPresetId != presetId ||
+        modelPricingKey(state.llmBaseUrl, state.llmModel) !=
+            modelPricingKey(trimmedUrl, trimmedModel);
+    if (changedModel &&
+        trimmedUrl.isNotEmpty &&
+        trimmedModel.isNotEmpty &&
+        state.pricingFor(trimmedUrl, trimmedModel, providerId: presetId) ==
+            null) {
+      final price = (await readPriceCatalog())?.match(
+        baseUrl: trimmedUrl,
+        providerId: presetId,
+        modelId: trimmedModel,
+      );
+      if (price != null) {
+        newPrices = {
+          ...state.modelPricingOverrides,
+          modelPricingKey(trimmedUrl, trimmedModel): price,
+        };
+        await _savePrices(newPrices);
+      }
+    }
     final next = state.copyWith(
+      modelPricingOverrides: newPrices,
       aiEnabled: aiEnabled,
       threadSummaryEnabled: threadSummaryEnabled,
       llmPresetId: presetId,
@@ -1408,5 +1541,5 @@ class AppSettingsController extends Notifier<AppSettings> {
       }
     }
     return true;
-  }
+  });
 }

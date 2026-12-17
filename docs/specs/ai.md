@@ -28,10 +28,10 @@
 | 端点元数据、价格对象、目录匹配、双向互译 | [OpenAiCompatibleProvider](../../packages/ai_core/lib/src/openai_compatible_provider.dart)、[model_pricing.dart](../../packages/ai_core/lib/src/model_pricing.dart) | [价格与目录](../../packages/ai_core/test/model_pricing_test.dart) |
 | 同币种预算、兼容旧记录、独立聚合 | [AiBudgetConfig、AiBudgetGuardrailChecker](../../packages/ai_core/lib/src/stores.dart)、[UsageAnalyticsAggregator](../../packages/ai_core/lib/src/usage_analytics.dart) | [窗口与币种](../../packages/ai_core/test/usage_analytics_test.dart)、[护栏](../../packages/ai_core/test/model_pricing_test.dart) |
 
-**报价来源。** 无内置价格快照。localhost、127.0.0.1、IPv6 回环及 Ollama 预设按零价处理。云端按锁定报价、端点原价、手动同步的目录依次解析，未命中保持未知。单价获取不使用网页检索或大模型。
+**报价来源。** 无内置价格快照。localhost、127.0.0.1、IPv6 回环及 Ollama 预设按零价处理。保存单价时依次优先使用手动锁定价、端点原价和离线目录报价。未命中保持未知。AI 请求、预算、用量聚合和导出只消费已保存的端点与模型报价，保留历史费用回退规则。单价获取不使用网页检索或大模型。
 
 - L1 仅在拉取模型时从同一个 GET 的原始 data 读取 id、context_length 和 pricing。prompt、input_cache_read、completion 为 USD 每 Token 单价，乘一百万。缺输入或输出、负值、非有限数不作为有效报价。旧 listModels 投影为 ID 列表。
-- L2 仅在点击“更新价格目录”时由 [ModelsDevPricingClient](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 请求 https://models.dev/api.json。主源失败时按下述规则回退。独立 Isolate 解码，保留提供方、端点主机、模型 ID、USD 每百万输入、缓存读取、输出和上下文。按端点或提供方匹配，先精确 ID，再去日期、去厂商前缀、尝试别名。跨提供方的模糊结果有歧义时不猜。失败或取消保留上次可用目录。
+- L2 仅在点击“更新价格目录”时由 [ModelsDevPricingClient](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 请求 https://models.dev/api.json。主源失败时按下述规则回退。独立 Isolate 解码，保留提供方、端点主机、模型 ID、USD 每百万输入、缓存读取、输出和上下文。按端点或提供方匹配，先精确 ID，再去日期、去厂商前缀、尝试别名。跨提供方的模糊结果有歧义时不猜。通过 [ModelPriceCatalogFile](../../apps/dejavu/lib/core/model_price_catalog_file.dart) 原子替换应用支持目录下的 JSON。刷新时更新当前缺价模型和已保存的目录来源单价，缺项或歧义保留原报价。完整目录不传给 `AiBudgetConfig`。
 
 手动修改单价或币种即锁定。重置恢复最近的端点报价，缺失时回退目录。没有倍率、缓存写入或缓存输出计价。旧版已采纳的 aiVerified 报价保留原生币种、三项单价、来源与锁定状态。AiFeature.priceLookup 仅用于识别历史账本和 CSV 的功能名，保留原有费用归属。
 
