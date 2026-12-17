@@ -1168,6 +1168,46 @@ void main() {
     );
 
     testWidgets(
+      'scaled thread floor chips leave room for the title within the parent',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: MediaQuery(
+                data: const MediaQueryData(
+                  size: Size(320, 720),
+                  textScaler: TextScaler.linear(1.5),
+                ),
+                child: SizedBox(
+                  width: 248,
+                  child: Align(
+                    alignment: Alignment.topLeft,
+                    child: AiCitationChip(
+                      label: '[T2#101]',
+                      code: '¶ T2#101',
+                      voice: EditorialCitationVoice.thread,
+                      contextLabel: '另一台路由器的铭牌',
+                      onTap: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.getSize(find.text('另一台路由器的铭牌')).width, greaterThan(48));
+        expect(
+          tester.getSize(find.byType(AiCitationChip)).width,
+          lessThanOrEqualTo(248),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'Semantic AiCitationChip, desktop EditorialCitationPopover hover, and mobile EditorialCitationEvidenceSheet pager',
       (tester) async {
         var primaryTapped = false;

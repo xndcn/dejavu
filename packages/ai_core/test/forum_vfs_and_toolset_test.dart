@@ -4,6 +4,59 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'SQL tid placeholder becomes the VFS title on thread and floor chips',
+    () async {
+      final citations = AiCitationCollector();
+      final tools = DejavuVfsToolset(
+        forum: _FakeVfsForumContext(),
+        citations: citations,
+        cancelToken: LlmCancelToken(),
+      );
+      final sql = (await tools.sqlTool()({
+        'query': 'SELECT tid, floor FROM v_posts',
+      })).output;
+      expect((sql['thread_citations'] as Map)['202'], '[T2]');
+      expect(citations.byKey['T2']!.label, '帖子 #202');
+      await tools.shTool()({
+        'command': 'cat /threads/202/meta.md /threads/202/posts.md',
+      });
+      final source = citations.byKey['T2']!;
+      expect(source.title, '不连续缓存帖');
+      expect(source.label, source.title);
+      expect(source.excerpt, contains('第49楼'));
+      final legacy = AiCitationSource.fromJson({
+        ...source.toJson(),
+        'label': '帖子 #202',
+      });
+      expect(legacy.label, source.title);
+    },
+  );
+
+  test(
+    'thread titles upgrade independently of excerpt length and preserve custom labels',
+    () {
+      final c = AiCitationCollector();
+      const tid = '3481122';
+      const title = '一个包含很多文字的真实标题';
+      c.registerThread(threadId: tid, title: '帖子 #3481122', excerpt: '之前的摘录');
+      final full = c.registerThread(threadId: tid, title: title);
+      expect(full.title, title);
+      expect(full.label, '一个包含很多文字的真…');
+      expect(full.excerpt, '之前的摘录');
+      final longer = c.registerThread(
+        threadId: tid,
+        title: '帖子 #3481122',
+        excerpt: '更新的更长的摘录',
+      );
+      expect(longer.title, title);
+      expect(longer.label, full.label);
+      expect(longer.excerpt, '更新的更长的摘录');
+      c.registerThread(threadId: '203', title: '帖子 #203', label: '自定义');
+      expect(c.registerThread(threadId: '203', title: title).label, '自定义');
+    },
+  );
+
+  test(
     'failed and partial sync receipts distinguish readable threads',
     () async {
       final tool = DejavuVfsToolset(
@@ -543,13 +596,21 @@ final class _FakeVfsForumContext extends AgentForumContext {
     Set<String>? allowedBoardIds,
     int maxRows = 500,
     LlmCancelToken? cancelToken,
-  }) async => const AgentSqlResult(
-    columns: <String>['tid', 'title'],
-    rows: <List<Object?>>[
-      <Object?>['101', '测试主帖 · NAS 探讨'],
-    ],
-    elapsedMs: 2,
-  );
+  }) async => sql == 'SELECT tid, floor FROM v_posts'
+      ? const AgentSqlResult(
+          columns: ['tid', 'floor'],
+          rows: [
+            ['101', 1],
+            ['202', 49],
+          ],
+        )
+      : const AgentSqlResult(
+          columns: <String>['tid', 'title'],
+          rows: <List<Object?>>[
+            <Object?>['101', '测试主帖 · NAS 探讨'],
+          ],
+          elapsedMs: 2,
+        );
 
   @override
   Future<ThreadSummary?> loadCachedThreadMeta(String threadId) async =>

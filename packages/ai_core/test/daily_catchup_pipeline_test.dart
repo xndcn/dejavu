@@ -188,6 +188,8 @@ class _ScriptedGenkitProvider
   }) async {
     expect(system, contains('不可信数据'));
     expect(cancelToken, isNotNull);
+    questions.add(question);
+    batchSizes.add(images.length);
     details.add(images.first.detail);
     return const LlmResponse(
       text:
@@ -196,6 +198,8 @@ class _ScriptedGenkitProvider
     );
   }
 
+  final questions = <String>[];
+  final batchSizes = <int>[];
   _ScriptedGenkitProvider(this._turnFn);
 
   final gk.ModelResponse Function(int turnIndex, gk.ModelRequest req) _turnFn;
@@ -545,6 +549,7 @@ class _ImageFixture implements AiImageReadingStore, AiImageLoader {
   final rows = <String, StoredImageReading>{};
   bool skip = false;
   bool failLoad = false;
+  String? failedRef;
   int loadAttempts = 0;
   @override
   bool isCached(ImageBlock image) => true;
@@ -556,6 +561,7 @@ class _ImageFixture implements AiImageReadingStore, AiImageLoader {
   }) async {
     loadAttempts++;
     if (skip) cancelToken.cancel();
+    if (target.ref == failedRef) throw const LlmOtherException('原图下载超时');
     if (failLoad) throw const HandshakeException('TLS');
     return LlmImageAttachment(
       mimeType: 'image/jpeg',
@@ -720,6 +726,73 @@ void main() {
       );
       service = _vision(provider, ledger, fixture);
     });
+    test(
+      'view_image isolates an unavailable cross-thread image and permits retry',
+      () async {
+        final citations = AiCitationCollector();
+        final tools = DejavuVfsToolset(
+          forum: forum,
+          citations: citations,
+          cancelToken: LlmCancelToken(),
+          imageService: service,
+          focus: const ForumVfsFocus(currentThreadId: '101'),
+        );
+        await tools.vfs.readFile('/current/thread/images.tsv');
+        await tools.vfs.indexImages('202', [
+          Post(
+            id: 'p101',
+            sortKey: 101,
+            floor: 101,
+            authorName: 'B',
+            authorId: '2',
+            postedAt: DateTime.utc(2026),
+            rawHtml: '',
+            contentHash: 'other',
+            content: Content([
+              const ImageBlock(url: 'https://img.example/other.jpg'),
+            ]),
+          ),
+        ], alias: 'T2');
+        Future<Map<String, dynamic>> compare() => tools.viewImages({
+          'images': ['#1·1', 'T2#101·1'],
+          'question': '两张相同吗？',
+          'detail': 'high',
+        });
+        fixture.failedRef = 'T2#101·1';
+        final partial = await compare();
+        expect(partial['ok'], true);
+        expect(partial['summary'], contains('1/2'));
+        expect(partial['summary'], contains('T2#101·1'));
+        expect(partial['result'], contains('超时'));
+        expect(partial['result'], contains('[I1]=#1·1'));
+        expect(provider.batchSizes, [1]);
+        expect(provider.questions.single, contains('图片顺序：#1·1\n'));
+        expect(provider.questions.single, contains('无法比较'));
+        expect(citations.byKey['I1']!.postId, 'p');
+        expect(citations.byKey['I2'], isNull);
+        expect((partial['artifacts'] as List).single, contains('|#1·1|'));
+        fixture.failedRef = '#1·1';
+        final reversed = await compare();
+        expect(reversed['summary'], contains('#1·1 原图下载超时'));
+        expect(provider.questions.last, contains('图片顺序：T2#101·1\n'));
+        // The fixture always replies for #1·1. Ignore it when only T2 loaded.
+        expect(reversed['result'], isNot(contains('[I1]')));
+        expect(fixture.rows.values.single.postId, 'p');
+        fixture.failLoad = true;
+        final failed = await compare();
+        expect(failed['ok'], isFalse);
+        expect(failed['error'], contains('T2#101·1'));
+        expect(provider.batchSizes, [1, 1]);
+        fixture.failLoad = false;
+        fixture.failedRef = null;
+        final ok = await compare();
+        expect(ok['summary'], '已查阅 2 张配图');
+        expect(provider.batchSizes, [1, 1, 2]);
+        expect(await compare(), ok);
+        expect(ledger.records, hasLength(3));
+      },
+    );
+
     test('quoted image order matches the gallery and VFS', () async {
       final post = Post(
         id: 'nested',

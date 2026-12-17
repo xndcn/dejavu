@@ -38,7 +38,11 @@ abstract interface class AiImageLoader {
   });
 }
 
-typedef ImageInspection = ({String answer, List<StoredImageReading> readings});
+typedef ImageInspection = ({
+  String answer,
+  List<StoredImageReading> readings,
+  List<String> failures,
+});
 
 final class ImageReadingService {
   const ImageReadingService({
@@ -108,14 +112,14 @@ final class ImageReadingService {
 
   Future<ImageInspection> inspect(
     String siteId,
-    List<AiImageTarget> targets,
+    List<AiImageTarget> requested,
     String question, {
     required LlmImageDetail detail,
     required LlmCancelToken cancelToken,
     bool manual = false,
     ProgressCallback? onProgress,
     AiRunTraceController? trace,
-    void Function(List<LlmImageAttachment>)? onPrepared,
+    void Function(Map<AiImageTarget, LlmImageAttachment>)? onPrepared,
   }) async {
     cancelToken.check();
     final provider = request.provider;
@@ -124,7 +128,8 @@ final class ImageReadingService {
       throw const LlmVisionUnsupportedException();
     }
     await request.checkBudget(request.clock().toUtc());
-    final attachments = <LlmImageAttachment>[];
+    final prepared = <AiImageTarget, LlmImageAttachment>{};
+    final failures = <String>[];
     onProgress?.call(
       const AiStageProgress(
         stepIndex: 1,
@@ -134,14 +139,34 @@ final class ImageReadingService {
         detail: '读取缓存与安全缩放',
       ),
     );
-    for (final target in targets) {
+    for (final target in requested) {
       cancelToken.check();
-      attachments.add(
-        await loader.load(target, detail: detail, cancelToken: cancelToken),
-      );
+      try {
+        prepared[target] = await loader.load(
+          target,
+          detail: detail,
+          cancelToken: cancelToken,
+        );
+      } on LlmOtherException catch (e) {
+        failures.add('${target.ref} ${e.message}');
+      } on LlmException {
+        rethrow;
+      } on Exception {
+        failures.add('${target.ref} 配图加载失败');
+      }
     }
     cancelToken.check();
-    onPrepared?.call(attachments);
+    if (prepared.isEmpty) {
+      throw LlmOtherException(failures.join('、'));
+    }
+    // Keep the original refs when preparing the request and archive only those
+    // images whose pixels were actually submitted.
+    final targets = prepared.keys.toList();
+    final attachments = prepared.values.toList();
+    onPrepared?.call(prepared);
+    final scope = failures.isEmpty
+        ? ''
+        : '本批有图片未取得。仅描述图片顺序中列出的图号，涉及缺图的对照请明确回答无法比较，不得推断缺失内容。\n';
     onProgress?.call(
       AiStageProgress(
         stepIndex: 2,
@@ -160,7 +185,7 @@ final class ImageReadingService {
       [
         LlmMessage.system(prompt.text),
         LlmMessage.user(
-          '图片顺序：${targets.map((t) => t.ref).join('、')}\n$question',
+          '图片顺序：${targets.map((t) => t.ref).join('、')}\n$scope$question',
         ),
       ],
       images: attachments,
@@ -204,9 +229,9 @@ final class ImageReadingService {
                 .firstOrNull
           : null;
       // Never associate an unlabelled multi-image answer with a specific image.
-      if (entry == null && targets.length > 1) continue;
+      if (entry == null && requested.length > 1) continue;
       final summary = _clip(
-        entry?['summary'] ?? (targets.length == 1 ? answer : ''),
+        entry?['summary'] ?? (requested.length == 1 ? answer : ''),
         160,
       );
       final ocr = _clip(entry?['ocr'], 3000);
@@ -243,7 +268,7 @@ final class ImageReadingService {
     if (readings.isEmpty && manual) {
       throw const LlmOtherException('未得到有效图注，请重试。');
     }
-    return (answer: answer, readings: readings);
+    return (answer: answer, readings: readings, failures: failures);
   }
 
   static String _clip(Object? text, int n) => String.fromCharCodes(

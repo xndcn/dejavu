@@ -358,7 +358,7 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
       }
       final error = alreadySucceeded
           ? '刚才已成功执行过完全相同的调用，结果已在当前上下文中，请直接使用已有证据、换用其他参数/工具，或直接汇总回答。'
-          : '相同调用已连续失败两次，请换用其他参数或工具，或基于已有证据回答。';
+          : '相同调用已连续两次未完整完成，请换用其他参数或工具，或基于已有证据回答。';
       final output = <String, dynamic>{
         'ok': false,
         'loop_detected': true,
@@ -412,7 +412,11 @@ class AgentGuardrailMiddleware extends gk_core.GenerateMiddleware {
             output['skipped'] != true &&
             output['loop_detected'] != true);
     if (succeeded) _madeProgress = true;
-    _recent.add((signature: signature, succeeded: succeeded));
+    // Partial image evidence is progress, but a matching call can still
+    // recover the missing images. Keep the two-attempt ceiling.
+    final partial =
+        call.name == 'view_image' && output is Map && output['partial'] == true;
+    _recent.add((signature: signature, succeeded: succeeded && !partial));
     if (_recent.length > windowSize) _recent.removeAt(0);
     _turnToolTokens += budgetMw._estimateToolOutput(output);
     final projectedPrompt =

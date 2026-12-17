@@ -20,13 +20,6 @@ import '../ai_studio/markdown_editorial_view.dart';
 import '../ai_studio/streaming_markdown.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 
-final _floorExcerptProvider = FutureProvider.autoDispose
-    .family<String, (String, int)>((ref, target) {
-      return ref
-          .watch(forumRepositoryProvider)
-          .cachedFloorExcerpt(target.$1, target.$2);
-    });
-
 /// Micro-plan A3 AI Search body + subbar + docked evidence + dual-row composer
 /// mounted inside [UnifiedSearchSurface] when the center `AI 搜索` track is
 /// active.
@@ -120,7 +113,11 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
         ?.threadId;
     final floor = int.tryParse(match[2]!);
     if (tid == null || floor == null) return '';
-    return ref.watch(_floorExcerptProvider((tid, floor))).asData?.value ?? '';
+    return ref
+            .watch(citationFloorExcerptProvider((tid, floor)))
+            .asData
+            ?.value ??
+        '';
   }
 
   String? get _focusedSourceKey {

@@ -29,9 +29,15 @@ import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+const _cross = bool.fromEnvironment('IMAGE_WALK_CROSS_THREAD');
+const _remoteUrl = 'https://192.0.2.1/remote.png';
+const _remoteTitle = '另一台路由器的铭牌';
+const _reply = '第 101 楼补充了铭牌照片';
+
 class _MemoryImageHttpAdapter implements HttpClientAdapter {
   _MemoryImageHttpAdapter(this.payloads);
   final Map<String, List<int>> payloads;
+  int remoteAttempts = 0;
 
   @override
   Future<ResponseBody> fetch(
@@ -39,6 +45,12 @@ class _MemoryImageHttpAdapter implements HttpClientAdapter {
     Stream<List<int>>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    if (options.uri.toString() == _remoteUrl && ++remoteAttempts <= 2) {
+      throw DioException.receiveTimeout(
+        timeout: const Duration(seconds: 20),
+        requestOptions: options,
+      );
+    }
     final data = payloads[options.uri.toString()];
     if (data == null) {
       return ResponseBody.fromString('not found', 404);
@@ -60,6 +72,7 @@ class _MemoryImageHttpAdapter implements HttpClientAdapter {
 class _ImageForum implements ForumAdapter {
   _ImageForum({required this.paperUrl, required this.darkUrl});
 
+  int remotePages = 0;
   final String paperUrl;
   final String darkUrl;
 
@@ -129,6 +142,35 @@ class _ImageForum implements ForumAdapter {
     ForumCancellation? cancellation,
   }) async {
     final now = DateTime.utc(2026, 12, 12, 14, 0);
+    if (threadId == '90002') {
+      remotePages++;
+      final page = at is PageNumber ? at.page : 3;
+      final floor = page == 1 ? 1 : 101;
+      return ThreadPage(
+        threadId: threadId,
+        boardId: '2',
+        title: _remoteTitle,
+        page: page,
+        totalPages: 3,
+        posts: [
+          Post(
+            id: '90002_$floor',
+            sortKey: floor,
+            floor: floor,
+            authorName: '陈墨',
+            authorId: '12',
+            postedAt: now,
+            rawHtml: '',
+            contentHash: 'remote$floor',
+            content: Content([
+              TextBlock([TextRun(floor == 1 ? '主楼尚未提供型号' : _reply)]),
+              if (floor == 101)
+                const ImageBlock(url: _remoteUrl, width: 600, height: 420),
+            ]),
+          ),
+        ],
+      );
+    }
     return ThreadPage(
       threadId: threadId,
       boardId: '2',
@@ -199,6 +241,8 @@ Future<List<int>> _plate(bool dark) async {
 class _Model {
   int calls = 0;
   int turns = 0;
+  final batches = <int>[];
+  bool partial = false;
   bool focused = false;
   bool visionIsolated = true;
   Completer<void> gate = Completer<void>();
@@ -215,6 +259,7 @@ class _Model {
     final base = {'id': 'cmpl-1', 'model': 'studio', 'created': 1700000000};
     if (raw.contains('data:image/jpeg;base64,')) {
       calls++;
+      batches.add('data:image/jpeg;base64,'.allMatches(raw).length);
       final messages = body['messages'] as List;
       visionIsolated =
           visionIsolated &&
@@ -238,6 +283,8 @@ class _Model {
             'summary': '标签上印有型号 AX9000，下方是一行条形码。',
             'ocr': 'MODEL    AX9000',
           },
+          if (_cross && batches.last == 2)
+            {'ref': 'T2#101·1', 'short_label': '另一张铭牌', 'summary': '铭牌下方有条形码。'},
         ],
       });
       response.headers.contentType = ContentType.json;
@@ -258,27 +305,49 @@ class _Model {
     } else {
       turns++;
       focused = focused || raw.contains('聚焦配图 #1·2');
-      final tool = turns == 1;
+      final steps = [
+        if (_cross) ...[
+          (
+            'sql',
+            {'query': 'SELECT tid, floor FROM v_posts ORDER BY tid, floor'},
+          ),
+          (
+            'sh',
+            {'command': 'cat /threads/90002/meta.md /threads/90002/posts.md'},
+          ),
+        ],
+        for (var attempt = 0; attempt < (_cross ? 2 : 1); attempt++)
+          (
+            'view_image',
+            {
+              'images': ['#1·2', if (_cross) 'T2#101·1'],
+              'question': '图上的型号？',
+              'detail': 'high',
+            },
+          ),
+      ];
+      final tool = turns <= steps.length;
+      if (_cross && turns == 4) {
+        partial = raw.contains('原图下载超时') && raw.contains('无法比较');
+      }
       final delta = {
         'role': 'assistant',
         if (tool)
           'tool_calls': [
             {
               'index': 0,
-              'id': 'call_1',
+              'id': 'call_$turns',
               'type': 'function',
               'function': {
-                'name': 'view_image',
-                'arguments': jsonEncode({
-                  'images': ['#1·2'],
-                  'question': '图上的型号？',
-                  'detail': 'high',
-                }),
+                'name': steps[turns - 1].$1,
+                'arguments': jsonEncode(steps[turns - 1].$2),
               },
             },
           ]
         else
-          'content': '铭牌写的是 AX9000 [图2·#1]。',
+          'content': _cross
+              ? '关联主题 [T2] 回帖 [T2#101]。铭牌写的是 AX9000 [图2·#1]，另一张也有条形码 [I3]。'
+              : '铭牌写的是 AX9000 [图2·#1]。',
       };
       response.headers.contentType = ContentType(
         'text',
@@ -322,15 +391,20 @@ void main() {
     addTearDown(() => server.close(force: true));
     const paperUrl = 'https://example.org/plate.png';
     const darkUrl = 'https://example.org/other.png';
-    final dio = Dio()
-      ..httpClientAdapter = _MemoryImageHttpAdapter({
-        paperUrl: await _plate(false),
-        darkUrl: await _plate(true),
-      });
+    final http = _MemoryImageHttpAdapter({
+      paperUrl: await _plate(false),
+      darkUrl: await _plate(true),
+      if (_cross) _remoteUrl: await _plate(false),
+    });
+    final dio = Dio()..httpClientAdapter = http;
     final out = Directory(
       Platform.isAndroid
-          ? '/sdcard/Download/dejavu_image_walk'
-          : '/tmp/dejavu_image_walk',
+          // Reinstalls cannot overwrite files owned by a prior Android UID.
+          ? '/sdcard/Download/dejavu_image_walk/run-${DateTime.now().millisecondsSinceEpoch}'
+          : const String.fromEnvironment(
+              'IMAGE_WALK_OUT',
+              defaultValue: '/tmp/dejavu_image_walk',
+            ),
     );
     Future<void> settle([int ms = 330]) async {
       await tester.pump();
@@ -342,6 +416,12 @@ void main() {
       await settle();
       debugPrint('STAGE $name');
       if (!const bool.fromEnvironment('IMAGE_WALK_CAPTURE')) return;
+      if (_cross &&
+          !name.startsWith('11') &&
+          !name.startsWith('error') &&
+          name != '12-evidence') {
+        return;
+      }
       await out.create(recursive: true);
       final boundary =
           captureKey.currentContext!.findRenderObject()!
@@ -394,6 +474,11 @@ void main() {
       scheduler: scheduler,
       reparser: const DiscuzIsolateReparser(useIsolate: false),
     );
+    if (_cross) {
+      for (final page in [1, 3]) {
+        await repo.loadThreadPage('90002', PageNumber(page));
+      }
+    }
     final network = NetworkPolicyMonitor(
       check: () async => const <ConnectivityResult>[ConnectivityResult.wifi],
       changes: const Stream<List<ConnectivityResult>>.empty(),
@@ -531,6 +616,38 @@ void main() {
     model.gate.complete();
     await waitFor(() => find.text('[图2·#1]').evaluate().isNotEmpty, 'citation');
     await snap('11-answer');
+    if (_cross) {
+      debugPrint(
+        'CROSS attempts=${http.remoteAttempts} batches=${model.batches} partial=${model.partial}',
+      );
+      expect(model.partial, isTrue);
+      expect(model.batches.sublist(3), [1, 2]);
+      expect(http.remoteAttempts, 3);
+      expect(find.text(_remoteTitle), findsNWidgets(2));
+      await tap(find.text('¶ T2'));
+      await snap('11a-topic');
+      await tap(find.text('¶ T2#101'));
+      await snap('11b-floor');
+      expect(find.textContaining(_reply), findsOneWidget);
+      expect(find.textContaining('主楼尚未提供型号'), findsNothing);
+      await tap(find.byKey(const Key('docked_citation_primary')));
+      await waitFor(
+        () => find.textContaining('链接定位至 #101 楼').evaluate().isNotEmpty,
+        'target-floor',
+      );
+      await snap('11c-peek');
+      expect(adapter.remotePages, 2);
+      await tap(find.byKey(const Key('thread_peek_close_btn')));
+      await tap(find.text('[图1·#101]'));
+      await snap('11d-remote-image');
+      await tap(find.text('定位 #101 楼'));
+      await waitFor(
+        () => find.textContaining('链接定位至 #101 楼').evaluate().isNotEmpty,
+        'target-image',
+      );
+      expect(find.textContaining(_remoteTitle), findsWidgets);
+      await tap(find.byKey(const Key('thread_peek_close_btn')));
+    }
     await tap(find.text('[图2·#1]'));
     await snap('12-evidence');
     expect(find.byType(ImageEvidenceDock), findsOneWidget);
