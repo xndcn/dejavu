@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _history = bool.fromEnvironment('DAILY_HISTORY');
+const _reply = '试试把快门提高到 1/250 秒，再适当调高感光度。';
 const _title = '夜拍时打开机身防抖，为什么行人还是模糊？';
 const _body = '相机开启了 IBIS 手持夜拍，街边的招牌很清晰，但走动的人还是糊的。';
 
@@ -82,7 +83,9 @@ class _Forum implements ForumAdapter {
               title: [_title, '街拍怎么给人物补光？', '夜间街头摄影的构图', '零回复的测光笔记'][i],
               authorName: '山川',
               authorId: '4',
-              createdDate: i == 1 ? now.subtract(const Duration(days: 1)) : now,
+              createdDate: i == 1 && !_history
+                  ? now.subtract(const Duration(days: 1))
+                  : now,
               replyCount: i == 3 ? 0 : 6 - i,
               viewCount: 200,
               lastPostAt: now.subtract(Duration(seconds: i)),
@@ -124,7 +127,9 @@ class _Forum implements ForumAdapter {
             floor: i,
             authorName: i == 1 ? '山川' : '南窗',
             authorId: i == 1 ? '4' : '5',
-            postedAt: threadId == '101' && i == 1
+            postedAt: _history && threadId == '101' && i <= 2
+                ? now.subtract(Duration(minutes: i == 1 ? 15 : 10))
+                : threadId == '101' && i == 1
                 ? now.subtract(const Duration(days: 1))
                 : threadId == '90'
                 ? yesterday.add(Duration(minutes: i)).toUtc()
@@ -141,7 +146,7 @@ class _Forum implements ForumAdapter {
                           _ => _body,
                         }
                       : i == 2
-                      ? '试试把快门提高到 1/250 秒，再适当调高感光度。'
+                      ? _reply
                       : '夜景人像可以考虑补光。',
                 ),
               ]),
@@ -466,6 +471,31 @@ void main() {
         .millisecondsSinceEpoch;
     if (_history) {
       const interval = 600000;
+      // Only #2 is cached. The topic has a larger ID than the previous
+      // edition's maximum, but already existed at the exact lower bound.
+      await db
+          .into(db.postCacheTable)
+          .insert(
+            PostCacheTableCompanion.insert(
+              siteId: forum.siteId,
+              threadId: '101',
+              postId: '101_2',
+              sortKey: 2,
+              floor: const Value(2),
+              authorName: '南窗',
+              authorId: '5',
+              postedAtMs: lastMs,
+              contentJson: ContentCodec.encode(
+                Content([
+                  TextBlock([const TextRun(_reply)]),
+                ]),
+              ),
+              rawHtml: '',
+              contentHash: 'p2',
+              parserVersion: 1,
+              fetchedAtMs: lastMs,
+            ),
+          );
       await store.save(
         LivingArtifact(
           siteId: forum.siteId,
@@ -490,6 +520,7 @@ void main() {
                 ),
                 CatchupEdition(
                   id: 'saved',
+                  maxObservedTid: 99,
                   fromMs: lastMs - interval,
                   toMs: lastMs,
                   createdAtMs: lastMs,
@@ -554,6 +585,21 @@ void main() {
     if (_history) {
       await waitFor(() => savedIssue.evaluate().isNotEmpty, 'history');
       await snap('00-before');
+      const counts = '3 篇新发表 · 1 帖有新回复';
+      final activity = find.byWidgetPredicate(
+        (w) => w is RichText && w.text.toPlainText().contains(counts),
+      );
+      expect(activity, findsWidgets);
+      for (final label in tester.renderObjectList<RenderParagraph>(activity)) {
+        final value = label.text.toPlainText();
+        final start = value.indexOf(counts);
+        final boxes = label.getBoxesForSelection(
+          TextSelection(baseOffset: start, extentOffset: start + counts.length),
+        );
+        expect(boxes.last.top, lessThan(boxes.first.bottom));
+      }
+      expect(forum.pages, isEmpty);
+      expect(calls, isEmpty);
       expect(expand, findsOneWidget);
       await tap('daily_catchup_trigger_btn');
       await waitFor(() => calls.isNotEmpty, 'verify');
@@ -663,7 +709,10 @@ void main() {
     final edition = (await load(today))!.payload.catchup!.editions.last;
     expect(edition.newThreadCount, 3);
     expect(edition.repliedThreadCount, 1);
-    expect(edition.brief!.threadRefs['T4']!.windowReplies, 5);
+    final old = edition.brief!.threadRefs['T4']!;
+    expect(old.threadId, '101');
+    expect(old.isNewInWindow, isFalse);
+    expect(old.windowReplies, _history ? 4 : 5);
     expect(edition.brief!.freshThreads.single.threadId, '102');
     final go = find.text('切至「窗内全貌」查看 →');
     await tester.ensureVisible(go);
@@ -727,6 +776,8 @@ void main() {
     );
     await tester.tap(key('daily_peek_read'));
     await settle();
+    expect(tester.getSize(key('daily_peek_strip')).height, stripHeight);
+    expect(tester.getRect(key('daily_peek_read')).right, action.right);
     expect(await readingState(), readsBefore);
     await tap('thread_peek_close_btn');
     await tester.ensureVisible(key('daily_editor_${edition.id}'));

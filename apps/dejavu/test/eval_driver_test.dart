@@ -984,7 +984,8 @@ void main() {
         'atUtc': '2026-12-12T15:00:00Z',
         'boardIds': ['2'],
         'cachedThreadIds': [
-          for (var i = 9301; i <= 9318; i++)
+          // 9318 has an old creation day and no cached OP despite its high tid.
+          for (var i = 9301; i <= 9317; i++)
             if (i < 9305 || i > 9308) '$i',
         ],
         'persona': {

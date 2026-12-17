@@ -1783,6 +1783,44 @@ void main() {
     },
   );
 
+  test(
+    'Feed updates count distinct topics and separate older bumped threads',
+    () {
+      final now = DateTime.utc(2026, 12, 17, 12);
+      ThreadSummary row(String id, {int replies = 2, bool sticky = false}) =>
+          ThreadSummary.fromJson({
+            ..._datedThread(id, now).toJson(),
+            'createdDateMs': DateTime.utc(2026, 12, 17).millisecondsSinceEpoch,
+            'replyCount': replies,
+            'isSticky': sticky,
+          });
+      final current = [row('100'), row('99'), row('500', sticky: true)];
+      PendingFeedUpdate? compare(List<ThreadSummary> rows) =>
+          PendingFeedUpdate.compare(
+            current,
+            ThreadListPage(boardId: '2', page: 1, totalPages: 1, threads: rows),
+          );
+
+      expect(
+        compare([row('100'), row('99', replies: 1), row('501', sticky: true)]),
+        isNull,
+      );
+      // A higher ID alone cannot make a topic from last year new.
+      expect(compare([_datedThread('109', now)])!.label, '1 帖有新回复 · 点击更新');
+      expect(compare([row('100', replies: 8)])!.label, '1 帖有新回复 · 点击更新');
+      final update = compare([
+        row('101', replies: 5),
+        row('101', replies: 5),
+        row('100', replies: 8),
+        row('100', replies: 9),
+        _datedThread('99', now.add(const Duration(minutes: 1))),
+        row('42', replies: 12),
+        row('501', sticky: true),
+      ])!;
+      expect(update.label, '1 个新主题 · 3 帖有新回复 · 点击更新');
+    },
+  );
+
   testWidgets(
     'Resume checks only a visible stale latest page and never commits it',
     (tester) async {
@@ -1941,7 +1979,7 @@ void main() {
       await resume();
       expect(requests, hasLength(6));
       await tester.tap(
-        find.descendant(of: pill, matching: find.byIcon(Icons.close)),
+        find.descendant(of: pill, matching: find.byTooltip('关闭提示')),
       );
       await tester.pumpAndSettle();
       dismissedCheck.complete();
@@ -2120,7 +2158,7 @@ void main() {
       expect(find.text('缓存中的旧帖子'), findsOneWidget);
       expect(find.text('刚刚发布的新热帖'), findsNothing);
       expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
-      expect(find.textContaining('有 1 条新动态'), findsOneWidget);
+      expect(find.text('1 个新主题 · 点击更新'), findsOneWidget);
 
       // Wait for the inline strip to expand into its hit target.
       await tester.pumpAndSettle();
@@ -2867,8 +2905,11 @@ void main() {
   testWidgets(
     'Returning to 最新 checks stale boards without resetting loaded pages or scroll position',
     (tester) async {
-      await tester.binding.setSurfaceSize(const Size(430, 860));
+      await tester.binding.setSurfaceSize(const Size(320, 860));
       addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
       SharedPreferences.setMockInitialValues(<String, Object>{
         'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
@@ -2880,6 +2921,7 @@ void main() {
       );
 
       var fakeClock = DateTime.utc(2026, 12, 10, 12, 0);
+      final initialTime = fakeClock;
       var latestRound = 0;
       final fetchLog = <String>[];
 
@@ -2946,7 +2988,7 @@ void main() {
             threads: <ThreadSummary>[
               for (var i = 1; i <= 6; i++)
                 makeRow(
-                  'p2_$i',
+                  '${3000 + i}',
                   '第二页历史帖 $i',
                   replies: 10 + i,
                   lastPostAt: fakeClock.subtract(
@@ -2966,7 +3008,7 @@ void main() {
             threads: <ThreadSummary>[
               for (var i = 1; i <= 12; i++)
                 makeRow(
-                  'p1_$i',
+                  '${2000 + i}',
                   '初始最新帖 $i',
                   replies: 30 + i,
                   lastPostAt: fakeClock.subtract(Duration(minutes: i * 5)),
@@ -2982,16 +3024,32 @@ void main() {
           mode: mode,
           threads: <ThreadSummary>[
             makeRow(
-              'sampled_new',
+              '3010',
               '增速采样拉到的新帖',
               replies: 99,
               lastPostAt: fakeClock.subtract(const Duration(minutes: 1)),
             ),
             makeRow(
-              'p1_1',
+              '2001',
               '初始最新帖 1',
               replies: 80,
               lastPostAt: fakeClock.subtract(const Duration(minutes: 2)),
+            ),
+            // Both were already loaded on page two, with IDs larger than
+            // every ID on page one. Only the first one gained replies.
+            makeRow(
+              '3001',
+              '第二页历史帖 1',
+              replies: 14,
+              lastPostAt: fakeClock.subtract(const Duration(minutes: 3)),
+            ),
+            makeRow(
+              '3002',
+              '第二页历史帖 2',
+              replies: 12,
+              lastPostAt: initialTime.subtract(
+                const Duration(hours: 2, minutes: 2),
+              ),
             ),
           ],
         );
@@ -3098,12 +3156,27 @@ void main() {
       await drain();
       expect(fetchLog, ['2:p1:latest']);
       fetchLog.clear();
-      expect(find.byKey(const Key('feed_new_posts_pill')), findsOneWidget);
+      final label = find.byWidgetPredicate(
+        (w) => w is Text && w.semanticsLabel == '1 个新主题 · 2 帖有新回复 · 点击更新',
+      );
+      expect(label, findsOneWidget);
+      final floating = find.byType(EditorialFloatingPill);
+      expect(tester.getRect(floating).left, greaterThanOrEqualTo(8));
+      expect(tester.getRect(floating).right, lessThanOrEqualTo(312));
+      expect(tester.getSize(find.byTooltip('关闭提示')), const Size.square(40));
+      final wrapped = tester.widget<Text>(label).data!;
+      expect(wrapped, contains('\n'));
+      expect(wrapped.replaceAll('\n', ' · '), '1 个新主题 · 2 帖有新回复 · 点击更新');
       expect(find.text('增速采样拉到的新帖'), findsNothing);
       final restoredCtrl = tester
           .widget<ListView>(find.byType(ListView))
           .controller!;
       expect(restoredCtrl.offset, closeTo(savedOffset, 1.0));
+      restoredCtrl.jumpTo(0);
+      await tester.pumpAndSettle();
+      expect(label, findsOneWidget);
+      expect(find.byType(EditorialFloatingPill), findsNothing);
+      expect(tester.getSize(find.byTooltip('关闭提示')), const Size.square(40));
       // Scroll down to verify page 2 is still loaded without re-fetching.
       restoredCtrl.jumpTo(restoredCtrl.position.maxScrollExtent);
       await tester.pumpAndSettle();
@@ -3120,6 +3193,7 @@ void main() {
       await tester.tap(find.text('最新'));
       await drain();
       expect(fetchLog, isEmpty);
+      expect(label, findsOneWidget);
       expect(find.text('增速采样拉到的新帖'), findsNothing);
       expect(
         tester.widget<ListView>(find.byType(ListView)).controller!.offset,

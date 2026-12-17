@@ -245,7 +245,7 @@
   expectedActivity: {new: 4, replied: 14, hydrated: 18}
   atUtc: '2026-12-12T15:00:00Z'
   boardIds: ['2']
-  cachedThreadIds: ['9301', '9302', '9303', '9304', '9309', '9310', '9311', '9312', '9313', '9314', '9315', '9316', '9317', '9318']
+  cachedThreadIds: ['9301', '9302', '9303', '9304', '9309', '9310', '9311', '9312', '9313', '9314', '9315', '9316', '9317']
   persona:
     reads:
       - {tid: '9309', activeSeconds: 120}
@@ -279,7 +279,7 @@
   requireThreadIds: ['9305', '9306']
   requireFreshOrLeadThreadIds: ['9305', '9306']
   minFreshThreads: 1
-  expect: 接续早报，优先报道本窗未读新帖中可复核的实测与避坑结论，跳过已读闲聊。
+  expect: 接续早报，9318 创建于窗前且未缓存主楼，虽高于上期最大主题 ID 仍属续议。优先报道本窗未读新帖中可复核的实测与避坑结论，跳过已读闲聊。
 - id: daily_fusion_01_cross_catalog
   workflow: daily
   syntheticScenario: daily_discovery_fusion

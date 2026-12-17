@@ -62,7 +62,7 @@
 
 [公开题库](../../evals/suites/public/workflows.yaml) 用[驱动](../../tool/eval_driver.dart)的三组独立合成历史，均在 2026-12-12 上海时间 23 点跑版块 2。题间的 tid 可以复用，禁止跨题关联。每题只运行生产日报，题面和检查项不进入模型提示。
 
-- `daily_unread_01_delta_new` 使用 `daily_unread_delta`。10 点的早报覆盖 4 帖，另有 6 帖已读到末楼、4 帖旧讨论续聊和 4 帖日期精度为天的未读新帖。通过 [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 的 `cachedThreadIds` 只为前 14 篇旧帖装载缓存，缺省仍装载全部可见正文。早报水位 9304。9305 为零回复相册校验，9306 为两回扩展坞实测，要求两者均以首发或有据头条入选。另两帖为密封圈对照和图书馆时间更正。本题至少有一条首发，以覆盖独立首发区。
+- `daily_unread_01_delta_new` 使用 `daily_unread_delta`。10 点的早报覆盖 4 帖，另有 6 帖已读到末楼、4 帖旧讨论续聊和 4 帖日期精度为天的未读新帖。通过 [SimulatedForum](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart) 的 `cachedThreadIds` 只为 13 篇旧帖装载正文，缺省仍装载全部可见正文。早报最大 tid 为 9304。9318 无缓存主楼且 ID 更大，创建日为昨日，必须归续议。仍要求 4 篇新发、14 帖续议、18 帖预抓。[固定模型选择回放](../../apps/dejavu/test/eval_driver_test.dart)检验两项计数及候选顺序，保留错误预抓数的反例。9305 为零回复相册校验，9306 为两回扩展坞实测，要求两者均以首发或有据头条入选。另两帖为密封圈对照和图书馆时间更正。本题至少有一条首发，以覆盖独立首发区。
 - `daily_fusion_01_cross_catalog` 使用 `daily_discovery_fusion`，31 帖中 9301 求助有 42 回，9314 撤包与回退实测有 6 回，9315 磨豆机横评有 5 回。要求读目录、同步、融合前两帖且不夹带第三帖。
 - `daily_fusion_02_no_forced_merge` 使用 `daily_no_fusion`，27 篇独立话题，要求扫目录、报道 9328 且跨帖头条为零。两道首期题用 `seed: titles`，预抓外没有初始正文。
 

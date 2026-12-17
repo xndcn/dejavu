@@ -9,6 +9,7 @@ import 'intelligence_source.dart' show localDateKey;
 import 'reader_memory.dart';
 import 'step_ledger.dart';
 
+const kCatchupSnapshotLookback = Duration(days: 7);
 const int kFollowLookbackDays = 7;
 const int kCardMaxFloors = 40;
 const int kCardHeadFloors = 8;
@@ -53,7 +54,10 @@ final class CatchupWindow {
   bool get startsAtMidnight => fromMs <= todayStartMs;
 
   bool hasPriorPost(Iterable<Post> posts) => posts.any(
-    (p) => !p.isDeleted && p.postedAt.millisecondsSinceEpoch <= fromMs,
+    (p) =>
+        !p.isDeleted &&
+        p.postedAt.millisecondsSinceEpoch > 0 &&
+        p.postedAt.millisecondsSinceEpoch <= fromMs,
   );
 }
 
@@ -82,7 +86,8 @@ final class CatchupCacheStats {
       if (p.isDeleted) continue;
       found = true;
       final ms = p.postedAt.millisecondsSinceEpoch;
-      if (p.floor == 1 && ms > 0 && (opMs == null || ms < opMs)) opMs = ms;
+      if (ms <= 0) continue;
+      if (p.floor == 1 && (opMs == null || ms < opMs)) opMs = ms;
       if (ms <= window.fromMs) {
         prior = true;
       } else if (ms <= window.toMs) {
@@ -160,12 +165,8 @@ final class ThreadReplySnapshot {
 bool _isDateOnlyMidnight(DateTime utc) =>
     utc.microsecondsSinceEpoch % Duration.microsecondsPerDay == 0;
 
-/// Discuz stores a calendar date at UTC midnight. Precise timestamps belong
-/// to the same local day as the catchup window.
-String catchupCreatedDateKey(DateTime createdDate) {
-  final utc = createdDate.toUtc();
-  return localDateKey(_isDateOnlyMidnight(utc) ? utc : utc.toLocal());
-}
+String catchupCreatedDateKey(DateTime createdDate) =>
+    threadCreationDay(createdDate);
 
 /// Shared by Stage 0 and the offline hub. Never infer OP time from a
 /// sparse cache whose first visible post has no explicit floor number.
@@ -176,14 +177,21 @@ bool isNewCatchupThread({
   int? opMs,
   int? prevMaxTid,
   bool previouslyCovered = false,
+  bool hasPriorSnapshot = false,
 }) {
-  if (opMs != null && opMs > 0) {
-    return opMs > window.fromMs && opMs <= window.toMs;
-  }
-  final today = catchupCreatedDateKey(thread.createdDate) == window.dateKey;
-  if (window.startsAtMidnight) return today && !hasPriorPost;
-  if (prevMaxTid != null) return (int.tryParse(thread.id) ?? 0) > prevMaxTid;
-  return today && !previouslyCovered && !hasPriorPost;
+  final maxTid = window.startsAtMidnight ? null : prevMaxTid;
+  return inferNewThread(
+        thread: thread,
+        firstPostInWindow: opMs != null && opMs > 0
+            ? opMs > window.fromMs && opMs <= window.toMs
+            : null,
+        knownBefore: hasPriorPost || previouslyCovered || hasPriorSnapshot,
+        fromDay: window.dateKey,
+        throughDay: window.dateKey,
+        previousMaxTid: maxTid,
+      ) ??
+      (maxTid == null &&
+          catchupCreatedDateKey(thread.createdDate) == window.dateKey);
 }
 
 /// Estimates new replies in `(window.fromMs, window.toMs]` using the priority chain (§3.1):
@@ -205,7 +213,7 @@ int? estimateWindowReplies({
   // 1. Latest snapshot at or before window start
   ThreadReplySnapshot? baseline;
   for (final snap in snapshots) {
-    if (snap.tsMs <= window.fromMs) {
+    if (snap.tsMs > 0 && snap.tsMs <= window.fromMs) {
       if (baseline == null || snap.tsMs > baseline.tsMs) {
         baseline = snap;
       }

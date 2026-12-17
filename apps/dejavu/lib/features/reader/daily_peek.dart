@@ -465,16 +465,27 @@ extension _DailyPeek on _ThreadPeekBodyState {
               final stackExtra =
                   extra != null &&
                   c.maxWidth < (tracking ? 82 + 23 * em : 112 + 24 * em);
-              final primary = Row(
-                children: [
-                  Expanded(child: location),
-                  const SizedBox(width: 6),
-                  mark,
-                  if (extra != null && !stackExtra) ...[
-                    const SizedBox(width: 5),
-                    extra,
+              // The countdown and undo notice can wrap while the confirmed
+              // location fits on one line. Keep the body anchored in all three states.
+              final reserveTwoLines =
+                  v.tail != null && c.maxWidth < 56 + 16 * em;
+              final primary = ConstrainedBox(
+                constraints: BoxConstraints(
+                  minHeight: reserveTwoLines
+                      ? 2 * (em * style.height!).ceilToDouble()
+                      : 0,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(child: location),
+                    const SizedBox(width: 6),
+                    mark,
+                    if (extra != null && !stackExtra) ...[
+                      const SizedBox(width: 5),
+                      extra,
+                    ],
                   ],
-                ],
+                ),
               );
               if (!stackExtra) return primary;
               return Column(

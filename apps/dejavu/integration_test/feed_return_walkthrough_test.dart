@@ -21,7 +21,7 @@ class _Forum implements ForumAdapter {
   final start = DateTime.now().toUtc();
   final calls = <String>[];
   int added = 0;
-  bool replied = false;
+  int extraReplies = 0;
 
   @override
   String get siteId => '4d4y';
@@ -77,13 +77,19 @@ class _Forum implements ForumAdapter {
           ThreadSummary(
             id: '${int.parse(boardId) * 1000 - i}',
             boardId: boardId,
-            title: i < 0
+            title: i == -2
+                ? '昨天的散步路线有了新建议'
+                : i < 0
                 ? '新帖 ${-i} · 城市漫步随手拍'
                 : '${titles[i % titles.length]} · ${i + 1}',
             authorName: ['东山', '林间', '老船长', '知秋'][i % 4],
             authorId: '${i % 4 + 1}',
-            createdDate: start.subtract(const Duration(hours: 2)),
-            replyCount: i == 0 && replied ? 21 : 20 + i,
+            createdDate: i == -2
+                ? start.subtract(const Duration(days: 1))
+                : i < 0
+                ? start
+                : start.subtract(const Duration(hours: 2)),
+            replyCount: i == 0 ? 20 + extraReplies : 20 + i,
             viewCount: 180 + i,
             lastPostAt: start.subtract(Duration(minutes: i)),
             lastPosterName: '山风',
@@ -119,7 +125,9 @@ void main() {
   testWidgets('Latest return checks preserve the displayed and committed page', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({});
+    SharedPreferences.setMockInitialValues({
+      'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+    });
     final prefs = await SharedPreferences.getInstance();
     final db = DejavuDatabase(NativeDatabase.memory());
     final dir = Directory.systemTemp.createTempSync('feed_return_');
@@ -194,6 +202,12 @@ void main() {
             ),
     );
     final pill = find.byKey(const Key('feed_new_posts_pill'));
+    Finder update(String label) => find.descendant(
+      of: pill,
+      matching: find.byWidgetPredicate(
+        (w) => w is Text && w.semanticsLabel == label,
+      ),
+    );
     final pane = find.byType(EditorialFeedPane);
     ScrollController scroll() => tester
         .widget<ListView>(
@@ -240,12 +254,12 @@ void main() {
     await board('Discovery');
     await snap('02-return');
     expect(forum.calls, ['2/1/false', '6/1/false', '2/1/true']);
-    expect(find.textContaining('有 1 条新动态'), findsOneWidget);
+    expect(update('1 个新主题 · 点击更新'), findsOneWidget);
     expect(find.textContaining('新帖 1 ·'), findsNothing);
     scroll().jumpTo(280);
     await settle();
     forum.added = 12;
-    forum.replied = true;
+    forum.extraReplies = 5;
     now = now.add(const Duration(seconds: 61));
     states.clear();
     if (const bool.fromEnvironment('FEED_NATIVE_RESUME')) {
@@ -272,14 +286,49 @@ void main() {
     expect(forum.calls, ['2/1/false', '6/1/false', '2/1/true', '2/1/true']);
     expect(scroll().offset, closeTo(280, 0.5));
     expect((await repo.watchThreadList('2').first).threads.first.id, '2000');
-    // One existing thread gained a reply within the same displayed minute.
-    expect(find.textContaining('有 13 条新动态'), findsOneWidget);
+    // Five same-minute replies count once. Topic 2002 predates the
+    // displayed page despite its higher ID, so it is the second revival.
+    expect(update('11 个新主题 · 2 帖有新回复 · 点击更新'), findsOneWidget);
+    scroll().jumpTo(0);
+    await snap('03-inline');
+    expect(update('11 个新主题 · 2 帖有新回复 · 点击更新'), findsOneWidget);
+    scroll().jumpTo(280);
+    await settle();
     await tester.tap(pill);
     await snap('04-accepted');
     expect(scroll().offset, closeTo(0, 0.5));
     expect(find.textContaining('新帖 12 ·'), findsOneWidget);
     expect(pill, findsNothing);
     expect((await repo.watchThreadList('2').first).threads.first.id, '2012');
+    // A new check must compare against the accepted page, not the initial one.
+    await board('Buy & Sell');
+    forum.extraReplies = 9;
+    now = now.add(const Duration(seconds: 61));
+    final callsBefore = forum.calls.length;
+    await board('Discovery');
+    await snap('05-replies');
+    expect(forum.calls.skip(callsBefore), ['2/1/true']);
+    expect(update('1 帖有新回复 · 点击更新'), findsOneWidget);
+    final close = find.descendant(of: pill, matching: find.byTooltip('关闭提示'));
+    expect(tester.getSize(close), const Size.square(40));
+    await tester.tap(close);
+    await settle();
+    expect(pill, findsNothing);
+
+    // The next stale check can offer the same uncommitted replies again.
+    await board('Buy & Sell');
+    now = now.add(const Duration(seconds: 61));
+    await board('Discovery');
+    scroll().jumpTo(280);
+    await settle();
+    expect(update('1 帖有新回复 · 点击更新'), findsOneWidget);
+    expect(tester.getSize(close), const Size.square(40));
+    await tester.tap(close);
+    await snap('06-dismissed');
+    expect(pill, findsNothing);
+    expect(scroll().offset, closeTo(280, 0.5));
+    final committed = await repo.watchThreadList('2').first;
+    expect(committed.threads.firstWhere((t) => t.id == '2000').replyCount, 25);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
   });

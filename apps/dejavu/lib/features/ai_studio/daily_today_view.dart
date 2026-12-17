@@ -1349,7 +1349,7 @@ class DailyActivityText extends StatelessWidget {
     final type = DejavuTypography.of(context);
     final last = lastEditionToMs;
     final hm = last == null ? '今天 00:00' : dailyHourMinute(last);
-    final prefix = '自 $hm${last == null ? "" : " 上次追平"} · ';
+    final prefix = '自 $hm${last == null ? "" : " 上次追平"}';
     final style = type.uiLabel.copyWith(
       fontSize: 12.5,
       color: tokens.inkSecondary,
@@ -1358,7 +1358,7 @@ class DailyActivityText extends StatelessWidget {
       return Text(
         last != null && nowMs >= last && nowMs - last < 60000
             ? '已是最新（$hm）'
-            : '$prefix点击同步最新动态',
+            : '$prefix · 点击同步最新动态',
         style: style,
       );
     }
@@ -1370,22 +1370,34 @@ class DailyActivityText extends StatelessWidget {
         color: color,
       ),
     );
-    return Text.rich(
-      TextSpan(
-        text: '$prefix本地已知 ',
-        children: [
-          if (newCount > 0) ...[
-            numSpan(newCount, tokens.accentPrimary),
-            const TextSpan(text: ' 篇新发表'),
-          ],
-          if (newCount > 0 && repliedCount > 0) const TextSpan(text: ' · '),
-          if (repliedCount > 0) ...[
-            numSpan(repliedCount, tokens.inkPrimary),
-            const TextSpan(text: ' 帖有新回复'),
-          ],
-        ],
-      ),
+    TextSpan summary(String separator) => TextSpan(
+      text: '$prefix · 本地已知$separator',
       style: style,
+      children: [
+        if (newCount > 0) ...[
+          numSpan(newCount, tokens.accentPrimary),
+          const TextSpan(text: ' 篇新发表'),
+        ],
+        if (newCount > 0 && repliedCount > 0) const TextSpan(text: ' · '),
+        if (repliedCount > 0) ...[
+          numSpan(repliedCount, tokens.inkPrimary),
+          const TextSpan(text: ' 帖有新回复'),
+        ],
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final inline = summary(' ');
+        final width = TextPainter.computeWidth(
+          text: inline,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        );
+        // Keep the two counts together instead of splitting a number from its label.
+        return Text.rich(
+          width <= constraints.maxWidth ? inline : summary('\n'),
+        );
+      },
     );
   }
 }

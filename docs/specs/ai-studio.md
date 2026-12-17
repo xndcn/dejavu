@@ -1,7 +1,7 @@
 # AI Studio、情报中心与偏好设置（`ai-studio`）
 
 > 状态：M4.1–M4.2、M4.4、v3.0–v4.2 & v5.4 & v6.0 AI 日报「总编金字塔混排 + 旧期自动折叠 + 昨日手账与半自动做梦记忆档案」+ 全局统一三轨搜索「AI 搜索」+ VFS/SQL/Shell 6 工具切流 + Run 级调试台已实现
-> 核对日期：2026-12-16
+> 核对日期：2026-12-17
 > 上游设计：[`docs/ui-design.md`](../ui-design.md) §6.4–6.5、[`docs/interaction-spec.md`](../interaction-spec.md) §1.2、§3–4
 
 ## 初始设置
@@ -204,7 +204,7 @@ Android 强停重启回归在独立模拟器中使用 `PRICING_RESTART=true`，�
 ## BA-3 期内双轨
 
 - [ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的分批时间聚合为无游标候选提供与本地追平条一致的缓存依据。若当前打开的帖还有内存楼层，单独沿用已有合并策略，避免丢失未写入的主楼。
-- [IntelligenceHubPage](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 的报头铺满可用宽度，保留单个 AI 星标，桌面操作组靠右。按所选版块及子版读取本地新发和新回复计数。[DailyTodayView](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 与手机吸顶条共用 `DailyActivityText`，单项为零时省略，零活跃提示使用「点击同步最新动态」。每个已定稿简报独立切换「✦ 总编简报」和「窗内全貌」。纸槽在画布宽度 ≥520 时与期首同行，窄屏另起一行。纸槽两段等宽，选中纸面跟随切换平移，系统减弱动效时即时切换。触屏热区最低 44dp。旧期折叠显示双计数，旧刊回退总帖数。昨日待封卷夹页只保留左缘朱砂细线，窄屏缩短摘要，大字时操作换行。流式保持原位。无简报的旧卡、静默期保留只读展开入口。
+- [IntelligenceHubPage](../../apps/dejavu/lib/features/ai_studio/intelligence_hub_page.dart) 的报头铺满可用宽度，保留单个 AI 星标，桌面操作组靠右。按所选版块及子版读取本地新发和新回复计数。[统计条](../../packages/forum_store/lib/src/forum_repository.dart)与[生成流程](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)共用[判定优先级](forum.md#列表与日报共用的主题判定)，[快照适配](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart)沿用相同七天范围。统计条统计本地全部符合条件的主题，生成时重新同步并按候选上限、公告过滤与校时规则取材，范围不强制相同。[双端走查](../../apps/dejavu/integration_test/daily_streaming_walkthrough_test.dart)在 `DAILY_HISTORY=true` 下验证仅缓存第 2 楼、无主楼且 tid 超过上期最大值时，打开无模型与正文请求，追平前后均为 3 篇新发和 1 帖有新回复。[DailyTodayView](../../apps/dejavu/lib/features/ai_studio/daily_today_view.dart) 与手机吸顶条共用 `DailyActivityText`，按系统字号测量整行。宽度不足时在「本地已知」后换行，为双计数留出完整一行。[三主题窄屏回归](../../apps/dejavu/test/edge_regressions_test.dart)覆盖 320dp、1.5 倍字号。单项为零时省略，零活跃提示使用「点击同步最新动态」。每个已定稿简报独立切换「✦ 总编简报」和「窗内全貌」。纸槽在画布宽度 ≥520 时与期首同行，窄屏另起一行。纸槽两段等宽，选中纸面跟随切换平移，系统减弱动效时即时切换。触屏热区最低 44dp。旧期折叠显示双计数，旧刊回退总帖数。昨日待封卷夹页只保留左缘朱砂细线，窄屏缩短摘要，大字时操作换行。流式保持原位。无简报的旧卡、静默期保留只读展开入口。
 - [混排简报](../../apps/dejavu/lib/features/ai_studio/daily_brief_view.dart) 维持五段。栏目采用 sectionHeading、等宽计数与发丝线。头条以两位浅墨序号、threadHeroTitle 和 readingBody 排印，跟随用户的标题字体及阅读节奏，标准行高 1.72。头条与要点不叠加底框，可点击的来源与看点保留独立入口。头条、来源与破茧标示新发，追更、头条和速览间距统一 24dp。破茧印章与标题间距 6dp，来源无增量时只留一处 5dp 间距。速览有内容时以一张卡呈现首发和续议。两区均空但仍有未入选新帖时，只显示带 3px 朱色书脊的独立直达条，省去速览标题、空卡和重复的静默提示。直达条按实际可用宽度与系统字号适配，空间不足时用「本窗还有 N 篇新帖未入选」，保留完整的跳转入口。首发摘要横跨标题和回数下方，续议结论优先，标签与日期、增量放在次行。底脚未收录数按来源与目录去重扣除实际入选帖，点击直接定位本期新发表。楼层芯片沿用 C1 速览和流式光标，紧随其后的句末标点与芯片一起换行。
 - [DailyWindowCatalog 与清单](../../apps/dejavu/lib/features/ai_studio/daily_window_catalog.dart) 以 tid 合并来源和 rest，包含超出 VFS 目录的候选。新发按数字 tid 降序，续议按窗口增量降序，未知增量不伪造。全部、新发表、新回复和隐藏已入选均在内存筛选。不请求网络或模型，不写阅读断点与足迹。点击原帖调用现有 ThreadPeekSheet，新发定位主楼。3×22 直角书脊分别用 accentPrimary 与 inkSecondary，零回淡墨，增量 ≥30 轻强调，收录标识用 accentAi。筛选项采用 44dp 热区，按标题、计数和排序说明分层。新发总回复仅在右轨出现一次。有效的 `lastPostAtMs` 按本地 HH:MM 展示，零回复时与作者并列，已有回复或回数未知时注明「最后活跃」，缺时间不补写。勾选入口与右栏速览行悬停圆角为 rXs。全部被隐藏时可直接点「显示已入选」恢复当前分类。
 - [DailyRailPanel](../../apps/dejavu/lib/features/ai_studio/daily_rail_panel.dart) 并排列出新发表与新回复的等宽数字，下方显示去重入选数和追更数。其他指标左右对齐，追更更新、破茧、过滤无记录时省略相应行。Expanded 固定 276px 右栏列最近六篇新发，标题直达速览，「展开全貌」切换主画布并定位新发。与速览直达条共用 `Scrollable.ensureVisible`，以 0.08 对齐期首并采用标准缓动，系统减少动效时立即定位。底部弹层省略此区。

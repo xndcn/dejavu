@@ -736,6 +736,82 @@ class _SwipeActionTileState extends State<SwipeActionTile>
   }
 }
 
+/// Keep dot-separated phrases together when an action needs a second line.
+class EditorialPillLabel extends StatelessWidget {
+  const EditorialPillLabel(
+    this.label, {
+    required this.color,
+    this.align = TextAlign.start,
+    super.key,
+  });
+
+  final String label;
+  final Color color;
+  final TextAlign align;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = DejavuTypography.of(context).uiLabel.copyWith(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: color,
+    );
+    Widget text(String value) =>
+        Text(value, style: style, textAlign: align, semanticsLabel: label);
+
+    const separator = ' · ';
+    if (!label.contains(separator)) return text(label);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final painter = TextPainter(
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+          maxLines: 1,
+        );
+        bool fits(String value) {
+          painter.text = TextSpan(text: value, style: style);
+          painter.layout(maxWidth: constraints.maxWidth);
+          return !painter.didExceedMaxLines;
+        }
+
+        try {
+          if (fits(label)) return text(label);
+          final parts = label.split(separator);
+          for (var i = parts.length - 1; i > 0; i--) {
+            final first = parts.take(i).join(separator);
+            final second = parts.skip(i).join(separator);
+            if (fits(first) && fits(second)) return text('$first\n$second');
+          }
+          return text(parts.join('\n'));
+        } finally {
+          painter.dispose();
+        }
+      },
+    );
+  }
+}
+
+class EditorialPillDismissButton extends StatelessWidget {
+  const EditorialPillDismissButton({required this.onDismiss, super.key});
+
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: 40,
+    child: IconButton(
+      tooltip: '关闭提示',
+      padding: EdgeInsets.zero,
+      onPressed: onDismiss,
+      icon: Icon(
+        FLucideIcons.x,
+        size: 14,
+        color: DejavuThemeTokens.of(context).inkMuted,
+      ),
+    ),
+  );
+}
+
 /// Refined elevated editorial action pill used for non-disruptive feed updates,
 /// reader jump-back return context, and AI quick-return affordances.
 class EditorialFloatingPill extends StatelessWidget {
@@ -757,7 +833,6 @@ class EditorialFloatingPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
     final accent = accentColor ?? tokens.accentPrimary;
 
     return TactilePress(
@@ -771,11 +846,9 @@ class EditorialFloatingPill extends StatelessWidget {
             onTap: onTap,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
             child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                14,
-                8,
-                onDismiss == null ? 14 : 8,
-                8,
+              padding: EdgeInsets.only(
+                left: 14,
+                right: onDismiss == null ? 14 : 0,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -784,29 +857,18 @@ class EditorialFloatingPill extends StatelessWidget {
                     Icon(icon, size: 14, color: accent),
                     const SizedBox(width: 7),
                   ],
-                  Text(
-                    label,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.inkPrimary,
-                    ),
-                  ),
-                  if (onDismiss != null) ...<Widget>[
-                    const SizedBox(width: 6),
-                    GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onDismiss,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          FLucideIcons.x,
-                          size: 13,
-                          color: tokens.inkMuted,
-                        ),
+                  Flexible(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: EditorialPillLabel(
+                        label,
+                        color: tokens.inkPrimary,
+                        align: TextAlign.center,
                       ),
                     ),
-                  ],
+                  ),
+                  if (onDismiss != null)
+                    EditorialPillDismissButton(onDismiss: onDismiss!),
                 ],
               ),
             ),

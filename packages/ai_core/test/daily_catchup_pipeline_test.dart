@@ -2784,6 +2784,46 @@ void main() {
     }
 
     test(
+      'daily delta keeps prior replies, snapshots and older dates out of fresh topics',
+      () async {
+        final ms = morning.millisecondsSinceEpoch;
+        final forum =
+            _FakeForum(
+                activeThreads: [
+                  topic('101', 8),
+                  topic('102', 7),
+                  topic('103', 6, old: true),
+                  topic('104', 0),
+                ],
+                postsByTid: {
+                  '101': _makePosts(
+                    '101',
+                    count: 2,
+                    startFloor: 8,
+                    baseTime: morning.subtract(const Duration(minutes: 1)),
+                  ),
+                },
+              )
+              ..snapshots = {
+                '102': [ThreadReplySnapshot(tsMs: ms, replyCount: 5)],
+                '104': [ThreadReplySnapshot(tsMs: ms + 1, replyCount: 0)],
+              };
+        final (:rows, :user) = await catalog(
+          forum,
+          syncedBoards: ['2'],
+          prevTid: 100,
+        );
+        expect(rows['101']![2], 'NEW_TODAY');
+        expect(rows['101']![7], '1');
+        expect(rows['102']![2], 'NEW_TODAY');
+        expect(rows['102']![7], '2');
+        expect(rows['103']![2], 'ACTIVE_OLD');
+        expect(rows['104']![2], 'NEW_IN_WIN');
+        expect(user, contains('本窗新发表 1 篇'));
+      },
+    );
+
+    test(
       'OP overrides the prior tid, morning bumps do not become fresh and prior fresh stories are covered',
       () async {
         final forum = _FakeForum(

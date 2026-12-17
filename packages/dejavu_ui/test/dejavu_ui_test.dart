@@ -661,7 +661,7 @@ void main() {
                             ),
                           ),
                           EditorialFloatingPill(
-                            label: '有 3 条新动态 · 点击更新',
+                            label: '12 个新主题 · 8 帖有新回复 · 点击更新',
                             icon: FLucideIcons.arrowUp,
                             onTap: () => pillTapped++,
                             onDismiss: () => pillDismissed++,
@@ -704,7 +704,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(swipedEnd, 1);
 
-        await tester.tap(find.text('有 3 条新动态 · 点击更新'));
+        await tester.tap(find.text('12 个新主题 · 8 帖有新回复 · 点击更新'));
         await tester.pump();
         expect(pillTapped, 1);
 

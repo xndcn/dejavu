@@ -735,7 +735,7 @@ void main() {
           tester.getCenter(find.text('自动已读')).dy,
           tester.getCenter(find.text('撤销')).dy,
         );
-        if (phone) expect(tester.getSize(strip), sizeBefore);
+        if (phone || mobile) expect(tester.getSize(strip), sizeBefore);
         final state = await repo.loadReadProgress(tid);
         expect(
           [state?.origin, state?.lastReadPostId, state?.readVersion],
@@ -772,8 +772,12 @@ void main() {
         expect(await repo.loadReadProgress(tid), isNull);
         expect(await env.db.select(env.db.dailyReadLogTable).get(), isEmpty);
         if (scenario == 'manual') {
+          expect(tester.getSize(strip), sizeBefore);
           await tester.tap(find.text('标已读'));
           await tester.pump();
+          await tester.pump();
+          expect(tester.getSize(strip), sizeBefore);
+          expect(tester.getRect(mark).right, right);
           expect((await repo.loadReadProgress(tid))?.origin, ReadOrigin.peek);
         }
       }

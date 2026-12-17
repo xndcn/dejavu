@@ -906,11 +906,11 @@ class ForumAgentContext extends AgentForumContext {
   }) async {
     if (threadIds.isEmpty) return const <String, List<ThreadReplySnapshot>>{};
     final sinceMs = beforeOrAtMs != null
-        ? beforeOrAtMs - const Duration(days: 7).inMilliseconds
+        ? beforeOrAtMs - kCatchupSnapshotLookback.inMilliseconds
         : null;
     final raw = await repository.loadStatSnapshots(
       threadIds,
-      lookback: const Duration(days: 7),
+      lookback: kCatchupSnapshotLookback,
       sinceMs: sinceMs,
     );
     return <String, List<ThreadReplySnapshot>>{
