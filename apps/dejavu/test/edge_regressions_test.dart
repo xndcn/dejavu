@@ -215,9 +215,9 @@ void main() {
               ref: 'T2',
               threadId: '100',
               boardId: '2',
-              title: '旧讨论',
+              title: '旧讨论的工具版本和兼容性问题',
               tag: '讨论',
-              oneLiner: '版本更新了 [T2#3]',
+              oneLiner: '版本更新了 [T2#3] [T2#4]',
               jumpFloor: 3,
             ),
           ],
@@ -234,7 +234,8 @@ void main() {
               ref: 'T2',
               threadId: '100',
               boardId: '2',
-              title: '旧讨论',
+              title: '旧讨论的工具版本和兼容性问题',
+              createdDateKey: '2026-12-16',
               totalReplies: 2345,
               windowReplies: 30,
               readCursorFloor: 12,
@@ -299,6 +300,32 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('0 回'), findsOneWidget);
+        final title = find.textContaining('旧讨论的工具版本和兼容性问题');
+        final summary = find.textContaining('版本更新了');
+        expect(title, findsOneWidget);
+        expect(
+          tester.widget<Text>(title).style,
+          tester.widget<Text>(find.textContaining('窄屏长标题阅读体验')).style,
+        );
+        expect(
+          tester.getBottomLeft(title).dy,
+          lessThan(tester.getTopLeft(summary).dy),
+        );
+        expect(
+          tester.getBottomLeft(summary).dy,
+          lessThan(tester.getTopLeft(find.text('2026-12-16')).dy),
+        );
+        expect(find.text('+30 回'), findsOneWidget);
+        await tester.ensureVisible(title);
+        await tester.tap(title);
+        expect(floor, 3);
+        final citation = find.byWidgetPredicate(
+          (w) => w is AiCitationChip && w.code == '#4',
+        );
+        await tester.ensureVisible(citation);
+        await tester.tap(citation);
+        expect(floor, 4);
+        await tester.ensureVisible(find.text('窗内全貌'));
         final left = tester.getRect(find.byKey(const Key('daily_editor_ba3')));
         final right = tester.getRect(
           find.byKey(const Key('daily_catalog_ba3')),

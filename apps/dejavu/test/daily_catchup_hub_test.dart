@@ -2455,6 +2455,19 @@ void main() {
       expect(find.text('窗内全貌'), findsOneWidget);
       expect(find.textContaining('本窗新帖首发 (1)'), findsOneWidget);
       expect(find.textContaining('既有帖新回复 (1)'), findsOneWidget);
+      // An archived row without a reply delta still shows the original title.
+      final quick = find.byKey(const Key('brief_quick_t_q3'));
+      expect(
+        find.descendant(
+          of: quick,
+          matching: find.textContaining('Rust EPUB 阅读器'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: quick, matching: find.byType(DailyReplyBadge)),
+        findsNothing,
+      );
       expect(find.text('本窗新发速览 (2)'), findsOneWidget);
       expect(find.text('还有 1 篇本窗新发表未入选简报'), findsOneWidget);
       final beforeCalls = env.adapter.networkCalls;
