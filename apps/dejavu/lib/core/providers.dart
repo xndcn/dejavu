@@ -431,6 +431,13 @@ final forumRepositoryProvider = Provider<ForumRepository>(
   (ref) => ref.watch(appDependenciesProvider).repository,
 );
 
+final citationFloorExcerptProvider = FutureProvider.autoDispose
+    .family<String, (String, int)>((ref, target) {
+      return ref
+          .watch(forumRepositoryProvider)
+          .cachedFloorExcerpt(target.$1, target.$2);
+    });
+
 final boardCatalogProvider = Provider<BoardCatalog>(
   (ref) => ref.watch(forumRepositoryProvider).catalog,
 );

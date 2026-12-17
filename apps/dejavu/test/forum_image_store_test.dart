@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:dio/dio.dart';
+import 'package:forum_core/forum_core.dart' show ImageBlock;
 import 'package:dejavu/core/ai_image_loader_bridge.dart';
 import 'package:image/image.dart' as im;
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -26,6 +28,131 @@ void main() {
     addTearDown(db.close);
     media = MediaCacheStore(db, '4d4y');
   });
+  group('vision original', () {
+    const url = 'https://192.0.2.1/original.jpg?aid=private';
+    const target = AiImageTarget(
+      threadId: '202',
+      postId: '777',
+      floor: 101,
+      imageIndex: 1,
+      image: ImageBlock(url: url),
+      ref: 'T2#101·1',
+    );
+    late ImageStoreFixture fixture;
+    late AiImageLoaderBridge loader;
+    setUp(() async {
+      fixture = await ImageStoreFixture.create(indexStore: media);
+      addTearDown(fixture.dispose);
+      loader = AiImageLoaderBridge(
+        fixture.store,
+        (_) => Uri.parse('https://forum.test/forum/'),
+      );
+    });
+    Future<LlmImageAttachment> read() => loader.load(
+      target,
+      detail: LlmImageDetail.high,
+      cancelToken: LlmCancelToken(),
+    );
+
+    test('two waiters share one retry after receive timeout', () async {
+      var calls = 0;
+      fixture.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            if (++calls == 1) {
+              handler.reject(
+                DioException.receiveTimeout(
+                  timeout: const Duration(seconds: 20),
+                  requestOptions: options,
+                ),
+              );
+            } else {
+              handler.next(options);
+            }
+          },
+        ),
+      );
+      fixture.http.reply(url, await photoBytes(64, 90));
+      final results = await Future.wait([read(), read()]);
+      expect(results.map((a) => a.width), [64, 64]);
+      expect(calls, 2);
+      await read();
+      expect(calls, 2);
+    });
+
+    test(
+      'timeouts stop after one retry without publishing a cache entry',
+      () async {
+        var calls = 0;
+        fixture.dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              calls++;
+              handler.reject(
+                DioException.receiveTimeout(
+                  timeout: const Duration(seconds: 20),
+                  requestOptions: options,
+                ),
+              );
+            },
+          ),
+        );
+        await expectLater(
+          read(),
+          throwsA(
+            isA<LlmOtherException>().having(
+              (e) => e.message,
+              'message',
+              '原图下载超时',
+            ),
+          ),
+        );
+        expect(calls, 2);
+        expect(fixture.store.cached(url), isNull);
+      },
+    );
+    test('cancelling the only waiter prevents retry', () async {
+      final token = LlmCancelToken();
+      var calls = 0;
+      fixture.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            token.cancel();
+            handler.reject(
+              DioException.receiveTimeout(
+                timeout: const Duration(seconds: 20),
+                requestOptions: options,
+              ),
+            );
+          },
+        ),
+      );
+      await expectLater(
+        loader.load(target, detail: LlmImageDetail.high, cancelToken: token),
+        throwsA(isA<LlmCancelledException>()),
+      );
+      await waitImageState(fixture.store, url, (s) => !s.pending);
+      expect(calls, 1);
+    });
+    test(
+      '404 identifies the failure without a retry or disclosing the URL',
+      () async {
+        await expectLater(
+          read(),
+          throwsA(
+            isA<LlmOtherException>().having(
+              (e) => e.message,
+              'message',
+              allOf(contains('404'), isNot(contains('private'))),
+            ),
+          ),
+        );
+        expect(fixture.http.requests, hasLength(1));
+      },
+    );
+  });
+
   test(
     'vision preprocessing strips EXIF and bounds decoded RGB dimensions',
     () async {

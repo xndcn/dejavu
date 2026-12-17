@@ -116,9 +116,13 @@
 - **竖↔横双向旋转同步**：非桌面端跨 `usesMasterDetail` 边沿时通过 `addPostFrameCallback` + 防重入守卫执行单次同步：竖→横通过 `ActiveReadFlusher.snapshotActiveSelection()` 捕获实时可见楼层写入 `selectedThreadProvider` 并回退至工作台；横→竖自动复位 `readerFocusExpandedProvider` / `aiSidePaneOpenProvider` 并携带实时楼层推入 `/thread/:id`（桌面缩放保持原有零自动推栈行为）。
 - **横屏对称双栏登录页**：`LoginPage` 在 `isShortViewport && maxWidth >= 640` 时自动切为 `680px` 居中左右对称双栏（左 44% 品牌与安全摘要 / 右 56% 紧凑登录卡），`393dp` 高屏内一屏完整显示用户名、密码与登录按钮且兼容软键盘滚动。
 
+[站内链接路由](../../apps/dejavu/lib/core/forum_link_router.dart) 将工作室引用的 `targetFloor` 转交速览核对楼号。工作室与 AI 搜索共享 [citationFloorExcerptProvider](../../apps/dejavu/lib/core/providers.dart)，按帖子和楼层自动释放本地摘录。定位跨帖图证时沿用原 PID，追问携带一次性图片焦点。
+
 ## 主模型读图
 
 [组合根](../../apps/dejavu/lib/core/providers.dart) 装配图键订阅，[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以标准端点和模型键保存仅文本到期时间。[任务路由](../../apps/dejavu/lib/core/app.dart) 返回图所在楼层。图片追问使用一次性的 AiStudioLaunchIntent.forImage 传递图键和图号，工作室消费后仅保留面板内焦点，退出后普通楼层解读不会继承图片焦点。AI 搜索带图进入桌面追问时保留原启动意图。本地图证点击后关闭搜索并定位原楼，其他移动搜索结果沿用返回搜索页的导航策略。见 [搜索与聚焦回归](../../apps/dejavu/test/unified_search_test.dart)。[加载桥](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 复用 ForumImageStore，高清要求原图，缺图沿用站点凭据规则并检查重定向。取消时只中止无人共享的下载。后台解码首帧、矫正方向，low、auto、high 的长边和像素上限依次为 768/589824、1024/1048576、1568/2097152。重建纯 RGB 像素并按质量 84 编码 JPEG，原始元数据不出端。见 [缩放、EXIF、AVIF 回归](../../apps/dejavu/test/forum_image_store_test.dart)。
+
+[读图桥](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 获取原图失败时传递固定分类或 HTTP 状态码，包含超时、连接中断、安全校验、文件读写和格式错误。诊断不携带原始异常、URL、签名、响应体或凭据。重试与共享取消见[配图缓存](cache.md#原图与识别结果)。
 
 ## 列表速览开关与取消
 

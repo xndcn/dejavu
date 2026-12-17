@@ -254,7 +254,13 @@ class _FlakyWebSearchEngine extends ClientWebSearchEngine {
 
 /// Real Genkit turns with deterministic model decisions and tool outcomes.
 class _GuardrailScript implements GenkitCapableProvider {
-  _GuardrailScript(this.turns, {this.reportedInput, this.onTool});
+  _GuardrailScript(
+    this.turns, {
+    this.reportedInput,
+    this.onTool,
+    this.toolName = 'lookup',
+  });
+  final String toolName;
 
   final List<List<String>> turns;
   final int? reportedInput;
@@ -312,7 +318,7 @@ class _GuardrailScript implements GenkitCapableProvider {
               for (final (index, query) in turns[turn].indexed)
                 gk.ToolRequestPart(
                   toolRequest: gk.ToolRequest(
-                    name: 'lookup',
+                    name: toolName,
                     ref: 'call_${turn}_$index',
                     input: <String, dynamic>{
                       'args': [
@@ -357,7 +363,7 @@ class _GuardrailScript implements GenkitCapableProvider {
         onToolSkipRequested: skip,
         tools: [
           gk.Tool<Map<String, dynamic>, Map<String, dynamic>>(
-            name: 'lookup',
+            name: toolName,
             description: '查阅',
             fn: (input, ctx) async {
               final query =
@@ -495,6 +501,29 @@ void _guardrailTests() {
       expect(result.ledger.steps[1].status, AiStepStatus.skipped);
       expect(script.trace.snapshot.spans[1].status, 'skipped');
       expect(result.guardrailStopReason, isNull);
+    },
+  );
+
+  test(
+    'partial vision evidence allows one retry while complete batches stay deduplicated',
+    () async {
+      for (final partial in [true, false]) {
+        final script = _GuardrailScript(
+          [
+            ['pair'],
+            ['pair'],
+            ['pair'],
+          ],
+          toolName: 'view_image',
+          onTool: (_, attempt) => {
+            'ok': true,
+            'partial': partial && attempt == 1,
+          },
+        );
+        await script.run();
+        expect(script.calls, hasLength(partial ? 2 : 1));
+        expect(script.outputs.last['loop_detected'], true);
+      }
     },
   );
 

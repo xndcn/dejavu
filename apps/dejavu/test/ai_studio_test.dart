@@ -876,11 +876,129 @@ final app = 'Dejavu';
       await tester.tap(find.text('确认新对话'));
       await finishQa();
       expect(await DriftThreadQaStore(db).load(repo.siteId, 't_500'), isNull);
+
+      // Reopen a pre-fix QA answer whose SQL label outlived the VFS title.
+      await DriftThreadQaStore(db).save(
+        StoredThreadQaSession(
+          siteId: repo.siteId,
+          threadId: 'legacy',
+          turns: const [
+            ThreadQaTurn(
+              question: '出处？',
+              answer: '来源 [T2] 详见 [T2#101] [I1]',
+              citations: [
+                AiCitationSource(
+                  kind: AiCitationKind.thread,
+                  key: 'T2',
+                  threadId: '3481122',
+                  label: '帖子 #348112…',
+                  title: '服务器选型讨论',
+                  excerpt: '首楼摘录',
+                ),
+                AiCitationSource(
+                  kind: AiCitationKind.floor,
+                  key: 'I1',
+                  threadId: '3481122',
+                  postId: 'other-pid',
+                  imageIndex: 1,
+                  floor: 101,
+                  imageKey: 'test-image',
+                  imageUrl: 'https://images.test/plate.jpg',
+                  title: '图证',
+                  label: '图1·#101',
+                ),
+              ],
+            ),
+          ],
+          postIdsBySequence: const {},
+          suggestedFollowups: const [],
+          coveredUntilSortKey: 20,
+          model: 'old',
+          promptHash: 'legacy',
+          updatedAt: DateTime.utc(2026),
+        ),
+        previousUpdate: null,
+      );
+      selected.value = 'legacy';
+      await finishQa();
+      await tester.tap(find.text('追问本帖'));
+      await finishQa();
+      expect(find.text('¶ T2'), findsOneWidget);
+      expect(find.text('¶ T2#101'), findsOneWidget);
+      expect(find.text('服务器选型讨论'), findsNWidgets(2));
+      expect(find.textContaining('帖子 #348112'), findsNothing);
+      await tester.tap(find.text('¶ T2'));
+      await finishQa();
+      expect(find.text('首楼摘录'), findsOneWidget);
+      expect(find.text('查看原帖'), findsOneWidget);
+      await tester.tap(find.text('¶ T2#101'));
+      await finishQa();
+      expect(find.text('首楼摘录'), findsNothing);
+      expect(find.text('前往 #101 楼 →'), findsOneWidget);
+      ThreadSelection? destination;
+      scope
+          .read(forumLinkNavigationHandleProvider)
+          .openThread = (selection, {pushOrigin}) =>
+          destination = selection;
+      await tester.tap(find.text('[图1·#101]'));
+      await finishQa();
+      await tester.tap(find.text('追问此图细节'));
+      expect(destination?.threadId, '3481122');
+      expect(destination?.locator, const ContainingPost('other-pid'));
+      expect(destination?.openAiOnEnter, true);
+      expect(
+        scope.read(aiStudioLaunchIntentProvider)?.focusedImage?.key,
+        forumImageKey('https://images.test/plate.jpg'),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 50));
       await tester.runAsync(() => db.close());
     },
   );
+
+  testWidgets('inline thread titles scale once with the paragraph at 320dp', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(320, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+        home: const Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(
+              size: Size(320, 720),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 32),
+              child: AiEditorialMarkdownView(
+                markdown: '回帖 [T2#101]',
+                citationsByKey: {
+                  'T2': EditorialCitationData(
+                    key: 'T2',
+                    voice: EditorialCitationVoice.thread,
+                    code: '¶ T2',
+                    contextLabel: '另一台路由器的铭牌',
+                    title: '另一台路由器的铭牌',
+                  ),
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final label = find.text('另一台路由器的铭牌');
+    expect(tester.getSize(label).width, greaterThan(27));
+    final box = tester.renderObject<RenderBox>(label);
+    expect(
+      box.localToGlobal(const Offset(0, 10)).dy -
+          box.localToGlobal(Offset.zero).dy,
+      closeTo(15, 0.1),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('Thread floors share evidence ordering with all citation types', (
     tester,

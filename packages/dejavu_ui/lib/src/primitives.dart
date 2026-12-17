@@ -468,7 +468,16 @@ class AiCitationChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 5.5, vertical: 1.5),
           child: hasSemanticContext
               ? ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 168),
+                  // Scale the measure with the 11px code and title. A fixed
+                  // cap leaves a single glyph beside long floor references.
+                  constraints: BoxConstraints(
+                    maxWidth: voice == EditorialCitationVoice.thread
+                        ? (168 *
+                                  MediaQuery.textScalerOf(context).scale(11) /
+                                  11)
+                              .clamp(168.0, 280.0)
+                        : 168,
+                  ),
                   child: LayoutBuilder(
                     builder: (context, chipConstraints) {
                       final row = Row(

@@ -188,6 +188,8 @@
 
 [图片菜单](../../apps/dejavu/lib/features/reader/post_image_menu.dart) 支持长按和桌面右键。[暗房底栏](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) 支持主动读图、取消、抽屉对照和聚焦追问，路由层通过 PopScope 统一处理桌面 Esc 和 Android 系统返回。只有可见的图注抽屉消耗第一次返回，读图中仍可离开画廊。帖内查找显示图证来源。标注变化时重查已打开的查找条，保留当前楼层并避免主动跳页。见 [三主题、320dp × 1.5 回归](../../apps/dejavu/test/reader_test.dart)。
 
+[跨帖走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 在下方命令追加 `--dart-define=IMAGE_WALK_CROSS_THREAD=true`。本地回环模型先按帖号检索，再通过 VFS 补读标题和第 101 楼。模拟第二张图两次超时，验证第一次委托只发送一图，第二次同参数委托恢复两图。检查主题、楼层和跨帖图证定位，按两页预置缓存校验楼层速览请求数。截图开关打开时聚焦引用、摘录与速览，Linux 可用 `IMAGE_WALK_OUT` 指定输出目录。Android 在 `Download/dejavu_image_walk/run-<时间戳>/` 分次保存，避免重装后覆盖旧截图被拒绝。
+
 [双端集成走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 使用合成铭牌、临时缓存、内存数据库和本机回环模型。进入 `apps/dejavu` 后执行 `flutter test -d linux integration_test/image_reading_walkthrough_test.dart`，Android 将设备名换为测试模拟器 ID。可加 `--dart-define=IMAGE_WALK_CAPTURE=true` 保存过程截图。走查涵盖菜单读图、取消重试、逐层返回、聚焦追问、图证放大、帖内查找和全站搜索回跳。
 
 ## Feed 速览 · 夹注丝线

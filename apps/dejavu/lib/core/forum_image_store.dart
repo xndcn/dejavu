@@ -53,12 +53,41 @@ final class ForumImageInfo {
   final bool animated;
 }
 
+// Only fixed messages and HTTP status codes may reach AI traces. Dio errors
+// can include signed URLs, headers and response bodies.
+final class _ImageFailure implements Exception {
+  const _ImageFailure(this.message, {this.transient = false});
+  final String message;
+  final bool transient;
+
+  static _ImageFailure classify(Object error) => switch (error) {
+    _ImageFailure() => error,
+    DioException(
+      type: DioExceptionType.connectionTimeout ||
+          DioExceptionType.receiveTimeout ||
+          DioExceptionType.sendTimeout,
+    ) ||
+    TimeoutException() => const _ImageFailure('原图下载超时', transient: true),
+    DioException(type: DioExceptionType.connectionError) ||
+    SocketException() => const _ImageFailure('原图连接中断', transient: true),
+    DioException(response: Response(statusCode: final status?)) =>
+      _ImageFailure(
+        '原图请求失败（HTTP $status）',
+        transient: const {502, 503, 504}.contains(status),
+      ),
+    FileSystemException() => const _ImageFailure('原图缓存读写失败'),
+    FormatException() => const _ImageFailure('原图格式无效或数据不完整'),
+    _ => const _ImageFailure('原图加载失败'),
+  };
+}
+
 final class ImageTransfer {
   const ImageTransfer(
     this.phase, {
     this.receivedBytes = 0,
     this.totalBytes,
     this.image,
+    this.failure,
     String? mimeExt,
     bool animated = false,
   }) : _mimeExt = mimeExt,
@@ -68,6 +97,7 @@ final class ImageTransfer {
   final int receivedBytes;
   final int? totalBytes;
   final CachedForumImage? image;
+  final String? failure;
   final String? _mimeExt;
   final bool _animated;
 
@@ -516,7 +546,14 @@ final class ForumImageStore {
       register(source);
       return await Future.any([
         stop.future,
-        _request(source, url, false, ImagePriority.urgent, explicit: false),
+        _request(
+          source,
+          url,
+          false,
+          ImagePriority.urgent,
+          explicit: false,
+          stillWanted: () => !token.isCancelled,
+        ),
       ]);
     } finally {
       detach();
@@ -677,84 +714,28 @@ final class ForumImageStore {
     final dir = directory!;
     final key = fileKey(task.url);
     final part = File(p.join(dir.path, '$key.part'));
-    var received = 0;
-    final header = <int>[];
-    String? ext;
-    var animated = false;
     CachedForumImage? saved;
+    String? failure;
     try {
       _publish(task.url, const ImageTransfer(ImageTransferPhase.loading));
       await dir.create(recursive: true);
-      final response = await _stream(task);
-      final rawLength = int.tryParse(
-        response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
-      );
-      final encoding = response.headers.value(
-        HttpHeaders.contentEncodingHeader,
-      );
-      final total =
-          rawLength != null &&
-              rawLength > 0 &&
-              (encoding == null || encoding == 'identity')
-          ? rawLength
-          : null;
-      final sink = await part.open(mode: FileMode.write);
       try {
-        await for (final chunk in response.data!.stream) {
-          _checkCancelled(task);
-          await sink.writeFrom(chunk);
-          received += chunk.length;
-          if (header.length < 32) {
-            header.addAll(chunk.take(32 - header.length));
-            if (header.length == 32) {
-              ext = imageExtension(header, task.url);
-              animated = _animatedHeader(header, ext);
-            }
-          }
-          _publish(
-            task.url,
-            ImageTransfer(
-              ImageTransferPhase.loading,
-              receivedBytes: received,
-              totalBytes: total,
-              mimeExt: ext,
-              animated: animated,
-            ),
-          );
+        saved = await _downloadOnce(task, part, key);
+      } catch (error) {
+        // Keep the same queue slot, cancellation and single flight on retry.
+        if (!_visionWaiters.containsKey(task.url) ||
+            task.source.validate == null ||
+            task.token.isCancelled ||
+            !_ImageFailure.classify(error).transient) {
+          rethrow;
         }
-        if (received == 0 || (total != null && total != received)) {
-          throw const FormatException('Incomplete image');
-        }
-        await sink.flush();
-      } finally {
-        await sink.close();
+        saved = await _downloadOnce(task, part, key);
       }
-      _checkCancelled(task);
-      final info = await _describe(part, task.url);
-      saved = await _onDisk(() async {
-        _checkCancelled(task);
-        final thumbnailOnly = task.thumbnail && !_originalKeys.contains(key);
-        if (thumbnailOnly && cached(task.source.fullUrl) != null) return null;
-        final file = await part.rename(p.join(dir.path, '$key.image'));
-        final image = CachedForumImage(file, received, info);
-        _accountedBytes -= _unindexed.remove(key)?.stat.size ?? 0;
-        _accountedBytes += received - (_images[key]?.bytes ?? 0);
-        _images[key] = image;
-        _remember(key, info);
-        final fullKey = fileKey(task.source.fullUrl);
-        if (thumbnailOnly && !_dimensions.containsKey(fullKey)) {
-          _remember(fullKey, info);
-        }
-        if (!thumbnailOnly) await _retireThumbnails(task.url);
-        await _writeIndex();
-        _revision.value++;
-        return image;
-      });
-    } catch (_) {
-      // The shared completion below publishes a retryable terminal state.
+    } catch (error) {
+      failure = _ImageFailure.classify(error).message;
     } finally {
       await _delete(part);
-      _finish(task, saved);
+      _finish(task, saved, failure: failure);
       if (saved != null && _accountedBytes > maxBytes) unawaited(enforceCap());
       if (task.thumbnail) {
         _thumbRunning--;
@@ -763,6 +744,88 @@ final class ForumImageStore {
       }
       _pump();
     }
+  }
+
+  Future<CachedForumImage?> _downloadOnce(
+    _InFlightImageTask task,
+    File part,
+    String key,
+  ) async {
+    final dir = directory!;
+    var received = 0;
+    final header = <int>[];
+    String? ext;
+    var animated = false;
+    final response = await _stream(task);
+    final rawLength = int.tryParse(
+      response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
+    );
+    final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
+    final total =
+        rawLength != null &&
+            rawLength > 0 &&
+            (encoding == null || encoding == 'identity')
+        ? rawLength
+        : null;
+    final sink = await part.open(mode: FileMode.write);
+    try {
+      await for (final chunk in response.data!.stream) {
+        _checkCancelled(task);
+        await sink.writeFrom(chunk);
+        received += chunk.length;
+        if (header.length < 32) {
+          header.addAll(chunk.take(32 - header.length));
+          if (header.length == 32) {
+            ext = imageExtension(header, task.url);
+            animated = _animatedHeader(header, ext);
+          }
+        }
+        _publish(
+          task.url,
+          ImageTransfer(
+            ImageTransferPhase.loading,
+            receivedBytes: received,
+            totalBytes: total,
+            mimeExt: ext,
+            animated: animated,
+          ),
+        );
+      }
+      if (received == 0 || (total != null && total != received)) {
+        throw const FormatException('Incomplete image');
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+    _checkCancelled(task);
+    final ForumImageInfo info;
+    try {
+      info = await _describe(part, task.url);
+    } on FileSystemException {
+      rethrow;
+    } catch (_) {
+      throw const _ImageFailure('原图格式无效或数据不完整');
+    }
+    return _onDisk(() async {
+      _checkCancelled(task);
+      final thumbnailOnly = task.thumbnail && !_originalKeys.contains(key);
+      if (thumbnailOnly && cached(task.source.fullUrl) != null) return null;
+      final file = await part.rename(p.join(dir.path, '$key.image'));
+      final image = CachedForumImage(file, received, info);
+      _accountedBytes -= _unindexed.remove(key)?.stat.size ?? 0;
+      _accountedBytes += received - (_images[key]?.bytes ?? 0);
+      _images[key] = image;
+      _remember(key, info);
+      final fullKey = fileKey(task.source.fullUrl);
+      if (thumbnailOnly && !_dimensions.containsKey(fullKey)) {
+        _remember(fullKey, info);
+      }
+      if (!thumbnailOnly) await _retireThumbnails(task.url);
+      await _writeIndex();
+      _revision.value++;
+      return image;
+    });
   }
 
   Future<Response<ResponseBody>> _stream(_InFlightImageTask task) async {
@@ -775,7 +838,7 @@ final class ForumImageStore {
         throw const FormatException('Invalid image URL');
       }
       if (await task.source.validate?.call(uri) != null) {
-        throw const FormatException('无法安全加载配图');
+        throw const _ImageFailure('原图地址未通过安全校验');
       }
       _checkCancelled(task);
       final base = forumBase;
@@ -827,7 +890,11 @@ final class ForumImageStore {
     if (task.token.isCancelled) throw task.token.cancelError!;
   }
 
-  void _finish(_InFlightImageTask task, CachedForumImage? image) {
+  void _finish(
+    _InFlightImageTask task,
+    CachedForumImage? image, {
+    String? failure,
+  }) {
     _tasks.remove(task.url);
     _publish(
       task.url,
@@ -837,6 +904,7 @@ final class ForumImageStore {
               task.token.isCancelled
                   ? ImageTransferPhase.idle
                   : ImageTransferPhase.failed,
+              failure: task.token.isCancelled ? null : failure,
             ),
     );
     task.result.complete(image);

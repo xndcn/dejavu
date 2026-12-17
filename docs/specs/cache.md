@@ -120,3 +120,5 @@
 [本机主题概览和历史](../../packages/forum_store/lib/src/notice_history.dart) 只联查同站同主题且未删除的 `post_cache`，无需额外论坛请求。缓存被淘汰后仅保留提醒字段。网络错误保留本机记录。使用“只看新回复”从所有主题筛选，避免被首页上限截断。[本机翻页与请求计数](../../apps/dejavu/test/reply_notices_test.dart)
 
 [InboxState.load](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 在非翻页读取时重新投影缓存摘要，即使内存中已有列表，离线刷新也不复用已清理的正文。空页且无待补写记录时无需第二次查询概览。退出原帖返回记录和横竖屏切换只恢复当前视图，不重发列表请求。[清缓存后离线刷新](../../apps/dejavu/test/reply_notices_test.dart) · [双端请求计数](../../apps/dejavu/integration_test/reply_navigation_test.dart)
+
+[ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 的视觉原图请求遇到超时、连接中断或 HTTP 502/503/504 时，在原任务内最多重试一次，共享并发槽、取消令牌和临时文件。重试重新检查每跳地址。同一任务须仍有视觉等待者且带地址校验，取消、404、安全校验或格式失败不重试。[共享重试、取消与脱敏回归](../../apps/dejavu/test/forum_image_store_test.dart)

@@ -63,6 +63,15 @@ final class AiCitationSource {
       (k) => k.name == rawKind,
       orElse: () => AiCitationKind.web,
     );
+    final threadId = json['threadId'] as String?;
+    final title = json['title']?.toString() ?? '';
+    final label = json['label']?.toString() ?? '';
+    // Older sessions can have a real title but still show the first SQL alias.
+    final staleLabel =
+        kind == AiCitationKind.thread &&
+        threadId != null &&
+        title.isNotEmpty &&
+        label == _clipLabel('帖子 #$threadId', 10);
     return AiCitationSource(
       imageKey: json['imageKey'] as String?,
       imageUrl: json['imageUrl'] as String?,
@@ -70,12 +79,12 @@ final class AiCitationSource {
       floor: json['floor'] as int?,
       kind: kind,
       key: json['key']?.toString() ?? '',
-      label: json['label']?.toString() ?? '',
-      title: json['title']?.toString() ?? '',
+      label: staleLabel ? _clipLabel(title, 10) : label,
+      title: title,
       excerpt: json['excerpt']?.toString() ?? '',
       meta: json['meta']?.toString() ?? '',
       postId: json['postId'] as String?,
-      threadId: json['threadId'] as String?,
+      threadId: threadId,
       url: json['url'] as String?,
     );
   }
@@ -214,13 +223,28 @@ class AiCitationCollector {
     final existingKey = forcedKey ?? _threadIdToKey[threadId];
     if (existingKey != null && _byKey.containsKey(existingKey)) {
       final existing = _byKey[existingKey]!;
-      if (existing.excerpt.length >= excerpt.length) return existing;
+      // A tid-only SQL hit often precedes the actual thread metadata.
+      // Title and excerpt improve independently, including for image-only OPs.
+      final hasTitle = title.trim().isNotEmpty && title != '帖子 #$threadId';
+      final upgradeTitle =
+          hasTitle &&
+          (existing.title.trim().isEmpty ||
+              existing.title == '帖子 #$threadId' ||
+              excerpt.length > existing.excerpt.length);
+      final resolvedTitle = upgradeTitle ? title : existing.title;
+      final autoLabel =
+          existing.label.isEmpty ||
+          existing.label == _clipLabel(existing.title, 10);
       final updated = AiCitationSource(
         kind: AiCitationKind.thread,
         key: existing.key,
-        label: label ?? existing.label,
-        title: title.isNotEmpty ? title : existing.title,
-        excerpt: excerpt,
+        label:
+            label ??
+            (autoLabel ? _clipLabel(resolvedTitle, 10) : existing.label),
+        title: resolvedTitle,
+        excerpt: excerpt.length > existing.excerpt.length
+            ? excerpt
+            : existing.excerpt,
         meta: meta.isNotEmpty ? meta : existing.meta,
         threadId: threadId,
       );

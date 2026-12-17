@@ -1521,8 +1521,13 @@ class _AiEditorialMarkdownViewState extends State<AiEditorialMarkdownView> {
       onTap: handleTap,
     );
 
-    if (!useDesktopPopover) return chip;
-    return EditorialCitationPopover(citation: data, child: chip);
+    // WidgetSpan scales the whole inline widget with its surrounding text.
+    // A second text scale inside the chip can squeeze out the thread title.
+    final inline = data.voice == EditorialCitationVoice.thread
+        ? MediaQuery.withNoTextScaling(child: chip)
+        : chip;
+    if (!useDesktopPopover) return inline;
+    return EditorialCitationPopover(citation: data, child: inline);
   }
 
   List<InlineSpan> _parseCitationTokens(

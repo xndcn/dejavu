@@ -172,6 +172,7 @@ Future<bool> openResolvedForumLink(
   ForumLinkTarget target, {
   ForumLinkOpenMode mode = ForumLinkOpenMode.peek,
   String? currentThreadId,
+  int? targetFloor,
   Future<void> Function(String postId)? onLocateSameThreadPost,
   Future<void> Function(ThreadLinkTarget target)? onNavigateSameThread,
   ReaderHistoryEntry? pushOrigin,
@@ -186,6 +187,7 @@ Future<bool> openResolvedForumLink(
   target,
   mode: mode,
   currentThreadId: currentThreadId,
+  targetFloor: targetFloor,
   onLocateSameThreadPost: onLocateSameThreadPost,
   onNavigateSameThread: onNavigateSameThread,
   pushOrigin: pushOrigin,
@@ -205,6 +207,7 @@ Future<bool> openResolvedForumLinkWithContainer(
   ForumLinkTarget target, {
   ForumLinkOpenMode mode = ForumLinkOpenMode.peek,
   String? currentThreadId,
+  int? targetFloor,
   Future<void> Function(String postId)? onLocateSameThreadPost,
   Future<void> Function(ThreadLinkTarget target)? onNavigateSameThread,
   ReaderHistoryEntry? pushOrigin,
@@ -292,6 +295,7 @@ Future<bool> openResolvedForumLinkWithContainer(
       await showThreadPeekSheet(
         context,
         target: target,
+        targetFloor: targetFloor,
         sourceLabel: sourceLabel,
         cachedMeta: cachedMeta,
         imageWidgetBuilder: imageWidgetBuilder,

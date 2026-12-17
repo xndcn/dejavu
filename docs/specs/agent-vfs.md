@@ -94,6 +94,7 @@
 ```
 
 ### 自动引用芯片挂钩契约
+- SQL 只返回帖号时，[引用收集器](../../packages/ai_core/lib/src/citations.dart) 先分配稳定的 `T#`。后续读取真实标题即替换占位标题与自动短标，保留自定义标签和较长摘录。没有新摘录也可以补标题，后续仅带帖号的记录不能覆盖真实标题。[SQL 到 VFS 回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)
 - 读取 `/threads/<tid>/{meta,op,posts}.md` 或 `/threads/<tid>/pages/p*.md` 时，VFS 拦截层自动调用 `AiCitationCollector.registerThread`，并在文本头注入 `<!-- cite: [T#] tid=<tid> -->`；单帖模式下同步维护 `seq -> postId`。
 - [ForumVfs._renderCompressedPosts](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 对 `posts.md`、`op.md` 和 `pages/p*.md` 共用同一规则。当前帖保留 `[#1 pid=p1] [1] Alice | …` 及原序号映射。其他帖按真实楼号和已登记的主题编号输出 `[T1#4 pid=…] Alice | …`，仅剥去压缩器行首对应的 `[4] ` 前缀，保留作者正文。稀疏缓存切页、只看楼主均不重新编号。[投影回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart)
 - `renderVfsGuide()` 与 [forumGlobalQa、agentVfsToolGuide](../../packages/ai_core/lib/src/prompt_registry.dart) 约定单帖用 `[n]`，跨帖用 `[T1]` 引主题、`[T1#4]` 引实际楼层，不拆写为 `[T1][4]`，不单用 `[4]` 或 `[#4]`。成员发言、查验图证、网页分别沿用已登记的 `[P#]`、`[I#]`、`[W#]`。日报和回顾的专用编号按各自输出协议。
@@ -243,6 +244,8 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 | 今日追平 Stage 2 | 4 张 | 6 次 | auto 或 high |
 
 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+
+[查验配图](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 在部分取图失败时返回 `partial: true`，步骤显示成功张数、请求张数及失败图号与原因。成功图按实际长边记录，缺图不生成新图证。该批计入读图次数但不保留完成缓存，允许同参重试。全部取图失败时不调用视觉模型，仍按连续失败规则处理。[部分失败、重试与熔断回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
 
 [ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 对非当前帖（`tid != currentThreadId`）渲染 `posts.md`、`op.md`、`pages/p*.md` 与 `images.tsv` 时统一按 `resolvePostFloors` 保留真实楼层号，不因无图跳过 `indexImages` 或只缓存不连续楼层（如 `peek`）而重编为 `1..N`。见 [不连续楼层回归](../../packages/ai_core/test/forum_vfs_and_toolset_test.dart) 与 [读图熔断回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。
 

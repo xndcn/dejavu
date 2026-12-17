@@ -1211,7 +1211,77 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     widget.onLocatePost(postId);
   }
 
-  void _lockCitation(EditorialCitationData citation) {
+  ReaderHistoryEntry? get _citationOrigin =>
+      DejavuLayoutProfile.of(context).usesMasterDetail
+      ? ReaderHistoryEntry(
+          selection: widget.selection,
+          title:
+              widget.selection.initialTitle ?? '#${widget.selection.threadId}',
+        )
+      : null;
+
+  void _askSourceImage(AiCitationSource source) {
+    final image = imageTargetFromCitation(source);
+    final open = ref.read(forumLinkNavigationHandleProvider).openThread;
+    if (open == null) return;
+    ref
+        .read(aiStudioLaunchIntentProvider.notifier)
+        .set(AiStudioLaunchIntent.forImage(image));
+    final origin = _citationOrigin;
+    if (origin == null) widget.onClose?.call();
+    open(
+      ThreadSelection(
+        threadId: image.threadId,
+        locator: ContainingPost(image.postId),
+        openAiOnEnter: true,
+        spotlightOnEnter: true,
+        spotlightIsAi: true,
+      ),
+      pushOrigin: origin,
+    );
+  }
+
+  void _peekThread(String tid, int? floor, {String? postId}) {
+    unawaited(
+      openResolvedForumLink(
+        context,
+        ref,
+        ThreadLinkTarget(
+          threadId: tid,
+          postId: postId,
+          canonicalUri: ref
+              .read(forumAdapterProvider)
+              .threadWebUri(tid, postId: postId),
+        ),
+        currentThreadId: widget.selection.threadId,
+        targetFloor: floor,
+        pushOrigin: _citationOrigin,
+        sourceLabel: 'AI 工作室引用',
+      ),
+    );
+  }
+
+  void _lockCitation(
+    EditorialCitationData citation,
+    List<AiCitationSource> sources,
+  ) {
+    // T numbers are local to a single turn. Resolve against the tapped answer.
+    if (citation.voice == EditorialCitationVoice.thread) {
+      final parts = citation.key.split('#');
+      final tid = sources
+          .where((s) => s.kind == AiCitationKind.thread && s.key == parts.first)
+          .firstOrNull
+          ?.threadId;
+      if (tid != null && tid.isNotEmpty) {
+        final floor = parts.length == 2 ? int.tryParse(parts.last) : null;
+        citation = _StudioThreadCitation(
+          citation,
+          tid,
+          floor,
+          () => _peekThread(tid, floor),
+        );
+      }
+    }
     unawaited(HapticFeedback.selectionClick());
     if (citation.imageKey == null &&
         citation.voice == EditorialCitationVoice.floor &&
@@ -1222,8 +1292,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       return;
     }
     setState(() {
-      if (_lockedCitation?.key == citation.key &&
-          _lockedCitation?.voice == citation.voice) {
+      final locked = _lockedCitation;
+      if (locked?.key == citation.key &&
+          locked?.imageKey == citation.imageKey &&
+          locked?.voice == citation.voice &&
+          (citation is! _StudioThreadCitation ||
+              (locked is _StudioThreadCitation &&
+                  locked.tid == citation.tid))) {
         _lockedCitation = null;
       } else {
         _lockedCitation = citation;
@@ -1286,6 +1361,17 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     for (final src in extraCitations) {
       if (src.key.isEmpty) continue;
       if (src.imageKey != null) {
+        final tid = src.threadId;
+        if (tid != null && tid.isNotEmpty && tid != widget.selection.threadId) {
+          // A foreign image must never claim a local 图n·#m alias or send
+          // a foreign PID to the current reader / QA context.
+          map[src.key] = imageEvidenceData(
+            src,
+            locate: () => _peekThread(tid, src.floor, postId: src.postId),
+            ask: () => _askSourceImage(src),
+          );
+          continue;
+        }
         final data = imageEvidenceData(
           src,
           locate: () => widget.onLocatePost(src.postId!),
@@ -1333,15 +1419,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                           forumTarget,
                           mode: ForumLinkOpenMode.peek,
                           currentThreadId: widget.selection.threadId,
-                          pushOrigin:
-                              DejavuLayoutProfile.of(context).usesMasterDetail
-                              ? ReaderHistoryEntry(
-                                  selection: widget.selection,
-                                  title:
-                                      widget.selection.initialTitle ??
-                                      '#${widget.selection.threadId}',
-                                )
-                              : null,
+                          pushOrigin: _citationOrigin,
                           sourceLabel: 'AI 工作室引用',
                         )
                       : launchExternalCitationUrl(url),
@@ -2632,7 +2710,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                 ),
                 enableHoverPopover: false,
                 compactFloorCitations: true,
-                onSelectCitation: _lockCitation,
+                onSelectCitation: (c) =>
+                    _lockCitation(c, cachedSummary.citations),
                 onTapFloorCitation: (seq) => _handleCitationTap(
                   seq,
                   fromQa: false,
@@ -3249,7 +3328,8 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                               ),
                               enableHoverPopover: false,
                               compactFloorCitations: true,
-                              onSelectCitation: _lockCitation,
+                              onSelectCitation: (c) =>
+                                  _lockCitation(c, turn.citations),
                               onTapFloorCitation: (seq) =>
                                   _handleCitationTap(seq, fromQa: true),
                               onTapWebCitation: (_, citation) =>
@@ -4163,21 +4243,47 @@ class _MorphingActionButton extends StatelessWidget {
   }
 }
 
+class _StudioThreadCitation extends EditorialCitationData {
+  _StudioThreadCitation(
+    EditorialCitationData data,
+    this.tid,
+    this.floor,
+    VoidCallback open,
+  ) : super(
+        key: data.key,
+        voice: data.voice,
+        code: data.code,
+        title: data.title,
+        meta: data.meta,
+        excerpt: floor == null ? data.excerpt : '',
+        primaryActionLabel: data.primaryActionLabel,
+        onPrimaryAction: open,
+      );
+  final String tid;
+  final int? floor;
+}
+
 /// Docked click-to-lock citation bar anchored above the composer / bridge bar
 /// inside the narrow AI sidebar, avoiding hover popover flicker and prose reflow.
-class _DockedCitationBar extends StatelessWidget {
+class _DockedCitationBar extends ConsumerWidget {
   const _DockedCitationBar({required this.citation, required this.onClose});
 
   final EditorialCitationData citation;
   final VoidCallback onClose;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     if (citation.imageKey != null) {
       return ImageEvidenceDock(citation, onClose: onClose);
     }
+    final excerpt = switch (citation) {
+      _StudioThreadCitation(:final tid, floor: final floor?) =>
+        ref.watch(citationFloorExcerptProvider((tid, floor))).asData?.value ??
+            '',
+      _ => citation.excerpt,
+    };
     final (fg, soft, border) = resolveCitationColors(tokens, citation.voice);
     final primaryLabel = citation.primaryActionLabel.isNotEmpty
         ? citation.primaryActionLabel
@@ -4259,10 +4365,10 @@ class _DockedCitationBar extends StatelessWidget {
               ),
             ),
           ],
-          if (citation.excerpt.trim().isNotEmpty) ...<Widget>[
+          if (excerpt.trim().isNotEmpty) ...<Widget>[
             const SizedBox(height: 4),
             Text(
-              citation.excerpt.trim(),
+              excerpt.trim(),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: type.quoteBody.copyWith(

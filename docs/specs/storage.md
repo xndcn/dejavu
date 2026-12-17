@@ -54,7 +54,7 @@
 
 正文页单飞、列表与搜索合并、本地优先读取、各缓存有效期与新增取数入口检查清单统一见 [`cache.md`](cache.md)。本文件只描述表结构与落盘语义。
 
-[ForumRepository.cachedFloorExcerpt](../../packages/forum_store/lib/src/forum_repository.dart) 仅在 AI 搜索点选具体楼层后查询。限定站点、主题、正楼号与未删除行，最多取两行判断唯一性，只投影 `plain_text` 的前 240 个字符。零网络，不解析 HTML 或全帖，缺失或冲突时返回空串。[读取回归](../../packages/forum_store/test/read_path_test.dart)
+[ForumRepository.cachedFloorExcerpt](../../packages/forum_store/lib/src/forum_repository.dart) 在 AI 搜索或单帖工作室点选具体楼层后查询。限定站点、主题、正楼号与未删除行，最多取两行判断唯一性，只投影 `plain_text` 的前 240 个字符。零网络，不解析 HTML 或全帖，缺失或冲突时返回空串。[读取回归](../../packages/forum_store/test/read_path_test.dart)
 
 ## Schema v5 与用户资产
 

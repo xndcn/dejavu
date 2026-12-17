@@ -40,7 +40,11 @@ final class AiImageLoaderBridge implements AiImageLoader {
       file = await store.ensureVisionImage(source, cancelToken);
     }
     cancelToken.check();
-    if (file == null) throw const LlmOtherException('获取原图失败，请检查网络与登录状态。');
+    if (file == null) {
+      throw LlmOtherException(
+        store.watch(target.image.url).value.failure ?? '未取得原图',
+      );
+    }
     final result = await prepareImageAttachment(
       file.file.path,
       file.info.mimeExt == 'avif',
