@@ -370,12 +370,15 @@ void main() {
         'outputPricePerMillion': 7.0,
       });
       final prefs = await SharedPreferences.getInstance();
-      ProviderContainer restart() {
+      final dir = await Directory.systemTemp.createTemp('dejavu-quote-');
+      addTearDown(() => dir.delete(recursive: true));
+      Future<ProviderContainer> restart() async {
         final c = ProviderContainer(
           overrides: [
             appSettingsProvider.overrideWith(
               () => AppSettingsController(
                 prefs: prefs,
+                supportDirPath: dir.path,
                 initialSecretStore: MemorySecretStore(),
               ),
             ),
@@ -385,7 +388,7 @@ void main() {
         return c;
       }
 
-      final c = restart();
+      final c = await restart();
       final old = c.read(appSettingsProvider);
       expect(old.activeModelPricing!.currency, PricingCurrency.usd);
       expect(old.copyWith(llmModel: 'other').activeModelPricing, isNull);
@@ -414,7 +417,9 @@ void main() {
         dailyCost: 6,
         monthlyCost: 35,
       );
-      final restore = restart().read(appSettingsProvider);
+      expect(prefs.containsKey('modelsDevCatalogCache'), isFalse);
+      expect(prefs.containsKey('modelsDevSyncedAtMs'), isFalse);
+      final restore = (await restart()).read(appSettingsProvider);
       expect(restore.activeModelPricing!.inputPerMillion, 3);
       expect(
         restore.toBudgetConfig().priceFor('openai', 'm')!.inputPerMillion,
@@ -422,7 +427,7 @@ void main() {
       );
       expect(restore.modelsDevSyncedAtMs, 101);
       expect(
-        restore.modelsDevCatalogCache!.entries.values.single.inputPerMillion,
+        (await ctrl.readPriceCatalog())!.entries.values.single.inputPerMillion,
         4,
       );
       expect(restore.budgetGuardrailMode, BudgetGuardrailMode.cost);
@@ -430,7 +435,10 @@ void main() {
       expect(restore.monthlyCostLimit, 35);
       await ctrl.setModelPricing(old.llmBaseUrl, 'm', null);
       expect(
-        restart().read(appSettingsProvider).activeModelPricing!.inputPerMillion,
+        (await restart())
+            .read(appSettingsProvider)
+            .activeModelPricing!
+            .inputPerMillion,
         2,
       );
       expect(prefs.getDouble('inputPricePerMillion'), 3);
@@ -1216,15 +1224,28 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('settings_save_llm')));
       await tester.pump();
+      for (var i = 0; i < 100 && prefs.getInt('maxOutputTokens') != 2048; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(prefs.getInt('maxOutputTokens'), 2048);
       expect(find.text('系统密钥环不可用'), findsOneWidget);
       await tester.tap(find.byKey(const Key('fallback_file_0600')));
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 60)),
-      );
+      for (
+        var i = 0;
+        i < 100 && !File('${tmp.path}/llmApiKey.secret').existsSync();
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
       await tester.pump(const Duration(milliseconds: 300));
 
       // Switch to 联网与提示词 tab for unified ReaderMemorySheet & PromptWorkshop

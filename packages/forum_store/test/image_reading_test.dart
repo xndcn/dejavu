@@ -80,7 +80,7 @@ void main() {
       await db.close();
       db = DejavuDatabase(NativeDatabase(file));
       expect((await db.select(db.postCacheTable).getSingle()).plainText, '原文');
-      expect(db.schemaVersion, 29);
+      expect(db.schemaVersion, 32);
       expect(kProtectedTables, contains('ai_image_reading'));
       final store = DriftImageReadingStore(db);
       final key = forumImageKey('$url#fragment');

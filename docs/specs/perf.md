@@ -32,8 +32,9 @@
 | 速览抽屉：正文读取先发，末读楼层号后取且只取一列 `cachedPostFloor` | [`thread_peek_sheet.dart`](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart) | `read_path_test.dart`「cachedPostFloor reads one column」 |
 | AI 工作室面板：楼层索引改用概览读取，交接字数估算移到空闲 | [`thread_summary_panel.dart`](../../apps/dejavu/lib/features/ai_studio/thread_summary_panel.dart) `_loadCachedAndInspectPosts` / `_scheduleHandoffEstimate` | `ai_studio_test.dart` |
 | 列表：首页读取先入队，行徽标订阅随后 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_watchRowBadges` | `feed_test.dart` |
-| 启动：崩溃环与偏好、视频元数据与版块目录并行等待；配图索引不等待 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
-| 配图缓存就绪门控：索引在后台 isolate 读取，读完前请求、登记、修剪与清空都等 `ready`；未入索引的文件首帧后逐个空闲校验，被请求时先校验再决定是否下载 | [`forum_image_store.dart`](../../apps/dejavu/lib/core/forum_image_store.dart) `ready` / `_adopt` / `_adoptUnindexed` | [`forum_image_store_test.dart`](../../apps/dejavu/test/forum_image_store_test.dart) `lazy index` 组 |
+| 启动：崩溃环与偏好、视频元数据、版块目录和任务恢复并行读取；配图索引不等待，价格目录不预读 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
+| [价格目录](../../apps/dejavu/lib/core/model_price_catalog_file.dart) 的 JSON 编解码和别名索引构建放在后台 isolate，按需读取并合并在途请求，模型列表关闭后释放预览 | [设置控制器](../../apps/dejavu/lib/core/settings_state.dart) | [价格回归](../../apps/dejavu/test/model_price_catalog_file_test.dart) |
+| 配图缓存就绪门控：同一个后台 isolate 通过 Drift `computeWithDatabase` 读取本站索引、映射行并核对目录，主 isolate 直接接收结果，读完前请求、登记、修剪与清空都等 `ready`；未入索引的文件首帧后逐个空闲校验，被请求时先校验再决定是否下载 | [`forum_image_store.dart`](../../apps/dejavu/lib/core/forum_image_store.dart) `ready` / `_adopt` / `_adoptUnindexed` | [`forum_image_store_test.dart`](../../apps/dejavu/test/forum_image_store_test.dart) `lazy index` 组 |
 | 淘汰先用页计数上界，低于上限时跳过全表字节统计 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) `estimateCacheBytesUpperBound` | `read_path_test.dart`「CacheEvictor upper bound」 |
 
 ## 业界对照与选型
@@ -88,7 +89,7 @@
 ## 已知限制与后续
 
 - `_saveThreadPage` 在写事务内对「低版本且原文已变」的旧楼层逐条重解析以比对哈希。这只在解析器升级后、遇到被编辑的楼层时发生，暂未批处理。
-- 配图索引读完之前（通常为启动后一次 isolate 往返）挂载的配图先按占位布局，索引到达后经 `watch` 刷新并由锚点校正补偿高度变化。AI 加载桥的同步 `isCached` 在此窗口内返回 false。
+- 配图索引读完之前（首帧后启动或按需提前）挂载的配图先按占位布局，索引到达后经 `watch` 刷新并由锚点校正补偿高度变化。AI 加载桥的同步 `isCached` 在此窗口内返回 false。
 - 淘汰的页计数上界包含 AI、搜索索引等其他表。总库超过 200 MiB 时仍会执行一次精确扫描；可改为维护运行计数。
 - 「日报」页首帧前串行加载 13 天足迹、逐卡全帖读取用于失效判定；收藏页首次 `build()` 同时打开两个 Tab 的 6 个流；「我的发言」页同时启动 4 个流和 2 次同步；列表 `build()` 订阅整个 `aiTaskOrchestratorProvider`，导致每次日报预览更新都重排合并列表。以上为首轮代码审计的发现，尚未逐一复核，按本文红线排期处理。
 - 微图首次分析预热在 JIT 下约 500 ms（切片执行，不产生长帧）。若需更快，可把与视频元数据无关的文本统计移入 Isolate。

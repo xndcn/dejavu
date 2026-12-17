@@ -518,8 +518,10 @@ void main() {
       changes: const Stream<List<ConnectivityResult>>.empty(),
     )..start();
     await network.refresh();
+    final media = MediaCacheStore(db, adapter.siteId);
     final imageStore = ForumImageStore(
       tmp,
+      indexStore: media,
       forumBase: Uri.parse('https://www.4d4y.com/forum/'),
     );
     await imageStore.initialize();
@@ -528,9 +530,7 @@ void main() {
         coverBaseUrl: coverBase,
         liveOnline: () => isLiveOnline,
       ),
-      persistence: FileVideoMetadataCachePersistence(
-        Directory('${tmp.path}/video_meta'),
-      ),
+      persistence: DriftVideoMetadataCachePersistence(media),
     );
     await videoResolver.initialize();
 

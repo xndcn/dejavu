@@ -733,3 +733,48 @@ class PendingNoticeVisitTable extends Table {
   @override
   Set<Column<Object>> get primaryKey => {siteId, owner, threadId};
 }
+
+/// A file may outlive its layout hint or vice versa. Null fileBytes means
+/// only the dimensions survived eviction (or came from a thumbnail).
+@DataClassName('ImageIndexRow')
+class ImageIndexTable extends Table {
+  @override
+  String get tableName => 'image_cache_index';
+  TextColumn get siteId => text()();
+  TextColumn get imageKey => text()();
+  IntColumn get width => integer()();
+  IntColumn get height => integer()();
+  TextColumn get mimeExt => text()();
+  BoolColumn get animated => boolean()();
+  BoolColumn get thumbnail => boolean()();
+  IntColumn get fileBytes => integer().nullable()();
+  IntColumn get layoutOrder => integer().nullable()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, imageKey};
+}
+
+@DataClassName('VideoMetadataRow')
+class VideoMetadataTable extends Table {
+  @override
+  String get tableName => 'video_metadata';
+  TextColumn get siteId => text()();
+  TextColumn get cacheKey => text()();
+  IntColumn get cacheOrder => integer()();
+  TextColumn get metadataJson => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, cacheKey};
+}
+
+@DataClassName('AiTaskDraftRow')
+class AiTaskDraftTable extends Table {
+  @override
+  String get tableName => 'ai_task_draft';
+  TextColumn get siteId => text()();
+  TextColumn get taskId => text()();
+  TextColumn get draftJson => text()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, taskId};
+}

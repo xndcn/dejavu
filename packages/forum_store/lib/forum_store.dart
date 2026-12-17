@@ -4,6 +4,8 @@ library;
 export 'src/storage_inspector.dart';
 export 'src/agent_sql_executor.dart';
 export 'src/ai_stores.dart';
+export 'src/ai_runtime_store.dart';
+export 'src/media_cache_store.dart';
 export 'src/cache_evictor.dart';
 export 'src/collections_store.dart';
 export 'src/compose_draft_store.dart';

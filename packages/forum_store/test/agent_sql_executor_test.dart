@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart' hide isNotNull;
@@ -7,7 +9,53 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:test/test.dart';
 
+class _PausedRead extends DejavuDatabase {
+  _PausedRead(super.e);
+  final reading = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<void> customStatement(String statement, [List<dynamic>? args]) async {
+    await super.customStatement(statement, args);
+    if (statement == 'PRAGMA query_only = ON') {
+      reading.complete();
+      await resume.future;
+    }
+  }
+}
+
 void main() {
+  for (final background in [false, true]) {
+    test(
+      'a concurrent AI draft write never inherits Agent query_only (background=$background)',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('agent-concurrency-');
+        addTearDown(() => dir.delete(recursive: true));
+        final db = _PausedRead(
+          background
+              ? NativeDatabase.createInBackground(File('${dir.path}/agent.db'))
+              : NativeDatabase.memory(),
+        );
+        addTearDown(db.close);
+        final executor = AgentSqlExecutor(
+          db,
+          siteId: '4d4y',
+          catalog: siteBoardCatalog('4d4y'),
+        );
+        final query = executor.execute('SELECT count(*) FROM v_posts');
+        await db.reading.future;
+        final store = AiRuntimeStore(db, '4d4y');
+        final write = store.saveDrafts({'id': '{}'});
+        final check = expectLater(write, completes);
+        await Future<void>.delayed(Duration.zero);
+        db.resume.complete();
+        expect((await query).ok, isTrue);
+        await check;
+        expect((await db.select(db.aiTaskDraftTable).getSingle()).taskId, 'id');
+      },
+    );
+  }
+
   group('AgentSqlExecutor static safety validator', () {
     test('allows SELECT and WITH queries on semantic views and CTEs', () {
       expect(

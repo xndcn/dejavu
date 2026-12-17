@@ -71,7 +71,7 @@
 
 ## 图片与流量
 
-- [组合根](../../apps/dejavu/lib/core/providers.dart)只发起图片文件索引与尺寸的后台读取、不等待它（就绪门控见 [应用侧配图缓存](storage.md#应用侧配图缓存)），延迟启动容量扫描，并在应用生命周期内共用图片下载、网络监测和保存服务。返回前台复核网络状态。Wi-Fi 与 Ethernet 都允许默认的自动升级，移动数据下保留手动「加载原图」、查看画廊与保存入口。
+- [组合根](../../apps/dejavu/lib/core/providers.dart)在首帧光栅化后启动 SQLite 配图索引核对，提前请求可以触发同一次读取（就绪门控见 [应用侧配图缓存](storage.md#应用侧配图缓存)），延迟启动容量扫描，并在应用生命周期内共用图片下载、网络监测和保存服务。返回前台复核网络状态。Wi-Fi 与 Ethernet 都允许默认的自动升级，移动数据下保留手动「加载原图」、查看画廊与保存入口。
 - [图片偏好](../../apps/dejavu/lib/core/settings_state.dart)在 SharedPreferences 按枚举名存储。缺失或无效值回退「仅 Wi-Fi 或有线」。「外观与阅读排印 → 图片与流量」提供关闭、仅 Wi-Fi 或有线、始终开启三个选项，并实时说明流量行为。
 - 图片传输沿用 Discuz 桌面 UA。同源请求使用当前会话与 Referer，4D4Y 图片子域使用自身来源作为 Referer。跨源跳转重新判断凭据适用范围。
 - [保存服务](../../apps/dejavu/lib/core/image_save_service.dart)等待原图通过格式完整性与首帧解码校验，按 Magic Bytes 确定扩展名并制备临时原图副本。如果系统在制备副本前回收了缓存文件，保存会重新等待同一 URL 的原图请求，再从新文件制备副本。Android 用 Gal 写入 Dejavu 相册，存储权限声明限 API 29 及以下，旧系统保存到相册时由 Gal 处理系统授权。Linux 用原生 GTK 保存对话框，取消后静默返回。正文和画廊的成功提示首行显示实际文件名，下一行显示目录，「复制路径」涵盖两者。Linux 使用用户选定的绝对路径。Android 在 Gal 写入前后比较 Dejavu 相册的匹配项，读取系统落盘的名称及重名后缀。API 30 及以上使用应用自己创建的 MediaStore 条目，API 26–29 使用 Gal 写入的公共相册目录。位置核对失败时保留成功提示和相册目录。保存失败显示轻量反馈。
@@ -146,14 +146,14 @@
 
 ## AI 模型价格偏好
 
-[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以 SharedPreferences 保存 budgetGuardrailMode、dailyCostLimit、monthlyCostLimit、modelPricingOverrides、modelsDevCatalogCache 和 modelsDevSyncedAtMs。价格键为去凭证、去查询参数、统一大小写和尾斜杠后的端点与模型。endpointPricing 保留锁定项下的端点报价。首次迁移绑定已有全局 USD 价格至当时模型，旧字段仍可读写，legacyPricingUntilMs 避免新模型沿用旧全局价。无新表。冷启动只读本地缓存。
+[AppSettingsController](../../apps/dejavu/lib/core/settings_state.dart) 以 SharedPreferences 保存 budgetGuardrailMode、dailyCostLimit、monthlyCostLimit 和 modelPricingOverrides。[组合根](../../apps/dejavu/lib/core/providers.dart)在启动时通过 [AiRuntimeStore](../../packages/forum_store/lib/src/ai_runtime_store.dart) 读取本站 SQLite 中断草稿。[入口](../../apps/dejavu/lib/main.dart)把应用支持目录路径传给设置控制器。启动仅恢复已保存单价及供界面显示的同步日期（`priceCatalogDates`），不打开公共 JSON。价格键为去凭证、去查询参数、统一大小写和尾斜杠后的端点与模型。endpointPricing 保留锁定项下的端点报价。首次迁移绑定已有全局 USD 价格至当时模型，旧字段仍可读写，legacyPricingUntilMs 避免新模型沿用旧全局价。模型切换时仅在缺少已有报价且非本地免费端点时查离线目录，命中后先存单价再发布新配置。
 
 [AppSettings](../../apps/dejavu/lib/core/settings_state.dart) 在没有显式护栏方式时默认按金额。本地免费端点和曾自定义日或月 Token 限额的旧配置沿用 Token。旧连接保存时也会写入 300,000 / 5,000,000 的默认值，这组值本身不视为手动选择。未设置月金额时，随激活模型取最高档（USD 15、CNY 80），未设单价时暂用 USD 预设且不阻断。默认每日不限。修改日限额或保存连接不会写入默认月金额，显式月限额含 0 在重启后保留。
 
 [依赖注入](../../apps/dejavu/lib/core/providers.dart) 提供按需价格目录客户端，快捷请求随价格及预算配置更新。[键盘层](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 优先关闭模型浮层，输入失焦后再退出当前路由的单价和预算编辑区。[设置回归](../../apps/dejavu/test/settings_test.dart)
 
 
-[价格目录任务](../../apps/dejavu/lib/core/providers.dart) 透传同一取消令牌和真实阶段回调。缓存 JSON 与时间戳一起存储，旧缓存可继续读取独立的 modelsDevSyncedAtMs。镜像同时保留 snapshotAtMs 表示上游生成时间。镜像与主源共用本地价目表和锁定优先级。
+[价格目录任务](../../apps/dejavu/lib/features/settings/model_price_panel.dart)透传同一取消令牌和真实阶段回调，直到[目录文件](../../apps/dejavu/lib/core/model_price_catalog_file.dart)替换前。设置控制器串行处理刷新、切换模型和编辑单价，保存或替换失败时尝试恢复旧单价。目录与单价处于不同存储，崩溃后以已保存的单价计费。镜像同时保留 snapshotAtMs 表示上游生成时间。镜像与主源共用本地价目表和锁定优先级。
 
 ## 我的 · 提醒与私信
 

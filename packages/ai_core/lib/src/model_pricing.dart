@@ -251,7 +251,14 @@ final class ModelsDevCatalog {
   static String _alias(String id) => id
       .replaceFirst(RegExp(r'[-:]latest$'), '')
       .replaceAll(RegExp('[._-]'), '');
-  late final _aliases = _index();
+  Map<String, ModelPricing?>? _aliasIndex;
+  Map<String, ModelPricing?> get _aliases => _aliasIndex ??= _index();
+
+  /// Prepare on the decoding isolate before handing a large catalog to the UI.
+  void prepareForMatching() {
+    _aliasIndex ??= _index();
+  }
+
   Map<String, ModelPricing?> _index() {
     final index = <String, ModelPricing?>{};
     for (final entry in entries.entries) {
@@ -381,6 +388,13 @@ final class ModelsDevCatalog {
         final num output,
         final int? window,
       ]) {
+        if (!input.isFinite ||
+            input < 0 ||
+            !output.isFinite ||
+            output < 0 ||
+            (cache != null && (!cache.isFinite || cache < 0))) {
+          continue;
+        }
         prices[e.key] = ModelPricing(
           currency: PricingCurrency.usd,
           inputPerMillion: input.toDouble(),

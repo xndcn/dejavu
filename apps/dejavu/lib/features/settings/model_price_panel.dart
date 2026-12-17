@@ -95,6 +95,15 @@ class PriceProgress extends StatelessWidget {
   );
 }
 
+// Only the visible model picker previews unsaved prices. Its last listener
+// releases the catalog and the alias index when the picker closes.
+final modelPricePreviewProvider = FutureProvider.autoDispose<ModelsDevCatalog?>(
+  (ref) {
+    ref.watch(appSettingsProvider.select((s) => s.catalogStamp));
+    return ref.watch(appSettingsProvider.notifier).readPriceCatalog();
+  },
+);
+
 // The model picker and usage ledger share the same catalog task.
 typedef _CatalogState = ({AiStageProgress? progress, bool failed});
 final _catalogSyncProvider =
@@ -131,7 +140,9 @@ class _CatalogSync extends Notifier<_CatalogState> {
       );
       final catalog = await ref.read(modelsDevClientProvider)(token, progress);
       if (!ref.mounted || token.isCancelled) return;
-      await ref.read(appSettingsProvider.notifier).saveCatalog(catalog);
+      await ref
+          .read(appSettingsProvider.notifier)
+          .saveCatalog(catalog, cancelToken: token);
     } on LlmCancelledException {
       return;
     } catch (_) {
@@ -151,7 +162,7 @@ class CatalogAction extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final (:progress, :failed) = ref.watch(_catalogSyncProvider);
     final catalog = ref.watch(
-      appSettingsProvider.select((s) => s.modelsDevCatalogCache),
+      appSettingsProvider.select((s) => s.catalogStamp),
     );
     final t = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);

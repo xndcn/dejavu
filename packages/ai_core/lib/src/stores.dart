@@ -50,7 +50,6 @@ final class AiBudgetConfig {
     this.ledgerProvider,
     this.activeModelPricing,
     this.pricingByModel = const {},
-    this.catalog,
     this.legacyUntilMs,
     this.inputPricePerMillion,
     this.outputPricePerMillion,
@@ -68,7 +67,6 @@ final class AiBudgetConfig {
   final String? ledgerProvider;
   final ModelPricing? activeModelPricing;
   final Map<String, ModelPricing> pricingByModel;
-  final ModelsDevCatalog? catalog;
   final int? legacyUntilMs;
 
   ModelPricing? get legacyPricing =>
@@ -82,8 +80,7 @@ final class AiBudgetConfig {
         );
   ModelPricing? priceFor(String provider, String model) {
     if (isLocalFreeEndpoint(provider)) return ModelPricing.localFree;
-    return pricingByModel[modelPricingKey(provider, model)] ??
-        catalog?.match(baseUrl: provider, providerId: provider, modelId: model);
+    return pricingByModel[modelPricingKey(provider, model)];
   }
 
   double? estimateCost(LlmUsage usage) =>

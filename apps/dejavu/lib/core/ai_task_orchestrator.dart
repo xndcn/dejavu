@@ -217,6 +217,7 @@ final class AiManagedTask {
     required this.updatedAtMs,
     this.elapsedMs = 0,
     this.ledger,
+    this.restoredProgress,
     this.stageProgress,
     this.streamingCatchupEdition,
     this.streamingRecap,
@@ -251,6 +252,7 @@ final class AiManagedTask {
   final int updatedAtMs;
   final int elapsedMs;
   final AiStepLedgerSnapshot? ledger;
+  final ({int completed, int total, String headline})? restoredProgress;
   final AiStageProgress? stageProgress;
   final CatchupEdition? streamingCatchupEdition;
   final DayRecap? streamingRecap;
@@ -282,11 +284,14 @@ final class AiManagedTask {
 
   /// Compact step ratio such as `7/21` or `2/3` when available.
   String get stepRatioLabel {
+    if (restoredProgress case final p?) {
+      return p.total > 0 ? '${p.completed}/${p.total}' : '';
+    }
     final l = ledger;
     if (l != null && l.steps.length > 1) {
       final active = l.activeStep != null ? 1 : 0;
       final current = (l.completedCount + active).clamp(1, l.steps.length);
-      return '$current/${l.steps.length}';
+      return '$current/$_totalSteps';
     }
     final p = stageProgress;
     if (p != null && p.totalSteps > 1) {
@@ -297,6 +302,11 @@ final class AiManagedTask {
 
   /// Concise current step headline for pills, cards, and notifications.
   String get currentStepHeadline {
+    if (restoredProgress case final p?) {
+      if (p.total > 0) return '上次研究意外中断（已执行 $stepRatioLabel 步）';
+      if (p.completed > 0) return '上次研究意外中断（已执行 ${p.completed} 步）';
+      return p.headline.isEmpty ? '上次研究意外中断' : '上次研究意外中断 · ${p.headline}';
+    }
     final l = ledger;
     if (l != null) {
       final running = l.activeStep;
@@ -398,6 +408,7 @@ final class AiManagedTask {
     startedAtMs: startedAtMs,
     updatedAtMs: updatedAtMs ?? this.updatedAtMs,
     elapsedMs: elapsedMs ?? this.elapsedMs,
+    restoredProgress: restoredProgress,
     ledger: clearLedger ? null : (ledger ?? this.ledger),
     stageProgress: clearStageProgress
         ? null
@@ -445,35 +456,46 @@ final class AiManagedTask {
     'startedAtMs': startedAtMs,
     'updatedAtMs': updatedAtMs,
     'elapsedMs': elapsedMs,
-    'completedSteps': ledger?.completedCount ?? stageProgress?.stepIndex ?? 0,
-    'totalSteps': ledger?.steps.length ?? stageProgress?.totalSteps ?? 0,
-    'headline': currentStepHeadline,
+    'completedSteps':
+        restoredProgress?.completed ??
+        ledger?.completedCount ??
+        stageProgress?.stepIndex ??
+        0,
+    'totalSteps': restoredProgress?.total ?? _totalSteps,
+    'headline': restoredProgress?.headline ?? currentStepHeadline,
     if (replayPayload != null) 'replay': replayPayload!.toJson(),
   };
+
+  // A stage ledger only contains the stages encountered so far.
+  int get _totalSteps {
+    final steps = ledger?.steps;
+    final planned = stageProgress?.totalSteps ?? 0;
+    if (steps == null || steps.isEmpty) return planned;
+    if (planned > steps.length && steps.last.id.startsWith('stage_')) {
+      return planned;
+    }
+    return steps.length;
+  }
 
   factory AiManagedTask.fromInterruptedDraftJson(Map<String, dynamic> json) {
     final kind = AiTaskKind.values.firstWhere(
       (k) => k.name == json['kind'],
-      orElse: () => AiTaskKind.globalQa,
+      orElse: () => throw const FormatException('unknown task kind'),
     );
     final completedSteps = (json['completedSteps'] as num?)?.toInt() ?? 0;
     final totalSteps = (json['totalSteps'] as num?)?.toInt() ?? 0;
-    final headline = json['headline']?.toString() ?? '上次研究意外中断';
+    if (completedSteps < 0 ||
+        totalSteps < 0 ||
+        (totalSteps > 0 && completedSteps > totalSteps)) {
+      throw const FormatException('invalid task progress');
+    }
+    final headline = json['headline']?.toString() ?? '';
     final routeJson = json['targetRoute'] is Map
         ? Map<String, dynamic>.from(json['targetRoute'] as Map)
         : const <String, dynamic>{};
     final replayJson = json['replay'] is Map
         ? Map<String, dynamic>.from(json['replay'] as Map)
         : null;
-    final steps = <AiStepEntry>[
-      for (var i = 0; i < completedSteps; i++)
-        AiStepEntry(
-          id: 'restored_$i',
-          phase: AiRunPhase.tooling,
-          title: '已完成第 ${i + 1} 步',
-          status: AiStepStatus.done,
-        ),
-    ];
     final elapsedMs = (json['elapsedMs'] as num?)?.toInt() ?? 0;
     return AiManagedTask(
       id: json['id']?.toString() ?? '',
@@ -485,15 +507,10 @@ final class AiManagedTask {
       startedAtMs: (json['startedAtMs'] as num?)?.toInt() ?? 0,
       updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
       elapsedMs: elapsedMs,
-      ledger: AiStepLedgerSnapshot(
-        phase: AiRunPhase.cancelled,
-        steps: steps,
-        elapsedMs: elapsedMs,
-        headline: totalSteps > 0
-            ? '上次研究意外中断（已执行 $completedSteps/$totalSteps 步）'
-            : (completedSteps > 0
-                  ? '上次研究意外中断（已执行 $completedSteps 步）'
-                  : '上次研究意外中断 · $headline'),
+      restoredProgress: (
+        completed: completedSteps,
+        total: totalSteps,
+        headline: headline,
       ),
       replayPayload: replayJson == null
           ? null
@@ -817,7 +834,6 @@ final class _ActiveTaskRuntime {
 /// background FGS coordination, and interrupted-draft recovery.
 class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   static const int defaultMaxConcurrency = 3;
-  static const String _kInterruptedDraftsKey = 'dejavu.ai.active_task_drafts';
   static const String _kNotifPermRequestedKey =
       'dejavu.ai.notif_permission_requested';
 
@@ -1059,7 +1075,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (existing == null || existing.isRunning) return;
     final next = Map<String, AiManagedTask>.of(state.tasks)..remove(taskId);
     state = state.copyWith(tasks: next);
-    _persistActiveDrafts();
+    unawaited(_persistActiveDrafts(force: true));
   }
 
   void clearTaskError(String taskId) {
@@ -1103,7 +1119,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         elapsedMs: existing.liveElapsedMs(now),
       );
       state = state.copyWith(tasks: next);
-      _persistActiveDrafts();
+      unawaited(_persistActiveDrafts(force: true));
       _syncBackgroundServiceAfterTaskTransition();
     }
   }
@@ -1120,8 +1136,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final alreadyBackgrounded = _isBackgrounded;
     _pendingResume ??= Completer<void>();
     if (!alreadyBackgrounded) {
-      _persistActiveDrafts(force: true);
+      final saved = _persistActiveDrafts(force: true);
+      await (_enterBackgroundIfNeeded(), saved).wait;
+      return;
     }
+    await _enterBackgroundIfNeeded();
+  }
+
+  Future<void> _enterBackgroundIfNeeded() async {
     if (!state.hasActiveTasks) return;
     final bridge = ref.read(aiBackgroundBridgeProvider);
     if (!bridge.isSupported) return;
@@ -1284,7 +1306,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     }
     if (changed) {
       state = state.copyWith(tasks: next);
-      _persistActiveDrafts(force: true);
+      unawaited(_persistActiveDrafts(force: true));
     }
   }
 
@@ -2905,7 +2927,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       pillCollapsed: false,
       clearLastBlockedNotice: true,
     );
-    _persistActiveDrafts(force: true);
+    unawaited(_persistActiveDrafts(force: true));
     _pushBackgroundProgressIfNeeded(force: true);
 
     unawaited(_executeTask(task.id, runtime, provider, runner));
@@ -2960,7 +2982,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         runtime.dispose();
       }
       if (!_disposed && ref.mounted) {
-        _persistActiveDrafts(force: true);
+        unawaited(_persistActiveDrafts(force: true));
         _syncBackgroundServiceAfterTaskTransition();
       }
     }
@@ -2996,7 +3018,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       elapsedMs: existing.liveElapsedMs(now),
     );
     state = state.copyWith(tasks: next);
-    _persistActiveDrafts();
+    unawaited(_persistActiveDrafts());
     _pushBackgroundProgressIfNeeded();
   }
 
@@ -3091,6 +3113,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       elapsedMs: elapsedMs,
     );
     state = state.copyWith(tasks: next);
+    unawaited(_persistActiveDrafts());
     _pushBackgroundProgressIfNeeded();
   }
 
@@ -3346,8 +3369,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final nowMs = _nowMs;
     final completedSteps =
         primary.ledger?.completedCount ?? primary.stageProgress?.stepIndex ?? 0;
-    final totalSteps =
-        primary.ledger?.steps.length ?? primary.stageProgress?.totalSteps ?? 0;
+    final totalSteps = primary._totalSteps;
     final elapsedSec = (primary.liveElapsedMs(nowMs) / 1000).round();
     final stepPart = primary.stepRatioLabel.isNotEmpty
         ? ' · ${primary.stepRatioLabel}'
@@ -3370,32 +3392,24 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   }
 
   Map<String, AiManagedTask> _loadInterruptedDrafts() {
-    try {
-      final prefs = ref.read(appDependenciesProvider).prefs;
-      final raw = prefs.getString(_kInterruptedDraftsKey);
-      if (raw == null || raw.trim().isEmpty) {
-        return const <String, AiManagedTask>{};
-      }
-      final decoded = jsonDecode(raw);
-      if (decoded is! List) return const <String, AiManagedTask>{};
-      final out = <String, AiManagedTask>{};
-      for (final item in decoded) {
-        if (item is Map) {
-          final task = AiManagedTask.fromInterruptedDraftJson(
-            Map<String, dynamic>.from(item),
-          );
-          if (task.id.isNotEmpty) {
-            out[task.id] = task;
-          }
+    final drafts = ref.read(appDependenciesProvider).aiRuntimeStore.drafts;
+    final restored = <String, AiManagedTask>{};
+    for (final entry in drafts.entries) {
+      try {
+        final task = AiManagedTask.fromInterruptedDraftJson(
+          jsonDecode(entry.value) as Map<String, dynamic>,
+        );
+        if (task.id.isNotEmpty && task.id == entry.key) {
+          restored[task.id] = task;
         }
+      } catch (_) {
+        // A malformed replay descriptor must not hide unrelated tasks.
       }
-      return out;
-    } catch (_) {
-      return const <String, AiManagedTask>{};
     }
+    return restored;
   }
 
-  void _persistActiveDrafts({bool force = false}) {
+  Future<void> _persistActiveDrafts({bool force = false}) async {
     if (_disposed || !ref.mounted) return;
     final now = _clock();
     if (!force &&
@@ -3405,19 +3419,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     }
     _lastDraftSaveAt = now;
     try {
-      final prefs = ref.read(appDependenciesProvider).prefs;
-      final persistable = state.tasks.values
-          .where((t) => t.isRunning || t.isInterrupted)
-          .map((t) => t.toInterruptedDraftJson())
-          .toList();
-      if (persistable.isEmpty) {
-        unawaited(prefs.remove(_kInterruptedDraftsKey));
-      } else {
-        unawaited(
-          prefs.setString(_kInterruptedDraftsKey, jsonEncode(persistable)),
-        );
-      }
-    } catch (_) {}
+      await ref.read(appDependenciesProvider).aiRuntimeStore.saveDrafts({
+        for (final task in state.tasks.values)
+          if (task.isRunning || task.isInterrupted)
+            task.id: jsonEncode(task.toInterruptedDraftJson()),
+      });
+    } catch (_) {
+      // Recovery is best effort and must not interrupt an active stream.
+    }
   }
 
   void _disposeAllRuntimes() {

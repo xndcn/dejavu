@@ -8,7 +8,6 @@
 /// `compose_draft`, `llm_usage_log`, and `ai_prompt_override`.
 library;
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:ai_core/ai_core.dart';
@@ -46,9 +45,9 @@ final class AgentSqlValidation {
 }
 
 /// Validates and executes read-only SQL over [DejavuDatabase] via site-scoped
-/// TEMP semantic views + `PRAGMA query_only = ON`, serialized per-database
-/// with an async mutex so concurrent AI tasks never race on
-/// `PRAGMA query_only` or `DROP/CREATE TEMP VIEW`.
+/// TEMP semantic views + `PRAGMA query_only = ON`, exclusively on
+/// the Drift connection. The pragma and temporary FTS names must never leak
+/// into other readers or writers, including recovery and cache updates.
 class AgentSqlExecutor {
   AgentSqlExecutor(
     this.db, {
@@ -65,20 +64,6 @@ class AgentSqlExecutor {
   final int maxCellChars;
   final int hardRowLimit;
   final DateTime Function() clock;
-
-  static final Expando<Future<void>> _dbLocks = Expando<Future<void>>();
-
-  Future<T> _withDbLock<T>(Future<T> Function() action) async {
-    final prev = _dbLocks[db] ?? Future<void>.value();
-    final gate = Completer<void>();
-    _dbLocks[db] = gate.future;
-    await prev;
-    try {
-      return await action();
-    } finally {
-      gate.complete();
-    }
-  }
 
   static const Set<String> _forbiddenKeywords = <String>{
     'insert',
@@ -123,6 +108,9 @@ class AgentSqlExecutor {
     'ai_summary',
     'ai_thread_gist',
     'ai_image_reading',
+    'image_cache_index',
+    'video_metadata',
+    'ai_task_draft',
     'ai_living_artifact',
     'ai_thread_qa_session',
     'user_profile_cache',
@@ -283,7 +271,7 @@ class AgentSqlExecutor {
     final watch = Stopwatch()..start();
 
     try {
-      final queryRows = await _withDbLock<List<QueryRow>>(() async {
+      final queryRows = await db.exclusively<List<QueryRow>>(() async {
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }

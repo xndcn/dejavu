@@ -2,6 +2,8 @@
 
 > 维护规则：每完成一个里程碑任务项，必须同步更新对应 spec 文档中的「实现锚点」与行为约束，确保文档与代码始终一致。
 
+> **存储约定**　论坛业务数据及其派生数据优先存入 SQLite。若要单独保存为文件，须先取得开发者明确确认。详见[持久化边界](storage.md#持久化边界)。
+
 ## 顶层设计基线
 - [系统架构设计](../architecture.md)
 - [出版级 UI 设计系统](../ui-design.md)
@@ -19,7 +21,7 @@
 |---|---|---|---|
 | [系统架构与工作区边界](architecture.md) | Pub Workspace、依赖方向、门禁与安全卫生 | `pubspec.yaml`, `tool/`, `packages/`, `apps/dejavu/` | 生效（M0–M5.4） |
 | [论坛契约与 Discuz7 适配器](forum.md) | 领域模型、Content IR、4D4Y 协议、视频识别与 Fixtures | `packages/forum_core/`, `packages/discuz7_adapter/` | 生效（M1.1–M1.2） |
-| [本地存储与响应式同步](storage.md) | Drift v29 · 32 表、回复提醒历史与未读、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
+| [本地存储与响应式同步](storage.md) | Drift v32 · 37 表、回复提醒历史与未读、删改校正、预取调度、缓存淘汰与生命周期持久化 | `packages/forum_store/` | 生效（M1.3 & M2.5） |
 | [缓存、请求合并与取数规则](cache.md) | 本地优先读取、键控单飞（引用计数取消 / 预取升级 / 强制取新）、各级缓存有效期、新增取数入口检查清单 | `packages/forum_store/lib/src/{single_flight,memory_cache,forum_repository,prefetcher}.dart`, `apps/dejavu/lib/features/reader/` | 生效（2026-12-16） |
 | [首屏关键路径与后台工作调度](perf.md) | 主内容首帧优先、空闲推迟与急需提前（`runWhenIdle` / `IdleSlicer`）、全帖概览读取、批量重解析、预取只判定、启动并行与淘汰上界、红线与检查清单 | `apps/dejavu/lib/core/deferred_work.dart`, `apps/dejavu/lib/features/reader/minimap_outline_loader.dart`, `packages/forum_store/lib/src/{forum_repository,prefetcher,cache_evictor,reparser}.dart` | 生效（2026-12-16） |
 | [AI 核心引擎](ai.md) | LLM Provider、4 视角单帖总结、列表微摘要、`ThreadQaService` 追问本帖、三核情报与 Token 账本 | `packages/ai_core/`, `packages/forum_store/` | 生效（v3.0 AI-Native） |

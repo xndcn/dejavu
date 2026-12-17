@@ -14,6 +14,8 @@ import 'support/image_fixtures.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/native.dart';
+import 'package:forum_store/forum_store.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -737,15 +739,12 @@ void main() {
   );
 
   test(
-    'FileVideoMetadataCachePersistence round-trips resolved metadata on disk',
+    'SQLite restores only durable video metadata and removes stale entries',
     () async {
-      final dir = await Directory.systemTemp.createTemp(
-        'dejavu_video_meta_test_',
-      );
-      addTearDown(() async {
-        if (dir.existsSync()) await dir.delete(recursive: true);
-      });
-      final cache = FileVideoMetadataCachePersistence(dir);
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = MediaCacheStore(db, '4d4y');
+      final cache = DriftVideoMetadataCachePersistence(store);
       final now = DateTime.now().toUtc();
       await cache.saveAll({
         'https://www.bilibili.com/video/BV1xx411c7mD': ResolvedVideoMedia(
@@ -760,10 +759,29 @@ void main() {
           width: 1920,
           height: 1080,
           streamUrl: 'https://upos.bilivideo.com/ephemeral.mp4',
+          streamHeaders: const {'Referer': 'private-header'},
+          backupStreamUrls: const ['ephemeral-backup'],
         ),
       });
 
-      final loaded = await cache.loadAll();
+      final row = (await store.videos()).single;
+      expect(row.metadataJson, isNot(contains('ephemeral')));
+      expect(row.metadataJson, isNot(contains('private-header')));
+      await store.patchVideos([
+        const VideoMetadataRow(
+          siteId: '4d4y',
+          cacheKey: 'broken',
+          cacheOrder: 2,
+          metadataJson: '{',
+        ),
+      ], {});
+      final restored = DriftVideoMetadataCachePersistence(store);
+      await db.customStatement(
+        "CREATE TRIGGER refuse_cleanup BEFORE DELETE ON video_metadata BEGIN SELECT RAISE(ABORT, 'test'); END",
+      );
+      expect(await restored.loadAll(), hasLength(1));
+      await db.customStatement('DROP TRIGGER refuse_cleanup');
+      final loaded = await restored.loadAll();
       expect(loaded, hasLength(1));
       final entry = loaded['https://www.bilibili.com/video/BV1xx411c7mD']!;
       expect(entry.title, '磁盘缓存标题');
@@ -771,6 +789,17 @@ void main() {
       expect(entry.durationSeconds, 180);
       // Ephemeral signed stream URL is never persisted to disk
       expect(entry.streamUrl, isNull);
+      await restored.saveAll(loaded);
+      expect((await store.videos()).single, row);
+      final save = restored.saveAll({'new': entry});
+      final reload = restored.loadAll();
+      await save;
+      expect((await reload).keys, ['new']);
+      await restored.saveAll({
+        'live': entry.copyWith(kind: ResolvedMediaKind.liveStream),
+        'unavailable': entry.copyWith(kind: ResolvedMediaKind.unavailable),
+      });
+      expect(await store.videos(), isEmpty);
     },
   );
 

@@ -7,6 +7,7 @@ import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/painting.dart';
+import 'package:forum_store/forum_store.dart' show MediaCacheStore;
 
 Future<Uint8List> photoBytes(int width, int height) async {
   final recorder = ui.PictureRecorder();
@@ -103,6 +104,7 @@ class ImageStoreFixture {
   final ForumImageStore store;
 
   static Future<ImageStoreFixture> create({
+    MediaCacheStore? indexStore,
     int? maxBytes,
     int concurrency = 2,
   }) async {
@@ -112,6 +114,7 @@ class ImageStoreFixture {
     final store = ForumImageStore(
       dir,
       dio: dio,
+      indexStore: indexStore,
       maxBytes: maxBytes ?? ForumImageStore.defaultMaxBytes,
       fullConcurrency: concurrency,
       forumBase: Uri.parse('https://forum.test/forum/'),

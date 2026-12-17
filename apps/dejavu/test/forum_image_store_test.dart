@@ -11,6 +11,8 @@ import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:drift/native.dart';
+import 'package:forum_store/forum_store.dart';
 
 import 'dart:async';
 
@@ -18,6 +20,12 @@ import 'support/image_fixtures.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late MediaCacheStore media;
+  setUp(() {
+    final db = DejavuDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    media = MediaCacheStore(db, '4d4y');
+  });
   test(
     'vision preprocessing strips EXIF and bounds decoded RGB dimensions',
     () async {
@@ -48,7 +56,7 @@ void main() {
   test(
     'signed attachment WebP uses forum credentials and preserves the original bytes',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       const url = 'https://forum.test/forum/attachment.php?aid=signed';
       final referer = Uri.parse(
@@ -74,7 +82,7 @@ void main() {
   test(
     'AVIF attachment decodes through the store and exports unchanged bytes',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       const source = ForumImageSource(
         'https://forum.test/forum/attachment.php?aid=avif-signed',
@@ -138,9 +146,43 @@ void main() {
   const source = ForumImageSource(original, thumbUrl: preview);
 
   test(
+    'a missing SQLite-indexed thumbnail retains layout only, then an original supersedes it',
+    () async {
+      final f = await ImageStoreFixture.create(indexStore: media);
+      addTearDown(f.dispose);
+      f.http.reply(preview, await photoBytes(64, 90));
+      final thumb = (await f.store.ensureThumbnail(source))!;
+      await f.store.enforceCap();
+      final first = await media.images();
+      expect(first.singleWhere((r) => r.thumbnail).fileBytes, thumb.bytes);
+      expect(first.singleWhere((r) => !r.thumbnail).fileBytes, isNull);
+      await thumb.file.delete();
+      final restored = ForumImageStore(
+        f.directory,
+        dio: f.dio,
+        indexStore: media,
+      );
+      addTearDown(restored.dispose);
+      await restored.initialize();
+      expect(restored.bestCached(source), isNull);
+      expect(restored.imageInfo(source)?.dimensions, (width: 64, height: 90));
+      expect((await media.images()).every((r) => r.fileBytes == null), isTrue);
+      f.http.reply(original, await photoBytes(128, 180));
+      await restored.ensureFullImage(source);
+      final full = (await media.images()).singleWhere(
+        (r) => r.fileBytes != null,
+      );
+      expect(full.imageKey, ForumImageStore.fileKey(original));
+      expect(full.width, 128);
+      expect(full.thumbnail, isFalse);
+      expect(f.http.requests, hasLength(2));
+    },
+  );
+
+  test(
     'atomic promotion is shared, evicts the decoded thumbnail and reopens offline',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       final store = fixture.store;
       final fullBytes = await photoBytes(320, 900);
@@ -223,7 +265,11 @@ void main() {
         isTrue,
       );
 
-      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      final reopened = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
       addTearDown(reopened.dispose);
       await reopened.initialize();
       expect(reopened.imageInfo(source)?.dimensions, (width: 320, height: 900));
@@ -238,7 +284,10 @@ void main() {
   test(
     'queued requests respect urgent priority, visibility cancellation and retry',
     () async {
-      final fixture = await ImageStoreFixture.create(concurrency: 1);
+      final fixture = await ImageStoreFixture.create(
+        indexStore: media,
+        concurrency: 1,
+      );
       addTearDown(fixture.dispose);
       final store = fixture.store;
       final bytes = await photoBytes(20, 20);
@@ -296,11 +345,34 @@ void main() {
     },
   );
 
+  test('a failed SQLite cache clear leaves the files and index usable', () async {
+    final fixture = await ImageStoreFixture.create(indexStore: media);
+    addTearDown(fixture.dispose);
+    fixture.http.reply(original, await photoBytes(20, 30));
+    final image = (await fixture.store.ensureFullImage(
+      const ForumImageSource(original),
+    ))!;
+    await media.db.customStatement(
+      "CREATE TRIGGER fail_clear BEFORE DELETE ON image_cache_index BEGIN SELECT RAISE(ABORT, 'test'); END",
+    );
+    await expectLater(fixture.store.clearAll(), throwsA(isA<Exception>()));
+    expect(await image.file.exists(), isTrue);
+    expect(fixture.store.cached(original), same(image));
+    expect(await media.images(), hasLength(1));
+    await media.db.customStatement('DROP TRIGGER fail_clear');
+    await fixture.store.clearAll();
+    expect(await media.images(), isEmpty);
+    expect(await image.file.exists(), isFalse);
+  });
+
   test(
     'default 300 MiB policy evicts the least recent file at an injected cap',
     () async {
       final bytes = await photoBytes(20, 30);
-      final fixture = await ImageStoreFixture.create(maxBytes: bytes.length);
+      final fixture = await ImageStoreFixture.create(
+        indexStore: media,
+        maxBytes: bytes.length,
+      );
       addTearDown(fixture.dispose);
       expect(ForumImageStore.defaultMaxBytes, 300 * 1024 * 1024);
       fixture.http.reply(preview, bytes);
@@ -314,12 +386,36 @@ void main() {
       ))!;
       await fixture.store.enforceCap();
       expect(await oldest.file.exists(), isFalse);
+      final index = await media.images();
+      final evicted = index.singleWhere(
+        (r) => r.imageKey == ForumImageStore.fileKey(preview),
+      );
+      expect(evicted.fileBytes, isNull);
+      expect(evicted.width, 20);
+      expect(evicted.layoutOrder, isNotNull);
+      expect(
+        File('${fixture.directory.path}/size-index.json').existsSync(),
+        isFalse,
+      );
+      final reload = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
+      addTearDown(reload.dispose);
+      await reload.ready;
+      expect(reload.cached(preview), isNull);
+      expect(reload.imageInfo(const ForumImageSource(preview))?.dimensions, (
+        width: 20,
+        height: 30,
+      ));
       expect(await newest.file.exists(), isTrue);
       expect(await fixture.store.inspectStats(), (
         totalBytes: bytes.length,
         fileCount: 1,
       ));
       await fixture.store.clearAll();
+      expect(await media.images(), isEmpty);
       expect(await fixture.store.inspectStats(), (totalBytes: 0, fileCount: 0));
     },
   );
@@ -327,7 +423,7 @@ void main() {
   test(
     'a thumbnail alias preserves another original across cache reopen',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       final bytes = await photoBytes(240, 140);
       fixture.http.reply(preview, bytes);
@@ -337,7 +433,11 @@ void main() {
       ))!;
       expect(previewAsOriginal, same(asThumbnail));
       await fixture.store.enforceCap();
-      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      final reopened = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
       addTearDown(reopened.dispose);
       await reopened.initialize();
       fixture.http.reply(original, bytes);
@@ -351,7 +451,7 @@ void main() {
   test(
     'a queued original can join its alias without thumbnail promotion cancelling it',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       final bytes = await photoBytes(240, 140);
       // Joining compares in-flight futures, which exist once the index loads.
@@ -377,9 +477,9 @@ void main() {
   );
 
   test(
-    'legacy index revalidates known file bytes and preserves valid offline originals',
+    'old JSON is ignored and actual offline originals are verified and indexed',
     () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       final bytes = await photoBytes(80, 50);
       final goodKey = ForumImageStore.fileKey(original);
@@ -392,11 +492,12 @@ void main() {
       final index = File('${fixture.directory.path}/size-index.json');
       await index.writeAsString(
         jsonEncode({
+          'version': 2,
           'sizes': {
-            goodKey: [80, 50, 'png', false],
+            goodKey: [999, 111, 'png', false],
           },
           'files': {
-            goodKey: [80, 50, 'png', false],
+            goodKey: [999, 111, 'png', false],
             brokenKey: [80, 50, 'png', false],
           },
         }),
@@ -412,6 +513,8 @@ void main() {
       ));
       expect(fixture.store.cached(preview), isNull);
       expect(await broken.exists(), isFalse);
+      expect((await media.images()).single.width, 80);
+      expect(await index.readAsString(), contains('999'));
       expect(fixture.http.requests, isEmpty);
     },
   );
@@ -421,7 +524,11 @@ void main() {
     // file and a current index on disk.
     Future<CachedForumImage> seed(ImageStoreFixture fixture) async {
       fixture.http.reply(original, await photoBytes(120, 90));
-      final writer = ForumImageStore(fixture.directory, dio: fixture.dio);
+      final writer = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
       try {
         return (await writer.ensureFullImage(source))!;
       } finally {
@@ -432,10 +539,14 @@ void main() {
     test(
       'lookups before the index loads wait for it and reuse the disk file',
       () async {
-        final fixture = await ImageStoreFixture.create();
+        final fixture = await ImageStoreFixture.create(indexStore: media);
         addTearDown(fixture.dispose);
         final seeded = await seed(fixture);
-        final store = ForumImageStore(fixture.directory, dio: fixture.dio);
+        final store = ForumImageStore(
+          fixture.directory,
+          indexStore: media,
+          dio: fixture.dio,
+        );
         addTearDown(store.dispose);
 
         expect(store.isReady, isFalse);
@@ -458,10 +569,14 @@ void main() {
     );
 
     test('demand withdrawn before the index loads requests nothing', () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       await seed(fixture);
-      final store = ForumImageStore(fixture.directory, dio: fixture.dio);
+      final store = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
       addTearDown(store.dispose);
       final owner = Object();
       const missing = ForumImageSource('https://forum.test/forum/gone.jpg');
@@ -480,7 +595,7 @@ void main() {
     });
 
     test('an unindexed file is checked on demand before any download', () async {
-      final fixture = await ImageStoreFixture.create();
+      final fixture = await ImageStoreFixture.create(indexStore: media);
       addTearDown(fixture.dispose);
       final bytes = await photoBytes(64, 48);
       final fullFile = File(
@@ -495,6 +610,7 @@ void main() {
       final parked = Completer<void>();
       final store = ForumImageStore(
         fixture.directory,
+        indexStore: media,
         dio: fixture.dio,
         adoptAfter: () => parked.future,
       );
@@ -513,7 +629,11 @@ void main() {
       parked.complete();
       await store.initialize();
       expect(store.cached(preview)?.info.dimensions, (width: 64, height: 48));
-      final reopened = ForumImageStore(fixture.directory, dio: fixture.dio);
+      final reopened = ForumImageStore(
+        fixture.directory,
+        indexStore: media,
+        dio: fixture.dio,
+      );
       addTearDown(reopened.dispose);
       await reopened.ready;
       expect(reopened.cached(preview), isNotNull, reason: 'index rewritten');
@@ -522,11 +642,12 @@ void main() {
     test(
       'clear and trim issued before the index loads see its files',
       () async {
-        final fixture = await ImageStoreFixture.create();
+        final fixture = await ImageStoreFixture.create(indexStore: media);
         addTearDown(fixture.dispose);
         final seeded = await seed(fixture);
         final trimmed = ForumImageStore(
           fixture.directory,
+          indexStore: media,
           dio: fixture.dio,
           maxBytes: 1,
         );
@@ -538,7 +659,11 @@ void main() {
         expect(early.value.phase, ImageTransferPhase.idle);
 
         final again = await seed(fixture);
-        final cleared = ForumImageStore(fixture.directory, dio: fixture.dio);
+        final cleared = ForumImageStore(
+          fixture.directory,
+          indexStore: media,
+          dio: fixture.dio,
+        );
         addTearDown(cleared.dispose);
         await cleared.clearAll();
         expect(await again.file.exists(), isFalse);
@@ -549,7 +674,7 @@ void main() {
   });
 
   test('incomplete response never becomes a cache file', () async {
-    final fixture = await ImageStoreFixture.create();
+    final fixture = await ImageStoreFixture.create(indexStore: media);
     addTearDown(fixture.dispose);
     final bytes = await photoBytes(40, 60);
     fixture.http.reply(original, bytes.sublist(0, 12));

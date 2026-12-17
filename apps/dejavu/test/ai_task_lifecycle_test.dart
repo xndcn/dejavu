@@ -432,6 +432,58 @@ class _DisconnectingProvider extends _ControlledLlmProvider {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('stage progress preserves planned steps across repeated recovery', () {
+    const task = AiManagedTask(
+      id: 'image',
+      kind: AiTaskKind.imageReading,
+      title: '图片',
+      shortTitle: '图片',
+      targetRoute: AiTaskTargetRoute(),
+      status: AiTaskStatus.running,
+      startedAtMs: 0,
+      updatedAtMs: 1,
+      stageProgress: AiStageProgress(
+        stepIndex: 2,
+        totalSteps: 12,
+        title: '读图',
+        fraction: .12,
+      ),
+      ledger: AiStepLedgerSnapshot(
+        phase: AiRunPhase.tooling,
+        elapsedMs: 1,
+        steps: [
+          AiStepEntry(
+            id: 'stage_1',
+            phase: AiRunPhase.preparing,
+            title: '准备',
+            status: AiStepStatus.done,
+          ),
+          AiStepEntry(
+            id: 'stage_2',
+            phase: AiRunPhase.tooling,
+            title: '读图',
+            status: AiStepStatus.running,
+          ),
+        ],
+      ),
+    );
+    expect(task.stepRatioLabel, '2/12');
+    final json = task.toInterruptedDraftJson();
+    final restored = AiManagedTask.fromInterruptedDraftJson(json);
+    expect(restored.stepRatioLabel, '1/12');
+    expect(restored.toInterruptedDraftJson(), json);
+    json['completedSteps'] = 0;
+    json['totalSteps'] = 0;
+    final empty = AiManagedTask.fromInterruptedDraftJson(json);
+    expect(empty.toInterruptedDraftJson()['headline'], '读图');
+    expect(empty.currentStepHeadline, '上次研究意外中断 · 读图');
+    json['completedSteps'] = 999999999;
+    json['totalSteps'] = 1;
+    expect(
+      () => AiManagedTask.fromInterruptedDraftJson(json),
+      throwsFormatException,
+    );
+  });
   for (final stop in [false, true]) {
     test(
       'daily stream waits in background then ${stop ? "stops" : "resumes"}',
@@ -472,6 +524,14 @@ void main() {
         );
         await orch.onAppBackgrounded();
         await orch.onAppBackgrounded();
+        expect(
+          (await env.deps.database
+                  .select(env.deps.database.aiTaskDraftTable)
+                  .getSingle())
+              .taskId,
+          id,
+        );
+        expect(env.prefs.containsKey('dejavu.ai.active_task_drafts'), isFalse);
         await waiting.future.timeout(const Duration(seconds: 5));
         final task = container.read(aiTaskOrchestratorProvider).tasks[id]!;
         expect(task.currentStepHeadline, contains('等待回到前台'));
@@ -485,6 +545,13 @@ void main() {
           stop ? AiTaskStatus.cancelled : AiTaskStatus.completed,
         );
         expect(provider.attempts, stop ? 2 : 3);
+        await env.deps.aiRuntimeStore.flushed;
+        expect(
+          await env.deps.database
+              .select(env.deps.database.aiTaskDraftTable)
+              .get(),
+          isEmpty,
+        );
         final saved = await container
             .read(livingArtifactStoreProvider)
             .loadDaily('4d4y', day, boardId: '2');
@@ -931,32 +998,36 @@ void main() {
         if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
 
         // Cold restart with persisted active-task draft -> hydrated as interrupted
-        final draftPayload = jsonEncode(<Map<String, Object?>>[
-          <String, Object?>{
-            'id': 'global_qa',
-            'kind': 'globalQa',
-            'title': '被强杀的 AI 搜索',
-            'shortTitle': 'AI 搜索',
-            'targetRoute': <String, Object?>{'searchArtifactId': 'qa:killed_1'},
-            'startedAtMs': 1000,
-            'updatedAtMs': 2000,
-            'elapsedMs': 12500,
-            'completedSteps': 5,
-            'totalSteps': 12,
-            'headline': '正在翻阅第 2 页楼层',
-            'replay': <String, Object?>{
-              'searchArtifactId': 'qa:killed_1',
-              'includeRemoteForum': false,
-              'question': '重新跑一遍静音盘查询',
-              'effort': 'auto',
-            },
+        final draftPayload = jsonEncode(<String, Object?>{
+          'id': 'global_qa',
+          'kind': 'globalQa',
+          'title': '被强杀的 AI 搜索',
+          'shortTitle': 'AI 搜索',
+          'targetRoute': <String, Object?>{'searchArtifactId': 'qa:killed_1'},
+          'startedAtMs': 1000,
+          'updatedAtMs': 2000,
+          'elapsedMs': 12500,
+          'completedSteps': 5,
+          'totalSteps': 12,
+          'headline': '正在翻阅第 2 页楼层',
+          'replay': <String, Object?>{
+            'searchArtifactId': 'qa:killed_1',
+            'includeRemoteForum': false,
+            'question': '重新跑一遍静音盘查询',
+            'effort': 'auto',
           },
-        ]);
-        final env2 = await _createDeps(
-          initialPrefs: <String, Object>{
-            'dejavu.ai.active_task_drafts': draftPayload,
-          },
-        );
+        });
+        final env2 = await _createDeps();
+        await env2.deps.database
+            .into(env2.deps.database.aiTaskDraftTable)
+            .insert(
+              AiTaskDraftRow(
+                siteId: '4d4y',
+                taskId: 'global_qa',
+                draftJson: draftPayload,
+              ),
+            );
+        await env2.deps.aiRuntimeStore.initialize();
         final container2 = await _createContainer(env2.deps, env2.prefs);
         addTearDown(() async {
           container2.dispose();
@@ -969,6 +1040,19 @@ void main() {
         expect(restored, isNotNull);
         expect(restored!.isInterrupted, isTrue);
         expect(restored.currentStepHeadline, contains('已执行 5/12 步'));
+        final restoredOrch = container2.read(
+          aiTaskOrchestratorProvider.notifier,
+        );
+        await restoredOrch.onAppBackgrounded();
+        await restoredOrch.onAppResumed();
+        await env2.deps.aiRuntimeStore.flushed;
+        final db = env2.deps.database;
+        final saved = await db.select(db.aiTaskDraftTable).getSingle();
+        final data = jsonDecode(saved.draftJson) as Map<String, dynamic>;
+        expect(data['totalSteps'], 12);
+        expect(data['completedSteps'], 5);
+        expect(data['headline'], '正在翻阅第 2 页楼层');
+        expect(restored.stepRatioLabel, '5/12');
 
         // One-tap replay transitions cleanly back to running/completed
         final replayed = await container2
@@ -1008,50 +1092,50 @@ void main() {
           updatedAtMs: nowMs,
         );
         await store.save(existingDaily);
-        await env.prefs.setString(
-          'dejavu.ai.active_task_drafts',
-          jsonEncode(<Map<String, Object?>>[
-            <String, Object?>{
-              'id': 'global_qa',
-              'kind': 'globalQa',
-              'title': 'AI 搜索：M4 静音表现',
-              'shortTitle': 'AI 搜索',
-              'targetRoute': <String, Object?>{
-                'searchArtifactId': 'qa:existing_1',
-              },
-              'startedAtMs': nowMs - 5000,
-              'updatedAtMs': nowMs - 1000,
-              'elapsedMs': 4000,
-              'completedSteps': 2,
-              'totalSteps': 5,
-              'headline': '检索本地知识库',
-              'replay': <String, Object?>{
-                'searchArtifactId': 'qa:existing_1',
-                'includeRemoteForum': true,
-                'question': 'M4 静音表现如何？',
-                'effort': 'auto',
-              },
+        final drafts = <Map<String, Object?>>[
+          <String, Object?>{
+            'id': 'global_qa',
+            'kind': 'globalQa',
+            'title': 'AI 搜索：M4 静音表现',
+            'shortTitle': 'AI 搜索',
+            'targetRoute': <String, Object?>{
+              'searchArtifactId': 'qa:existing_1',
             },
-            <String, Object?>{
-              'id': 'artifact_qa:daily:$dateKey',
-              'kind': 'artifactQa',
-              'title': '追问日报：还有反例吗？',
-              'shortTitle': '今日活版时间轴',
-              'targetRoute': <String, Object?>{'dateKey': dateKey},
-              'startedAtMs': nowMs - 4000,
-              'updatedAtMs': nowMs - 500,
-              'elapsedMs': 3500,
-              'completedSteps': 1,
-              'totalSteps': 3,
-              'headline': '核验回答',
-              'replay': <String, Object?>{
-                'dateKey': dateKey,
-                'question': '还有反例吗？',
-                'effort': 'auto',
-              },
+            'startedAtMs': nowMs - 5000,
+            'updatedAtMs': nowMs - 1000,
+            'elapsedMs': 4000,
+            'completedSteps': 2,
+            'totalSteps': 5,
+            'headline': '检索本地知识库',
+            'replay': <String, Object?>{
+              'searchArtifactId': 'qa:existing_1',
+              'includeRemoteForum': true,
+              'question': 'M4 静音表现如何？',
+              'effort': 'auto',
             },
-          ]),
-        );
+          },
+          <String, Object?>{
+            'id': 'artifact_qa:daily:$dateKey',
+            'kind': 'artifactQa',
+            'title': '追问日报：还有反例吗？',
+            'shortTitle': '今日活版时间轴',
+            'targetRoute': <String, Object?>{'dateKey': dateKey},
+            'startedAtMs': nowMs - 4000,
+            'updatedAtMs': nowMs - 500,
+            'elapsedMs': 3500,
+            'completedSteps': 1,
+            'totalSteps': 3,
+            'headline': '核验回答',
+            'replay': <String, Object?>{
+              'dateKey': dateKey,
+              'question': '还有反例吗？',
+              'effort': 'auto',
+            },
+          },
+        ];
+        await env.deps.aiRuntimeStore.saveDrafts({
+          for (final draft in drafts) draft['id']! as String: jsonEncode(draft),
+        });
 
         final container = await _createContainer(env.deps, env.prefs);
         addTearDown(() async {
