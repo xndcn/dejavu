@@ -14,7 +14,7 @@ final RegExp _briefInlineTokenRegex = RegExp(r'\[(T\d+|I\d+)(?:#(\d+)楼?)?\]');
 /// 1. Pulse ("一句气象", Plan A)
 /// 2. Follow strip ("追更条", Plan B — concise updates + quiet follows cleanly separated)
 /// 3. Narrative Lead Stories ("跨帖短报 × 头条深读", Plan A + C, showing explicit source thread context)
-/// 4. Single-line Quick Scan ("单行速览", Plan A)
+/// 4. Quick Scan ("速览电报", original titles above summaries)
 /// 5. Serendipity ("破茧一隅", Plan A — anti-filter-bubble slot)
 class DailyBriefEditionView extends StatelessWidget {
   const DailyBriefEditionView({
@@ -1026,9 +1026,6 @@ class DailyBriefEditionView extends StatelessWidget {
     DejavuTypography type,
     BriefFreshThreadItem item,
   ) {
-    final grouped = item.related.isNotEmpty;
-    final read = item.threadIds.every((id) => DailyReads.caught(context, id));
-    final tokens = DejavuThemeTokens.of(context);
     final source = brief.threadRefs[item.ref];
     final time = source?.lastPostAtMs;
     final info = [
@@ -1039,82 +1036,20 @@ class DailyBriefEditionView extends StatelessWidget {
       if (source?.authorName?.isNotEmpty == true) source!.authorName!,
     ].join(' · ');
     return _scanRow(
-      read: read,
-      key: Key('brief_fresh_${item.threadId}'),
+      context,
+      type,
       fresh: true,
-      open: () => _column(context, item.threadId)(
-        item.threadId,
-        item.title,
-        item.boardId,
-        item.jumpFloor,
-        item.jumpPostId,
-      ),
-      children: [
-        if (grouped)
-          Align(
-            alignment: Alignment.centerLeft,
-            child: DailyStamp(
-              '${item.tag} · ${item.threadIds.length}帖',
-              muted: read,
-              emphasis: !read,
-            ),
-          )
-        else
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      WidgetSpan(
-                        alignment: PlaceholderAlignment.middle,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: DailyStamp(
-                            item.tag,
-                            muted: read,
-                            emphasis: !read,
-                          ),
-                        ),
-                      ),
-                      TextSpan(text: item.title),
-                    ],
-                  ),
-                  style: read
-                      ? type.feedTitle.copyWith(
-                          color: tokens.inkSecondary,
-                          fontWeight: FontWeight.w500,
-                        )
-                      : type.feedTitle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              DailyReplyBadge(item.replyCount, read: read),
-            ],
-          ),
-        const SizedBox(height: 6),
-        _BriefCitedText(
-          text: item.gist,
-          showThreadContext: grouped,
-          caret: _writing('fresh_threads') && item == brief.freshThreads.last,
-          baseStyle: read
-              ? type.quoteBody.copyWith(color: tokens.inkSecondary)
-              : type.quoteBody,
-          threadRefs: brief.threadRefs,
-          imageRefs: brief.imageRefs,
-          onOpenThreadFloor: _column(context, item.threadId),
-        ),
-        if (grouped)
-          _sourceRows(context, item)
-        else if (info.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Text(
-            info,
-            style: type.metaMono.copyWith(color: tokens.inkMuted, fontSize: 11),
-          ),
-        ],
-      ],
+      threadId: item.threadId,
+      boardId: item.boardId,
+      title: item.title,
+      tag: item.tag,
+      replyCount: item.replyCount,
+      summary: item.gist,
+      info: info,
+      jumpFloor: item.jumpFloor,
+      jumpPostId: item.jumpPostId,
+      caret: _writing('fresh_threads') && item == brief.freshThreads.last,
+      group: item.related.isEmpty ? null : item,
     );
   }
 
@@ -1124,75 +1059,117 @@ class DailyBriefEditionView extends StatelessWidget {
     BriefQuickScanItem item,
   ) {
     final source = brief.threadRefs[item.ref];
-    final info = [
-      if (source?.createdDateKey != null) source!.createdDateKey!,
-      if (source?.windowReplies != null) '本窗 +${source!.windowReplies} 回',
-    ].join(' · ');
-    final read = DailyReads.caught(context, item.threadId);
-    final tokens = DejavuThemeTokens.of(context);
     return _scanRow(
-      read: read,
-      key: Key('brief_quick_${item.threadId}'),
+      context,
+      type,
       fresh: false,
-      open: () => _column(context, item.threadId)(
-        item.threadId,
-        item.title,
-        item.boardId,
-        item.jumpFloor,
-        item.jumpPostId,
-      ),
-      children: [
-        _BriefCitedText(
-          text: item.oneLiner,
-          caret: _writing('quick_scan') && item == brief.quickScan.last,
-          baseStyle: type.readingBody.copyWith(
-            fontSize: 14.5,
-            color: read ? tokens.inkSecondary : null,
-            fontWeight: read ? FontWeight.w500 : null,
-          ),
-          threadRefs: brief.threadRefs,
-          imageRefs: brief.imageRefs,
-          onOpenThreadFloor: _column(context, item.threadId),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  if (item.tag.isNotEmpty)
-                    DailyStamp(item.tag, emphasis: false, muted: read),
-                  if (info.isNotEmpty)
-                    Text(
-                      info,
-                      style: read
-                          ? type.metaMono.copyWith(color: tokens.inkMuted)
-                          : type.metaMono,
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 5),
-            DailyReadSlot(read),
-          ],
-        ),
-      ],
+      threadId: item.threadId,
+      boardId: item.boardId,
+      title: item.title,
+      tag: item.tag,
+      replyCount: source?.windowReplies,
+      summary: item.oneLiner,
+      info: source?.createdDateKey ?? '',
+      jumpFloor: item.jumpFloor,
+      jumpPostId: item.jumpPostId,
+      caret: _writing('quick_scan') && item == brief.quickScan.last,
     );
   }
 
-  Widget _scanRow({
-    required bool read,
-    required Key key,
+  Widget _scanRow(
+    BuildContext context,
+    DejavuTypography type, {
     required bool fresh,
-    required VoidCallback open,
-    required List<Widget> children,
+    required String threadId,
+    required String boardId,
+    required String title,
+    required String tag,
+    required int? replyCount,
+    required String summary,
+    required String info,
+    required int jumpFloor,
+    required String? jumpPostId,
+    required bool caret,
+    BriefFreshThreadItem? group,
   }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final read = group == null
+        ? DailyReads.caught(context, threadId)
+        : group.threadIds.every((id) => DailyReads.caught(context, id));
+    final open = _column(context, threadId);
+    final children = <Widget>[
+      if (group != null)
+        Align(
+          alignment: Alignment.centerLeft,
+          child: DailyStamp(
+            '$tag · ${group.threadIds.length}帖',
+            muted: read,
+            emphasis: !read,
+          ),
+        )
+      else
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    if (tag.isNotEmpty)
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: DailyStamp(
+                            tag,
+                            muted: read,
+                            emphasis: fresh && !read,
+                          ),
+                        ),
+                      ),
+                    TextSpan(text: title),
+                  ],
+                ),
+                style: read
+                    ? type.feedTitle.copyWith(
+                        color: tokens.inkSecondary,
+                        fontWeight: FontWeight.w500,
+                      )
+                    : type.feedTitle,
+              ),
+            ),
+            const SizedBox(width: 8),
+            if (replyCount != null)
+              DailyReplyBadge(replyCount, fresh: fresh, read: read)
+            else
+              DailyReadSlot(read),
+          ],
+        ),
+      const SizedBox(height: 6),
+      _BriefCitedText(
+        text: summary,
+        showThreadContext: group != null,
+        caret: caret,
+        baseStyle: read
+            ? type.quoteBody.copyWith(color: tokens.inkSecondary)
+            : type.quoteBody,
+        threadRefs: brief.threadRefs,
+        imageRefs: brief.imageRefs,
+        onOpenThreadFloor: open,
+      ),
+      if (group != null)
+        _sourceRows(context, group)
+      else if (info.isNotEmpty) ...[
+        const SizedBox(height: 4),
+        Text(
+          info,
+          style: type.metaMono.copyWith(color: tokens.inkMuted, fontSize: 11),
+        ),
+      ],
+    ];
     return InkWell(
-      key: key,
-      onTap: open,
+      key: Key(fresh ? 'brief_fresh_$threadId' : 'brief_quick_$threadId'),
+      onTap: () => open(threadId, title, boardId, jumpFloor, jumpPostId),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
         child: Row(

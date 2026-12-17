@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const _history = bool.fromEnvironment('DAILY_HISTORY');
 const _reply = '试试把快门提高到 1/250 秒，再适当调高感光度。';
+const _oldTitle = '夜间街拍怎么给人物补光，才能保留背景的灯光和氛围？';
 const _title = '夜拍时打开机身防抖，为什么行人还是模糊？';
 const _body = '相机开启了 IBIS 手持夜拍，街边的招牌很清晰，但走动的人还是糊的。';
 
@@ -80,7 +81,7 @@ class _Forum implements ForumAdapter {
             ThreadSummary(
               id: '${100 + i}',
               boardId: boardId,
-              title: [_title, '街拍怎么给人物补光？', '夜间街头摄影的构图', '零回复的测光笔记'][i],
+              title: [_title, _oldTitle, '夜间街头摄影的构图', '零回复的测光笔记'][i],
               authorName: '山川',
               authorId: '4',
               createdDate: i == 1 && !_history
@@ -104,7 +105,12 @@ class _Forum implements ForumAdapter {
     pages.add(threadId);
     return ThreadPage(
       threadId: threadId,
-      title: threadId == '103' ? '零回复的测光笔记' : _title,
+      title: switch (threadId) {
+        '101' => _oldTitle,
+        '102' => '夜间街头摄影的构图',
+        '103' => '零回复的测光笔记',
+        _ => _title,
+      },
       page: 1,
       totalPages: 1,
       boardId: '2',
@@ -261,7 +267,7 @@ void main() {
           );
           await finishBrief.future;
           await send(
-            '2]。","takeaway":"先固定快门速度，再调整感光度。","sides":[],"picks":[{"ref":"T1","label":"快门实测","jump_floor":2}]}],"fresh_threads":[{"ref":"T2","tag":"分享","gist":"借路灯勾出行人轮廓，让人物从暗背景中分离。[T2#1]","jump_floor":1}],"quick_scan":[{"ref":"T4","tag":"讨论","one_liner":"夜景人像可以考虑补光。[T4#3]","jump_floor":3}],"serendipity":[]}',
+            '2]。","takeaway":"先固定快门速度，再调整感光度。","sides":[],"picks":[{"ref":"T1","label":"快门实测","jump_floor":2}]}],"fresh_threads":[{"ref":"T2","tag":"分享","gist":"借路灯勾出行人轮廓，让人物从暗背景中分离。[T2#1]","jump_floor":1}],"quick_scan":[{"ref":"T4","tag":"讨论","one_liner":"夜景人像可以考虑补光。[T4#3] [T4#4]","jump_floor":3}],"serendipity":[]}',
           );
         } else {
           recaps++;
@@ -714,6 +720,47 @@ void main() {
     expect(old.isNewInWindow, isFalse);
     expect(old.windowReplies, _history ? 4 : 5);
     expect(edition.brief!.freshThreads.single.threadId, '102');
+    final quick = key('brief_quick_101');
+    Finder inQuick(Finder child) => find.descendant(of: quick, matching: child);
+    final title = inQuick(find.textContaining(_oldTitle));
+    final summary = inQuick(find.textContaining('夜景人像可以考虑补光'));
+    expect(title, findsOneWidget);
+    expect(
+      tester.getBottomLeft(title).dy,
+      lessThan(tester.getTopLeft(summary).dy),
+    );
+    expect(inQuick(find.text(_history ? '+4 回' : '+5 回')), findsOneWidget);
+
+    Future<void> openQuick(Finder target, int floor) async {
+      await tester.ensureVisible(quick);
+      await settle();
+      await tester.tap(target.hitTestable());
+      final location = find.descendant(
+        of: key('daily_peek_location'),
+        matching: find.textContaining('定位 #$floor', findRichText: true),
+      );
+      await waitFor(() => location.evaluate().isNotEmpty, 'quick-floor-$floor');
+      await snap('04-quick-floor-$floor');
+    }
+
+    await openQuick(title, 3);
+    final check = inQuick(find.byType(ReadCheck));
+    await tap('daily_peek_read');
+    await waitFor(() => check.evaluate().isNotEmpty, 'quick-marked');
+    expect((await repo.loadReadProgress('101'))?.origin, ReadOrigin.peek);
+    await snap('04-quick-marked');
+    await tap('daily_peek_read');
+    await waitFor(() => check.evaluate().isEmpty, 'quick-unread');
+    await tap('thread_peek_close_btn');
+    await openQuick(
+      inQuick(
+        find.byWidgetPredicate((w) => w is AiCitationChip && w.code == '#4'),
+      ),
+      4,
+    );
+    await tap('thread_peek_close_btn');
+    await snap('04-quick-restored');
+
     final go = find.text('切至「窗内全貌」查看 →');
     await tester.ensureVisible(go);
     await settle();
