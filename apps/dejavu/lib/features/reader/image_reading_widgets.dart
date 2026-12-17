@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
@@ -212,7 +211,7 @@ class ReadingCaption extends StatelessWidget {
   }
 }
 
-class ImageArchive extends StatefulWidget {
+class ImageArchive extends StatelessWidget {
   const ImageArchive(
     this.actions, {
     super.key,
@@ -223,21 +222,8 @@ class ImageArchive extends StatefulWidget {
   final VoidCallback onClose;
   final bool gallery;
   @override
-  State<ImageArchive> createState() => _ImageArchiveState();
-}
-
-class _ImageArchiveState extends State<ImageArchive> {
-  bool copied = false;
-  Timer? timer;
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final a = widget.actions,
+    final a = actions,
         r = a.reading!,
         t = DejavuThemeTokens.of(context),
         type = DejavuTypography.of(context);
@@ -276,7 +262,7 @@ class _ImageArchiveState extends State<ImageArchive> {
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: t.accentAiBorder),
-        color: t.bgSurface.withValues(alpha: widget.gallery ? .9 : 1),
+        color: t.bgSurface.withValues(alpha: gallery ? .9 : 1),
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
       ),
       child: Container(
@@ -294,7 +280,7 @@ class _ImageArchiveState extends State<ImageArchive> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(
-                  widget.gallery
+                  gallery
                       ? r.shortLabel
                       : '✦ AI 读图档案 · #${a.target.floor ?? '–'} 楼图 ${a.target.imageIndex}',
                   style: type.metaMono.copyWith(
@@ -318,7 +304,7 @@ class _ImageArchiveState extends State<ImageArchive> {
                     ),
                   ),
                 ),
-                action('收起 ▴', widget.onClose),
+                action('收起 ▴', onClose),
               ],
             ),
             Text(
@@ -329,48 +315,15 @@ class _ImageArchiveState extends State<ImageArchive> {
                 color: t.inkPrimary,
               ),
             ),
-            if (r.ocrText.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.symmetric(vertical: 6),
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(
-                  color: t.bgCanvas,
-                  border: Border.all(color: t.borderSubtle),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: SelectableText(
-                        r.ocrText,
-                        style: type.metaMono.copyWith(
-                          fontFamily: 'DejavuMono',
-                          fontSize: 11,
-                          color: t.inkPrimary,
-                        ),
-                      ),
-                    ),
-                    action(copied ? '已复制' : '复制', () {
-                      unawaited(
-                        Clipboard.setData(ClipboardData(text: r.ocrText)),
-                      );
-                      setState(() => copied = true);
-                      timer?.cancel();
-                      timer = Timer(const Duration(seconds: 2), () {
-                        if (mounted) setState(() => copied = false);
-                      });
-                    }),
-                  ],
-                ),
-              ),
-            if (!widget.gallery)
+            if (gallery) action('重新读图', a.read),
+            if (!gallery)
               Wrap(
                 spacing: 4,
                 children: [
                   action('✦ 带此图追问 AI', a.ask, primary: true),
                   action('↻ 重读', a.read),
                   action('删除标注', () {
-                    widget.onClose();
+                    onClose();
                     a.delete();
                   }, danger: true),
                 ],

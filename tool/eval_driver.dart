@@ -149,6 +149,7 @@ Future<Json> runTrial(
         FixtureImageLoader(
           Directory.fromUri(base.uri.resolve('evals/fixtures/images/')),
           images,
+          ocrEnabled: spec['ocrEnabled'] == true,
         ),
         apiKey,
         trustedEndpoint: trustedEndpoint,
@@ -1109,7 +1110,19 @@ final class _Trial {
               ...spec,
               if (value is String) 'workflow': value else ...fields(value),
             };
+            loader.resetOcrEvidence();
             output = await workflow(args);
+            if (args['ocrEnabled'] == true) {
+              output['ocrCorrections'] = [
+                for (final image in loader.ocrEdits.entries)
+                  for (final change in image.value.entries)
+                    {
+                      'image': image.key,
+                      'line': change.key,
+                      'text': change.value,
+                    },
+              ];
+            }
             grade(args, output, start, count, runs, wire);
           default:
             throw const FormatException('Unknown operation');

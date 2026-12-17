@@ -734,6 +734,55 @@ class PendingNoticeVisitTable extends Table {
   Set<Column<Object>> get primaryKey => {siteId, owner, threadId};
 }
 
+/// One recognition per site, input byte digest and model revision.
+@DataClassName('LocalImageTextRow')
+class LocalImageTextTable extends Table {
+  @override
+  String get tableName => 'local_image_text';
+  TextColumn get siteId => text()();
+  TextColumn get imageHash => text()();
+  TextColumn get model => text()();
+  TextColumn get revision => text()();
+  TextColumn get originalText => text()();
+  TextColumn get correctedText => text().nullable()();
+  TextColumn get metadataJson => text()();
+  IntColumn get updatedAtMs => integer()();
+  // Virtual, also used by the external-content FTS index.
+  TextColumn get ocrText =>
+      text().generatedAs(coalesce([correctedText, originalText]))();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, imageHash, model};
+}
+
+@DataClassName('LocalImageSourceRow')
+@TableIndex(
+  name: 'local_image_source_thread_idx',
+  columns: {#siteId, #threadId},
+)
+@TableIndex(
+  name: 'local_image_source_archive_idx',
+  columns: {#siteId, #imageHash, #model},
+)
+class LocalImageSourceTable extends Table {
+  @override
+  String get tableName => 'local_image_source';
+  TextColumn get siteId => text()();
+  TextColumn get imageKey => text()();
+  TextColumn get imageUrl => text()();
+  TextColumn get threadId => text()();
+  TextColumn get postId => text()();
+  IntColumn get floor => integer().nullable()();
+  IntColumn get imageIndex => integer()();
+  TextColumn get imageHash => text()();
+  TextColumn get model => text()();
+  // Quality belongs to the binding. The same bytes can serve as another
+  // attachment's original, and both should share one recognition.
+  BoolColumn get thumbnail => boolean().withDefault(const Constant(false))();
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, imageKey, postId};
+}
+
 /// A file may outlive its layout hint or vice versa. Null fileBytes means
 /// only the dimensions survived eviction (or came from a thumbnail).
 @DataClassName('ImageIndexRow')

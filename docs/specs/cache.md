@@ -57,7 +57,7 @@
 | 头像 | 磁盘 | 30 天，500 MiB | 按修改时间修剪 |
 | 视频元数据 | 内存 + SQLite | 点播 6 小时，直播 30 秒（直播不落盘） | 见 `forum.md` |
 
-[图片索引](../../apps/dejavu/lib/core/forum_image_store.dart)与[视频缓存](../../apps/dejavu/lib/core/video_metadata_cache.dart)经 [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) 按站点写入变更行。仅有尺寸信息不能判定原图已落盘。无索引的已有图片按字节校验后复用。清空图片缓存同时清空本站尺寸索引。新旧版本切换无需导入 JSON。视频元数据的加载和差量提交共享同一队列，加载能看到之前排队的提交。坏行独立忽略，清理失败也能使用其余封面和标题。[视频回归](../../apps/dejavu/test/editorial_video_test.dart)
+[图片索引](../../apps/dejavu/lib/core/forum_image_store.dart)与[视频缓存](../../apps/dejavu/lib/core/video_metadata_cache.dart)经 [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) 按站点写入变更行。仅有尺寸信息不能判定原图已落盘。无索引的已有图片按字节校验后复用。清空图片缓存同时清空本站尺寸索引，保留 OCR 档案。新旧版本切换无需导入 JSON。视频元数据的加载和差量提交共享同一队列，加载能看到之前排队的提交。坏行独立忽略，清理失败也能使用其余封面和标题。[视频回归](../../apps/dejavu/test/editorial_video_test.dart)
 
 ## 请求合并（单飞）契约
 
@@ -132,3 +132,8 @@
 [InboxState.load](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 在非翻页读取时重新投影缓存摘要，即使内存中已有列表，离线刷新也不复用已清理的正文。空页且无待补写记录时无需第二次查询概览。退出原帖返回记录和横竖屏切换只恢复当前视图，不重发列表请求。[清缓存后离线刷新](../../apps/dejavu/test/reply_notices_test.dart) · [双端请求计数](../../apps/dejavu/integration_test/reply_navigation_test.dart)
 
 [ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 的视觉原图请求遇到超时、连接中断或 HTTP 502/503/504 时，在原任务内最多重试一次，共享并发槽、取消令牌和临时文件。重试重新检查每跳地址，仅在相同有效 URI 且验证器匹配时[续传临时文件](storage.md#应用侧配图缓存)，不增加重试次数。同一任务须仍有视觉等待者且带地址校验，取消、404、安全校验或格式失败不重试。[共享重试、取消与脱敏回归](../../apps/dejavu/test/forum_image_store_test.dart)
+
+### 原图与识别结果
+
+[OcrService](../../apps/dejavu/lib/core/ocr_service.dart) 在 SQLite 中以站点、原图 SHA-256 和模型版本复用识别档案，同一图片的不同网址和楼层各自保留来源。仅处理解码成功的原图。单个进程保留最近 32 个空闲图槽，正在监听或排队的图槽不会被淘汰。相同缓存对象的在途识别合并。重新读取已完成的结果时，先重新核对原图指纹再复用，避免同一路径被覆盖后发送旧文字。画廊与 AI 共享任务，暂停读图只释放 AI 等待者，禁用或切换模型取消旧代任务。档案布局损坏时从原图重新生成。已完成结果含原文、置信分、行框、字符边界与可单独撤销的校对值。AI 写前检查原图指纹和快照版本，事务成功后刷新同图订阅。关闭功能保留档案，移除模型仅删除对应权重和暂存下载。
+

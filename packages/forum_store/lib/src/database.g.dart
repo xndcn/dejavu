@@ -21553,6 +21553,1165 @@ class PendingNoticeVisitTableCompanion
   }
 }
 
+class $LocalImageTextTableTable extends LocalImageTextTable
+    with TableInfo<$LocalImageTextTableTable, LocalImageTextRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalImageTextTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageHashMeta = const VerificationMeta(
+    'imageHash',
+  );
+  @override
+  late final GeneratedColumn<String> imageHash = GeneratedColumn<String>(
+    'image_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelMeta = const VerificationMeta('model');
+  @override
+  late final GeneratedColumn<String> model = GeneratedColumn<String>(
+    'model',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _revisionMeta = const VerificationMeta(
+    'revision',
+  );
+  @override
+  late final GeneratedColumn<String> revision = GeneratedColumn<String>(
+    'revision',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _originalTextMeta = const VerificationMeta(
+    'originalText',
+  );
+  @override
+  late final GeneratedColumn<String> originalText = GeneratedColumn<String>(
+    'original_text',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _correctedTextMeta = const VerificationMeta(
+    'correctedText',
+  );
+  @override
+  late final GeneratedColumn<String> correctedText = GeneratedColumn<String>(
+    'corrected_text',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _metadataJsonMeta = const VerificationMeta(
+    'metadataJson',
+  );
+  @override
+  late final GeneratedColumn<String> metadataJson = GeneratedColumn<String>(
+    'metadata_json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMsMeta = const VerificationMeta(
+    'updatedAtMs',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAtMs = GeneratedColumn<int>(
+    'updated_at_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ocrTextMeta = const VerificationMeta(
+    'ocrText',
+  );
+  @override
+  late final GeneratedColumn<String> ocrText = GeneratedColumn<String>(
+    'ocr_text',
+    aliasedName,
+    false,
+    generatedAs: GeneratedAs(coalesce([correctedText, originalText]), false),
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    imageHash,
+    model,
+    revision,
+    originalText,
+    correctedText,
+    metadataJson,
+    updatedAtMs,
+    ocrText,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_image_text';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LocalImageTextRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('image_hash')) {
+      context.handle(
+        _imageHashMeta,
+        imageHash.isAcceptableOrUnknown(data['image_hash']!, _imageHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageHashMeta);
+    }
+    if (data.containsKey('model')) {
+      context.handle(
+        _modelMeta,
+        model.isAcceptableOrUnknown(data['model']!, _modelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelMeta);
+    }
+    if (data.containsKey('revision')) {
+      context.handle(
+        _revisionMeta,
+        revision.isAcceptableOrUnknown(data['revision']!, _revisionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_revisionMeta);
+    }
+    if (data.containsKey('original_text')) {
+      context.handle(
+        _originalTextMeta,
+        originalText.isAcceptableOrUnknown(
+          data['original_text']!,
+          _originalTextMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_originalTextMeta);
+    }
+    if (data.containsKey('corrected_text')) {
+      context.handle(
+        _correctedTextMeta,
+        correctedText.isAcceptableOrUnknown(
+          data['corrected_text']!,
+          _correctedTextMeta,
+        ),
+      );
+    }
+    if (data.containsKey('metadata_json')) {
+      context.handle(
+        _metadataJsonMeta,
+        metadataJson.isAcceptableOrUnknown(
+          data['metadata_json']!,
+          _metadataJsonMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_metadataJsonMeta);
+    }
+    if (data.containsKey('updated_at_ms')) {
+      context.handle(
+        _updatedAtMsMeta,
+        updatedAtMs.isAcceptableOrUnknown(
+          data['updated_at_ms']!,
+          _updatedAtMsMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMsMeta);
+    }
+    if (data.containsKey('ocr_text')) {
+      context.handle(
+        _ocrTextMeta,
+        ocrText.isAcceptableOrUnknown(data['ocr_text']!, _ocrTextMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, imageHash, model};
+  @override
+  LocalImageTextRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalImageTextRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      imageHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_hash'],
+      )!,
+      model: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model'],
+      )!,
+      revision: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}revision'],
+      )!,
+      originalText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}original_text'],
+      )!,
+      correctedText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}corrected_text'],
+      ),
+      metadataJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}metadata_json'],
+      )!,
+      updatedAtMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at_ms'],
+      )!,
+      ocrText: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}ocr_text'],
+      )!,
+    );
+  }
+
+  @override
+  $LocalImageTextTableTable createAlias(String alias) {
+    return $LocalImageTextTableTable(attachedDatabase, alias);
+  }
+}
+
+class LocalImageTextRow extends DataClass
+    implements Insertable<LocalImageTextRow> {
+  final String siteId;
+  final String imageHash;
+  final String model;
+  final String revision;
+  final String originalText;
+  final String? correctedText;
+  final String metadataJson;
+  final int updatedAtMs;
+  final String ocrText;
+  const LocalImageTextRow({
+    required this.siteId,
+    required this.imageHash,
+    required this.model,
+    required this.revision,
+    required this.originalText,
+    this.correctedText,
+    required this.metadataJson,
+    required this.updatedAtMs,
+    required this.ocrText,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['image_hash'] = Variable<String>(imageHash);
+    map['model'] = Variable<String>(model);
+    map['revision'] = Variable<String>(revision);
+    map['original_text'] = Variable<String>(originalText);
+    if (!nullToAbsent || correctedText != null) {
+      map['corrected_text'] = Variable<String>(correctedText);
+    }
+    map['metadata_json'] = Variable<String>(metadataJson);
+    map['updated_at_ms'] = Variable<int>(updatedAtMs);
+    return map;
+  }
+
+  LocalImageTextTableCompanion toCompanion(bool nullToAbsent) {
+    return LocalImageTextTableCompanion(
+      siteId: Value(siteId),
+      imageHash: Value(imageHash),
+      model: Value(model),
+      revision: Value(revision),
+      originalText: Value(originalText),
+      correctedText: correctedText == null && nullToAbsent
+          ? const Value.absent()
+          : Value(correctedText),
+      metadataJson: Value(metadataJson),
+      updatedAtMs: Value(updatedAtMs),
+    );
+  }
+
+  factory LocalImageTextRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalImageTextRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      imageHash: serializer.fromJson<String>(json['imageHash']),
+      model: serializer.fromJson<String>(json['model']),
+      revision: serializer.fromJson<String>(json['revision']),
+      originalText: serializer.fromJson<String>(json['originalText']),
+      correctedText: serializer.fromJson<String?>(json['correctedText']),
+      metadataJson: serializer.fromJson<String>(json['metadataJson']),
+      updatedAtMs: serializer.fromJson<int>(json['updatedAtMs']),
+      ocrText: serializer.fromJson<String>(json['ocrText']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'imageHash': serializer.toJson<String>(imageHash),
+      'model': serializer.toJson<String>(model),
+      'revision': serializer.toJson<String>(revision),
+      'originalText': serializer.toJson<String>(originalText),
+      'correctedText': serializer.toJson<String?>(correctedText),
+      'metadataJson': serializer.toJson<String>(metadataJson),
+      'updatedAtMs': serializer.toJson<int>(updatedAtMs),
+      'ocrText': serializer.toJson<String>(ocrText),
+    };
+  }
+
+  LocalImageTextRow copyWith({
+    String? siteId,
+    String? imageHash,
+    String? model,
+    String? revision,
+    String? originalText,
+    Value<String?> correctedText = const Value.absent(),
+    String? metadataJson,
+    int? updatedAtMs,
+    String? ocrText,
+  }) => LocalImageTextRow(
+    siteId: siteId ?? this.siteId,
+    imageHash: imageHash ?? this.imageHash,
+    model: model ?? this.model,
+    revision: revision ?? this.revision,
+    originalText: originalText ?? this.originalText,
+    correctedText: correctedText.present
+        ? correctedText.value
+        : this.correctedText,
+    metadataJson: metadataJson ?? this.metadataJson,
+    updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+    ocrText: ocrText ?? this.ocrText,
+  );
+  @override
+  String toString() {
+    return (StringBuffer('LocalImageTextRow(')
+          ..write('siteId: $siteId, ')
+          ..write('imageHash: $imageHash, ')
+          ..write('model: $model, ')
+          ..write('revision: $revision, ')
+          ..write('originalText: $originalText, ')
+          ..write('correctedText: $correctedText, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('ocrText: $ocrText')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    imageHash,
+    model,
+    revision,
+    originalText,
+    correctedText,
+    metadataJson,
+    updatedAtMs,
+    ocrText,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalImageTextRow &&
+          other.siteId == this.siteId &&
+          other.imageHash == this.imageHash &&
+          other.model == this.model &&
+          other.revision == this.revision &&
+          other.originalText == this.originalText &&
+          other.correctedText == this.correctedText &&
+          other.metadataJson == this.metadataJson &&
+          other.updatedAtMs == this.updatedAtMs &&
+          other.ocrText == this.ocrText);
+}
+
+class LocalImageTextTableCompanion extends UpdateCompanion<LocalImageTextRow> {
+  final Value<String> siteId;
+  final Value<String> imageHash;
+  final Value<String> model;
+  final Value<String> revision;
+  final Value<String> originalText;
+  final Value<String?> correctedText;
+  final Value<String> metadataJson;
+  final Value<int> updatedAtMs;
+  final Value<int> rowid;
+  const LocalImageTextTableCompanion({
+    this.siteId = const Value.absent(),
+    this.imageHash = const Value.absent(),
+    this.model = const Value.absent(),
+    this.revision = const Value.absent(),
+    this.originalText = const Value.absent(),
+    this.correctedText = const Value.absent(),
+    this.metadataJson = const Value.absent(),
+    this.updatedAtMs = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalImageTextTableCompanion.insert({
+    required String siteId,
+    required String imageHash,
+    required String model,
+    required String revision,
+    required String originalText,
+    this.correctedText = const Value.absent(),
+    required String metadataJson,
+    required int updatedAtMs,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       imageHash = Value(imageHash),
+       model = Value(model),
+       revision = Value(revision),
+       originalText = Value(originalText),
+       metadataJson = Value(metadataJson),
+       updatedAtMs = Value(updatedAtMs);
+  static Insertable<LocalImageTextRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? imageHash,
+    Expression<String>? model,
+    Expression<String>? revision,
+    Expression<String>? originalText,
+    Expression<String>? correctedText,
+    Expression<String>? metadataJson,
+    Expression<int>? updatedAtMs,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (imageHash != null) 'image_hash': imageHash,
+      if (model != null) 'model': model,
+      if (revision != null) 'revision': revision,
+      if (originalText != null) 'original_text': originalText,
+      if (correctedText != null) 'corrected_text': correctedText,
+      if (metadataJson != null) 'metadata_json': metadataJson,
+      if (updatedAtMs != null) 'updated_at_ms': updatedAtMs,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalImageTextTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? imageHash,
+    Value<String>? model,
+    Value<String>? revision,
+    Value<String>? originalText,
+    Value<String?>? correctedText,
+    Value<String>? metadataJson,
+    Value<int>? updatedAtMs,
+    Value<int>? rowid,
+  }) {
+    return LocalImageTextTableCompanion(
+      siteId: siteId ?? this.siteId,
+      imageHash: imageHash ?? this.imageHash,
+      model: model ?? this.model,
+      revision: revision ?? this.revision,
+      originalText: originalText ?? this.originalText,
+      correctedText: correctedText ?? this.correctedText,
+      metadataJson: metadataJson ?? this.metadataJson,
+      updatedAtMs: updatedAtMs ?? this.updatedAtMs,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (imageHash.present) {
+      map['image_hash'] = Variable<String>(imageHash.value);
+    }
+    if (model.present) {
+      map['model'] = Variable<String>(model.value);
+    }
+    if (revision.present) {
+      map['revision'] = Variable<String>(revision.value);
+    }
+    if (originalText.present) {
+      map['original_text'] = Variable<String>(originalText.value);
+    }
+    if (correctedText.present) {
+      map['corrected_text'] = Variable<String>(correctedText.value);
+    }
+    if (metadataJson.present) {
+      map['metadata_json'] = Variable<String>(metadataJson.value);
+    }
+    if (updatedAtMs.present) {
+      map['updated_at_ms'] = Variable<int>(updatedAtMs.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalImageTextTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('imageHash: $imageHash, ')
+          ..write('model: $model, ')
+          ..write('revision: $revision, ')
+          ..write('originalText: $originalText, ')
+          ..write('correctedText: $correctedText, ')
+          ..write('metadataJson: $metadataJson, ')
+          ..write('updatedAtMs: $updatedAtMs, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $LocalImageSourceTableTable extends LocalImageSourceTable
+    with TableInfo<$LocalImageSourceTableTable, LocalImageSourceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LocalImageSourceTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageKeyMeta = const VerificationMeta(
+    'imageKey',
+  );
+  @override
+  late final GeneratedColumn<String> imageKey = GeneratedColumn<String>(
+    'image_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageUrlMeta = const VerificationMeta(
+    'imageUrl',
+  );
+  @override
+  late final GeneratedColumn<String> imageUrl = GeneratedColumn<String>(
+    'image_url',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _postIdMeta = const VerificationMeta('postId');
+  @override
+  late final GeneratedColumn<String> postId = GeneratedColumn<String>(
+    'post_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _floorMeta = const VerificationMeta('floor');
+  @override
+  late final GeneratedColumn<int> floor = GeneratedColumn<int>(
+    'floor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _imageIndexMeta = const VerificationMeta(
+    'imageIndex',
+  );
+  @override
+  late final GeneratedColumn<int> imageIndex = GeneratedColumn<int>(
+    'image_index',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _imageHashMeta = const VerificationMeta(
+    'imageHash',
+  );
+  @override
+  late final GeneratedColumn<String> imageHash = GeneratedColumn<String>(
+    'image_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _modelMeta = const VerificationMeta('model');
+  @override
+  late final GeneratedColumn<String> model = GeneratedColumn<String>(
+    'model',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _thumbnailMeta = const VerificationMeta(
+    'thumbnail',
+  );
+  @override
+  late final GeneratedColumn<bool> thumbnail = GeneratedColumn<bool>(
+    'thumbnail',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("thumbnail" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    imageKey,
+    imageUrl,
+    threadId,
+    postId,
+    floor,
+    imageIndex,
+    imageHash,
+    model,
+    thumbnail,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'local_image_source';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LocalImageSourceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('image_key')) {
+      context.handle(
+        _imageKeyMeta,
+        imageKey.isAcceptableOrUnknown(data['image_key']!, _imageKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageKeyMeta);
+    }
+    if (data.containsKey('image_url')) {
+      context.handle(
+        _imageUrlMeta,
+        imageUrl.isAcceptableOrUnknown(data['image_url']!, _imageUrlMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageUrlMeta);
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_threadIdMeta);
+    }
+    if (data.containsKey('post_id')) {
+      context.handle(
+        _postIdMeta,
+        postId.isAcceptableOrUnknown(data['post_id']!, _postIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_postIdMeta);
+    }
+    if (data.containsKey('floor')) {
+      context.handle(
+        _floorMeta,
+        floor.isAcceptableOrUnknown(data['floor']!, _floorMeta),
+      );
+    }
+    if (data.containsKey('image_index')) {
+      context.handle(
+        _imageIndexMeta,
+        imageIndex.isAcceptableOrUnknown(data['image_index']!, _imageIndexMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageIndexMeta);
+    }
+    if (data.containsKey('image_hash')) {
+      context.handle(
+        _imageHashMeta,
+        imageHash.isAcceptableOrUnknown(data['image_hash']!, _imageHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_imageHashMeta);
+    }
+    if (data.containsKey('model')) {
+      context.handle(
+        _modelMeta,
+        model.isAcceptableOrUnknown(data['model']!, _modelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_modelMeta);
+    }
+    if (data.containsKey('thumbnail')) {
+      context.handle(
+        _thumbnailMeta,
+        thumbnail.isAcceptableOrUnknown(data['thumbnail']!, _thumbnailMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, imageKey, postId};
+  @override
+  LocalImageSourceRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LocalImageSourceRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      imageKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_key'],
+      )!,
+      imageUrl: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_url'],
+      )!,
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      )!,
+      postId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}post_id'],
+      )!,
+      floor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}floor'],
+      ),
+      imageIndex: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}image_index'],
+      )!,
+      imageHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}image_hash'],
+      )!,
+      model: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}model'],
+      )!,
+      thumbnail: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}thumbnail'],
+      )!,
+    );
+  }
+
+  @override
+  $LocalImageSourceTableTable createAlias(String alias) {
+    return $LocalImageSourceTableTable(attachedDatabase, alias);
+  }
+}
+
+class LocalImageSourceRow extends DataClass
+    implements Insertable<LocalImageSourceRow> {
+  final String siteId;
+  final String imageKey;
+  final String imageUrl;
+  final String threadId;
+  final String postId;
+  final int? floor;
+  final int imageIndex;
+  final String imageHash;
+  final String model;
+  final bool thumbnail;
+  const LocalImageSourceRow({
+    required this.siteId,
+    required this.imageKey,
+    required this.imageUrl,
+    required this.threadId,
+    required this.postId,
+    this.floor,
+    required this.imageIndex,
+    required this.imageHash,
+    required this.model,
+    required this.thumbnail,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['image_key'] = Variable<String>(imageKey);
+    map['image_url'] = Variable<String>(imageUrl);
+    map['thread_id'] = Variable<String>(threadId);
+    map['post_id'] = Variable<String>(postId);
+    if (!nullToAbsent || floor != null) {
+      map['floor'] = Variable<int>(floor);
+    }
+    map['image_index'] = Variable<int>(imageIndex);
+    map['image_hash'] = Variable<String>(imageHash);
+    map['model'] = Variable<String>(model);
+    map['thumbnail'] = Variable<bool>(thumbnail);
+    return map;
+  }
+
+  LocalImageSourceTableCompanion toCompanion(bool nullToAbsent) {
+    return LocalImageSourceTableCompanion(
+      siteId: Value(siteId),
+      imageKey: Value(imageKey),
+      imageUrl: Value(imageUrl),
+      threadId: Value(threadId),
+      postId: Value(postId),
+      floor: floor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(floor),
+      imageIndex: Value(imageIndex),
+      imageHash: Value(imageHash),
+      model: Value(model),
+      thumbnail: Value(thumbnail),
+    );
+  }
+
+  factory LocalImageSourceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LocalImageSourceRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      imageKey: serializer.fromJson<String>(json['imageKey']),
+      imageUrl: serializer.fromJson<String>(json['imageUrl']),
+      threadId: serializer.fromJson<String>(json['threadId']),
+      postId: serializer.fromJson<String>(json['postId']),
+      floor: serializer.fromJson<int?>(json['floor']),
+      imageIndex: serializer.fromJson<int>(json['imageIndex']),
+      imageHash: serializer.fromJson<String>(json['imageHash']),
+      model: serializer.fromJson<String>(json['model']),
+      thumbnail: serializer.fromJson<bool>(json['thumbnail']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'imageKey': serializer.toJson<String>(imageKey),
+      'imageUrl': serializer.toJson<String>(imageUrl),
+      'threadId': serializer.toJson<String>(threadId),
+      'postId': serializer.toJson<String>(postId),
+      'floor': serializer.toJson<int?>(floor),
+      'imageIndex': serializer.toJson<int>(imageIndex),
+      'imageHash': serializer.toJson<String>(imageHash),
+      'model': serializer.toJson<String>(model),
+      'thumbnail': serializer.toJson<bool>(thumbnail),
+    };
+  }
+
+  LocalImageSourceRow copyWith({
+    String? siteId,
+    String? imageKey,
+    String? imageUrl,
+    String? threadId,
+    String? postId,
+    Value<int?> floor = const Value.absent(),
+    int? imageIndex,
+    String? imageHash,
+    String? model,
+    bool? thumbnail,
+  }) => LocalImageSourceRow(
+    siteId: siteId ?? this.siteId,
+    imageKey: imageKey ?? this.imageKey,
+    imageUrl: imageUrl ?? this.imageUrl,
+    threadId: threadId ?? this.threadId,
+    postId: postId ?? this.postId,
+    floor: floor.present ? floor.value : this.floor,
+    imageIndex: imageIndex ?? this.imageIndex,
+    imageHash: imageHash ?? this.imageHash,
+    model: model ?? this.model,
+    thumbnail: thumbnail ?? this.thumbnail,
+  );
+  LocalImageSourceRow copyWithCompanion(LocalImageSourceTableCompanion data) {
+    return LocalImageSourceRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      imageKey: data.imageKey.present ? data.imageKey.value : this.imageKey,
+      imageUrl: data.imageUrl.present ? data.imageUrl.value : this.imageUrl,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      postId: data.postId.present ? data.postId.value : this.postId,
+      floor: data.floor.present ? data.floor.value : this.floor,
+      imageIndex: data.imageIndex.present
+          ? data.imageIndex.value
+          : this.imageIndex,
+      imageHash: data.imageHash.present ? data.imageHash.value : this.imageHash,
+      model: data.model.present ? data.model.value : this.model,
+      thumbnail: data.thumbnail.present ? data.thumbnail.value : this.thumbnail,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalImageSourceRow(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('imageUrl: $imageUrl, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('imageIndex: $imageIndex, ')
+          ..write('imageHash: $imageHash, ')
+          ..write('model: $model, ')
+          ..write('thumbnail: $thumbnail')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    imageKey,
+    imageUrl,
+    threadId,
+    postId,
+    floor,
+    imageIndex,
+    imageHash,
+    model,
+    thumbnail,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LocalImageSourceRow &&
+          other.siteId == this.siteId &&
+          other.imageKey == this.imageKey &&
+          other.imageUrl == this.imageUrl &&
+          other.threadId == this.threadId &&
+          other.postId == this.postId &&
+          other.floor == this.floor &&
+          other.imageIndex == this.imageIndex &&
+          other.imageHash == this.imageHash &&
+          other.model == this.model &&
+          other.thumbnail == this.thumbnail);
+}
+
+class LocalImageSourceTableCompanion
+    extends UpdateCompanion<LocalImageSourceRow> {
+  final Value<String> siteId;
+  final Value<String> imageKey;
+  final Value<String> imageUrl;
+  final Value<String> threadId;
+  final Value<String> postId;
+  final Value<int?> floor;
+  final Value<int> imageIndex;
+  final Value<String> imageHash;
+  final Value<String> model;
+  final Value<bool> thumbnail;
+  final Value<int> rowid;
+  const LocalImageSourceTableCompanion({
+    this.siteId = const Value.absent(),
+    this.imageKey = const Value.absent(),
+    this.imageUrl = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.postId = const Value.absent(),
+    this.floor = const Value.absent(),
+    this.imageIndex = const Value.absent(),
+    this.imageHash = const Value.absent(),
+    this.model = const Value.absent(),
+    this.thumbnail = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  LocalImageSourceTableCompanion.insert({
+    required String siteId,
+    required String imageKey,
+    required String imageUrl,
+    required String threadId,
+    required String postId,
+    this.floor = const Value.absent(),
+    required int imageIndex,
+    required String imageHash,
+    required String model,
+    this.thumbnail = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       imageKey = Value(imageKey),
+       imageUrl = Value(imageUrl),
+       threadId = Value(threadId),
+       postId = Value(postId),
+       imageIndex = Value(imageIndex),
+       imageHash = Value(imageHash),
+       model = Value(model);
+  static Insertable<LocalImageSourceRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? imageKey,
+    Expression<String>? imageUrl,
+    Expression<String>? threadId,
+    Expression<String>? postId,
+    Expression<int>? floor,
+    Expression<int>? imageIndex,
+    Expression<String>? imageHash,
+    Expression<String>? model,
+    Expression<bool>? thumbnail,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (imageKey != null) 'image_key': imageKey,
+      if (imageUrl != null) 'image_url': imageUrl,
+      if (threadId != null) 'thread_id': threadId,
+      if (postId != null) 'post_id': postId,
+      if (floor != null) 'floor': floor,
+      if (imageIndex != null) 'image_index': imageIndex,
+      if (imageHash != null) 'image_hash': imageHash,
+      if (model != null) 'model': model,
+      if (thumbnail != null) 'thumbnail': thumbnail,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  LocalImageSourceTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? imageKey,
+    Value<String>? imageUrl,
+    Value<String>? threadId,
+    Value<String>? postId,
+    Value<int?>? floor,
+    Value<int>? imageIndex,
+    Value<String>? imageHash,
+    Value<String>? model,
+    Value<bool>? thumbnail,
+    Value<int>? rowid,
+  }) {
+    return LocalImageSourceTableCompanion(
+      siteId: siteId ?? this.siteId,
+      imageKey: imageKey ?? this.imageKey,
+      imageUrl: imageUrl ?? this.imageUrl,
+      threadId: threadId ?? this.threadId,
+      postId: postId ?? this.postId,
+      floor: floor ?? this.floor,
+      imageIndex: imageIndex ?? this.imageIndex,
+      imageHash: imageHash ?? this.imageHash,
+      model: model ?? this.model,
+      thumbnail: thumbnail ?? this.thumbnail,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (imageKey.present) {
+      map['image_key'] = Variable<String>(imageKey.value);
+    }
+    if (imageUrl.present) {
+      map['image_url'] = Variable<String>(imageUrl.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (postId.present) {
+      map['post_id'] = Variable<String>(postId.value);
+    }
+    if (floor.present) {
+      map['floor'] = Variable<int>(floor.value);
+    }
+    if (imageIndex.present) {
+      map['image_index'] = Variable<int>(imageIndex.value);
+    }
+    if (imageHash.present) {
+      map['image_hash'] = Variable<String>(imageHash.value);
+    }
+    if (model.present) {
+      map['model'] = Variable<String>(model.value);
+    }
+    if (thumbnail.present) {
+      map['thumbnail'] = Variable<bool>(thumbnail.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LocalImageSourceTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('imageKey: $imageKey, ')
+          ..write('imageUrl: $imageUrl, ')
+          ..write('threadId: $threadId, ')
+          ..write('postId: $postId, ')
+          ..write('floor: $floor, ')
+          ..write('imageIndex: $imageIndex, ')
+          ..write('imageHash: $imageHash, ')
+          ..write('model: $model, ')
+          ..write('thumbnail: $thumbnail, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $ImageIndexTableTable extends ImageIndexTable
     with TableInfo<$ImageIndexTableTable, ImageIndexRow> {
   @override
@@ -22784,6 +23943,10 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
       $ThreadNoticeTableTable(this);
   late final $PendingNoticeVisitTableTable pendingNoticeVisitTable =
       $PendingNoticeVisitTableTable(this);
+  late final $LocalImageTextTableTable localImageTextTable =
+      $LocalImageTextTableTable(this);
+  late final $LocalImageSourceTableTable localImageSourceTable =
+      $LocalImageSourceTableTable(this);
   late final $ImageIndexTableTable imageIndexTable = $ImageIndexTableTable(
     this,
   );
@@ -22880,6 +24043,14 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     'thread_notice_unread_idx',
     'CREATE INDEX thread_notice_unread_idx ON thread_notice (site_id, owner, is_new, thread_id)',
   );
+  late final Index localImageSourceThreadIdx = Index(
+    'local_image_source_thread_idx',
+    'CREATE INDEX local_image_source_thread_idx ON local_image_source (site_id, thread_id)',
+  );
+  late final Index localImageSourceArchiveIdx = Index(
+    'local_image_source_archive_idx',
+    'CREATE INDEX local_image_source_archive_idx ON local_image_source (site_id, image_hash, model)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -22917,6 +24088,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiThreadGistTable,
     threadNoticeTable,
     pendingNoticeVisitTable,
+    localImageTextTable,
+    localImageSourceTable,
     imageIndexTable,
     videoMetadataTable,
     aiTaskDraftTable,
@@ -22942,6 +24115,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     aiThreadGistUpdatedIdx,
     threadNoticeOrderIdx,
     threadNoticeUnreadIdx,
+    localImageSourceThreadIdx,
+    localImageSourceArchiveIdx,
   ];
 }
 
@@ -34056,6 +35231,638 @@ typedef $$PendingNoticeVisitTableTableProcessedTableManager =
       PendingNoticeVisit,
       PrefetchHooks Function()
     >;
+typedef $$LocalImageTextTableTableCreateCompanionBuilder =
+    LocalImageTextTableCompanion Function({
+      required String siteId,
+      required String imageHash,
+      required String model,
+      required String revision,
+      required String originalText,
+      Value<String?> correctedText,
+      required String metadataJson,
+      required int updatedAtMs,
+      Value<int> rowid,
+    });
+typedef $$LocalImageTextTableTableUpdateCompanionBuilder =
+    LocalImageTextTableCompanion Function({
+      Value<String> siteId,
+      Value<String> imageHash,
+      Value<String> model,
+      Value<String> revision,
+      Value<String> originalText,
+      Value<String?> correctedText,
+      Value<String> metadataJson,
+      Value<int> updatedAtMs,
+      Value<int> rowid,
+    });
+
+class $$LocalImageTextTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $LocalImageTextTableTable> {
+  $$LocalImageTextTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageHash => $composableBuilder(
+    column: $table.imageHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get originalText => $composableBuilder(
+    column: $table.originalText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get correctedText => $composableBuilder(
+    column: $table.correctedText,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ocrText => $composableBuilder(
+    column: $table.ocrText,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LocalImageTextTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $LocalImageTextTableTable> {
+  $$LocalImageTextTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageHash => $composableBuilder(
+    column: $table.imageHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get revision => $composableBuilder(
+    column: $table.revision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get originalText => $composableBuilder(
+    column: $table.originalText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get correctedText => $composableBuilder(
+    column: $table.correctedText,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get ocrText => $composableBuilder(
+    column: $table.ocrText,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LocalImageTextTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $LocalImageTextTableTable> {
+  $$LocalImageTextTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get imageHash =>
+      $composableBuilder(column: $table.imageHash, builder: (column) => column);
+
+  GeneratedColumn<String> get model =>
+      $composableBuilder(column: $table.model, builder: (column) => column);
+
+  GeneratedColumn<String> get revision =>
+      $composableBuilder(column: $table.revision, builder: (column) => column);
+
+  GeneratedColumn<String> get originalText => $composableBuilder(
+    column: $table.originalText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get correctedText => $composableBuilder(
+    column: $table.correctedText,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get metadataJson => $composableBuilder(
+    column: $table.metadataJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAtMs => $composableBuilder(
+    column: $table.updatedAtMs,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get ocrText =>
+      $composableBuilder(column: $table.ocrText, builder: (column) => column);
+}
+
+class $$LocalImageTextTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $LocalImageTextTableTable,
+          LocalImageTextRow,
+          $$LocalImageTextTableTableFilterComposer,
+          $$LocalImageTextTableTableOrderingComposer,
+          $$LocalImageTextTableTableAnnotationComposer,
+          $$LocalImageTextTableTableCreateCompanionBuilder,
+          $$LocalImageTextTableTableUpdateCompanionBuilder,
+          (
+            LocalImageTextRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $LocalImageTextTableTable,
+              LocalImageTextRow
+            >,
+          ),
+          LocalImageTextRow,
+          PrefetchHooks Function()
+        > {
+  $$LocalImageTextTableTableTableManager(
+    _$DejavuDatabase db,
+    $LocalImageTextTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalImageTextTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LocalImageTextTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$LocalImageTextTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> imageHash = const Value.absent(),
+                Value<String> model = const Value.absent(),
+                Value<String> revision = const Value.absent(),
+                Value<String> originalText = const Value.absent(),
+                Value<String?> correctedText = const Value.absent(),
+                Value<String> metadataJson = const Value.absent(),
+                Value<int> updatedAtMs = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalImageTextTableCompanion(
+                siteId: siteId,
+                imageHash: imageHash,
+                model: model,
+                revision: revision,
+                originalText: originalText,
+                correctedText: correctedText,
+                metadataJson: metadataJson,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String imageHash,
+                required String model,
+                required String revision,
+                required String originalText,
+                Value<String?> correctedText = const Value.absent(),
+                required String metadataJson,
+                required int updatedAtMs,
+                Value<int> rowid = const Value.absent(),
+              }) => LocalImageTextTableCompanion.insert(
+                siteId: siteId,
+                imageHash: imageHash,
+                model: model,
+                revision: revision,
+                originalText: originalText,
+                correctedText: correctedText,
+                metadataJson: metadataJson,
+                updatedAtMs: updatedAtMs,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$LocalImageTextTableTable, LocalImageTextRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $LocalImageTextTableTable,
+                    LocalImageTextRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LocalImageTextTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $LocalImageTextTableTable,
+      LocalImageTextRow,
+      $$LocalImageTextTableTableFilterComposer,
+      $$LocalImageTextTableTableOrderingComposer,
+      $$LocalImageTextTableTableAnnotationComposer,
+      $$LocalImageTextTableTableCreateCompanionBuilder,
+      $$LocalImageTextTableTableUpdateCompanionBuilder,
+      (
+        LocalImageTextRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $LocalImageTextTableTable,
+          LocalImageTextRow
+        >,
+      ),
+      LocalImageTextRow,
+      PrefetchHooks Function()
+    >;
+typedef $$LocalImageSourceTableTableCreateCompanionBuilder =
+    LocalImageSourceTableCompanion Function({
+      required String siteId,
+      required String imageKey,
+      required String imageUrl,
+      required String threadId,
+      required String postId,
+      Value<int?> floor,
+      required int imageIndex,
+      required String imageHash,
+      required String model,
+      Value<bool> thumbnail,
+      Value<int> rowid,
+    });
+typedef $$LocalImageSourceTableTableUpdateCompanionBuilder =
+    LocalImageSourceTableCompanion Function({
+      Value<String> siteId,
+      Value<String> imageKey,
+      Value<String> imageUrl,
+      Value<String> threadId,
+      Value<String> postId,
+      Value<int?> floor,
+      Value<int> imageIndex,
+      Value<String> imageHash,
+      Value<String> model,
+      Value<bool> thumbnail,
+      Value<int> rowid,
+    });
+
+class $$LocalImageSourceTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $LocalImageSourceTableTable> {
+  $$LocalImageSourceTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageUrl => $composableBuilder(
+    column: $table.imageUrl,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get imageHash => $composableBuilder(
+    column: $table.imageHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get thumbnail => $composableBuilder(
+    column: $table.thumbnail,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LocalImageSourceTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $LocalImageSourceTableTable> {
+  $$LocalImageSourceTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageKey => $composableBuilder(
+    column: $table.imageKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageUrl => $composableBuilder(
+    column: $table.imageUrl,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get postId => $composableBuilder(
+    column: $table.postId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get floor => $composableBuilder(
+    column: $table.floor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get imageHash => $composableBuilder(
+    column: $table.imageHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get model => $composableBuilder(
+    column: $table.model,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get thumbnail => $composableBuilder(
+    column: $table.thumbnail,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LocalImageSourceTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $LocalImageSourceTableTable> {
+  $$LocalImageSourceTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get imageKey =>
+      $composableBuilder(column: $table.imageKey, builder: (column) => column);
+
+  GeneratedColumn<String> get imageUrl =>
+      $composableBuilder(column: $table.imageUrl, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get postId =>
+      $composableBuilder(column: $table.postId, builder: (column) => column);
+
+  GeneratedColumn<int> get floor =>
+      $composableBuilder(column: $table.floor, builder: (column) => column);
+
+  GeneratedColumn<int> get imageIndex => $composableBuilder(
+    column: $table.imageIndex,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get imageHash =>
+      $composableBuilder(column: $table.imageHash, builder: (column) => column);
+
+  GeneratedColumn<String> get model =>
+      $composableBuilder(column: $table.model, builder: (column) => column);
+
+  GeneratedColumn<bool> get thumbnail =>
+      $composableBuilder(column: $table.thumbnail, builder: (column) => column);
+}
+
+class $$LocalImageSourceTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $LocalImageSourceTableTable,
+          LocalImageSourceRow,
+          $$LocalImageSourceTableTableFilterComposer,
+          $$LocalImageSourceTableTableOrderingComposer,
+          $$LocalImageSourceTableTableAnnotationComposer,
+          $$LocalImageSourceTableTableCreateCompanionBuilder,
+          $$LocalImageSourceTableTableUpdateCompanionBuilder,
+          (
+            LocalImageSourceRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $LocalImageSourceTableTable,
+              LocalImageSourceRow
+            >,
+          ),
+          LocalImageSourceRow,
+          PrefetchHooks Function()
+        > {
+  $$LocalImageSourceTableTableTableManager(
+    _$DejavuDatabase db,
+    $LocalImageSourceTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LocalImageSourceTableTableFilterComposer(
+                $db: db,
+                $table: table,
+              ),
+          createOrderingComposer: () =>
+              $$LocalImageSourceTableTableOrderingComposer(
+                $db: db,
+                $table: table,
+              ),
+          createComputedFieldComposer: () =>
+              $$LocalImageSourceTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> imageKey = const Value.absent(),
+                Value<String> imageUrl = const Value.absent(),
+                Value<String> threadId = const Value.absent(),
+                Value<String> postId = const Value.absent(),
+                Value<int?> floor = const Value.absent(),
+                Value<int> imageIndex = const Value.absent(),
+                Value<String> imageHash = const Value.absent(),
+                Value<String> model = const Value.absent(),
+                Value<bool> thumbnail = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalImageSourceTableCompanion(
+                siteId: siteId,
+                imageKey: imageKey,
+                imageUrl: imageUrl,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                imageIndex: imageIndex,
+                imageHash: imageHash,
+                model: model,
+                thumbnail: thumbnail,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String imageKey,
+                required String imageUrl,
+                required String threadId,
+                required String postId,
+                Value<int?> floor = const Value.absent(),
+                required int imageIndex,
+                required String imageHash,
+                required String model,
+                Value<bool> thumbnail = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => LocalImageSourceTableCompanion.insert(
+                siteId: siteId,
+                imageKey: imageKey,
+                imageUrl: imageUrl,
+                threadId: threadId,
+                postId: postId,
+                floor: floor,
+                imageIndex: imageIndex,
+                imageHash: imageHash,
+                model: model,
+                thumbnail: thumbnail,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$LocalImageSourceTableTable, LocalImageSourceRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $LocalImageSourceTableTable,
+                    LocalImageSourceRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LocalImageSourceTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $LocalImageSourceTableTable,
+      LocalImageSourceRow,
+      $$LocalImageSourceTableTableFilterComposer,
+      $$LocalImageSourceTableTableOrderingComposer,
+      $$LocalImageSourceTableTableAnnotationComposer,
+      $$LocalImageSourceTableTableCreateCompanionBuilder,
+      $$LocalImageSourceTableTableUpdateCompanionBuilder,
+      (
+        LocalImageSourceRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $LocalImageSourceTableTable,
+          LocalImageSourceRow
+        >,
+      ),
+      LocalImageSourceRow,
+      PrefetchHooks Function()
+    >;
 typedef $$ImageIndexTableTableCreateCompanionBuilder =
     ImageIndexTableCompanion Function({
       required String siteId,
@@ -34831,6 +36638,10 @@ class $DejavuDatabaseManager {
         _db,
         _db.pendingNoticeVisitTable,
       );
+  $$LocalImageTextTableTableTableManager get localImageTextTable =>
+      $$LocalImageTextTableTableTableManager(_db, _db.localImageTextTable);
+  $$LocalImageSourceTableTableTableManager get localImageSourceTable =>
+      $$LocalImageSourceTableTableTableManager(_db, _db.localImageSourceTable);
   $$ImageIndexTableTableTableManager get imageIndexTable =>
       $$ImageIndexTableTableTableManager(_db, _db.imageIndexTable);
   $$VideoMetadataTableTableTableManager get videoMetadataTable =>

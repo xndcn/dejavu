@@ -1,0 +1,473 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:isolate';
+
+import 'package:ai_core/ai_core.dart';
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'forum_image_store.dart';
+import 'ocr/archive.dart';
+import 'ocr/document.dart';
+import 'ocr/engine.dart';
+import 'ocr/models.dart';
+import 'providers.dart';
+
+export 'package:forum_store/forum_store.dart' show OcrOrigin;
+export 'ocr/document.dart';
+export 'ocr/models.dart' show OcrModel;
+
+final ocrServiceProvider = Provider<OcrService>((ref) {
+  final deps = ref.watch(appDependenciesProvider);
+  final root = deps.supportDirPath;
+  final service = OcrService(
+    deps.prefs,
+    root == null ? null : Directory('$root/ocr-v1'),
+    archive: LocalImageTextStore(deps.database, deps.adapter.siteId),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+extension OcrImageOrigin on AiImageTarget {
+  OcrOrigin get ocrOrigin => (
+    url: image.url,
+    threadId: threadId,
+    postId: postId,
+    floor: floor,
+    imageIndex: imageIndex,
+  );
+}
+
+class _Slot extends ValueNotifier<OcrState> {
+  _Slot() : super(const OcrState());
+  final origins = <String, OcrOrigin>{};
+  String fingerprint = '';
+  String revision = '';
+  Object? source;
+  Future<OcrDocument?>? pending;
+  bool get unused => !hasListeners && pending == null;
+}
+
+/// One instance per application container. Recognition and archive writes share
+/// a serial queue, so an AI edit cannot race an index refresh or a restore.
+class OcrService extends ChangeNotifier {
+  OcrService(
+    this._prefs,
+    Directory? root, {
+    OcrModelStore? models,
+    required this.archive,
+    OcrRunner runner = runOcr,
+  }) : _models = models ?? (root == null ? null : OcrModelStore(root)),
+       _runner = runner {
+    final choice = _prefs.getString(_choiceKey);
+    final name = choice == null
+        ? _prefs.getString('ocr.model')
+        : choice.split(':').last;
+    _selected = OcrModel.values.where((m) => m.name == name).firstOrNull;
+    initialized = _init();
+  }
+  // A single preference avoids reviving a previous enabled bit with a new model.
+  static const _choiceKey = 'ocr.choice';
+  final SharedPreferences _prefs;
+  Future<void> _settingsTail = Future.value();
+  Future<void> _settings(Future<void> Function() action) {
+    return _settingsTail = _settingsTail.then((_) async {
+      try {
+        await action();
+      } on Exception {
+        _error = '未能保存设置';
+        _notify();
+      }
+    });
+  }
+
+  Future<void> _persist(OcrModel? model, bool on) async {
+    final choice = '${on ? 'on' : 'off'}:${model?.name ?? ''}';
+    if (!await _prefs.setString(_choiceKey, choice)) {
+      throw const FileSystemException('未能保存设置');
+    }
+  }
+
+  final LocalImageTextStore archive;
+  final OcrModelStore? _models;
+  final OcrRunner _runner;
+  late final Future<void> initialized;
+  final _installed = <OcrModel>{};
+  final _slots = <String, _Slot>{};
+  bool _disposed = false, _ready = false, _enabled = false;
+  OcrModel? _selected, _downloading;
+  CancelToken? _download;
+  LlmCancelToken _generation = LlmCancelToken();
+  double _progress = 0;
+  String? _error;
+  bool get enabled => _enabled;
+  LlmCancelToken get generation => _generation;
+  bool get ready => _ready;
+  OcrModel? get selected => _selected;
+  OcrModel? get downloading => _downloading;
+  double get progress => _progress;
+  String? get error => _error;
+  bool installed(OcrModel model) => _installed.contains(model);
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _init() async {
+    final store = _models;
+    try {
+      if (store == null) return;
+      for (final m in OcrModel.values) {
+        try {
+          if (await store.verified(m)) _installed.add(m);
+        } on Exception {
+          _error = '${m.label} 校验失败，请重新下载';
+        }
+      }
+      final requested =
+          _prefs.getString(_choiceKey)?.startsWith('on:') ??
+          (_prefs.getBool('ocr.enabled') == true);
+      _enabled = _installed.contains(_selected) && requested;
+      if (!_enabled && requested) {
+        _error = '模型缺失或校验失败，请重新下载';
+      }
+    } on Exception {
+      _error = '读取模型失败，请重新下载';
+    } finally {
+      _ready = true;
+      _notify();
+    }
+  }
+
+  void _reset() {
+    _generation.cancel();
+    _generation = LlmCancelToken();
+    for (final slot in _slots.values) {
+      slot.source = null;
+      slot.revision = '';
+      slot.pending = null;
+      slot.value = const OcrState();
+    }
+  }
+
+  Future<void> activate(OcrModel model) async {
+    await initialized;
+    final store = _models;
+    if (_disposed || _download != null) return;
+    if (store == null) {
+      _error = '本机存储目录不可用';
+      _notify();
+      return;
+    }
+    final token = _download = CancelToken();
+    _progress = 0;
+    _error = null;
+    _downloading = model;
+    _notify();
+    try {
+      if (!installed(model)) {
+        await store.install(model, token, (p) {
+          if (p - _progress >= .005 || p == 1) {
+            _progress = p;
+            _notify();
+          }
+        });
+        if (token.isCancelled) return;
+        _installed.add(model);
+      }
+      await _settings(() async {
+        if (_disposed || token.isCancelled) return;
+        await _persist(model, true);
+        if (_disposed || token.isCancelled) {
+          await _persist(_selected, _enabled);
+          return;
+        }
+        if (_selected != model) _reset();
+        _selected = model;
+        _enabled = true;
+      });
+    } catch (_) {
+      if (!token.isCancelled) _error = '下载或校验失败，请检查网络和可用空间后重试';
+    } finally {
+      _download = null;
+      _downloading = null;
+      _notify();
+    }
+  }
+
+  void cancelDownload() => _download?.cancel();
+
+  Future<void> disable() async {
+    await initialized;
+    cancelDownload();
+    _enabled = false;
+    _reset();
+    _error = null;
+    _notify();
+    await _settings(() => _persist(_selected, false));
+  }
+
+  Future<void> remove(OcrModel model) async {
+    await initialized;
+    if (_download != null) return;
+    _error = null;
+    try {
+      if (_selected == model) {
+        await disable();
+        _selected = null;
+        await _settings(() => _persist(null, false));
+      }
+      await _models?.remove(model);
+      _installed.remove(model);
+    } on Exception {
+      _error = '未能移除模型，请重试';
+    }
+    _notify();
+  }
+
+  Future<void> _tail = Future.value();
+  Future<T> _queue<T>(Future<T> Function() work) {
+    final result = _tail.then((_) => work());
+    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
+  Future<OcrDocument> test(
+    Uint8List bytes, {
+    required void Function(double) onProgress,
+    required LlmCancelToken cancelToken,
+  }) {
+    final token = _generation;
+    return _queue(() async {
+      token.check();
+      cancelToken.check();
+      if (!enabled) throw StateError('请先启用端侧识别');
+      final detach = token.addListener(cancelToken.cancel);
+      try {
+        return await _runner(
+          _models!.directory(_selected!),
+          _selected!,
+          bytes,
+          false,
+          onProgress,
+          cancelToken,
+        );
+      } finally {
+        detach();
+      }
+    });
+  }
+
+  _Slot _slot(String url) {
+    final key = forumImageKey(url);
+    final entry = _slots.remove(key) ?? _Slot();
+    if (_slots.length >= 32) {
+      final old = _slots.keys.where((k) => _slots[k]!.unused).firstOrNull;
+      if (old != null) _slots.remove(old)?.dispose();
+    }
+    return _slots[key] = entry;
+  }
+
+  ValueListenable<OcrState> watch(String url) => _slot(url);
+
+  Future<OcrDocument?> recognize(
+    String url,
+    CachedForumImage image, {
+    bool force = false,
+    OcrOrigin? origin,
+  }) async {
+    await initialized;
+    if (!enabled || _disposed) return null;
+    final slot = _slot(url), token = _generation, model = _selected!;
+    if (origin != null &&
+        forumImageKey(origin.url) == forumImageKey(url) &&
+        origin.postId.isNotEmpty &&
+        origin.threadId.isNotEmpty) {
+      slot.origins[origin.postId] = origin;
+    }
+    final source = (model, image);
+    if (!force && source == slot.source && slot.pending != null) {
+      return slot.pending;
+    }
+    final reuse =
+        !force && source == slot.source && slot.value.document != null;
+    slot.source = source;
+    if (!reuse) slot.value = const OcrState(progress: 0);
+    final work = _queue(() async {
+      bool current() => !token.isCancelled && slot.source == source;
+      if (!current()) return null;
+      try {
+        final size = image.info.dimensions;
+        if (size.width * size.height > 32000000 ||
+            image.bytes > 48 * 1024 * 1024) {
+          slot.value = const OcrState(error: '原图过大，暂时无法识别');
+          return null;
+        }
+        if (await image.file.length() > 48 * 1024 * 1024) {
+          throw const FormatException();
+        }
+        final bytes = await image.file.readAsBytes();
+        final fingerprint = await _digest(bytes);
+        if (!current()) return null;
+        final saved = force
+            ? null
+            : await archive.load(fingerprint, model.archiveId);
+        if (!current()) return null;
+        if (saved != null) {
+          final cached =
+              reuse &&
+                  saved.revision == slot.revision &&
+                  slot.fingerprint == fingerprint
+              ? slot.value.document
+              : await readArchive(saved);
+          if (!current()) return null;
+          if (cached != null) {
+            final bound = await archive.save(
+              saved,
+              slot.origins.values.toList(),
+              bindOnly: true,
+              current: current,
+            );
+            if (!bound || !current()) return null;
+            slot.fingerprint = fingerprint;
+            slot.revision = saved.revision;
+            if (slot.value.document != cached) {
+              slot.value = OcrState(document: cached);
+            }
+            return cached;
+          }
+        }
+        if (reuse) slot.value = const OcrState(progress: 0);
+        slot.fingerprint = fingerprint;
+        final doc = await _runner(
+          _models!.directory(model),
+          model,
+          bytes,
+          image.info.mimeExt == 'avif',
+          (v) {
+            if (current()) slot.value = OcrState(progress: v);
+          },
+          token,
+        );
+        if (!current()) return null;
+        await _publish(slot, model, doc, current);
+        return current() ? doc : null;
+      } catch (_) {
+        if (current()) slot.value = const OcrState(error: '文字识别失败，请重试或重新安装模型');
+        return null;
+      }
+    });
+    slot.pending = work;
+    try {
+      return await work;
+    } finally {
+      if (slot.pending == work) slot.pending = null;
+    }
+  }
+
+  Future<void> _publish(
+    _Slot slot,
+    OcrModel model,
+    OcrDocument doc,
+    bool Function() current, {
+    String? expectedRevision,
+  }) async {
+    final row = await prepareArchive(
+      doc,
+      archive.siteId,
+      slot.fingerprint,
+      model.archiveId,
+    );
+    if (!current()) return;
+    final saved = await archive.save(
+      row,
+      slot.origins.values.toList(),
+      current: current,
+      expectedRevision: expectedRevision,
+    );
+    if (!saved || !current()) return;
+    // Different URLs can share the same bytes and open gallery subscribers.
+    for (final other in _slots.values.toList()) {
+      if (other != slot &&
+          (other.fingerprint != row.imageHash ||
+              other.pending != null ||
+              other.value.document == null)) {
+        continue;
+      }
+      other.revision = row.revision;
+      other.value = OcrState(document: doc);
+    }
+  }
+
+  AiOcrPage? page(String url) {
+    final slot = _slot(url), doc = slot.value.document;
+    if (!enabled || doc == null || slot.pending != null) return null;
+    return AiOcrPage(
+      revision: slot.revision,
+      lines: doc.lines.map((l) => l.text).toList(),
+    );
+  }
+
+  OcrDocument? snapshot(String url, String revision) {
+    final slot = _slot(url);
+    if (!enabled || slot.pending != null || slot.revision != revision) {
+      return null;
+    }
+    return slot.value.document;
+  }
+
+  Future<void> correct(
+    String url,
+    String revision,
+    Map<int, String> changes,
+    LlmCancelToken token,
+  ) => _edit(url, revision, changes, token);
+
+  Future<void> restore(String url) async {
+    try {
+      await _edit(url, _slot(url).revision, null, _generation);
+    } on Exception {
+      final slot = _slot(url);
+      slot.value = OcrState(document: slot.value.document, error: '恢复原文失败');
+    }
+  }
+
+  Future<void> _edit(
+    String url,
+    String revision,
+    Map<int, String>? changes,
+    LlmCancelToken token,
+  ) => _queue(() async {
+    token.check();
+    final doc = snapshot(url, revision);
+    if (doc == null) return;
+    final slot = _slot(url);
+    await _publish(
+      slot,
+      _selected!,
+      doc.edit(changes),
+      () => !_disposed && !token.isCancelled && snapshot(url, revision) == doc,
+      expectedRevision: revision,
+    );
+  });
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation.cancel();
+    cancelDownload();
+    _models?.close();
+    for (final slot in _slots.values) {
+      slot.dispose();
+    }
+    super.dispose();
+  }
+}
+
+Future<String> _digest(Uint8List bytes) =>
+    Isolate.run(() => sha256.convert(bytes).toString());

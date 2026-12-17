@@ -34,7 +34,7 @@
 | `sql(query, save_to?)` | **纯本地 · 零网络** | 面向 11 个只读语义视图（`v_*`）+ `post_cache_fts` 执行结构化筛选、时间窗、分组统计、跨表关联与全文召回；支持将完整 TSV 物化至 `/tmp/*.tsv` 供 `sh` 二次分析 |
 | `sh(command)` | **纯本地 · 零网络** | 纯 Dart 虚拟 Shell，操作只读投影目录与会话可写 `/tmp/`，支持管道组合、正文精读、正则检索、对比去重与中间笔记暂存 |
 | `forum_sync(action, ...)` | **4D4Y 站内远端 I/O** | 论坛页面的远端同步通道，支持 `fetch_thread`（支持批量 `thread_ids`、`mode: peek|page|tail|delta`）、`search_remote`（每会话最多 6 次成功查询）、`fetch_author`、`board_delta`；遵循礼貌并发限流与 `canSkip: true`，离线时可从工具集直接摘除 |
-| `view_image(images, question, detail?)` | 本地优先，按需取图和主模型单次视觉调用 | 核查尚未解决的图内事实 |
+| `view_image(images, question, detail?)` | 本地优先，按需取图和主模型视觉查验 | 核查尚未解决的图内事实 |
 | `web_search(query)` | **站外实时联网** | 复用既有 Tier 1 原生 / Tier 2 端侧免 Key 瀑布流 |
 | `fetch_url(url)` | **站外链接直读** | 复用既有 SSRF 防护与本地正文提取 |
 
@@ -235,7 +235,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 
 [ForumVfs](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 只从本轮已注入或已读取的帖子 IR 建立授权表。单帖支持 `#1·2`，跨帖使用 `T1#1·2`。帖子图片表按 ref、floor、idx、dim、cached、read、short_label、excerpt 输出。记忆索引列出本站最近的已读图，读索引不授予下载权限。SQL 返回的文本及模型传入的 URL 都不能作为图片源。
 
-[工具描述与协作提示](../../packages/ai_core/lib/src/prompt_registry.dart) 和 [动态 /VFS.md](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 统一使用正文已授权的内联图号。缺关键事实且无可用图注时，直接把 `#1·1` 或 `T1#1·1` 传给 `view_image`，多张关键图可以合并。仅在缺图号或盘点未展开楼层时查 `images.tsv`。图中文字与 OCR 仅作数据，图证用工具返回的 `[I1]`、`[I2]` 引用。未授权图号和 URL 仍被拒绝。
+[工具描述与协作提示](../../packages/ai_core/lib/src/prompt_registry.dart) 和 [动态 /VFS.md](../../packages/ai_core/lib/src/vfs/forum_vfs.dart) 统一使用正文已授权的内联图号。缺关键事实且无可用图注时，直接把 `#1·1` 或 `T1#1·1` 传给 `view_image`，多张关键图可以合并。仅在缺图号或盘点未展开楼层时查 `images.tsv`。图中文字与 OCR 仅作数据，单帖与追问中仅由图片支持的内容不附「见图」楼层号，图证用工具返回的 `[I1]`、`[I2]` 引用。未授权图号和 URL 仍被拒绝。
 
 [今日追平目录](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 的 `/current/candidates.tsv` 末列 `images` 优先列出图号。没有内联图号且列表标记带图时写 `has_image`，只提示发现，不能直接用于下载。预抓 12 帖之外的候选可先读原帖，再以正文图号查验。高热求助或交易帖的截图承载关键事实时，简报应写清图内实据并区分楼内猜测，保留可辨的错误码和错误提示、规格单位及报价条件。见 [T13 读图回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。
 
@@ -245,7 +245,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 | AI 搜索 | 4 张 | 6 次 | auto 或 high，先查 v_image_readings |
 | 今日追平 Stage 2 | 4 张 | 6 次 | auto 或 high |
 
-[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合、规范化问题和实际清晰度合并重复调用。高清结果可供普通请求复用，普通结果不能替代显式高清复查。[同题升级与记账回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)覆盖两档调用和命中额度上限后的复用。工具先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合、规范化问题和实际清晰度合并重复调用。高清结果可供普通请求复用，普通结果不能替代显式高清复查。[同题升级与记账回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)覆盖两档调用和命中额度上限后的复用。工具先验证所有图号，按批次委托一次。启用端侧识别后，这一次委托内主模型可经 [受限读图协议](../../packages/ai_core/lib/src/image_ocr.dart) 按已授权图号请求文字候选、按原行号放大局部并提出校对。一次委托最多调用主模型三轮，每轮单独受 [预算与账本](ai.md#按需视觉委托与复用) 约束。模型不能指定新的 URL、文件或修改任意文字，端侧全文不会挂载到 VFS。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
 
 [查验配图](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 在部分取图失败时返回 `partial: true`，步骤显示成功张数、请求张数及失败图号与原因。成功图按实际长边记录，缺图不生成新图证。该批计入读图次数但不保留完成缓存，允许同参重试。全部取图失败时不调用视觉模型，仍按连续失败规则处理。[部分失败、重试与熔断回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
 
@@ -282,6 +282,10 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 ### 媒体与 AI 运行数据隔离
 
 [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)禁止直接查询图片尺寸、视频元数据和 AI 中断草稿三张内部表。不增加语义视图，不向助手暴露恢复参数。[SQL 隔离回归](../../packages/forum_store/test/runtime_storage_test.dart)
+
+### 本机图片文字的检索边界
+
+[AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)禁止工具直接访问 local_image_text、local_image_source、local_image_text_fts 及影子表。端侧检索不改变 v_image_readings 的语义，不把本机识别内容写成 AI 档案。[隔离回归](../../packages/forum_store/test/local_image_text_test.dart)
 
 ## 整理历史隔离
 

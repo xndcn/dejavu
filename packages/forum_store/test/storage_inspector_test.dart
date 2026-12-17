@@ -40,11 +40,11 @@ void main() {
         "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms) VALUES ('A','t',1)",
       );
       final stats = await inspect.listTableStats();
-      expect(stats, hasLength(21));
+      expect(stats, hasLength(23));
       final gist = stats.singleWhere((t) => t.tableName == 'ai_thread_gist');
       expect(gist.category, 'protected');
       expect(gist.description, '列表微摘要缓存');
-      expect(stats.where((t) => t.category == 'protected'), hasLength(15));
+      expect(stats.where((t) => t.category == 'protected'), hasLength(17));
       expect(stats.first.estimatedBytes, greaterThan(0));
       final result = await inspect.queryTableRows(
         'post_cache',

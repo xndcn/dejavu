@@ -20,6 +20,7 @@ import 'package:dio/dio.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -137,7 +138,9 @@ void main() {
       final db = open();
       final media = MediaCacheStore(db, site);
       final ai = AiRuntimeStore(db, site);
-      final bytes = await photoBytes(640, 360);
+      final bytes = Uint8List.sublistView(
+        await rootBundle.load('assets/images/ocr_sample.png'),
+      );
       http.reply(_cover, bytes);
       final writer = ForumImageStore(photoDir, indexStore: media, dio: dio);
       await writer.ensureFullImage(const ForumImageSource(_cover));

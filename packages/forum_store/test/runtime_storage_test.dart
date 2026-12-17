@@ -19,7 +19,7 @@ ImageIndexRow _image(String site, String key, int order) => ImageIndexRow(
 );
 
 void main() {
-  test('v29 upgrade, dual-site restart, and draft ordering', () async {
+  test('v31 upgrade, dual-site restart, and draft ordering', () async {
     final temp = await Directory.systemTemp.createTemp('dejavu-runtime-');
     addTearDown(() => temp.delete(recursive: true));
     final file = File('${temp.path}/app.sqlite');
@@ -39,7 +39,7 @@ void main() {
     await db.customStatement(
       "INSERT INTO read_state(site_id,thread_id,last_opened_at_ms) VALUES ('a','t',42)",
     );
-    await db.customStatement('PRAGMA user_version=29');
+    await db.customStatement('PRAGMA user_version=31');
     await db.close();
     db = DejavuDatabase(NativeDatabase(file));
     expect((await db.select(db.readStateTable).getSingle()).lastOpenedAtMs, 42);

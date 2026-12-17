@@ -2,24 +2,35 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/gestures.dart'
+    show
+        DragStartBehavior,
+        PanGestureRecognizer,
+        LongPressGestureRecognizer,
+        GestureRecognizerState,
+        GestureDisposition;
+import 'package:flutter/scheduler.dart' show Ticker;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
+import '../../core/ocr_service.dart';
 import '../ai_studio/ai_trajectory.dart';
-import 'image_actions.dart';
-import 'package:ai_core/ai_core.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../reader/image_reading_widgets.dart';
+import 'image_actions.dart';
 import 'image_progress.dart';
 
 part 'gallery_chrome.dart';
 part 'gallery_slide.dart';
+part 'gallery_text.dart';
+part 'gallery_selection.dart';
 
 final class GalleryImageItem {
   const GalleryImageItem({
@@ -31,11 +42,13 @@ final class GalleryImageItem {
     this.authorName,
     this.attachmentId,
     this.target,
+    this.ocrOrigin,
     this.askFloor,
     this.referer,
   });
 
   final AiImageTarget? target;
+  final OcrOrigin? ocrOrigin;
   final VoidCallback? askFloor;
   final String url, heroTag;
   final String? thumbUrl, postId, authorName, attachmentId;
@@ -162,6 +175,17 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   }
 
   bool _drawer = false;
+  bool _textDrawer = false;
+  bool _selecting = false;
+
+  void _selectionChanged(int index, bool active) {
+    if (!mounted || index != _index || active == _selecting) return;
+    setState(() {
+      _selecting = active;
+      if (active) _drawer = _textDrawer = false;
+    });
+  }
+
   void _close() {
     unawaited(Navigator.of(context).maybePop());
   }
@@ -169,6 +193,19 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
   KeyEventResult _key(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
+    }
+    if (_selecting &&
+        (HardwareKeyboard.instance.isControlPressed ||
+            HardwareKeyboard.instance.isMetaPressed)) {
+      final overlay = _slide?.selectionKey.currentState;
+      if (event.logicalKey == LogicalKeyboardKey.keyC) {
+        overlay?.copy();
+        return KeyEventResult.handled;
+      }
+      if (event.logicalKey == LogicalKeyboardKey.keyA) {
+        overlay?.selectAll();
+        return KeyEventResult.handled;
+      }
     }
     switch (event.logicalKey) {
       case LogicalKeyboardKey.escape:
@@ -241,12 +278,35 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
       ),
       child: ScaffoldMessenger(
         key: _galleryMessenger,
-        child: Builder(builder: _darkroom),
+        child: Builder(
+          builder: (context) {
+            // The gallery can also be mounted standalone without app services.
+            if (widget.store == null ||
+                widget.imageBuilder != null ||
+                context
+                        .findAncestorWidgetOfExactType<
+                          UncontrolledProviderScope
+                        >() ==
+                    null) {
+              return _darkroom(context, null);
+            }
+            return Consumer(
+              builder: (context, ref, _) {
+                final service = ref.watch(ocrServiceProvider);
+                return ListenableBuilder(
+                  listenable: service,
+                  builder: (context, _) =>
+                      _darkroom(context, service.enabled ? service : null),
+                );
+              },
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _darkroom(BuildContext context) {
+  Widget _darkroom(BuildContext context, OcrService? ocr) {
     final tokens = DejavuThemeTokens.of(context);
     final store = widget.store;
     final desktop = DejavuMotion.isDesktopPlatform();
@@ -299,14 +359,16 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                   itemCount: widget.items.length,
                   allowImplicitScrolling: true,
                   physics: const BouncingScrollPhysics(),
-                  canScrollPage: (_) => _zoom.value <= 1.02,
-                  shouldAccpetHorizontalOrVerticalDrag: (_) =>
+                  canScrollPage: (_) => !_selecting && _zoom.value <= 1.02,
+                  shouldAccpetHorizontalOrVerticalDrag: (pointers) =>
+                      pointers.length == 1 &&
+                      !_selecting &&
                       _zoom.value <= 1.02,
                   onPageChanged: (index) {
                     if (index == _index) return;
                     store?.setGalleryCurrent(_item.source, this, false);
                     setState(() {
-                      _drawer = false;
+                      _drawer = _textDrawer = _selecting = false;
                       _index = index;
                     });
                     _zoom.value = _slide?.scale ?? 1;
@@ -322,6 +384,8 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                     store: store,
                     imageBuilder: widget.imageBuilder,
                     isCurrent: index == _index,
+                    ocr: index == _index ? ocr : null,
+                    onSelection: (active) => _selectionChanged(index, active),
                     onScale: (scale) {
                       if (index == _index) _zoom.value = scale;
                     },
@@ -333,7 +397,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
             ValueListenableBuilder<bool>(
               valueListenable: _dragging,
               builder: (context, dragging, _) {
-                final show = _chrome && !dragging;
+                final show = _chrome && !dragging && !_selecting;
                 final overlays = Stack(
                   children: [
                     if (desktop && show && _index > 0)
@@ -365,7 +429,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                       alignment: Alignment.bottomCenter,
                       child: _GalleryFade(
                         show: show,
-                        child: _bottomBar(desktop),
+                        child: _bottomBar(desktop, ocr),
                       ),
                     ),
                     if (store != null && widget.imageBuilder == null)
@@ -373,15 +437,24 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
                         alignment: Alignment.bottomCenter,
                         child: ValueListenableBuilder<ImageTransfer>(
                           valueListenable: store.watch(_item.url),
-                          builder: (context, transfer, _) => _GalleryFade(
-                            show: !_chrome && !dragging && transfer.pending,
-                            child: ImageProgress(
-                              key: const Key('gallery_immersive_progress'),
-                              fraction: transfer.fraction,
-                              animating:
-                                  !_chrome && !dragging && transfer.pending,
-                            ),
-                          ),
+                          builder: (context, transfer, _) => _watchText(ocr, (
+                            state,
+                          ) {
+                            final busy =
+                                !_chrome &&
+                                !dragging &&
+                                (transfer.pending || state.progress != null);
+                            return _GalleryFade(
+                              show: busy,
+                              child: ImageProgress(
+                                key: const Key('gallery_immersive_progress'),
+                                fraction: transfer.pending
+                                    ? transfer.fraction
+                                    : state.progress,
+                                animating: busy,
+                              ),
+                            );
+                          }),
                         ),
                       ),
                   ],
@@ -435,29 +508,58 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     );
   }
 
-  Widget _bottomBar(bool desktop) {
-    final target = _item.target;
-    if (target == null) return _controls(desktop, null);
-    return Consumer(
-      builder: (context, ref, _) {
-        final ai = ImageActions(target, ref, _item.askFloor);
-        // The shell sends Escape to Navigator.maybePop before the gallery's
-        // own Focus handler. System back must peel off the same layer.
-        final visible = _drawer && !ai.running && ai.reading != null;
-        return PopScope<void>(
-          canPop: !visible,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && visible) setState(() => _drawer = false);
-          },
-          child: _controls(desktop, ai),
-        );
-      },
+  Widget _watchText(OcrService? service, Widget Function(OcrState) builder) {
+    if (service == null) return builder(const OcrState());
+    return ValueListenableBuilder<OcrState>(
+      valueListenable: service.watch(_item.url),
+      builder: (_, value, _) => builder(value),
     );
   }
 
-  Widget _controls(bool desktop, ImageActions? ai) {
+  Widget _bottomBar(bool desktop, OcrService? ocr) {
+    final target = _item.target;
+    Widget buildBar(ImageActions? ai) => _watchText(ocr, (state) {
+      final legacy = ai?.reading?.ocrText ?? '';
+      final canShowText = ocr != null || legacy.isNotEmpty;
+      final visible =
+          (_drawer && ai?.running == false && ai?.reading != null) ||
+          (_textDrawer && canShowText);
+      // Both Android back and shell-level Escape must close the panel first.
+      return PopScope<void>(
+        canPop: !visible,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && visible) setState(() => _drawer = _textDrawer = false);
+        },
+        child: _controls(desktop, ai, ocr, state, legacy, canShowText),
+      );
+    });
+    if (target == null) return buildBar(null);
+    return Consumer(
+      builder: (_, ref, _) =>
+          buildBar(ImageActions(target, ref, _item.askFloor)),
+    );
+  }
+
+  Widget _controls(
+    bool desktop,
+    ImageActions? ai,
+    OcrService? ocr,
+    OcrState state,
+    String legacy,
+    bool canShowText,
+  ) {
     const tokens = DejavuThemeTokens.xuanQi;
     final buttons = <Widget>[
+      if (canShowText)
+        _GalleryPill(
+          label: '文字',
+          foreground: _textDrawer ? tokens.inkOnAccent : tokens.inkPrimary,
+          background: _textDrawer ? tokens.accentPrimary : null,
+          onTap: () => setState(() {
+            _textDrawer = !_textDrawer;
+            _drawer = false;
+          }),
+        ),
       if (ai != null) ...[
         _GalleryPill(
           label: ai.running
@@ -468,7 +570,7 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
               ? '✦ 图注 ▴'
               : '✦ 图注 ▾',
           foreground: tokens.accentAi,
-          background: tokens.accentAiSoft,
+          background: Color.alphaBlend(tokens.accentAiSoft, tokens.bgSurface),
           onTap: () {
             if (ai.running) {
               ai.cancel();
@@ -476,16 +578,24 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
               return;
             }
             if (ai.reading == null) {
-              if (ai.read()) setState(() => _drawer = true);
+              if (ai.read()) {
+                setState(() {
+                  _textDrawer = false;
+                  _drawer = true;
+                });
+              }
             } else {
-              setState(() => _drawer = !_drawer);
+              setState(() {
+                _textDrawer = false;
+                _drawer = !_drawer;
+              });
             }
           },
         ),
         _GalleryPill(
           label: '✦ 追问此图',
           foreground: tokens.accentAi,
-          background: tokens.accentAiSoft,
+          background: Color.alphaBlend(tokens.accentAiSoft, tokens.bgSurface),
           onTap: () {
             Navigator.of(context).pop();
             ai.ask();
@@ -498,90 +608,104 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     final source = _item.source;
     final info = store?.imageInfo(source);
     return _GalleryGradient(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (ai != null)
-            AnimatedSize(
-              duration: DejavuMotion.standard(context),
-              alignment: Alignment.bottomCenter,
-              child: ai.running
-                  ? switch (ai.progress) {
-                      final p? => ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 680),
-                        child: aiStageCard(
-                          p,
-                          key: const Key('gallery_vision_stage'),
-                        ),
-                      ),
-                      null => const EditorialAiHairline(
-                        phase: EditorialAiProgressPhase.tooling,
-                      ),
-                    }
-                  : _drawer && ai.reading != null
-                  ? ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: BackdropFilter(
-                        filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: MediaQuery.sizeOf(context).height * .32,
-                            maxWidth: 680,
+      child: SingleChildScrollView(
+        primary: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_textDrawer && canShowText)
+              _TextPanel(
+                state: state,
+                legacy: legacy,
+                service: ocr,
+                url: _item.url,
+                store: store,
+                close: () => setState(() => _textDrawer = false),
+              )
+            else if (ai != null)
+              AnimatedSize(
+                duration: DejavuMotion.standard(context),
+                alignment: Alignment.bottomCenter,
+                child: ai.running
+                    ? switch (ai.progress) {
+                        final p? => ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 680),
+                          child: aiStageCard(
+                            p,
+                            key: const Key('gallery_vision_stage'),
                           ),
-                          child: SingleChildScrollView(
-                            child: ImageArchive(
-                              ai,
-                              gallery: true,
-                              onClose: () => setState(() => _drawer = false),
+                        ),
+                        null => const EditorialAiHairline(
+                          phase: EditorialAiProgressPhase.tooling,
+                        ),
+                      }
+                    : _drawer && ai.reading != null
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: BackdropFilter(
+                          filter: ui.ImageFilter.blur(sigmaX: 9, sigmaY: 9),
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight:
+                                  MediaQuery.sizeOf(context).height * .32,
+                              maxWidth: 680,
+                            ),
+                            child: SingleChildScrollView(
+                              child: ImageArchive(
+                                ai,
+                                gallery: true,
+                                onClose: () => setState(() => _drawer = false),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
-          if (store == null || widget.imageBuilder != null)
-            Wrap(spacing: 6, children: buttons),
-          if (store != null && widget.imageBuilder == null)
-            ValueListenableBuilder<ImageTransfer>(
-              valueListenable: store.watch(_item.url),
-              builder: (context, transfer, _) {
-                final dimensions =
-                    transfer.image?.info.dimensions ??
-                    store.imageInfo(source)?.dimensions;
-                return ValueListenableBuilder<double>(
-                  valueListenable: _zoom,
-                  builder: (context, scale, _) => _GalleryControls(
-                    buttons: buttons,
-                    transfer: transfer,
-                    dimensions: dimensions,
-                    scale: scale,
-                    desktop: desktop,
-                    saving: _saving.contains(_index),
-                    saved: _saved.contains(_index),
-                    onSave: () => unawaited(_save()),
-                    resetZoom: () => _slide?.resetZoom(),
-                    fitWidth: () => _slide?.fitWidth(),
-                    openBrowser: () => openImageInBrowser(_item.url),
-                  ),
-                );
-              },
-            )
-          else if (info != null)
-            Text(
-              '${info.dimensions.width}×${info.dimensions.height}',
-              style: DejavuTypography.of(context).metaMono,
-            ),
-          if (widget.items.length >= 2) ...[
-            const SizedBox(height: 6),
-            _Filmstrip(
-              items: widget.items,
-              selected: _index,
-              store: widget.imageBuilder == null ? store : null,
-              onSelected: (index) => _changePage(index, immediate: true),
-            ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            if (store == null || widget.imageBuilder != null)
+              Wrap(spacing: 6, children: buttons),
+            if (store != null && widget.imageBuilder == null)
+              ValueListenableBuilder<ImageTransfer>(
+                valueListenable: store.watch(_item.url),
+                builder: (context, transfer, _) {
+                  final dimensions =
+                      transfer.image?.info.dimensions ??
+                      store.imageInfo(source)?.dimensions;
+                  return ValueListenableBuilder<double>(
+                    valueListenable: _zoom,
+                    builder: (context, scale, _) => _GalleryControls(
+                      buttons: buttons,
+                      transfer: transfer,
+                      ocrProgress: state.progress,
+                      dimensions: dimensions,
+                      scale: scale,
+                      desktop: desktop,
+                      saving: _saving.contains(_index),
+                      saved: _saved.contains(_index),
+                      onSave: () => unawaited(_save()),
+                      resetZoom: () => _slide?.resetZoom(),
+                      fitWidth: () => _slide?.fitWidth(),
+                      openBrowser: () => openImageInBrowser(_item.url),
+                    ),
+                  );
+                },
+              )
+            else if (info != null)
+              Text(
+                '${info.dimensions.width}×${info.dimensions.height}',
+                style: DejavuTypography.of(context).metaMono,
+              ),
+            if (widget.items.length >= 2) ...[
+              const SizedBox(height: 6),
+              _Filmstrip(
+                items: widget.items,
+                selected: _index,
+                store: widget.imageBuilder == null ? store : null,
+                onSelected: (index) => _changePage(index, immediate: true),
+              ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

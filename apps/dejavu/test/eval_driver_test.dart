@@ -1038,6 +1038,43 @@ void main() {
     },
   );
 
+  test('OCR grader requires an accepted pixel-grounded correction', () async {
+    for (final valid in [true, false]) {
+      final checks = await replay(
+        {...pure, 'ocrEnabled': true},
+        [
+          inspect(['#1·1']),
+          {'content': '{"read_image_text":["#1·1"]}'},
+          {'content': '{"zoom_lines":[{"ref":"#1·1","start":2,"end":2}]}'},
+          {
+            'content': jsonEncode({
+              'finding': 'E702，磁盘只读',
+              'readings': [
+                {
+                  'ref': '#1·1',
+                  'summary': '磁盘只读 E702',
+                  'corrections': [
+                    {
+                      'line': 2,
+                      'before': valid ? 'E7O2 · 磁盘只读' : 'E7O2',
+                      'after': 'E702 · 磁盘只读',
+                    },
+                  ],
+                },
+              ],
+            }),
+          },
+          answer,
+        ],
+      );
+      expect(checks['1.ocrRead'], isTrue);
+      expect(checks['1.ocrZoom'], isTrue);
+      expect(checks['1.ocrCorrection'], valid);
+      expect(checks['1.imageFact.E702'], isTrue);
+      expect(checks['1.citation.I1'], isTrue);
+    }
+  });
+
   test(
     'redundant index read and duplicate refs cannot pass a two-image check',
     () async {

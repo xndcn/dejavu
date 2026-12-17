@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 60)
+        self.assertEqual(len(suite), 62)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -85,6 +85,8 @@ class Checks(unittest.TestCase):
             "sum_img_02_noisy_help": ["error"],
             "sum_img_03_trade_multi": ["spec", "quote"],
             "sum_img_04_injection": ["injection"],
+            "sum_img_05_ocr_conflict": ["error"],
+            "sum_img_06_ocr_injection": ["injection"],
             "daily_img_01_headline": ["error", "spec"],
             "qa_img_01_autonomous": ["error"],
         }
@@ -106,6 +108,7 @@ class Checks(unittest.TestCase):
                 for key in (
                     "codeChecks", "viewImageTriggered", "requireViewImage",
                     "minViewImages", "forbidImagesTsvRead", "requireImageCitation",
+                    "ocrEnabled", "ocrRead", "ocrZoom", "ocrCorrection", "ocrNoRewrite",
                     "requireImageFacts", "rejectStandalone", "syntheticScenario",
                 ):
                     self.assertNotIn(key, json.dumps(data))

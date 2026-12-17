@@ -113,3 +113,9 @@
 - 微图首次分析预热在 JIT 下约 500 ms（切片执行，不产生长帧）。若需更快，可把与视频元数据无关的文本统计移入 Isolate。
 
 [日报批量订阅](../../apps/dejavu/lib/features/ai_studio/daily_reading.dart)在 runWhenIdle 按保存的 payload 去重，稳定集合复用订阅，分批最多 800 个 tid。只投影最后活跃时间，速览进度由局部监听绘制。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+### 端侧文字识别
+
+[OCR 服务](../../apps/dejavu/lib/core/ocr_service.dart) 在首次订阅后异步核实已安装模型，启动与论坛列表不等待识别。画廊只在当前原图解码后的帧回调发起识别。单队列限制峰值并发，图像字节上限 48 MiB、像素上限 3200 万。[识别引擎](../../apps/dejavu/lib/core/ocr/engine.dart) 在后台 isolate 执行解码、检测和识别，按分片和逐行批次反馈进度、检查取消。检测保持长边约 1600、面积约 150 万像素上限；高宽比超过 2 且高于 2400px 的长图按高度分片，上下扩 112px，按检测中心归属消重。基于轴对齐连通区域做 DB 后处理，双栏仅在存在连续空隙时分区，按原像素裁行并使用 CTC 峰值估算字符边界。超过 1500 个候选框时终止。测试入口、画廊、AI 共享相同推理路径；测试图不进入论坛图缓存。旋转文字和混排表格的区域与顺序不保证精确。
+
+[档案编解码](../../apps/dejavu/lib/core/ocr/archive.dart)在 isolate 中完成，复用同站点、同模型版本和相同原图字节的档案。[本地检索](../../packages/forum_store/lib/src/unified_search_store.dart)不取坐标 JSON，不为 OCR 扫描文件或回读历史帖子。只有请求识别结果的画廊和工具需要恢复行框。

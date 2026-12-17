@@ -1120,7 +1120,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _readingRepository = ref.read(forumRepositoryProvider);
     _imageUpdates = _readingRepository.db
         .tableUpdates()
-        .where((events) => events.any((e) => e.table == 'ai_image_reading'))
+        .where(
+          (events) => events.any(
+            (e) =>
+                e.table == 'ai_image_reading' ||
+                e.table == 'local_image_text' ||
+                e.table == 'local_image_source',
+          ),
+        )
         .listen((_) {
           if (mounted && _findBarOpen && _findQuery.trim().isNotEmpty) {
             unawaited(_runInThreadFind(_findQuery, jumpToFirst: false));
@@ -6012,13 +6019,14 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                         controller: _findCtrl,
                         focusNode: _findFocus,
                         query: _findQuery,
-                        hintText: '在已缓存 $cachedCount/$totalCount 页中查找正文或作者…',
+                        hintText:
+                            '在已缓存 $cachedCount/$totalCount 页中查找正文、图片文字或作者…',
                         statusText:
                             hits.isNotEmpty &&
                                 hits[_findMatchIndex % hits.length]
                                         .imageIndex !=
                                     null
-                            ? '图证 · $status'
+                            ? '${hits[_findMatchIndex % hits.length].isLocalImageText ? "图片文字" : "图证"} · $status'
                             : status,
                         secondaryNotice: notice,
                         onChanged: _onFindQueryChanged,

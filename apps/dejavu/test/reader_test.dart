@@ -504,7 +504,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('展开 ▾'));
         await tester.pumpAndSettle();
-        expect(find.text('X28'), findsOneWidget);
+        expect(find.text('X28'), findsNothing);
         await tester.tap(find.text('收起 ▴'));
         await tester.pumpAndSettle();
         expect(find.byType(ImageArchive), findsNothing);
@@ -537,7 +537,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('✦ 图注 ▾'));
         await tester.pumpAndSettle();
+        expect(find.text('X28'), findsNothing);
+        await tester.tap(find.text('文字'));
+        await tester.pumpAndSettle();
         expect(find.text('X28'), findsOneWidget);
+        expect(find.text('背面型号'), findsNothing);
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
         expect(find.text('X28'), findsNothing);

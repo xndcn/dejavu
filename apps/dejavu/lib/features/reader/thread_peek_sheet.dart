@@ -898,6 +898,13 @@ class _ThreadPeekBodyState extends ConsumerState<_ThreadPeekBody>
       for (var i = 0; i < imgs.length; i++) {
         items.add(
           GalleryImageItem(
+            ocrOrigin: (
+              url: imgs[i].url,
+              threadId: _activeTarget.threadId,
+              postId: post.id,
+              floor: post.floor,
+              imageIndex: i + 1,
+            ),
             url: imgs[i].url,
             thumbUrl: imgs[i].thumbUrl,
             attachmentId: imgs[i].attachmentId,

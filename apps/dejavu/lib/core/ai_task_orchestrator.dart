@@ -15,6 +15,7 @@ import '../features/ai_studio/streaming_markdown.dart';
 import '../features/reader/thread_reader_pane.dart';
 import 'ai_background_service.dart';
 import 'ai_image_loader_bridge.dart';
+import 'ocr_service.dart';
 import 'providers.dart';
 import 'settings_state.dart';
 
@@ -2304,6 +2305,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         loader: AiImageLoaderBridge(
           ref.read(appDependenciesProvider).imageStore,
           (tid) => ref.read(forumAdapterProvider).threadWebUri(tid),
+          ocr: ref.read(ocrServiceProvider),
         ),
       );
   static String imageId(String key) => 'image:$key';

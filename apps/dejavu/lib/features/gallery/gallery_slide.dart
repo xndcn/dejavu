@@ -7,6 +7,8 @@ class _GallerySlide extends StatefulWidget {
     required this.store,
     required this.imageBuilder,
     required this.isCurrent,
+    required this.ocr,
+    required this.onSelection,
     required this.onScale,
     required this.reload,
   });
@@ -15,6 +17,8 @@ class _GallerySlide extends StatefulWidget {
   final ForumImageStore? store;
   final GalleryImageWidgetBuilder? imageBuilder;
   final bool isCurrent;
+  final OcrService? ocr;
+  final ValueChanged<bool> onSelection;
   final ValueChanged<double> onScale;
   final VoidCallback reload;
 
@@ -24,6 +28,8 @@ class _GallerySlide extends StatefulWidget {
 
 class _GallerySlideState extends State<_GallerySlide>
     with TickerProviderStateMixin {
+  final selectionKey = GlobalKey<_OcrOverlayState>();
+  (OcrService, OcrModel?, CachedForumImage)? _requested;
   final _gestureKey = GlobalKey<_DarkroomGestureState>();
   late final AnimationController _fade = AnimationController(
     vsync: this,
@@ -108,12 +114,52 @@ class _GallerySlideState extends State<_GallerySlide>
     preview?.dispose();
   }
 
+  // Only the visible slide may start recognition. Wait for its original,
+  // including the cached path, to have decoded and painted successfully.
+  void _recognize() {
+    final service = widget.ocr;
+    final original = _candidate;
+    if (service == null || original == null || !widget.isCurrent) return;
+    final request = (service, service.selected, original);
+    if (_requested == request) return;
+    _requested = request;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _requested != request ||
+          widget.ocr != service ||
+          !widget.isCurrent ||
+          !service.enabled ||
+          service.selected != request.$2 ||
+          !_isOriginal ||
+          _candidate != original ||
+          _full?.value.image != original ||
+          _failed == original) {
+        if (_requested == request) _requested = null;
+        return;
+      }
+      unawaited(
+        service.recognize(
+          widget.item.url,
+          original,
+          origin: widget.item.ocrOrigin ?? widget.item.target?.ocrOrigin,
+        ),
+      );
+    });
+  }
+
+  @override
+  void didUpdateWidget(_GallerySlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ocr != widget.ocr) _requested = null;
+  }
+
   void _decoded(ExtendedImageState state) {
     final frame = state.extendedImageInfo?.image;
     if (!_isOriginal) {
       _previewFrame ??= frame?.clone();
       return;
     }
+    if (frame != null && state.frameNumber != null) _recognize();
     if (_previewFrame == null ||
         _fadeStarted ||
         _fadeScheduled ||
@@ -279,7 +325,7 @@ class _GallerySlideState extends State<_GallerySlide>
                 (_dimensions?.height ?? 0) > (_dimensions?.width ?? 1) * 1.35;
             final target = scale > 1.02
                 ? 1.0
-                : long
+                : long && _fitWidth > 1.05
                 ? _fitWidth
                 : 2.2;
             _animateZoom(target, position: state.pointerDownPosition);
@@ -313,7 +359,31 @@ class _GallerySlideState extends State<_GallerySlide>
                   key: _gestureKey,
                   zoom: _animateZoom,
                   stopZoom: _zoomAnimation.stop,
+                  selecting: () => selectionKey.currentState?._active ?? false,
                   imageBuilder: (image, {imageGestureState}) {
+                    final service = widget.ocr;
+                    if (service != null &&
+                        _isOriginal &&
+                        imageGestureState != null) {
+                      image = ValueListenableBuilder<OcrState>(
+                        valueListenable: service.watch(widget.item.url),
+                        child: image,
+                        builder: (_, state, child) {
+                          final document = state.document;
+                          if (document == null || document.lines.isEmpty) {
+                            return child!;
+                          }
+                          return _OcrOverlay(
+                            key: selectionKey,
+                            document: document,
+                            gesture: imageGestureState,
+                            viewport: _viewport,
+                            onSelection: widget.onSelection,
+                            child: child!,
+                          );
+                        },
+                      );
+                    }
                     final preview = _previewFrame;
                     if (preview == null ||
                         !_isOriginal ||
@@ -367,10 +437,12 @@ class _DarkroomGesture extends ExtendedImageGesture {
     required super.imageBuilder,
     required this.zoom,
     required this.stopZoom,
+    required this.selecting,
   });
 
   final void Function(double scale, {Offset? position, bool fromWheel}) zoom;
   final VoidCallback stopZoom;
+  final bool Function() selecting;
 
   @override
   ExtendedImageGestureState createState() => _DarkroomGestureState();
@@ -446,6 +518,9 @@ class _DarkroomGestureState extends ExtendedImageGestureState {
       _pinch = true;
       if (pager?.isDraging ?? false) pager?.onDragCancel();
     }
+    // At fit, selection owns the page. Never forward a stray drag to
+    // slide-to-dismiss, including the remaining finger after a pinch.
+    if (_controls.selecting() && _scale <= 1.02 && details.scale == 1) return;
     if (!_pinch && _scale <= 1.02 && details.pointerCount == 1) {
       if (delta != Offset.zero) {
         _axis ??= delta.dx.abs() > delta.dy.abs()

@@ -93,6 +93,7 @@ class EditorialRequest {
     List<LlmMessage> messages, {
     LlmCancelToken? cancelToken,
     void Function(String)? onDelta,
+    void Function()? beforeDispatch,
     LlmResponseFormat? responseFormat,
     int? outputLimit,
     bool streaming = true,
@@ -132,6 +133,9 @@ class EditorialRequest {
       throw const LlmContextOverflow('素材超出上下文预算，请增大窗口或缩短指令');
     }
     cancelToken?.check();
+    // Budget and calibration are asynchronous. Revalidate optional evidence
+    // after both and before the provider or the usage ledger sees a request.
+    beforeDispatch?.call();
     final buffer = StringBuffer();
     LlmUsage? usage;
     String? finishReason;

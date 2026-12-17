@@ -1,17 +1,21 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
+import 'package:crypto/crypto.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:image/image.dart' as im;
 
-import 'forum_avif.dart';
 import 'forum_image_store.dart';
+import 'ocr/engine.dart';
+import 'ocr_service.dart';
 
-final class AiImageLoaderBridge implements AiImageLoader {
-  const AiImageLoaderBridge(this.store, this.referer);
+final class AiImageLoaderBridge implements AiImageLoader, AiImageOcr {
+  const AiImageLoaderBridge(this.store, this.referer, {this.ocr});
+  final OcrService? ocr;
   final ForumImageStore store;
   final Uri Function(String) referer;
   @override
@@ -25,6 +29,27 @@ final class AiImageLoaderBridge implements AiImageLoader {
     required LlmCancelToken cancelToken,
   }) async {
     cancelToken.check();
+    final file = await _file(target, detail, cancelToken);
+    if (file == null) {
+      throw LlmOtherException(
+        store.watch(target.image.url).value.failure ?? '未取得原图',
+      );
+    }
+    final result = await prepareImageAttachment(
+      file.file.path,
+      file.info.mimeExt == 'avif',
+      detail,
+    );
+    await ocr?.initialized;
+    cancelToken.check();
+    return result;
+  }
+
+  Future<CachedForumImage?> _file(
+    AiImageTarget target,
+    LlmImageDetail detail,
+    LlmCancelToken cancelToken,
+  ) async {
     final image = target.image;
     final source = ForumImageSource(
       image.url,
@@ -40,20 +65,116 @@ final class AiImageLoaderBridge implements AiImageLoader {
       file = await store.ensureVisionImage(source, cancelToken);
     }
     cancelToken.check();
-    if (file == null) {
-      throw LlmOtherException(
-        store.watch(target.image.url).value.failure ?? '未取得原图',
-      );
+    return file;
+  }
+
+  @override
+  bool get ocrEnabled => ocr?.enabled == true;
+  @override
+  ForumCancellation? get ocrGeneration => ocr?.generation;
+
+  @override
+  Future<AiOcrPage?> readText(
+    AiImageTarget target,
+    LlmCancelToken token,
+  ) async {
+    token.check();
+    if (!ocrEnabled) return null;
+    final original = await _file(target, LlmImageDetail.high, token);
+    if (original == null) return null;
+    final url = target.image.url;
+    // Cancelling an AI question must not interrupt a gallery subscriber.
+    final stop = Completer<OcrDocument?>();
+    final detach = token.addListener(() => stop.complete(null));
+    try {
+      final doc = await Future.any([
+        stop.future,
+        ocr!.recognize(url, original, origin: target.ocrOrigin),
+      ]);
+      token.check();
+      return doc == null ? null : ocr!.page(url);
+    } finally {
+      detach();
     }
-    final result = await prepareImageAttachment(
-      file.file.path,
-      file.info.mimeExt == 'avif',
-      detail,
-    );
-    cancelToken.check();
-    return result;
+  }
+
+  @override
+  Future<LlmImageAttachment?> zoomLines(
+    AiImageTarget target,
+    AiOcrPage page,
+    int start,
+    int end,
+    LlmCancelToken token,
+  ) async {
+    token.check();
+    final url = target.image.url;
+    final doc = ocr?.snapshot(url, page.revision);
+    final original = store.cached(url);
+    if (doc == null ||
+        original == null ||
+        start < 1 ||
+        end < start ||
+        end > doc.lines.length ||
+        end - start >= 4) {
+      return null;
+    }
+    final image = await _crop(original, doc, page.revision, start, end);
+    token.check();
+    return ocr?.snapshot(url, page.revision) == doc ? image : null;
+  }
+
+  @override
+  Future<void> correctText(
+    AiImageTarget target,
+    AiOcrPage page,
+    Map<int, String> replacements,
+    LlmCancelToken token,
+  ) async {
+    token.check();
+    final url = target.image.url;
+    final original = store.cached(url);
+    if (!ocrEnabled ||
+        original == null ||
+        !await _matches(original, page.revision)) {
+      return;
+    }
+    await ocr!.correct(url, page.revision, replacements, token);
   }
 }
+
+Future<bool> _matches(CachedForumImage file, String revision) =>
+    Isolate.run(() async {
+      final digest = await sha256.bind(file.file.openRead()).first;
+      return revision.startsWith('$digest:');
+    });
+
+Future<LlmImageAttachment?> _crop(
+  CachedForumImage file,
+  OcrDocument doc,
+  String revision,
+  int start,
+  int end,
+) => Isolate.run(() {
+  final bytes = file.file.readAsBytesSync();
+  if (!revision.startsWith('${sha256.convert(bytes)}:')) return null;
+  final image = decodePixels(bytes, file.info.mimeExt == 'avif');
+  if (doc.width != image.width || doc.height != image.height) return null;
+  final lines = doc.lines.sublist(start - 1, end);
+  final bounds = lines
+      .map((l) => l.rect)
+      .reduce((a, b) => a.expandToInclude(b));
+  final pad = (lines.first.rect.height * .7).ceil().clamp(12, 80);
+  final x = math.max(0, bounds.left.floor() - pad);
+  final y = math.max(0, bounds.top.floor() - pad);
+  final crop = im.copyCrop(
+    image,
+    x: x,
+    y: y,
+    width: math.min(image.width, bounds.right.ceil() + pad) - x,
+    height: math.min(image.height, bounds.bottom.ceil() + pad) - y,
+  );
+  return _prepare(crop, LlmImageDetail.high, quality: 95);
+});
 
 /// Reconstruct from pixels only. No EXIF, ICC, comment or thumbnail is copied.
 Future<LlmImageAttachment> prepareImageAttachment(
@@ -61,21 +182,18 @@ Future<LlmImageAttachment> prepareImageAttachment(
   bool avif,
   LlmImageDetail detail,
 ) => Isolate.run(() {
-  final im.Image? decoded;
-  if (avif) {
-    final frame = firstForumAvifFrame(path);
-    decoded = im.Image.fromBytes(
-      width: frame.width,
-      height: frame.height,
-      bytes: frame.rgba.buffer,
-      bytesOffset: frame.rgba.offsetInBytes,
-      numChannels: 4,
-    );
-  } else {
-    decoded = im.decodeImage(File(path).readAsBytesSync(), frame: 0);
+  try {
+    return _prepare(decodePixels(File(path).readAsBytesSync(), avif), detail);
+  } on FormatException {
+    throw const LlmOtherException('无法解码该配图。');
   }
-  if (decoded == null) throw const LlmOtherException('无法解码该配图。');
-  final oriented = im.bakeOrientation(decoded);
+});
+
+LlmImageAttachment _prepare(
+  im.Image oriented,
+  LlmImageDetail detail, {
+  int quality = 84,
+}) {
   final (edge, area) = switch (detail) {
     LlmImageDetail.high => (1568, 2097152),
     LlmImageDetail.auto => (1024, 1048576),
@@ -103,9 +221,9 @@ Future<LlmImageAttachment> prepareImageAttachment(
   im.compositeImage(clean, resized);
   return LlmImageAttachment(
     mimeType: 'image/jpeg',
-    base64Data: base64Encode(im.encodeJpg(clean, quality: 84)),
+    base64Data: base64Encode(im.encodeJpg(clean, quality: quality)),
     detail: detail,
     width: w,
     height: h,
   );
-});
+}

@@ -86,6 +86,7 @@ final class ThreadFloorSearchHit {
     this.floor,
     this.page,
     this.imageIndex,
+    this.isLocalImageText = false,
     this.matchCount = 1,
   });
 
@@ -96,6 +97,7 @@ final class ThreadFloorSearchHit {
   final String authorName;
   final String snippet;
   final int? imageIndex;
+  final bool isLocalImageText;
   final int matchCount;
 }
 
@@ -260,13 +262,19 @@ class UnifiedLocalSearchStore {
       return effectiveAllowed.contains(hit.boardId);
     }
 
-    final posts = results[0].where(hitAllowed).toList(growable: false);
+    final posts = [
+      ...results[0].where(hitAllowed),
+      ...results[6].where((h) => !h.isAiChannel),
+    ]..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
+    if (posts.length > perCategoryLimit) posts.length = perCategoryLimit;
     final threads = results[1].where(hitAllowed).toList(growable: false);
     final notes = results[2].where(hitAllowed).toList(growable: false);
     final favorites = results[3].where(hitAllowed).toList(growable: false);
     final footprints = results[4].where(hitAllowed).toList(growable: false);
-    final aiHits = [...results[5].where(hitAllowed), ...results[6]]
-      ..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
+    final aiHits = [
+      ...results[5].where(hitAllowed),
+      ...results[6].where((h) => h.isAiChannel),
+    ]..sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
     if (aiHits.length > perCategoryLimit) aiHits.length = perCategoryLimit;
 
     final allHits = <UnifiedLocalHit>[
@@ -399,7 +407,9 @@ class UnifiedLocalSearchStore {
           page: resolvePage(sortKey),
           authorName: hit.authorName,
           imageIndex: hit.imageIndex,
-          snippet: '图证 · 图${hit.imageIndex} · ${hit.snippet}',
+          isLocalImageText: !hit.isAiChannel,
+          snippet:
+              '${hit.isAiChannel ? "图证" : "图片文字"} · 图${hit.imageIndex} · ${hit.snippet}',
         ),
       );
     }
@@ -824,6 +834,38 @@ class UnifiedLocalSearchStore {
     Set<String>? allowed,
     required int limit,
   }) async {
+    final results = await Future.wait([
+      for (final local in [true, false])
+        _imageSourceHits(
+          terms,
+          boardId: boardId,
+          threadId: threadId,
+          allowed: allowed,
+          limit: limit,
+          local: local,
+        ),
+    ]);
+    final seen = <(String?, String?)>{};
+    return [
+      for (final group in results)
+        for (final hit in group)
+          if (seen.add((hit.postId, hit.imageKey))) hit,
+    ];
+  }
+
+  Future<List<UnifiedLocalHit>> _imageSourceHits(
+    List<String> terms, {
+    String? boardId,
+    String? threadId,
+    Set<String>? allowed,
+    required int limit,
+    required bool local,
+  }) async {
+    final index = local ? 'local_image_text_fts' : 'ai_image_reading_fts';
+    final from = local
+        ? 'local_image_source i JOIN local_image_text a ON a.site_id=i.site_id AND a.image_hash=i.image_hash AND a.model=i.model'
+        : 'ai_image_reading i';
+    final archive = local ? 'a' : 'i';
     final where = ['i.site_id=?', 'coalesce(p.is_deleted,0)=0'];
     final vars = <Variable<Object>>[Variable.withString(siteId)];
     if (threadId != null) {
@@ -841,34 +883,41 @@ class UnifiedLocalSearchStore {
       );
       vars.addAll(allowed.map(Variable.withString));
     }
-    const body = "i.short_label||' '||i.summary_text||' '||i.ocr_text";
+    // An old vision excerpt may still contain a number since corrected by
+    // the user. Keep AI captions searchable, but prefer the current OCR text.
+    final body = local
+        ? 'a.ocr_text'
+        : """i.short_label||' '||i.summary_text||' '||
+      CASE WHEN EXISTS(SELECT 1 FROM local_image_source o
+         WHERE o.site_id=i.site_id AND o.image_key=i.image_key)
+      THEN '' ELSE i.ocr_text END""";
     final long = terms.where((t) => t.runes.length >= 3);
     final fts =
         long.isNotEmpty &&
         (await db
-                .customSelect(
-                  "SELECT 1 FROM sqlite_master WHERE name='ai_image_reading_fts'",
-                )
+                .customSelect("SELECT 1 FROM sqlite_master WHERE name='$index'")
                 .get())
             .isNotEmpty;
     if (fts) {
-      where.add('ai_image_reading_fts MATCH ?');
+      where.add('$index MATCH ?');
       vars.add(Variable.withString(long.map(_escapeFtsPhrase).join(' AND ')));
     }
     for (final term in terms) {
-      if (fts && term.runes.length >= 3) continue;
+      if (local && fts && term.runes.length >= 3) continue;
       where.add('instr(lower($body),?)>0');
       vars.add(Variable.withString(term));
     }
     final rows = await db
         .customSelect(
           '''
- SELECT i.*, $body AS body, m.title,m.board_id,p.author_name,p.sort_key
- FROM ai_image_reading i
- ${fts ? 'JOIN main.ai_image_reading_fts ON ai_image_reading_fts.rowid=i.rowid' : ''}
+ SELECT i.thread_id,i.post_id,i.floor,i.image_key,i.image_url,i.image_index,
+        $archive.updated_at_ms,${local ? "NULL" : "i.short_label"} AS short_label,
+        $body AS body,m.title,m.board_id,p.author_name,p.sort_key
+ FROM $from
+ ${fts ? 'JOIN main.$index ON $index.rowid=$archive.rowid' : ''}
  LEFT JOIN thread_meta m ON m.site_id=i.site_id AND m.thread_id=i.thread_id
  LEFT JOIN post_cache p ON p.site_id=i.site_id AND p.thread_id=i.thread_id AND p.post_id=i.post_id
- WHERE ${where.join(' AND ')} ORDER BY i.updated_at_ms DESC LIMIT ?
+ WHERE ${where.join(' AND ')} ORDER BY $archive.updated_at_ms DESC LIMIT ?
  ''',
           variables: [...vars, Variable.withInt(limit)],
         )
@@ -878,12 +927,12 @@ class UnifiedLocalSearchStore {
           idx = row.read<int>('image_index');
       final key = row.read<String>('image_key');
       return UnifiedLocalHit(
-        id: 'img_$key',
-        category: LocalSearchCategory.ai,
-        isAiChannel: true,
+        id: local ? 'ocr_${row.read<String>("post_id")}_$key' : 'img_$key',
+        category: local ? LocalSearchCategory.post : LocalSearchCategory.ai,
+        isAiChannel: !local,
         title:
             row.readNullable<String>('title') ??
-            row.read<String>('short_label'),
+            (local ? '图片文字' : row.read<String>('short_label')),
         snippet: buildContextSnippet(row.read<String>('body'), terms),
         authorName: row.readNullable<String>('author_name') ?? '',
         boardId: row.readNullable<String>('board_id') ?? '',
@@ -895,7 +944,8 @@ class UnifiedLocalSearchStore {
         imageKey: key,
         imageIndex: idx,
         sortKey: row.readNullable<int>('sort_key'),
-        metaLabel: '✦ 图证 · ${floor == null ? '' : '#$floor 楼'}图 $idx',
+        metaLabel:
+            '${local ? "图片文字" : "✦ 图证"} · ${floor == null ? '' : '#$floor 楼'}图 $idx',
       );
     }).toList();
   }
