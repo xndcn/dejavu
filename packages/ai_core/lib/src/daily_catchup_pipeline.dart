@@ -292,6 +292,9 @@ final class DailyCatchupPipeline {
           thread: thread,
           window: finalWindow,
           hasPriorPost: stats?.hasPriorPost ?? false,
+          hasPriorSnapshot: snaps.any(
+            (s) => s.tsMs > 0 && s.tsMs <= finalWindow.fromMs,
+          ),
           opMs: stats?.opMs,
           prevMaxTid: prevMaxTid,
           previouslyCovered: covered,

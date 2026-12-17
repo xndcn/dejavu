@@ -385,6 +385,61 @@ void main() {
       });
 
       test(
+        'daily delta respects sparse replies and earlier snapshots above the previous tid',
+        () async {
+          final from = now.subtract(const Duration(hours: 1));
+          adapter.onList = (b, p, m) async => ThreadListPage(
+            boardId: b,
+            page: p,
+            totalPages: 1,
+            threads: [_makeSummary('101')],
+          );
+          adapter.onPage = (id, at) async => ThreadPage(
+            threadId: id,
+            title: id,
+            page: 2,
+            totalPages: 2,
+            posts: [_makePost(51, 'older reply', postedAt: from)],
+          );
+          await repo.refreshThreadList('2');
+          Future<({int newCount, int repliedCount})> counts() =>
+              repo.countLocalWindowActivityBreakdown(
+                boardIds: ['2'],
+                fromMs: from.millisecondsSinceEpoch,
+                toMs: now.millisecondsSinceEpoch,
+                todayDateKey: '2026-11-26',
+                prevMaxTid: 100,
+              );
+          // The list fetch itself wrote a snapshot AFTER the lower bound.
+          expect(await counts(), (newCount: 1, repliedCount: 0));
+          await repo.refreshThreadPage('101', const PageNumber(2));
+          expect(await counts(), (newCount: 0, repliedCount: 1));
+          await db.customStatement('UPDATE post_cache SET posted_at_ms = 0');
+          expect(await counts(), (newCount: 1, repliedCount: 0));
+          for (final site in ['other', '4d4y']) {
+            await db
+                .into(db.threadStatSnapshotTable)
+                .insert(
+                  ThreadStatSnapshotTableCompanion.insert(
+                    siteId: site,
+                    threadId: '101',
+                    tsMs: from.millisecondsSinceEpoch,
+                    replyCount: 0,
+                    viewCount: 1,
+                  ),
+                );
+            expect(
+              await counts(),
+              site == 'other'
+                  ? (newCount: 1, repliedCount: 0)
+                  : (newCount: 0, repliedCount: 1),
+            );
+          }
+          expect((adapter.listCalls, adapter.pageCalls), (1, 1));
+        },
+      );
+
+      test(
         'local counts use exclusive lower bound, OP time and tid watermark without requests',
         () async {
           final from = now.subtract(const Duration(hours: 1));

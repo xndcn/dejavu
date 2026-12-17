@@ -10,6 +10,7 @@ import 'package:ai_core/ai_core.dart'
         SerendipityRead,
         CatchupWindow,
         CatchupCacheStats,
+        kCatchupSnapshotLookback,
         dayWindowMsForDateKey,
         isNewCatchupThread;
 import 'package:drift/drift.dart';
@@ -2962,7 +2963,9 @@ class ForumRepository {
     void Function()? checkCancelled,
   }) async {
     final posts = db.postCacheTable;
-    final earliest = posts.postedAtMs.min();
+    final earlier = posts.postedAtMs.count(
+      filter: posts.postedAtMs.isBetweenValues(1, window.fromMs),
+    );
     final op = posts.postedAtMs.min(
       filter: posts.floor.equals(1) & posts.postedAtMs.isBiggerThanValue(0),
     );
@@ -2975,7 +2978,7 @@ class ForumRepository {
     for (var start = 0; start < threadIds.length; start += 400) {
       checkCancelled?.call();
       final query = db.selectOnly(posts)
-        ..addColumns([posts.threadId, earliest, op, count])
+        ..addColumns([posts.threadId, earlier, op, count])
         ..where(
           posts.siteId.equals(siteId) &
               posts.isDeleted.equals(false) &
@@ -2985,7 +2988,7 @@ class ForumRepository {
       for (final row in await query.get()) {
         result[row.read(posts.threadId)!] = CatchupCacheStats(
           opMs: row.read(op),
-          hasPriorPost: row.read(earliest)! <= window.fromMs,
+          hasPriorPost: row.read(earlier)! > 0,
           windowPostCount: row.read(count)!,
         );
       }
@@ -3014,16 +3017,30 @@ class ForumRepository {
       toMs: toMs,
       limit: 0,
     );
-    final stats = await loadCatchupCacheStats(
-      threads.map((t) => t.id).toList(),
-      window: window,
-    );
+    final ids = threads.map((t) => t.id).toList();
+    final stats = await loadCatchupCacheStats(ids, window: window);
+    // Match the catchup pipeline's snapshot lookback. Only project IDs here,
+    // not every velocity sample, and exclude snapshots written during sync.
+    final prior = <String>{};
+    final snapshots = db.threadStatSnapshotTable;
+    final since = fromMs - kCatchupSnapshotLookback.inMilliseconds;
+    for (var start = 0; start < ids.length; start += 400) {
+      final query = db.selectOnly(snapshots, distinct: true)
+        ..addColumns([snapshots.threadId])
+        ..where(
+          snapshots.siteId.equals(siteId) &
+              snapshots.threadId.isIn(ids.skip(start).take(400)) &
+              snapshots.tsMs.isBetweenValues(since < 1 ? 1 : since, fromMs),
+        );
+      prior.addAll(await query.map((r) => r.read(snapshots.threadId)!).get());
+    }
     final fresh = threads
         .where(
           (t) => isNewCatchupThread(
             thread: t,
             window: window,
             hasPriorPost: stats[t.id]?.hasPriorPost ?? false,
+            hasPriorSnapshot: prior.contains(t.id),
             opMs: stats[t.id]?.opMs,
             prevMaxTid: prevMaxTid,
             previouslyCovered: previouslyCovered.contains(t.id),

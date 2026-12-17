@@ -24,6 +24,74 @@ import 'feed_velocity_widgets.dart';
 
 part 'feed_gist_strip.dart';
 
+/// Keep the counts with the exact page the reader can accept.
+class PendingFeedUpdate {
+  const PendingFeedUpdate._(this.page, this.newThreads, this.repliedThreads);
+
+  final ThreadListPage page;
+  final int newThreads;
+  final int repliedThreads;
+
+  String get label => [
+    if (newThreads > 0) '$newThreads 个新主题',
+    if (repliedThreads > 0) '$repliedThreads 帖有新回复',
+    '点击更新',
+  ].join(' · ');
+
+  static PendingFeedUpdate? compare(
+    List<ThreadSummary> current,
+    ThreadListPage incoming,
+  ) {
+    final byId = <String, ThreadSummary>{};
+    var maxTid = 0;
+    DateTime? latest;
+    for (final thread in current) {
+      if (thread.isSticky) continue;
+      byId[thread.id] = thread;
+      if (latest == null || thread.lastPostAt.isAfter(latest)) {
+        latest = thread.lastPostAt;
+      }
+      final tid = int.tryParse(thread.id);
+      if (tid != null && tid > maxTid) maxTid = tid;
+    }
+
+    final fromDay = latest == null ? null : localDateKey(latest.toLocal());
+    final counted = <String>{};
+    var fresh = 0;
+    var replied = 0;
+    for (final thread in incoming.threads) {
+      if (thread.isSticky || counted.contains(thread.id)) continue;
+      final previous = byId[thread.id];
+      // Discuz may show the same minute for several successive replies.
+      if (previous != null) {
+        final order = thread.lastPostAt.compareTo(previous.lastPostAt);
+        if (order < 0 ||
+            (order == 0 && thread.replyCount <= previous.replyCount)) {
+          continue;
+        }
+      }
+      final isNew =
+          inferNewThread(
+            thread: thread,
+            knownBefore: previous != null,
+            fromDay: fromDay,
+            previousMaxTid: thread.replyCount == 0 ? null : maxTid,
+          ) ??
+          true;
+      if (isNew) {
+        fresh++;
+      } else if (thread.replyCount > 0) {
+        replied++;
+      } else {
+        continue;
+      }
+      counted.add(thread.id);
+    }
+    if (counted.isEmpty) return null;
+    return PendingFeedUpdate._(incoming, fresh, replied);
+  }
+}
+
 /// Preserved in-memory state of a board's `最新` (`FeedSortMode.latest`) tab so
 /// switching to `热门 / 精华 / 增速`, changing boards, or visiting other
 /// top-level tabs (`情报 / 我的`) never resets loaded pages, scroll position,
@@ -38,8 +106,7 @@ class BoardLatestFeedSnapshot {
     required this.scrollOffset,
     required this.highlightedIndex,
     this.lastCheckedAt,
-    this.pendingFreshPage,
-    this.pendingNewCount = 0,
+    this.pendingUpdate,
   });
 
   final Map<int, List<ThreadSummary>> pages;
@@ -50,8 +117,7 @@ class BoardLatestFeedSnapshot {
   final double scrollOffset;
   final int highlightedIndex;
   final DateTime? lastCheckedAt;
-  final ThreadListPage? pendingFreshPage;
-  final int pendingNewCount;
+  final PendingFeedUpdate? pendingUpdate;
 }
 
 class BoardLatestSnapshotStore {
@@ -99,7 +165,7 @@ void openWorkspaceBoard(WidgetRef ref, String boardId) {
 /// Editorial Feed pane supporting Discovery & Buy & Sell, inline subforum menu,
 /// smooth in-place pinned archival drawer, segmented sort (`最新/热门/精华/增速`),
 /// unread toggle, fluid mobile swipe actions, 80% prefetch, reactive read-state
-/// sync, and non-disruptive top `"有 N 条新动态 · 点击更新"` SWR update pill.
+/// sync, and non-disruptive SWR update strip or floating pill.
 class EditorialFeedPane extends ConsumerStatefulWidget {
   const EditorialFeedPane({
     required this.isWide,
@@ -187,15 +253,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   LlmCancelToken? _pagination;
   AppLifecycleListener? _lifecycle;
   bool _boardVisible = false;
-  ThreadListPage? _pendingFreshPage;
-  int _pendingNewCount = 0;
+  PendingFeedUpdate? _pendingUpdate;
   UserThreadsPage? _pendingMemberPage;
   bool get _hasPendingChanges =>
-      _pendingMemberPage != null ||
-      (_pendingFreshPage != null && _pendingNewCount > 0);
-  String get _updateLabel => _pendingMemberPage != null
-      ? '作者主题已更新 · 点击更新'
-      : '有 $_pendingNewCount 条新动态 · 点击更新';
+      _pendingMemberPage != null || _pendingUpdate != null;
+  String get _updateLabel =>
+      _pendingMemberPage != null ? '作者主题已更新 · 点击更新' : _pendingUpdate!.label;
 
   StreamSubscription<ThreadListPage>? _firstPageSub;
   StreamSubscription<Map<String, ReadProgress>>? _readSub;
@@ -337,8 +400,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         scrollOffset: offset,
         highlightedIndex: _highlightedIndex,
         lastCheckedAt: _lastLatestCheckAt,
-        pendingFreshPage: _pendingFreshPage,
-        pendingNewCount: _pendingNewCount,
+        pendingUpdate: _pendingUpdate,
       ),
     );
   }
@@ -379,8 +441,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
       _highlightedIndex = snapshot.highlightedIndex;
       _lastLatestCheckAt = snapshot.lastCheckedAt;
       _pendingMemberPage = null;
-      _pendingFreshPage = snapshot.pendingFreshPage;
-      _pendingNewCount = snapshot.pendingNewCount;
+      _pendingUpdate = snapshot.pendingUpdate;
       _initialLoading = false;
       _networkBusy = false;
       _velocitySampling = false;
@@ -439,7 +500,8 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     LlmCancelToken token,
   ) async {
     try {
-      // Compare against the displayed page, never reload the frozen list.
+      // A topic promoted from a loaded page is already known, even if its
+      // ID is larger than every ID on the first page.
       final page = await ForumRequestContext.run(
         () => repo.refreshThreadList(
           boardId,
@@ -451,11 +513,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         revalidation: true,
       );
       if (!mounted || token.isCancelled || boardId != _effectiveBoardId) return;
-      final count = _countFreshChanges(_pages[1]!, page.threads);
+      final update = PendingFeedUpdate.compare(_mergedNormalThreads, page);
       _lastLatestCheckAt = repo.now;
       setState(() {
-        _pendingFreshPage = count == 0 ? null : page;
-        _pendingNewCount = count;
+        _pendingUpdate = update;
         if (!_nextPageFailed) {
           _errorMessage = null;
           _isOffline = false;
@@ -619,29 +680,6 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     return deriveReadVisualState(thread, _readStates[thread.id]);
   }
 
-  int _countFreshChanges(
-    List<ThreadSummary> current,
-    List<ThreadSummary> incoming,
-  ) {
-    final currentMap = <String, ThreadSummary>{
-      for (final t in current)
-        if (!t.isSticky) t.id: t,
-    };
-    var count = 0;
-    for (final t in incoming) {
-      if (t.isSticky) continue;
-      final existing = currentMap[t.id];
-      // Discuz may report the same minute for multiple successive replies.
-      if (existing == null ||
-          t.lastPostAt.isAfter(existing.lastPostAt) ||
-          (t.lastPostAt.isAtSameMomentAs(existing.lastPostAt) &&
-              t.replyCount > existing.replyCount)) {
-        count++;
-      }
-    }
-    return count;
-  }
-
   void _onScroll() {
     if (_restoringScroll || !_scrollController.hasClients) return;
     final pos = _scrollController.position;
@@ -791,8 +829,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
         _initialLoading = !isVelocity || _velocityRanking == null;
       }
       _pendingMemberPage = null;
-      _pendingFreshPage = null;
-      _pendingNewCount = 0;
+      _pendingUpdate = null;
       _networkBusy = !isVelocity || force;
       _velocitySampling = isVelocity && force;
       _downloadFraction.value = null;
@@ -914,11 +951,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
             _firstLoadEmissions >= 2 &&
             _pages.containsKey(1) &&
             _pages[1]!.isNotEmpty) {
-          final freshCount = _countFreshChanges(_pages[1]!, page.threads);
-          if (freshCount > 0) {
+          final update = PendingFeedUpdate.compare(_mergedNormalThreads, page);
+          if (update != null) {
             setState(() {
-              _pendingFreshPage = page;
-              _pendingNewCount = freshCount;
+              _pendingUpdate = update;
               if (page.subforums.isNotEmpty) {
                 _subforums = page.subforums;
               }
@@ -1165,8 +1201,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     setState(() {
       _initialLoading = false;
       _pendingMemberPage = null;
-      _pendingFreshPage = null;
-      _pendingNewCount = 0;
+      _pendingUpdate = null;
       _pages
         ..clear()
         ..[1] = rows;
@@ -1188,7 +1223,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _applyPendingFreshPage() {
-    final fresh = _pendingFreshPage;
+    final fresh = _pendingUpdate?.page;
     final member = _pendingMemberPage;
     if (member != null) {
       // A later page may still be in flight for the previous search cursor.
@@ -1235,8 +1270,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     _latestCheck?.cancel();
     setState(() {
       _pendingMemberPage = null;
-      _pendingFreshPage = null;
-      _pendingNewCount = 0;
+      _pendingUpdate = null;
     });
     _saveLatestSnapshot();
   }
@@ -2040,7 +2074,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                 : const SizedBox.shrink(),
           ),
 
-          // Main Feed List + Floating "N 条新动态" Pill when scrolled down
+          // Main feed list and floating update pill
           Expanded(
             child: Stack(
               children: <Widget>[
@@ -2370,12 +2404,12 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                     ),
                   ),
 
-                // Non-Disruptive Floating "有 N 条新动态 · 点击更新" Pill when scrolled down
+                // Keep the update accessible while scrolling.
                 if (_hasPendingChanges && _scrolledPastTop)
                   Positioned(
                     top: 12,
-                    left: 0,
-                    right: 0,
+                    left: 8,
+                    right: 8,
                     child: Center(
                       child: EditorialFloatingPill(
                         key: const Key('feed_new_posts_pill'),
@@ -3336,7 +3370,6 @@ class _InlineNewPostsStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
 
     return Container(
       width: double.infinity,
@@ -3355,7 +3388,7 @@ class _InlineNewPostsStrip extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 7, 10, 7),
+            padding: const EdgeInsets.only(left: 16),
             child: Row(
               children: <Widget>[
                 Icon(
@@ -3365,25 +3398,15 @@ class _InlineNewPostsStrip extends StatelessWidget {
                 ),
                 const SizedBox(width: 7),
                 Expanded(
-                  child: Text(
-                    label,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: EditorialPillLabel(
+                      label,
                       color: tokens.accentPrimary,
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onDismiss,
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(Icons.close, size: 14, color: tokens.inkMuted),
-                  ),
-                ),
+                EditorialPillDismissButton(onDismiss: onDismiss),
               ],
             ),
           ),

@@ -1,7 +1,7 @@
 # 出版级设计系统（Design System）
 
 > 状态：v4.1 15-Token 中国传统色三主题精修（素宣 / 松烟 / 玄漆，全站零原生 Material Slider/Switch，全主题 WCAG 2.2 × APCA-W3 双标门禁，桌面/移动自适应弹窗）  
-> 核对日期：2026-12-15\
+> 核对日期：2026-12-17\
 > 上游设计：[`docs/ui-design.md`](../ui-design.md)、[`docs/interaction-spec.md`](../interaction-spec.md)、[`docs/specs/color-themes.md`](color-themes.md)
 
 ## 实现锚点
@@ -30,6 +30,7 @@
 - 素宣、松烟、玄漆三套主题正文对比度均 `>= 11:1`（WCAG AAA，实测 `13.5:1–15.8:1`）且 APCA `Lc >= 86`；次要文本、淡墨元信息、双声道强调色（`accentPrimary` / `accentAi`）、功能语义色与实心按钮前景（`inkOnAccent`）均 `>= 4.5:1`（WCAG AA），由单元测试自动守护（详规见 [`color-themes.md`](color-themes.md)）。
 - 暗色主题（松烟 / 玄漆）浮层具备 `1px` 顶边微高光（`#FFFFFF @ 8%`）；亮色主题（素宣）浮层具备柔和纸面落影。
 - 全站图标统一采用 `forui` 内置 `1.5px` 线性 Lucide 图标（`FIcons`）。
+- [EditorialFloatingPill](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 与列表内联条共用 `EditorialPillLabel`、`EditorialPillDismissButton`。分隔点连接的短语按剩余宽度和系统字号换行，行首行尾不留分隔点，语义标签保留完整文案。胶囊文字居中，内联条文字靠左。关闭按钮使用 Lucide ×、40dp 方形热区和「关闭提示」提示文字。[列表双计数在 320dp、1.5 倍字号下的回归](../../apps/dejavu/test/feed_test.dart)
 - [SwipeActionTile](../../packages/dejavu_ui/lib/src/interaction_primitives.dart)仅在存在横向偏移时启动回弹，触点离开或纵向列表滚动赢得手势竞争时，静止行无需逐帧更新。回归见 [dejavu_ui_test.dart](../../packages/dejavu_ui/test/dejavu_ui_test.dart)。
 
 - 旧卡片式 `EditorialStageProgressCard` 已退役；全站 AI 与非 AI 进度统一收敛至 [`ai_progress_primitives.dart`](../../packages/dejavu_ui/lib/src/ai_progress_primitives.dart)（`EditorialAiHairline` / `EditorialLiveStepLedger` / `EditorialStreamingCaret` / `EditorialBreathingDot`），零原生 Material `LinearProgressIndicator` 与 `CircularProgressIndicator` 残留。[三主题与大字号控件测试](../../packages/dejavu_ui/test/dejavu_ui_test.dart)

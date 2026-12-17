@@ -208,6 +208,55 @@ void main() {
     );
   });
 
+  test('daily freshness uses valid prior evidence before comparing IDs', () {
+    final from = DateTime(2026, 12, 17, 10);
+    final to = DateTime(2026, 12, 17, 11);
+    final window = computeCatchupWindow(
+      nowLocal: to,
+      lastEditionToMs: from.millisecondsSinceEpoch,
+    );
+    final thread = _thread(
+      id: '101',
+      createdDate: DateTime.utc(2026, 12, 17),
+      lastPostAt: to,
+    );
+    bool fresh({
+      int? op,
+      bool covered = false,
+      bool snapshot = false,
+      bool prior = false,
+    }) => isNewCatchupThread(
+      thread: thread,
+      window: window,
+      opMs: op,
+      prevMaxTid: 100,
+      hasPriorPost: prior,
+      previouslyCovered: covered,
+      hasPriorSnapshot: snapshot,
+    );
+    expect(fresh(covered: true), isFalse);
+    expect(fresh(snapshot: true), isFalse);
+    expect(fresh(prior: true), isFalse);
+    expect(fresh(op: window.fromMs), isFalse);
+    expect(fresh(op: window.toMs, snapshot: true), isTrue);
+    expect(fresh(op: window.toMs + 1), isFalse);
+    final posts = [
+      _post(
+        id: '1',
+        floor: 1,
+        postedAt: DateTime.fromMillisecondsSinceEpoch(0),
+      ),
+      _post(id: '2', floor: 2, postedAt: from, isDeleted: true),
+      _post(id: '3', floor: 3, postedAt: to),
+    ];
+    final stats = CatchupCacheStats.fromPosts(posts, window)!;
+    expect(stats.opMs, isNull);
+    expect(stats.hasPriorPost, isFalse);
+    expect(window.hasPriorPost(posts), isFalse);
+    expect(stats.windowPostCount, 1);
+    expect(fresh(op: stats.opMs, prior: stats.hasPriorPost), isTrue);
+  });
+
   group('estimateWindowReplies priority chain (§3.1)', () {
     final from = DateTime(2026, 12, 11, 14, 0);
     final to = DateTime(2026, 12, 11, 20, 0);

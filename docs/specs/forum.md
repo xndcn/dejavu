@@ -1,13 +1,14 @@
 # 论坛契约与 Discuz7 适配器
 
 > 状态：M1.1 & M1.2 & 远端关键词搜索（`SearchForumAdapter`）& 远端主题收藏（`FavoriteForumAdapter`）& 出版级发帖与回帖（`WritableForumAdapter` · E1+）已实现  
-> 核对日期：2026-12-09  
+> 核对日期：2026-12-17\
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 4–5 节
 
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
+| 列表和日报的主题新旧判定 `inferNewThread`、创建日 `threadCreationDay` | [thread_activity.dart](../../packages/forum_core/lib/src/thread_activity.dart) | [判定优先级和日界测试](../../packages/forum_core/test/thread_activity_test.dart) |
 | 领域模型与分页契约 | [`models.dart`](../../packages/forum_core/lib/src/models.dart)、[`user_profile.dart`](../../packages/forum_core/lib/src/user_profile.dart)、[`favorites.dart`](../../packages/forum_core/lib/src/favorites.dart)、[`forum_adapter.dart`](../../packages/forum_core/lib/src/forum_adapter.dart) | `packages/forum_core/test/forum_core_test.dart`、`packages/forum_core/test/favorites_test.dart` |
 | 多色句级划线模型、W3C `TextQuoteSelector` 重锚与 M3-A 纯净 Markdown 导出器 | [`highlights.dart`](../../packages/forum_core/lib/src/highlights.dart)、[`notes_markdown_exporter.dart`](../../packages/forum_core/lib/src/notes_markdown_exporter.dart)、[`favorites.dart`](../../packages/forum_core/lib/src/favorites.dart) | `packages/forum_core/test/highlights_test.dart` |
 | 类型化论坛异常 | [`exceptions.dart`](../../packages/forum_core/lib/src/exceptions.dart) | `packages/forum_core/test/forum_core_test.dart` |
@@ -33,6 +34,10 @@
 - [AuthorPreview](../../packages/forum_core/lib/src/user_profile.dart)的 JSON 往返保留楼层作者的可空字段、在线标记及 UTC 时间，供离线缓存重建成员预览。
 
 - [UserThreadsPage](../../packages/forum_core/lib/src/user_profile.dart) 提供作者搜索页 JSON 往返，保留有序条目、日期、交易信号和服务端下一页路径，供离线读取及分页续查。
+
+## 列表与日报共用的主题判定
+
+[共享函数](../../packages/forum_core/lib/src/thread_activity.dart)只判定调用方已筛出的活跃主题。主楼的精确发布时间最优先，其次看主题是否早已存在。有效创建日早于起始日或超出指定的结束日时排除新发。创建日晚于起始日且在范围内时认作新发。同日或日期缺失时，只有可比较的正整数主题 ID 才用于估算。证据不足返回 `null`，由[列表快照](feed-reader.md)和[日报窗口](ai.md)分别处理。Discuz 创建日的 UTC 零点标记保留原日历日期，精确时间转本地日。核心层不访问存储、网络或系统时钟。
 
 ## 附件与编辑指纹
 

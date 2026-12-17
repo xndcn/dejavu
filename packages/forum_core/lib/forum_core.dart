@@ -20,6 +20,7 @@ export 'src/notes_markdown_exporter.dart';
 export 'src/forum_adapter.dart';
 export 'src/forum_link.dart';
 export 'src/models.dart';
+export 'src/thread_activity.dart';
 export 'src/read_origin.dart';
 export 'src/image_key.dart';
 export 'src/my_activity.dart';

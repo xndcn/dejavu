@@ -1,7 +1,7 @@
 # AI 核心引擎（`ai_core`）
 
 > 状态：M2 & v3.0 & v5.4 & v6.0 AI 日报「总编金字塔混排简报 + 昨日手账/真结局/实据补看 + 半自动做梦记忆与破茧」+ 6 工具 VFS/SQL/Shell 统一架构 + Run 级全链路调试追踪已规格化并实现
-> 核对日期：2026-12-16
+> 核对日期：2026-12-17
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 7 节、[`docs/interaction-spec.md`](../interaction-spec.md)
 
 ## 实现锚点
@@ -228,7 +228,7 @@
 
 ## BA-3 日报分层与首发摘要
 
-- [窗口与刊物模型](../../packages/ai_core/lib/src/daily_catchup.dart) 的 `isNewCatchupThread` 与离线统计共用。有效缓存主楼按精确时间判断 `(fromMs, toMs]`。没有主楼时，首窗要求创建日为当天且没有窗前楼层。续刊有水位时只认更大的数字 tid，无水位才回退为今日、未报且无窗前楼层。按版、按日取历史最高 `maxObservedTid`，旧刊从来源表、rest 和 cards 回推。静默及空窗保留水位。增量优先取窗前快照差值，只有新发可以直接用总回复数，老帖缺快照只计实际窗内缓存回复，未知留空。
+- [窗口与刊物模型](../../packages/ai_core/lib/src/daily_catchup.dart) 的 `isNewCatchupThread` 与离线统计共用。有效缓存主楼按精确时间判断 `(fromMs, toMs]`。其余证据交由 [inferNewThread](../../packages/forum_core/lib/src/thread_activity.dart) 判定。没有有效主楼时，已报道、起点及之前的有效楼层、起点前七天至起点（含两端）的统计快照均可确认既有主题。删除楼层、无效时间和起点后的统计快照不作历史证据。有效创建日不在当天则排除新发。首窗不比较 tid，续刊仅在缺少上述证据时使用最大 tid。没有可用判定结果时，首窗或无水位续刊仅将当日创建的主题计为新发。[分类边界](../../packages/ai_core/test/daily_catchup_test.dart) · [候选目录及回复增量](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)。按版、按日取历史最高 `maxObservedTid`，旧刊从来源表、rest 和 cards 回推。静默及空窗保留水位。增量优先取窗前快照差值，只有新发可以直接用总回复数，老帖缺快照只计实际窗内缓存回复，未知留空。
 - Stage 0 通过 [AgentForumContext.loadCatchupCacheStats](../../packages/ai_core/lib/src/agent_tools.dart) 一批提交无阅读游标的候选。[CatchupCacheStats](../../packages/ai_core/lib/src/daily_catchup.dart) 只携带有效主楼毫秒、是否存在窗前楼层、窗内有效楼层数。缺行表示无可用缓存。游标帖继续用楼层和帖子 ID 解析断点，预抓与 VFS 补读仍按原预算执行。见[长帖静默期及断点回归](../../apps/dejavu/test/forum_agent_context_test.dart)。
 - [管线](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart) 的 `layeredCatalog` 先取追更 6、未读未报新发 10、既有续议 8。新发按早期回复（封顶 8）和图片、附件、精华加分排序，同分优先较大 tid。续议先未读未报，再已报增量 ≥15、普通续聊，层内按窗口增量降序。空位依次给新发、未读续议、追更和剩余候选，预抓最多 24 帖。第 1–12 帖回复取前 3、后 4 和最多 3 条中段，第 13–24 帖取前 2、后 3。主楼另取头 180 字和尾 60 字。首轮按系统与用户文本估算，配置上下文 ≥64,000 时目标 20,000 tokens，其余目标 16,000，均受预留输出和安全余量后的可用输入限制。
 - [楼层格式](../../packages/ai_core/lib/src/daily_catchup.dart) 的 `formatCatchupFloorParts` 将楼号、时间、楼主标记与正文分离。超目标时二分缩短回复正文，长回复至少取前 30、后 10 字。仍超目标才缩短超过 5 回主题的主楼摘录。保留 0–5 回帖主楼的头 180、尾 60 字及所有抽样楼号。裁剪时 Trace 记录 `inputTargetTokens`、`estimatedInputBeforeClip`、`estimatedInputAfterClip`、`replyBodyRuneLimit` 及可选的 `longThreadOpRuneLimit`。极小窗口连保底材料也放不下时，在请求前返回 `LlmContextOverflow`。工具、Schema 和服务商分词会影响实际用量，仍执行原有预算和取消检查。

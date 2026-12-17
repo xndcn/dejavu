@@ -292,7 +292,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(
-          find.textContaining('本地已知 10 篇新发表 · 8 帖有新回复', findRichText: true),
+          find.textContaining(
+            '上次追平 · 本地已知\n10 篇新发表 · 8 帖有新回复',
+            findRichText: true,
+          ),
           findsOneWidget,
         );
         expect(find.text('0 回'), findsOneWidget);
