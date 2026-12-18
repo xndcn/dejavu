@@ -2305,10 +2305,6 @@ void main() {
       await repo.refreshThreadList('6', page: 1);
       fetchedModes.clear();
 
-      // Feed startup revalidates page 1 because missingSubforumNavigation is true on page 1.
-      // Return the exact same round-1 snapshot on startup by keeping sampleRound = 0 until forced.
-      sampleRound = 0;
-
       final deps = AppDependencies(
         adapter: adapter,
         database: db,
@@ -2369,8 +2365,9 @@ void main() {
       expect(find.text('精华'), findsOneWidget);
       expect(find.text('增速'), findsOneWidget);
 
-      // Switch to 增速 without triggering remote fetch since local cache exists
-      fetchedModes.clear();
+      // Fresh page one already has subforum navigation. No startup resample.
+      expect(fetchedModes, isEmpty);
+      expect(sampleRound, 1);
       await tester.tap(find.text('增速'));
       for (var i = 0; i < 4; i++) {
         await tester.pump(const Duration(milliseconds: 30));

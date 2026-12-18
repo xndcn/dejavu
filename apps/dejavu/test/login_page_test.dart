@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
@@ -69,6 +70,37 @@ class _MockAuthAdapter implements ForumAdapter {
   Future<void> close() => _sessionCtrl.close();
 }
 
+class _LandingAdapter extends _MockAuthAdapter implements EntryForumAdapter {
+  final response = Completer<RestoredEntry?>();
+  final entries = <String>[];
+  int listCalls = 0;
+
+  @override
+  Future<RestoredEntry> loginWithPage(
+    LoginRequest request,
+    String boardId,
+  ) async => (await restoreSessionWithPage(boardId))!;
+
+  @override
+  Future<RestoredEntry?> restoreSessionWithPage(String boardId) {
+    entries.add(boardId);
+    return response.future;
+  }
+
+  @override
+  Future<ThreadListPage> fetchThreadList(
+    String boardId, {
+    int page = 1,
+    ThreadListMode mode = ThreadListMode.latest,
+    ThreadListTimeQuery? timeQuery,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+  }) {
+    listCalls++;
+    throw StateError('Duplicate feed request');
+  }
+}
+
 Future<AppDependencies> _deps(_MockAuthAdapter adapter, Directory tmp) async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final prefs = await SharedPreferences.getInstance();
@@ -103,6 +135,85 @@ Future<AppDependencies> _deps(_MockAuthAdapter adapter, Directory tmp) async {
 }
 
 void main() {
+  testWidgets(
+    'startup paints cached rows before the single restore completes',
+    (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('dejavu_entry_');
+      final adapter = _LandingAdapter();
+      final deps = await _deps(adapter, tmp);
+      addTearDown(() async {
+        deps.scheduler.close();
+        await deps.database.close();
+        await adapter.close();
+        tmp.deleteSync(recursive: true);
+      });
+      final container = ProviderContainer(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: deps.prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final now = DateTime.utc(2026, 12, 16);
+      final page = ThreadListPage(
+        boardId: '2',
+        page: 1,
+        totalPages: 1,
+        threads: [
+          ThreadSummary(
+            id: '42',
+            boardId: '2',
+            title: '启动缓存正文标题',
+            authorName: 'A',
+            authorId: '1',
+            createdDate: now,
+            replyCount: 0,
+            viewCount: 1,
+            lastPostAt: now,
+            lastPosterName: 'A',
+          ),
+        ],
+      );
+      await tester.runAsync(() => deps.repository.commitThreadListPage(page));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const DejavuApp(enableWindowControls: false),
+        ),
+      );
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(find.text('启动缓存正文标题'), findsOneWidget);
+      expect(adapter.response.isCompleted, isFalse);
+      expect(adapter.entries, ['2']);
+      expect(adapter.restoreCalls, 0);
+      expect(container.read(currentSessionProvider), isNull);
+      final pending = container.read(currentSessionProvider.notifier).restore();
+      adapter.response.complete((
+        session: Session(
+          siteId: '4d4y',
+          userId: '42',
+          username: 'u',
+          restoredAt: now,
+        ),
+        page: page,
+      ));
+      await tester.pumpAndSettle();
+      expect((await pending)?.userId, '42');
+      expect(container.read(currentSessionProvider)?.userId, '42');
+      expect(adapter.restoreCalls, 0);
+      expect(adapter.listCalls, 0);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
+
   testWidgets(
     'offline startup opens the only cached subforum under its real parent',
     (tester) async {

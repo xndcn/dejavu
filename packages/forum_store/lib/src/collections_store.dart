@@ -305,9 +305,13 @@ class CollectionsStore {
 
   /// Watches the set of favorited `threadId`s for [siteId].
   Stream<Set<String>> watchFavoriteThreadIds() {
-    final query = db.select(db.forumFavoriteThreadTable)
-      ..where((t) => t.siteId.equals(siteId));
-    return query.watch().map((rows) => rows.map((r) => r.threadId).toSet());
+    final table = db.forumFavoriteThreadTable;
+    final query = db.selectOnly(table)
+      ..addColumns([table.threadId])
+      ..where(table.siteId.equals(siteId));
+    return query.watch().map(
+      (rows) => {for (final row in rows) row.read(table.threadId)!},
+    );
   }
 
   /// Watches enriched favorite threads (LEFT JOIN `thread_meta`, `read_state`,

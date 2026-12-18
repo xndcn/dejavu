@@ -10,11 +10,28 @@
 
 | 指标 | 含义 | 本仓库的对应时刻 |
 |---|---|---|
-| **首帧（TTID）** | 主内容第一次可见 | 阅读器：首个 `watchThreadPage` 页挂载后的那一帧；列表：首页行可见 |
-| **完整就绪（TTFD）** | 次要内容也已到位 | 阅读器：微图全帖概览合入、收藏星标、草稿等就绪 |
+| **系统首帧（TTID）** | Android 首次绘制应用界面 | 可能仍在显示登录恢复页或骨架 |
+| **主内容首帧** | 第一行实际内容所在帧 | 版块普通主题行或阅读器正文。列表为空时单独统计空态 |
+| **完整可用（TTFD）** | 应用已可交互 | 需应用显式报告，不能从请求结束或首行构建时间推算 |
 | **长帧** | 单帧主 Isolate 占用超过帧预算（60Hz 16.7ms，120Hz 8.3ms） | 用 `IdleSlicer` 切片或移入 Isolate |
 
-原则：**TTID 只等主内容；TTFD 的每一项都不能把 TTID 往后推，也不能在 TTID 之后制造长帧或版面跳动。**
+首帧与首行的间隔要单独度量。缓存命中时，进入工作台只需本地首页。缓存缺失时，身份确认和可用列表决定首行何时可挂载。确认同一页面的两次 GET 已发出，可以判定重复请求。单凭请求记录不能把两段耗时相加。
+
+在 profile 构建的 DevTools 时间线查看 [登录页](../../apps/dejavu/lib/features/auth/login_page.dart) 的 `ForumEntry.start`、`ForumEntry.cacheHit` 或 `ForumEntry.cacheMiss`、`ForumEntry.restoreFinished` 与 [列表](../../apps/dejavu/lib/features/feed/feed_page.dart) 的 `Feed.firstRowFrame`。后者是首个普通行构建所在帧的框架结束回调，实际呈现时间仍需对齐栅格帧或录屏。按有缓存、无缓存和离线分组，在同设备同版本数据上比较系统首帧到首行的 P50、P95、请求数及 SQL 数。挂起网络验证缓存首行的[组件测试](../../apps/dejavu/test/login_page_test.dart)只验证顺序。
+
+## 有缓存启动的 I/O 对照
+
+用 [d-fid2.html](../../packages/discuz7_adapter/test/fixtures/d-fid2.html) 替换 HTTP 响应，先写入 75 条主题的首页，关闭再打开 SQLite 文件。从开库到后台复核完成，统计适配器 GET 和 Drift `runSelect`（含迁移执行器的 PRAGMA）。基线 `6cb25ea` 并行调用 `cachedEntryBoard`、`restoreSession`，再订阅延迟提交的 `watchThreadList`。改后使用 `openEntry` 和同一条列表流。各运行三轮，计数一致。
+
+| 指标 | 基线 | 改后 |
+|---|---:|---:|
+| 同版 GET | 2 | 1 |
+| 读取调用总计 | 98 | 9 |
+| 其中三张表的列检查 | 14 | 3 |
+| 其中首页快照读取 | 2 | 1 |
+| 其中写入前查询主题元数据 | 75 | 0 |
+
+改后一次批处理提交 150 条写操作。上述数字不含应用的其他订阅，并且包含首行可见之后可能发生的工作，不能直接换算成启动时延。[回归断言](../../packages/forum_store/test/request_coalescing_test.dart)
 
 ## 实现锚点
 
@@ -39,7 +56,7 @@
 
 ## 业界对照与选型
 
-- **Android 启动指标 TTID / TTFD**（[App startup time](https://developer.android.com/topic/performance/launch-time)）：系统只自动记录首帧，完整就绪须由应用自行标记。Facebook 的启动优化经验（[Improving app startup: Facebook](https://android-developers.googleblog.com/2021/11/improving-app-startup-facebook-app.html)）要求逐项审视首屏路径上「不必要的工作」，并警告在 TTID 与 TTFD 之间不要让内容位移。本仓库据此把阅读器拆成「正文首帧」与「次要就绪」两段，并用「不引起版面变化」作为能否推迟的判据（见下文红线 4）。
+- **Android 启动指标 TTID / TTFD**（[App startup time](https://developer.android.com/topic/performance/vitals/launch-time)）：系统只自动记录首帧，完整就绪须由应用自行标记。Facebook 的启动优化经验（[Improving app startup: Facebook](https://android-developers.googleblog.com/2021/11/improving-app-startup-facebook-app.html)）要求逐项审视首屏路径上「不必要的工作」，并警告在 TTID 与 TTFD 之间不要让内容位移。本仓库据此把阅读器拆成「正文首帧」与「次要就绪」两段，并用「不引起版面变化」作为能否推迟的判据（见下文红线 4）。
 - **Idle Until Urgent**（[Philip Walton](https://philipwalton.com/articles/idle-until-urgent/)）：非关键初始化放到空闲时执行，用户需要结果时立刻同步执行。`requestIdleCallback` 可能迟迟等不到空闲，所以必须有兜底。对应 `runWhenIdle(maxDelay:)` + `IdleTask.runNow()`。
 - **Flutter 调度器**（[`SchedulerBinding.scheduleTask`](https://api.flutter.dev/flutter/scheduler/SchedulerBinding/scheduleTask.html)）：`defaultSchedulingStrategy` 在存在瞬态帧回调（路由转场、惯性滚动、Ticker）时拒绝低于 `Priority.animation` 的任务。**但被拒绝时 `handleEventLoopCallback` 返回 `true`，`_runTasks` 立刻再排一次 `Timer.run`**：动画期间事件循环会空转、占满一个核；在 widget 测试的 `FakeAsync` 中则永不结束，零时长计时器不断堆积直至内存耗尽（本次重构中实际触发过两次）。因此 `runWhenIdle` 不用 `Priority.idle`，而是每帧结束时检查一次 `transientCallbackCount`：为 0 才在下一个事件循环里运行；当前既无待绘帧也无动画时直接运行。持续的 Ticker 会让它一直等，所以另设计时器上限（默认 1.2s）。
 - **Dart Isolate**（[Concurrency and isolates](https://docs.flutter.dev/perf/isolates)）：`Isolate.run` 通过 `Isolate.exit` 移交结果而不复制，但移交前仍要校验对象图（[resqlite 实测](https://danreynolds.github.io/resqlite/blog/stories/2026-04-06-zero-copy.html)：2 万行 Map 结果中校验约占 38%），发送参数仍是复制。所以只把「输入是扁平字符串、计算量大」的工作移入 Isolate（Content JSON 解码、HTML 重解析），并按阈值决定是否值得一次 Isolate 往返。

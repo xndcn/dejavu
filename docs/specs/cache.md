@@ -30,6 +30,16 @@
 - **Glide 预取**：预取用低优先级，不抢占正在执行的请求。对应调度器的两级队列，以及排队中任务的升级。
 - **`package:async` 的 `AsyncCache.ephemeral`**：只能合并单个无键调用，不支持取消、优先级或强制取新，所以不采用。Riverpod 的 family 去重仅限应用层，无法覆盖纯 Dart 包。因此在 `forum_store` 中自建约 200 行的 `SingleFlight` 与 `ExpiringMemoryCache`，不引入新依赖。
 
+## 从登录到首页
+
+[ForumRepository.openEntry](../../packages/forum_store/lib/src/forum_repository.dart) 并行读取首选版的本地快照和登录状态。[Flutter 离线优先](https://docs.flutter.dev/app-architecture/design-patterns/offline-first)中的本地先发模式让缓存先显示。[singleflight](https://pkg.go.dev/golang.org/x/sync/singleflight) 只合并重叠的调用，而恢复请求可能在工作台挂载前完成。参考 [SWR 去重](https://swr.vercel.app/docs/advanced/performance)，这里把复用范围限定为一次导航。
+
+- `ForumEntry` 把本地和远端结果交给同一仓库的首次非强制「最新」首页订阅，随后失效。匹配首选版时复用在途或已完成的响应，仍走列表写代际、统计采样和更新胶囊。手动刷新、其他模式或页码不会接手。手动登录成功后也可复用确认身份的列表，凭据提交不参与自动重试。
+- 缓存落在其他可见版时只接手本地页。不同版块、缺少可用列表或适配器不支持联合读取时，按列表策略单独获取。恢复请求失败时，同版不自动补发第二次，保留缓存供阅读和手动重试。
+- 普通首页在 60 秒内已有子版导航时直接使用缓存。缺少导航、过期、强刷仍可请求。若登录已请求同版，消费该响应无需再发包。
+
+[请求次数、顺序与 SQL 断言](../../packages/forum_store/test/request_coalescing_test.dart) · [从登录到首行](../../apps/dejavu/test/login_page_test.dart)
+
 ## 缓存层级一览
 
 | 数据 | 存放 | 有效期 / 上限 | 失效与淘汰 |

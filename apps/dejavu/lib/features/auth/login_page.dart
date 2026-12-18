@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:developer' show Timeline;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
@@ -90,7 +91,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   }
 
   Future<void> _attemptRestoreWithCacheRace() async {
-    final adapter = ref.read(forumAdapterProvider);
     final repo = ref.read(forumRepositoryProvider);
 
     void enterCachedBoard(String id) {
@@ -108,12 +108,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     final preferredRoot = visibleIds.isNotEmpty
         ? visibleIds.first
         : ref.read(activeParentBoardProvider);
-    final cachedBoard = repo.cachedEntryBoard(
+    Timeline.instantSync('ForumEntry.start');
+    final entry = repo.openEntry(
       preferredRoot,
       allowedRootIds: visibleIds.isNotEmpty ? visibleIds.toSet() : null,
     );
+    // A broken local cache must not prevent authentication.
+    final cachedBoard = entry.cachedBoard.onError((_, _) => null);
     unawaited(
       cachedBoard.then((id) {
+        Timeline.instantSync(
+          id == null ? 'ForumEntry.cacheMiss' : 'ForumEntry.cacheHit',
+        );
         if (id != null && mounted && !_observedExpired && !_navigated) {
           enterCachedBoard(id);
         }
@@ -121,12 +127,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     );
 
     try {
-      final session = await adapter.restoreSession();
+      final session = await ref
+          .read(currentSessionProvider.notifier)
+          .restore(entry: entry);
       if (!mounted) return;
       if (session != null && !_observedExpired) {
-        unawaited(
-          ref.read(currentSessionProvider.notifier).setSession(session),
-        );
         _enterHomeOnce();
         return;
       }
@@ -155,6 +160,8 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         _restoring = false;
         _errorMessage = '会话恢复失败，请重新登录';
       });
+    } finally {
+      Timeline.instantSync('ForumEntry.restoreFinished');
     }
   }
 
@@ -170,22 +177,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       _errorMessage = null;
     });
 
-    final adapter = ref.read(forumAdapterProvider);
+    final repo = ref.read(forumRepositoryProvider);
     final questionId = _showSecurityQuestion
         ? (int.tryParse(_questionIdController.text.trim()) ?? 0)
         : 0;
 
     try {
-      final session = await adapter.login(
+      final result = await repo.login(
         LoginRequest(
           username: _usernameController.text,
           password: _passwordController.text,
           questionId: questionId,
           answer: _showSecurityQuestion ? _answerController.text : '',
         ),
+        ref.read(activeSubforumIdProvider) ??
+            ref.read(activeParentBoardProvider),
       );
       if (!mounted) return;
-      unawaited(ref.read(currentSessionProvider.notifier).setSession(session));
+      unawaited(
+        ref
+            .read(currentSessionProvider.notifier)
+            .setSession(result.session, entry: result.entry),
+      );
       unawaited(HapticFeedback.lightImpact());
       _enterHomeOnce();
     } on ForumException catch (error) {

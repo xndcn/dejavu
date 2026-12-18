@@ -413,13 +413,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final telemetry = _loadLocalTelemetry();
     final adapter = ref.read(forumAdapterProvider);
     try {
-      var session = ref.read(currentSessionProvider);
-      if (session == null) {
-        session = await adapter.restoreSession();
-        if (session != null && mounted) {
-          await ref.read(currentSessionProvider.notifier).setSession(session);
-        }
-      }
+      final session =
+          ref.read(currentSessionProvider) ??
+          await ref.read(currentSessionProvider.notifier).restore();
       if (!mounted || session == null || adapter is! UserProfileAdapter) return;
       setState(() {
         _loadingProfile = true;

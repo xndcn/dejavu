@@ -149,9 +149,12 @@ class ComposeDraftStore {
 
   /// Watches the total number of saved drafts for [siteId].
   Stream<int> watchDraftCount(String siteId) {
-    final query = _db.select(_db.composeDraftTable)
-      ..where((t) => t.siteId.equals(siteId));
-    return query.watch().map((rows) => rows.length);
+    final table = _db.composeDraftTable;
+    final count = table.id.count();
+    final query = _db.selectOnly(table)
+      ..addColumns([count])
+      ..where(table.siteId.equals(siteId));
+    return query.watchSingle().map((row) => row.read(count)!);
   }
 
   /// Watches the active reply draft for a single thread (`null` if none).
@@ -208,30 +211,32 @@ class ComposeDraftStore {
   /// Watches the set of thread IDs that currently have a saved reply draft
   /// (used by `EditorialFeedRow` to render a crisp draft badge).
   Stream<Set<String>> watchDraftThreadIds(String siteId) {
-    final query = _db.select(_db.composeDraftTable)
-      ..where((t) => t.siteId.equals(siteId) & t.kind.equals('reply'));
-    return query.watch().map((rows) {
-      final ids = <String>{};
-      for (final row in rows) {
-        final tid = row.threadId;
-        if (tid != null && tid.isNotEmpty) ids.add(tid);
-      }
-      return ids;
-    });
+    final table = _db.composeDraftTable;
+    final query = _db.selectOnly(table)
+      ..addColumns([table.threadId])
+      ..where(table.siteId.equals(siteId) & table.kind.equals('reply'));
+    return query.watch().map(
+      (rows) => {
+        for (final row in rows)
+          if (row.read(table.threadId) case final String id when id.isNotEmpty)
+            id,
+      },
+    );
   }
 
   /// Watches non-zero draft counts grouped by board ID for filter chips.
   Stream<Map<String, int>> watchDraftBoardCounts(String siteId) {
-    final query = _db.select(_db.composeDraftTable)
-      ..where((t) => t.siteId.equals(siteId));
-    return query.watch().map((rows) {
-      final counts = <String, int>{};
-      for (final row in rows) {
-        if (row.boardId.isEmpty) continue;
-        counts[row.boardId] = (counts[row.boardId] ?? 0) + 1;
-      }
-      return counts;
-    });
+    final table = _db.composeDraftTable;
+    final count = table.id.count();
+    final query = _db.selectOnly(table)
+      ..addColumns([table.boardId, count])
+      ..where(table.siteId.equals(siteId) & table.boardId.equals('').not())
+      ..groupBy([table.boardId]);
+    return query.watch().map(
+      (rows) => {
+        for (final row in rows) row.read(table.boardId)!: row.read(count)!,
+      },
+    );
   }
 
   /// Inserts or replaces a [ComposeDraft].

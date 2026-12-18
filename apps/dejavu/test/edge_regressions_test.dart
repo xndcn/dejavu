@@ -743,6 +743,10 @@ void main() {
         ),
       );
 
+      // Expire page one so opening the feed really does attempt revalidation.
+      await deps.database.customStatement(
+        'UPDATE board_list_page_cache SET fetched_at_ms = 1',
+      );
       // Go offline and open Feed -> cached thread remains readable with offline banner!
       adapter.throwNetworkOnList = true;
       await tester.pumpWidget(

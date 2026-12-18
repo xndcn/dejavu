@@ -709,15 +709,60 @@ class CurrentSessionController extends Notifier<Session?> {
     );
   }
 
-  Future<void> setSession(Session session) async {
+  ForumEntry? _entry;
+  Future<Session?>? _restoring;
+
+  ForumEntry? takeEntry() {
+    final entry = _entry;
+    _entry = null;
+    return entry;
+  }
+
+  void invalidateRestore() {
+    _restoring = null;
+    _entry = null;
+  }
+
+  /// Survives disposal of the login route when the disk cache wins.
+  Future<Session?> restore({ForumEntry? entry}) {
+    if (entry == null && _restoring != null) return _restoring!;
+    _entry = entry;
+    final repo = ref.read(forumRepositoryProvider);
+    final response =
+        entry?.session ?? repo.scheduler.schedule(repo.adapter.restoreSession);
+    late final Future<Session?> pending;
+    pending = response
+        .then((session) {
+          if (!ref.mounted || _restoring != pending) return null;
+          if (session != null) unawaited(_persist(session));
+          return session;
+        })
+        .whenComplete(() {
+          if (_restoring == pending) _restoring = null;
+        });
+    return _restoring = pending;
+  }
+
+  Future<void> setSession(Session session, {ForumEntry? entry}) {
+    invalidateRestore();
+    _entry = entry;
+    return _persist(session);
+  }
+
+  Future<void> _persist(Session session) async {
     state = session;
     final prefs = ref.read(appDependenciesProvider).prefs;
-    await prefs.setString(_siteIdKey, session.siteId);
-    await prefs.setString(_uidKey, session.userId);
-    await prefs.setString(_usernameKey, session.username);
+    for (final (key, value) in [
+      (_siteIdKey, session.siteId),
+      (_uidKey, session.userId),
+      (_usernameKey, session.username),
+    ]) {
+      if (prefs.getString(key) != value) await prefs.setString(key, value);
+    }
   }
 
   Future<void> clearSession() async {
+    invalidateRestore();
     state = null;
     final prefs = ref.read(appDependenciesProvider).prefs;
     await prefs.remove(_uidKey);

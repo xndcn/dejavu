@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:developer' show Timeline;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:flutter/foundation.dart' show mapEquals, setEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
@@ -12,6 +14,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/board_visibility_sheet.dart';
+import '../../core/deferred_work.dart';
 import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
@@ -302,27 +305,41 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     } else {
       unawaited(_reload(force: false, isStartup: true));
     }
-    // Row badges subscribe after the list read so the shared database
-    // connection serves the list first.
-    _watchRowBadges();
+  }
+
+  bool _firstRowScheduled = false;
+  IdleTask? _badgeTask;
+  void _scheduleRowBadges() {
+    // Draft badges are interactive. Don't wait through a whole looping ticker.
+    _badgeTask ??= runWhenIdle(
+      _watchRowBadges,
+      maxDelay: const Duration(milliseconds: 100),
+      debugLabel: 'feed badges',
+    );
   }
 
   void _watchRowBadges() {
     final collectionsStore = ref.read(collectionsStoreProvider);
     _favIdsSub = collectionsStore.watchFavoriteThreadIds().listen((ids) {
-      if (mounted) setState(() => _favoriteIds = ids);
+      if (mounted && !setEquals(_favoriteIds, ids)) {
+        setState(() => _favoriteIds = ids);
+      }
     });
     _noteCountsSub = collectionsStore.watchNoteCountsByThread().listen((
       counts,
     ) {
-      if (mounted) setState(() => _noteCountsByThread = counts);
+      if (mounted && !mapEquals(_noteCountsByThread, counts)) {
+        setState(() => _noteCountsByThread = counts);
+      }
     });
     final siteId = ref.read(forumAdapterProvider).siteId;
     _draftIdsSub = ref
         .read(composeDraftStoreProvider)
         .watchDraftThreadIds(siteId)
         .listen((ids) {
-          if (mounted) setState(() => _draftThreadIds = ids);
+          if (mounted && !setEquals(_draftThreadIds, ids)) {
+            setState(() => _draftThreadIds = ids);
+          }
         });
   }
 
@@ -607,6 +624,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
 
   @override
   void dispose() {
+    _badgeTask?.cancel();
     _lifecycle?.dispose();
     _cancelBackgroundRequests();
     _saveLatestSnapshot();
@@ -924,8 +942,17 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     }
 
     final remoteMode = mode.remoteMode ?? ThreadListMode.latest;
+    final entry = isStartup && !force && remoteMode == ThreadListMode.latest
+        ? ref.read(currentSessionProvider.notifier).takeEntry()
+        : null;
+    final ready = entry?.readyPage(boardId);
+    if (ready != null) {
+      _firstLoadEmissions++;
+      _applyPageOne(ready, remoteMode);
+    }
     final stream = repo.watchThreadList(
       boardId,
+      entry: entry,
       page: 1,
       mode: remoteMode,
       force: force,
@@ -940,9 +967,10 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     );
 
     var failed = false;
+    // The cached emission is already on screen when disk won the login race.
     _firstPageSub = stream.listen(
       (page) {
-        if (!mounted || gen != _generation) return;
+        if (!mounted || gen != _generation || identical(page, ready)) return;
         _firstLoadEmissions++;
 
         // Non-disruptive SWR: when background refresh arrives while cached page 1
@@ -1507,6 +1535,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
   }
 
   void _rewatchMetadataStreams() {
+    _scheduleRowBadges();
     final ids = _mergedNormalThreads.map((t) => t.id).toList();
     unawaited(_readSub?.cancel());
     unawaited(_gistSub?.cancel());
@@ -2137,6 +2166,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               type,
                               hasMorePages: hasMorePages,
                             );
+                          }
+                          if (!_firstRowScheduled &&
+                              widget.memberTopics == null) {
+                            _firstRowScheduled = true;
+                            WidgetsBinding.instance.addPostFrameCallback((_) {
+                              if (mounted) {
+                                Timeline.instantSync('Feed.firstRowFrame');
+                              }
+                            });
                           }
                           final thread = visible[index];
                           final isFavorited = _favoriteIds.contains(thread.id);
