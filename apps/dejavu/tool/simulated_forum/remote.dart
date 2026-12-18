@@ -221,7 +221,7 @@ final class SimulatedRemote
     await _request(
       RemoteOperation.search,
       query.keyword,
-      '${query.searchType.name}/${query.boardId ?? "all"}/$page',
+      '${query.searchType.name}/${query.boardId ?? "all"}/$page/days=${query.days}',
       cancellation,
     );
     final pattern = query.keyword.trim().toLowerCase();

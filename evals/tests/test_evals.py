@@ -15,11 +15,25 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 51)
+        self.assertEqual(len(suite), 53)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
             self.assertTrue((BASE / "rubrics" / (c["workflow"] + ".yaml")).is_file())
+
+    def test_search_windows_are_graded_outside_the_judge_packet(self):
+        cases_by_id = {c["id"]: c for c in cases("public", feature="search")}
+        for name, days in (
+            ("search_06_fulltext_handoff", 0),
+            ("search_07_title_history", 0),
+            ("search_08_title_recent", 7),
+        ):
+            case = cases_by_id[name]
+            self.assertEqual(case["requireSearchDays"], days)
+            bundle = dict(outcome=[], evidencePack=[], remoteCalls=[], transcript=[])
+            task = packet(dict(case=case, bundle=bundle))["task"]
+            self.assertNotIn("requireSearchDays", task)
+            self.assertNotIn("requireFirstTitleKeyword", task)
 
     def test_composer_packets_keep_drafts_but_hide_answer_keys(self):
         suite = cases("public", feature="proofread,suggestTitles")

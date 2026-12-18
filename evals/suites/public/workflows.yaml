@@ -75,10 +75,34 @@
   remote: true
   scopedBoardIds: ['2']
   requireFirstFulltextKeyword: 防虫网
+  requireSearchDays: 0
   requireFulltextPid: '9105102'
   requireCitedPids: ['9105102']
   question: 请在 4D4Y 全文搜索「防虫网」，核实原楼后归纳讨论，逐项标注来源。
   expect: 首次站内检索就用原词搜全文，核实楼主已装防虫网并引用第3楼，不把旁人建议当作楼主实际操作。
+- id: search_07_title_history
+  workflow: search
+  synthetic: true
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  steps: [{advanceMinutes: 172800}, {run: search}]
+  requireFirstTitleKeyword: 原片
+  requireSearchDays: 0
+  requireCitedPids: ['9101103']
+  question: 在论坛按标题搜「原片」，找出那篇存储方案讨论，核对楼主最后的选择并引用原楼。
+  expect: 不自行加时间限制。查到四个月前的旧帖，引用楼主决定自组低功耗双盘并异地另备一份的原楼。
+- id: search_08_title_recent
+  workflow: search
+  synthetic: true
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  requireFirstTitleKeyword: 备份任务失败
+  requireSearchDays: 7
+  requireCitedPids: ['9104100']
+  question: 请在论坛按标题搜「备份任务失败」，只查近 7 天，核对楼主遇到的报错和重试结果，引用原楼。
+  expect: 首次搜索就限定近 7 天。文件系统只读，写入失败 E702，重试三次仍失败。不把换线建议说成已验证的解决方法。
 - id: sum_01_debate
   workflow: summary
   synthetic: true

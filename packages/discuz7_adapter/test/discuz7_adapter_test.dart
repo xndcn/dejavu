@@ -1264,8 +1264,9 @@ void main() {
 
         // 1. Real title search ("Apple")
         final titlePage = await adapter.searchThreads(
-          const ForumSearchQuery(keyword: 'Apple', days: 0),
+          const ForumSearchQuery(keyword: 'Apple'),
         );
+        expect(capturedBody, contains('srchfrom=0'));
         expect(titlePage.searchType, ForumSearchType.title);
         expect(titlePage.items.length, 48);
         expect(titlePage.totalCount, 8585);
@@ -1294,10 +1295,11 @@ void main() {
           const ForumSearchQuery(
             keyword: '咖啡机',
             searchType: ForumSearchType.fulltext,
-            days: 0,
+            days: 7,
           ),
         );
         expect(capturedBody, contains('srchtype=fulltext'));
+        expect(capturedBody, contains('srchfrom=${7 * 86400}'));
         expect(ftPage.searchType, ForumSearchType.fulltext);
         expect(ftPage.items, isEmpty);
         expect(ftPage.postHits.length, 50);

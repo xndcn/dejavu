@@ -257,7 +257,7 @@ final class ForumSearchQuery {
   const ForumSearchQuery({
     required this.keyword,
     this.boardId,
-    this.days = 90,
+    this.days = 0,
     this.sort = ThreadListSort.lastPost,
     this.searchType = ForumSearchType.title,
     this.filter = ForumSearchFilter.all,
@@ -267,6 +267,11 @@ final class ForumSearchQuery {
 
   final String keyword;
   final String? boardId;
+
+  /// Rolling windows offered by the 4D4Y search form, including all history.
+  static const supportedDays = [0, 1, 2, 7, 30, 90, 180, 365];
+
+  /// Rolling search window in days. Zero searches all available history.
   final int days;
   final ThreadListSort sort;
   final ForumSearchType searchType;

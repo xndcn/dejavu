@@ -88,7 +88,7 @@
 
 ### AI 全文搜索取页
 
-[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 复用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的搜索、定位和正文单飞。全文请求走 `searchForumRemoteOnly`，与标题查询分键。只有选中可见 PID 时才调用 `resolveRemotePostLocation`，再通过 `loadThreadPage` 读取返回页码，缺页码时用 `ContainingPost`。搜索、定位和取页沿用对应工具调用的取消令牌。[请求次数回归](../../apps/dejavu/test/eval_driver_test.dart) 覆盖同词切换模式、重复检索、定位重试、复读和隐藏版块。
+[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 复用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的搜索、定位和正文单飞。全文请求走 `searchForumRemoteOnly`，与标题查询分键。两种模式均按 `days` 区分缓存，省略和 0 共享不限时间的结果与会话 TSV。会话内仅复用远端成功结果。离线或冷却时返回的本地标题匹配不消耗成功查询额度，网络恢复或冷却结束后可用相同条件重试。只有选中可见 PID 时才调用 `resolveRemotePostLocation`，再通过 `loadThreadPage` 读取返回页码，缺页码时用 `ContainingPost`。搜索、定位和取页沿用对应工具调用的取消令牌。[请求次数回归](../../apps/dejavu/test/eval_driver_test.dart) 覆盖同词切换模式、重复检索、定位重试、复读和隐藏版块。
 
 ## 新增取数入口检查清单
 
