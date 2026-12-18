@@ -9,7 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
-import 'ai_studio_ui_bridge.dart';
+import 'ai_trajectory.dart';
 import 'forum_agent_context.dart';
 import 'forum_intelligence_source.dart';
 
@@ -107,11 +107,8 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   bool _loading = true;
   bool _dreaming = false;
   EditorialAiProgressPhase _hairlinePhase = EditorialAiProgressPhase.idle;
-  AiStageProgress? _progress;
-  final List<AiStepEntry> _dreamSteps = <AiStepEntry>[];
-  final Map<String, int> _dreamStepStartedAtMs = <String, int>{};
+  AiStageLedger _dreamLedger = AiStageLedger();
   int _dreamStartedAtMs = 0;
-  String? _dreamEffortLabel;
   String? _pinNotice;
   String? _error;
   LlmCancelToken? _cancelToken;
@@ -204,28 +201,19 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
       _error = null;
       _cancelToken = token;
       _dreamStartedAtMs = startMs;
-      _dreamEffortLabel = effort == LlmReasoningEffort.auto
-          ? null
-          : effort.shortLabel;
-      _dreamStepStartedAtMs
-        ..clear()
-        ..['stage_1'] = startMs;
-      _dreamSteps
-        ..clear()
-        ..add(
-          const AiStepEntry(
-            id: 'stage_1',
-            phase: AiRunPhase.tooling,
+      _dreamLedger = AiStageLedger()
+        ..report(
+          const AiStageProgress(
+            stepIndex: 1,
+            totalSteps: 2,
+            fraction: 0.15,
             title: '收集近期阅读与笔记信号',
-            status: AiStepStatus.running,
           ),
+          elapsedMs: 0,
+          effortLabel: effort == LlmReasoningEffort.auto
+              ? null
+              : effort.shortLabel,
         );
-      _progress = const AiStageProgress(
-        stepIndex: 1,
-        totalSteps: 2,
-        fraction: 0.15,
-        title: '收集近期阅读与笔记信号',
-      );
     });
     try {
       final repo = ref.read(forumRepositoryProvider);
@@ -260,45 +248,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
           if (!mounted) return;
           final nowTick = DateTime.now().toUtc().millisecondsSinceEpoch;
           setState(() {
-            _progress = p;
-            final id = 'stage_${p.stepIndex}';
-            final isDone = p.fraction >= 1.0;
-            var found = false;
-            for (var i = 0; i < _dreamSteps.length; i++) {
-              if (_dreamSteps[i].id == id) {
-                found = true;
-                final started = _dreamStepStartedAtMs[id];
-                _dreamSteps[i] = _dreamSteps[i].copyWith(
-                  title: p.title,
-                  detail: p.detail,
-                  status: isDone ? AiStepStatus.done : AiStepStatus.running,
-                  durationMs: isDone && started != null
-                      ? (nowTick - started).clamp(0, 3600000)
-                      : _dreamSteps[i].durationMs,
-                );
-              } else if (_dreamSteps[i].status == AiStepStatus.running) {
-                final started = _dreamStepStartedAtMs[_dreamSteps[i].id];
-                _dreamSteps[i] = _dreamSteps[i].copyWith(
-                  status: AiStepStatus.done,
-                  durationMs: started != null
-                      ? (nowTick - started).clamp(0, 3600000)
-                      : _dreamSteps[i].durationMs,
-                );
-              }
-            }
-            if (!found) {
-              _dreamStepStartedAtMs[id] = nowTick;
-              _dreamSteps.add(
-                AiStepEntry(
-                  id: id,
-                  phase: AiRunPhase.tooling,
-                  title: p.title,
-                  detail: p.detail,
-                  status: isDone ? AiStepStatus.done : AiStepStatus.running,
-                  durationMs: isDone ? 0 : null,
-                ),
-              );
-            }
+            _dreamLedger.report(p, elapsedMs: nowTick - startMs);
           });
         },
       );
@@ -358,15 +308,10 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
             padding: const EdgeInsets.only(top: 8, bottom: 12),
             children: <Widget>[
               if (_dreaming) ...<Widget>[
-                EditorialLiveStepLedger(
+                liveAiTrajectory(
                   key: const Key('reader_memory_dream_ledger'),
-                  phase: EditorialAiProgressPhase.tooling,
-                  headline: _progress?.title ?? '正在整理阅读记忆',
-                  steps: mapAiStepEntries(_dreamSteps),
-                  elapsedMs: _dreamStartedAtMs > 0
-                      ? (nowMs - _dreamStartedAtMs).clamp(0, 3600000)
-                      : 0,
-                  effortLabel: _dreamEffortLabel,
+                  ledger: _dreamLedger.snapshot,
+                  elapsedMs: nowMs - _dreamStartedAtMs,
                   onStop: () => _cancelToken?.cancel(),
                 ),
                 const SizedBox(height: 12),

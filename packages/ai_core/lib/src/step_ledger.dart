@@ -1,3 +1,5 @@
+import 'progress.dart';
+
 /// Lifecycle status of a single step in the live agent step ledger.
 enum AiStepStatus { pending, running, done, skipped, failed }
 
@@ -84,6 +86,14 @@ final class AiStepEntry {
     durationMs: (json['durationMs'] as num?)?.toInt(),
     artifacts: (json['artifacts'] as List?)?.cast<String>() ?? const <String>[],
   );
+}
+
+/// Persisted trajectory shared by summaries, editions, artifacts and turns.
+/// Older records can have just a summary or an elapsed time.
+abstract interface class AiRunReceipt {
+  List<AiStepEntry> get steps;
+  int get elapsedMs;
+  String get auditSummary;
 }
 
 /// Snapshot of the live step ledger for UI rendering & post-run audit receipt.
@@ -183,6 +193,89 @@ final class AiStepLedgerSnapshot {
   }
 }
 
+/// The task list, notifications and full trajectory must agree on the step.
+/// A missing tool detail is not an invitation to reuse a previous stage's text.
+extension AiProgressText on AiStepLedgerSnapshot? {
+  String currentTitle(AiStageProgress? progress, String fallback) {
+    final active = this?.activeStep?.title.trim();
+    if (active != null && active.isNotEmpty) return active;
+    final headline = this?.headline?.trim();
+    if (headline != null && headline.isNotEmpty) return headline;
+    final stage = progress?.title.trim();
+    return stage != null && stage.isNotEmpty ? stage : fallback;
+  }
+
+  String currentDetail(AiStageProgress? progress) {
+    final ledger = this;
+    if (ledger != null && ledger.steps.isNotEmpty) {
+      return ledger.activeStep?.detail?.trim() ?? '';
+    }
+    return progress?.detail?.trim() ?? '';
+  }
+}
+
+/// Per-run adapter for pipelines that report coarse stages until a tool
+/// ledger takes over. Stage callbacks must never finish or replace tool rows.
+final class AiStageLedger {
+  AiStepLedgerSnapshot _snapshot = AiStepLedgerSnapshot.empty;
+  int _startedAt = 0;
+  bool _hasToolLedger = false;
+
+  AiStepLedgerSnapshot get snapshot => _snapshot;
+
+  void accept(AiStepLedgerSnapshot ledger) {
+    _snapshot = ledger;
+    _hasToolLedger = ledger.steps.isNotEmpty;
+  }
+
+  AiStepLedgerSnapshot report(
+    AiStageProgress progress, {
+    required int elapsedMs,
+    String? effortLabel,
+    bool afterTools = false,
+  }) {
+    if (_hasToolLedger && (!afterTools || _snapshot.activeStep != null)) {
+      return _snapshot;
+    }
+    final id = 'stage_${progress.stepIndex}';
+    final previous = _snapshot.activeStep;
+    final duration = (elapsedMs - _startedAt).clamp(0, 86400000);
+    final continuing = previous?.id == id;
+    if (!continuing) _startedAt = elapsedMs;
+    final done = progress.fraction >= 1;
+    final steps = <AiStepEntry>[
+      for (final step in _snapshot.steps)
+        if (step.id != id)
+          if (step == previous && !_hasToolLedger)
+            step.copyWith(status: AiStepStatus.done, durationMs: duration)
+          else
+            step,
+      AiStepEntry(
+        id: id,
+        phase: AiRunPhase.tooling,
+        title: progress.title,
+        detail: progress.detail,
+        status: done ? AiStepStatus.done : AiStepStatus.running,
+        durationMs: done ? (continuing ? duration : 0) : null,
+      ),
+    ];
+    _hasToolLedger = false;
+    return _snapshot = AiStepLedgerSnapshot(
+      phase: done ? AiRunPhase.completed : AiRunPhase.tooling,
+      steps: List.unmodifiable(steps),
+      elapsedMs: elapsedMs,
+      headline: progress.title,
+      effortLabel: effortLabel ?? _snapshot.effortLabel,
+      fraction: progress.fraction,
+    );
+  }
+
+  int? durationOf(AiStepEntry step, int elapsedMs) =>
+      !_hasToolLedger && step == _snapshot.activeStep
+      ? (elapsedMs - _startedAt).clamp(0, 86400000)
+      : step.durationMs;
+}
+
 typedef StepLedgerCallback = void Function(AiStepLedgerSnapshot snapshot);
 
 /// Mutable ledger controller that emits immutable snapshots to listeners.
@@ -262,6 +355,17 @@ class AiStepLedgerController {
     }
     _recomputeFraction();
     _emit();
+  }
+
+  /// Publish the same factual detail to both progress consumers. An explicit
+  /// step ID keeps concurrent callbacks from modifying the newest tool.
+  void reportProgress(
+    String id,
+    AiStageProgress progress,
+    ProgressCallback? onProgress,
+  ) {
+    updateStep(id, detail: progress.detail ?? '');
+    onProgress?.call(progress);
   }
 
   void setPhase(AiRunPhase phase, {String? headline, double? fraction}) {

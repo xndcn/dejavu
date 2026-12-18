@@ -8,6 +8,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai_studio/ai_trajectory.dart';
 import '../reader/image_reading_widgets.dart';
 import '../reader/thread_peek_sheet.dart';
 import '../../core/ai_task_orchestrator.dart';
@@ -92,7 +93,6 @@ class AiSearchTrackView extends ConsumerStatefulWidget {
 class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
   final ScrollController _scrollCtrl = ScrollController();
   final GlobalKey _historyBtnKey = GlobalKey();
-  final Map<String, bool> _turnLedgerExpanded = <String, bool>{};
   LlmReasoningEffort? _effortOverride;
   String? _localNotice;
 
@@ -1214,8 +1214,6 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     required bool isLastTurn,
     required Map<String, EditorialCitationData> citationsMap,
   }) {
-    final expanded = _turnLedgerExpanded[turn.id] ?? false;
-    final sec = (turn.elapsedMs / 1000).toStringAsFixed(1);
     return Padding(
       key: Key('ai_search_turn_${turn.id}'),
       padding: const EdgeInsets.only(bottom: 16),
@@ -1272,81 +1270,11 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
-                if (turn.steps.isNotEmpty || turn.elapsedMs > 0) ...<Widget>[
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: InkWell(
-                      key: Key('ai_search_trace_toggle_${turn.id}'),
-                      borderRadius: BorderRadius.circular(
-                        DejavuThemeTokens.rPill,
-                      ),
-                      onTap: () => setState(
-                        () => _turnLedgerExpanded[turn.id] = !expanded,
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: expanded
-                              ? tokens.accentAiSoft
-                              : tokens.bgSubtle,
-                          borderRadius: BorderRadius.circular(
-                            DejavuThemeTokens.rPill,
-                          ),
-                          border: Border.all(
-                            color: expanded
-                                ? tokens.accentAiBorder
-                                : tokens.borderSubtle,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              turn.steps.isNotEmpty
-                                  ? '轨迹 · ${turn.steps.length}步 · ${sec}s'
-                                  : '轨迹 · ${sec}s',
-                              style: type.metaMono.copyWith(
-                                fontSize: 10.5,
-                                color: expanded
-                                    ? tokens.accentAi
-                                    : tokens.inkMuted,
-                                fontWeight: expanded
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(width: 3),
-                            Icon(
-                              expanded
-                                  ? FLucideIcons.chevronUp
-                                  : FLucideIcons.chevronDown,
-                              size: 12,
-                              color: expanded
-                                  ? tokens.accentAi
-                                  : tokens.inkMuted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                  if (expanded && turn.steps.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 6),
-                    EditorialLiveStepLedger(
-                      thumbnailBuilder: ReadingThumbnail.new,
-                      phase: EditorialAiProgressPhase.completed,
-                      headline: turn.auditSummary,
-                      receiptSummary: turn.auditSummary,
-                      steps: mapAiStepEntries(turn.steps),
-                      elapsedMs: turn.elapsedMs,
-                      initiallyExpanded: true,
-                    ),
-                  ],
-                  const SizedBox(height: 8),
-                ],
+                aiTrajectoryReceipt(
+                  turn,
+                  key: Key('ai_search_trace_toggle_${turn.id}'),
+                  padding: const EdgeInsets.only(bottom: 8),
+                ),
                 AiEditorialMarkdownView(
                   markdown: turn.answerMd,
                   citationsByKey: {
@@ -1434,7 +1362,6 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
     AiManagedTask aiTask,
     AiTaskOrchestrator orchestrator,
   ) {
-    final snap = aiTask.ledger;
     final buffer = orchestrator.streamBufferFor(aiTask.id);
     return Column(
       key: const Key('ai_search_running_turn'),
@@ -1493,20 +1420,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              if (snap != null)
-                EditorialLiveStepLedger(
-                  thumbnailBuilder: ReadingThumbnail.new,
-                  phase: mapAiRunPhase(snap.phase),
-                  headline: snap.headline ?? '正在检索与核验…',
-                  steps: mapAiStepEntries(snap.steps),
-                  elapsedMs: aiTask.liveElapsedMs(
-                    DateTime.now().toUtc().millisecondsSinceEpoch,
-                  ),
-                  effortLabel: snap.effortLabel,
-                  onStop: () => orchestrator.cancel(aiTask.id),
-                  onSkipTool: (tool) =>
-                      orchestrator.requestSkipTool(aiTask.id, tool),
-                ),
+              managedAiTrajectory(aiTask, orchestrator),
               if (buffer != null)
                 StreamingAiMarkdown(
                   buffer: buffer,

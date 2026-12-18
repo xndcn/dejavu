@@ -198,7 +198,7 @@ final class DeltaCatalogEntry {
 /// Persists its OWN independent agent trajectory (`steps`, `elapsedMs`,
 /// `auditSummary`), zero-token scanned catalog (`scannedCatalog`), and optional
 /// developer `runId`.
-final class TimelineDeltaEntry {
+final class TimelineDeltaEntry implements AiRunReceipt {
   const TimelineDeltaEntry({
     required this.id,
     required this.windowLabel,
@@ -226,8 +226,11 @@ final class TimelineDeltaEntry {
   final List<TimelineDeltaItem> items;
   final List<AiCitationSource> citations;
   final List<AiCitationSource> webCitations;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
   final String model;
   final List<DeltaCatalogEntry> scannedCatalog;
@@ -418,7 +421,7 @@ final class RecapMissedGemCard {
 
 /// Optional personal reading recap section attached to historical Daily Chronicles
 /// that have local reading footprint (`reads.isNotEmpty`).
-final class PersonalRecapPayload {
+final class PersonalRecapPayload implements AiRunReceipt {
   const PersonalRecapPayload({
     required this.readCount,
     required this.activeSeconds,
@@ -439,8 +442,11 @@ final class PersonalRecapPayload {
   final List<RecapFollowupCard> followups;
   final List<RecapMissedGemCard> missedGems;
   final List<RecapFootprintEntry> rawFootprints;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -495,7 +501,7 @@ final class PersonalRecapPayload {
 }
 
 /// Multi-turn grounded Q&A turn attached to any [LivingArtifact].
-final class ArtifactQaTurn {
+final class ArtifactQaTurn implements AiRunReceipt {
   const ArtifactQaTurn({
     required this.id,
     required this.question,
@@ -513,8 +519,11 @@ final class ArtifactQaTurn {
   final String question;
   final String answerMd;
   final List<AiCitationSource> citations;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
   final String model;
   final int createdAtMs;
@@ -549,7 +558,7 @@ final class ArtifactQaTurn {
 }
 
 /// Structured body payload stored in `ai_living_artifact.payload_json`.
-final class LivingArtifactPayload {
+final class LivingArtifactPayload implements AiRunReceipt {
   const LivingArtifactPayload({
     this.timelineEntries = const <TimelineDeltaEntry>[],
     this.recap,
@@ -581,8 +590,11 @@ final class LivingArtifactPayload {
   final List<String> portraitTags;
   final List<ArtifactSourceEntry> sources;
   final List<String> suggestedFollowups;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
   final String model;
 

@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _WalkthroughAdapter implements ForumAdapter {
+  final now = DateTime.now().toUtc();
   @override
   String get siteId => '4d4y';
   @override
@@ -69,10 +70,10 @@ class _WalkthroughAdapter implements ForumAdapter {
         title: 'PICO 4 Ultra 实测一周：清晰度、续航与串流延迟全面拆解',
         authorName: 'alice_vr',
         authorId: '10',
-        createdDate: DateTime.utc(2026, 12, 6),
+        createdDate: now,
         replyCount: 128,
         viewCount: 3820,
-        lastPostAt: DateTime.utc(2026, 12, 7, 10, 45),
+        lastPostAt: now,
         lastPosterName: 'bob_dev',
         hasImage: true,
         hasAttachment: true,
@@ -83,10 +84,10 @@ class _WalkthroughAdapter implements ForumAdapter {
         title: '静音 NAS 硬盘横评：西数红盘 Plus vs 希捷酷狼夜间分贝对比',
         authorName: 'carol_nas',
         authorId: '20',
-        createdDate: DateTime.utc(2026, 12, 7),
+        createdDate: now,
         replyCount: 46,
         viewCount: 1120,
-        lastPostAt: DateTime.utc(2026, 12, 7, 11, 20),
+        lastPostAt: now,
         lastPosterName: 'dave_ops',
       ),
       ThreadSummary(
@@ -95,10 +96,10 @@ class _WalkthroughAdapter implements ForumAdapter {
         title: '出闲置 ThinkPad X1 Carbon Gen12 32G+1T 箱说全 7200 包邮',
         authorName: 'erin_tp',
         authorId: '30',
-        createdDate: DateTime.utc(2026, 12, 7),
+        createdDate: now,
         replyCount: 18,
         viewCount: 640,
-        lastPostAt: DateTime.utc(2026, 12, 7, 9, 15),
+        lastPostAt: now,
         lastPosterName: 'frank',
       ),
     ],
@@ -125,7 +126,7 @@ class _WalkthroughAdapter implements ForumAdapter {
           floor: f,
           authorName: f == 1 ? 'alice_vr' : 'member_$f',
           authorId: '$f',
-          postedAt: DateTime.utc(2026, 12, 7, 8, f * 5),
+          postedAt: now,
           rawHtml: '<p>第 $f 楼讨论</p>',
           contentHash: 'h_${threadId}_$f',
           content: Content(<Block>[
@@ -151,7 +152,8 @@ class _WalkthroughAdapter implements ForumAdapter {
 }
 
 class _SlowWalkthroughLlm implements LlmProvider {
-  _SlowWalkthroughLlm({required this.gate});
+  _SlowWalkthroughLlm({required this.gate, this.daily = false});
+  final bool daily;
 
   static const String _streamPrefix =
       '## 核心研判\n正在流式整合社区多帖亲历与正反方证据，已完成初步归纳 [1]。';
@@ -182,7 +184,7 @@ class _SlowWalkthroughLlm implements LlmProvider {
     LlmOptions? opts,
     LlmCancelToken? cancelToken,
   }) async* {
-    yield const LlmChunk(text: _streamPrefix);
+    yield LlmChunk(text: daily ? '{"pulse":"今日讨论' : _streamPrefix);
     if (!gate.isCompleted) {
       final cancelled = Completer<void>();
       cancelToken?.addListener(() {
@@ -193,9 +195,11 @@ class _SlowWalkthroughLlm implements LlmProvider {
         throw const LlmCancelledException();
       }
     }
-    yield const LlmChunk(
-      text: _streamSuffix,
-      usage: LlmUsage(promptTokens: 88, completionTokens: 64),
+    yield LlmChunk(
+      text: daily
+          ? '聚焦头显使用体验","follow_updates":[],"quiet_follows":[],"lead_stories":[{"headline":"头显实测","kicker":"实测","tag":"技术","threads":["T1"],"prose":"多楼实测 [T1#2]","takeaway":"实测结果","sides":[],"picks":[{"ref":"T1","label":"直达实测","jump_floor":2}]}],"quick_scan":[],"serendipity":[]}'
+          : _streamSuffix,
+      usage: const LlmUsage(promptTokens: 88, completionTokens: 64),
       finishReason: 'stop',
     );
   }
@@ -265,9 +269,9 @@ void main() {
       }
 
       SharedPreferences.setMockInitialValues(<String, Object>{
-        'llm_base_url': 'https://api.example.com/v1',
-        'llm_model': 'gpt-6.1-terra',
-        'ai_enabled': true,
+        'llmBaseUrl': 'https://api.example.com/v1',
+        'llmModel': 'gpt-6.1-terra',
+        'aiEnabled': true,
         'themePreference': 'xuanPaper',
       });
       final prefs = await SharedPreferences.getInstance();
@@ -336,7 +340,8 @@ void main() {
                 },
                 onOpenSettings: () =>
                     container.read(activeNavTabProvider.notifier).set(2),
-                providerBuilder: (_) => _SlowWalkthroughLlm(gate: dossierGate),
+                providerBuilder: (_) =>
+                    _SlowWalkthroughLlm(gate: dossierGate, daily: true),
               ),
               aiSidePaneBuilder: (ctx, sel) => ThreadSummaryPanel(
                 key: ValueKey<String>('ai_${sel.threadId}'),
@@ -357,16 +362,23 @@ void main() {
       // 1) Start a live Daily Chronicle task (simulating Intelligence Hub run)
       final orch = container.read(aiTaskOrchestratorProvider.notifier);
       final todayKey = localDateKey(DateTime.now());
+      container.read(selectedHubBoardIdProvider.notifier).set('2');
       final dRes = orch.startDailyRun(
+        boardId: '2',
         dateKey: todayKey,
         isToday: true,
-        providerBuilder: (_) => _SlowWalkthroughLlm(gate: dossierGate),
+        providerBuilder: (_) =>
+            _SlowWalkthroughLlm(gate: dossierGate, daily: true),
       );
       expect(dRes.status, AiTaskStartStatus.started);
       container.read(selectedHubDateProvider.notifier).set(todayKey);
       container.read(activeNavTabProvider.notifier).set(1);
       await tester.pump(const Duration(milliseconds: 250));
-      expect(find.byKey(const Key('timeline_running_node')), findsOneWidget);
+      expect(
+        find.byKey(const Key('daily_catchup_progress_card')),
+        findsOneWidget,
+      );
+      expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
       await snap('01_hub_live_daily_xuanpaper');
 
       // 2) Switch back to Feed tab -> Companion Pill (mobile) / TitleBar 26px Pill (desktop)
@@ -501,6 +513,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 250));
       await tester.pump(const Duration(milliseconds: 250));
       expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+      for (final id in [dRes.taskId, sRes.taskId]) {
+        final result = container.read(aiTaskOrchestratorProvider).tasks[id]!;
+        expect(result.status, AiTaskStatus.completed, reason: result.errorText);
+        expect(result.ledger?.steps, isNotEmpty);
+      }
       await snap('07_completed_state');
 
       expect(tester.takeException(), isNull);

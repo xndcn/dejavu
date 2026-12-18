@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
+import '../ai_studio/ai_trajectory.dart';
 import '../ai_studio/forum_agent_context.dart';
 import '../ai_studio/forum_intelligence_source.dart';
 import '../reader/thread_peek_sheet.dart';
@@ -70,8 +71,8 @@ class ComposerDuplicateStrip extends ConsumerStatefulWidget {
 class ComposerDuplicateStripState
     extends ConsumerState<ComposerDuplicateStrip> {
   LlmCancelToken? _token;
-  AiStepLedgerSnapshot _ledger = AiStepLedgerSnapshot.empty;
-  AiStageProgress? _stage;
+  AiStageLedger _stages = AiStageLedger();
+  final _watch = Stopwatch();
   PrePostDuplicateCheckResult? _result;
   bool _expanded = false, _leaving = false;
   String? _error;
@@ -80,15 +81,13 @@ class ComposerDuplicateStripState
       (widget.subject.trim(), widget.body, widget.typeName);
 
   void cancel() {
+    _watch.stop();
     _token?.cancel();
     _token = null;
   }
 
   void stop() {
-    cancel();
-    setState(() {
-      _stage = null;
-    });
+    setState(cancel);
     widget.onRunning(false);
   }
 
@@ -121,9 +120,11 @@ class ComposerDuplicateStripState
     final draft = _draft;
     setState(() {
       _token = token;
-      _ledger = AiStepLedgerSnapshot.empty;
+      _stages = AiStageLedger();
+      _watch
+        ..reset()
+        ..start();
       _error = null;
-      _stage = null;
     });
     widget.onRunning(true);
     try {
@@ -137,10 +138,18 @@ class ComposerDuplicateStripState
         typeName: draft.$3,
         cancelToken: token,
         onLedger: (ledger) {
-          if (mounted && !token.isCancelled) setState(() => _ledger = ledger);
+          if (!mounted || token.isCancelled) return;
+          setState(() => _stages.accept(ledger));
         },
         onProgress: (stage) {
-          if (mounted && !token.isCancelled) setState(() => _stage = stage);
+          if (!mounted || token.isCancelled) return;
+          setState(
+            () => _stages.report(
+              stage,
+              elapsedMs: _watch.elapsedMilliseconds,
+              afterTools: stage.stepIndex == stage.totalSteps,
+            ),
+          );
         },
       );
       token.check();
@@ -151,6 +160,7 @@ class ComposerDuplicateStripState
       if (!token.isCancelled) _error = composerAiError(e);
     } finally {
       if (mounted && _token == token) {
+        _watch.stop();
         setState(() => _token = null);
         widget.onRunning(false);
       }
@@ -223,38 +233,28 @@ class ComposerDuplicateStripState
   }
 
   Widget _running() {
-    final ledger = _ledger;
+    final ledger = _stages.snapshot;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Flexible(
           child: SingleChildScrollView(
             primary: false,
-            child:
-                (ledger.steps.isEmpty || _stage?.stepIndex == 3) &&
-                    _stage != null
-                ? Row(
-                    children: [
-                      Expanded(child: ComposerAiStage(_stage!)),
-                      ComposerAiAction('停止', stop, icon: FLucideIcons.square),
-                    ],
-                  )
-                : EditorialLiveStepLedger(
-                    phase: EditorialAiProgressPhase.tooling,
-                    headline: ledger.headline ?? _stage?.title ?? '搜论坛判重',
-                    steps: mapAiStepEntries(ledger.steps),
-                    elapsedMs: ledger.elapsedMs,
-                    maxTimelineHeight: 82,
-                    onStop: stop,
-                    onSkipTool: (tool) {
-                      if (tool == 'forum_sync') _token?.skipForumSync();
-                    },
-                  ),
+            child: liveAiTrajectory(
+              ledger: ledger,
+              elapsedMs: _watch.elapsedMilliseconds,
+              fallbackTitle: '搜论坛判重',
+              maxTimelineHeight: 82,
+              onStop: stop,
+              onSkipTool: (tool) {
+                if (tool == 'forum_sync') _token?.skipForumSync();
+              },
+            ),
           ),
         ),
-        const SizedBox(
+        SizedBox(
           height: 2,
-          child: EditorialAiHairline(phase: EditorialAiProgressPhase.tooling),
+          child: EditorialAiHairline(phase: liveAiPhase(ledger)),
         ),
       ],
     );

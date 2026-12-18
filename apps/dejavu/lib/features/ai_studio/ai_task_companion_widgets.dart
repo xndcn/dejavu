@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -227,7 +226,7 @@ class _AiCompanionPillState extends ConsumerState<AiCompanionPill> {
         ? tokens.accentAi
         : tokens.semanticPositive;
     final hairlinePhase = isRunningMode
-        ? mapAiRunPhase(primary.ledger?.phase ?? AiRunPhase.tooling)
+        ? liveAiPhase(primary.ledger)
         : EditorialAiProgressPhase.idle;
 
     void handlePrimaryTap() {
@@ -557,7 +556,7 @@ class _DesktopTitleBarAiPillState extends ConsumerState<DesktopTitleBarAiPill> {
         ? tokens.semanticPositive
         : tokens.semanticDanger;
     final hairlinePhase = isRunning
-        ? mapAiRunPhase(primary.ledger?.phase ?? AiRunPhase.tooling)
+        ? liveAiPhase(primary.ledger)
         : EditorialAiProgressPhase.idle;
 
     return CompositedTransformTarget(
@@ -1153,11 +1152,7 @@ class _QueueTaskRow extends StatelessWidget {
                   right: 0,
                   bottom: 0,
                   height: 2,
-                  child: EditorialAiHairline(
-                    phase: mapAiRunPhase(
-                      task.ledger?.phase ?? AiRunPhase.tooling,
-                    ),
-                  ),
+                  child: EditorialAiHairline(phase: liveAiPhase(task.ledger)),
                 ),
             ],
           ),

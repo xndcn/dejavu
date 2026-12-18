@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../ai_studio/ai_trajectory.dart';
 
 /// Only mounted inline editors on the current route participate in Esc.
 mixin PricingEscape<T extends ConsumerStatefulWidget> on ConsumerState<T> {
@@ -70,15 +71,7 @@ class PriceProgress extends StatelessWidget {
     children: [
       Row(
         children: [
-          Expanded(
-            child: EditorialStageProgressCard(
-              inline: true,
-              title: progress.title,
-              stepIndex: progress.stepIndex,
-              totalSteps: progress.totalSteps,
-              fraction: progress.fraction,
-            ),
-          ),
+          Expanded(child: inlineAiStage(progress)),
           EditorialButton(
             label: '取消',
             compact: true,

@@ -5,40 +5,11 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-/// Maps `ai_core` [AiStepLedgerSnapshot] into `dejavu_ui` progress phase and
-/// step entries while keeping `dejavu_ui` decoupled from `ai_core`.
-EditorialAiProgressPhase mapAiRunPhase(AiRunPhase phase) => switch (phase) {
-  AiRunPhase.idle => EditorialAiProgressPhase.idle,
-  AiRunPhase.preparing => EditorialAiProgressPhase.tooling,
-  AiRunPhase.tooling => EditorialAiProgressPhase.tooling,
-  AiRunPhase.streaming => EditorialAiProgressPhase.streaming,
-  AiRunPhase.completed => EditorialAiProgressPhase.completed,
-  AiRunPhase.failed => EditorialAiProgressPhase.failed,
-  AiRunPhase.cancelled => EditorialAiProgressPhase.cancelled,
-};
-
-EditorialStepStatus mapAiStepStatus(AiStepStatus status) => switch (status) {
-  AiStepStatus.pending => EditorialStepStatus.pending,
-  AiStepStatus.running => EditorialStepStatus.running,
-  AiStepStatus.done => EditorialStepStatus.done,
-  AiStepStatus.skipped => EditorialStepStatus.skipped,
-  AiStepStatus.failed => EditorialStepStatus.failed,
-};
-
-List<EditorialLiveStep> mapAiStepEntries(List<AiStepEntry> entries) => entries
-    .map(
-      (e) => EditorialLiveStep(
-        id: e.id,
-        title: e.title,
-        status: mapAiStepStatus(e.status),
-        toolName: e.toolName,
-        detail: e.detail,
-        durationMs: e.durationMs,
-        artifacts: e.artifacts,
-        canSkip: e.canSkip,
-      ),
-    )
-    .toList(growable: false);
+/// The outer task may still be saving or verifying a completed agent run.
+EditorialAiProgressPhase liveAiPhase(AiStepLedgerSnapshot? ledger) =>
+    ledger?.phase == AiRunPhase.streaming
+    ? EditorialAiProgressPhase.streaming
+    : EditorialAiProgressPhase.tooling;
 
 /// Maps [LlmReasoningEffort] onto `dejavu_ui`'s visual meter level.
 EditorialEffortLevel mapEffortLevel(LlmReasoningEffort effort) =>

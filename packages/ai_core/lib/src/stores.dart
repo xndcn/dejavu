@@ -208,7 +208,7 @@ final class AiBudgetGuardrailChecker {
   }
 }
 
-final class StoredSummary {
+final class StoredSummary implements AiRunReceipt {
   StoredSummary({
     required this.siteId,
     required this.threadId,
@@ -239,8 +239,11 @@ final class StoredSummary {
   final Map<int, String> postIdsBySequence;
   final List<AiCitationSource> citations;
   final List<String> suggestedFollowups;
+  @override
   final String auditSummary;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
   final SummaryMode mode;
   final String model;
@@ -478,7 +481,7 @@ abstract interface class WatchlistStore {
   Future<void> remove(String id);
 }
 
-class ThreadQaTurn {
+class ThreadQaTurn implements AiRunReceipt {
   const ThreadQaTurn({
     required this.question,
     required this.answer,
@@ -492,12 +495,16 @@ class ThreadQaTurn {
     this.model = '',
     this.createdAt,
   });
-  final String id, question, answer, model, auditSummary;
+  final String id, question, answer, model;
+  @override
+  final String auditSummary;
   final DateTime? createdAt;
   final LlmUsage? usage;
   final int? focusedFloor;
   final List<AiCitationSource> citations;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
   Map<String, Object?> toJson() => {
     'id': id,
@@ -649,7 +656,7 @@ class TopicClusterCard {
   );
 }
 
-class IntelligenceEdition {
+class IntelligenceEdition implements AiRunReceipt {
   const IntelligenceEdition({
     required this.siteId,
     required this.dateKey,
@@ -667,13 +674,17 @@ class IntelligenceEdition {
     this.steps = const <AiStepEntry>[],
     this.elapsedMs = 0,
   });
-  final String siteId, dateKey, markdown, model, promptHash, auditSummary;
+  final String siteId, dateKey, markdown, model, promptHash;
+  @override
+  final String auditSummary;
   final DateTime createdAt;
   final List<EditionSource> read, sources, alerts;
   final List<TopicClusterCard> cards;
   final Map<String, int> stats;
   final List<AiCitationSource> webCitations;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
   List<EditionSource> get missedHighlights {
     final section = RegExp(

@@ -10,13 +10,13 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../reader/image_reading_widgets.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../debug/debug_ai_run_inspector.dart';
 import '../reader/thread_peek_sheet.dart';
+import 'ai_trajectory.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import '../search/contextual_find_bar.dart' show EditorialSearchAnchorButton;
 import 'ai_studio_ui_bridge.dart';
@@ -225,7 +225,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   bool _handleBodyScrollNotification(ScrollNotification notification) {
-    if (notification.metrics.axis != Axis.vertical) return false;
+    // Scrolling a bounded step timeline must not fold the date tabs.
+    if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
+      return false;
+    }
     final offset = notification.metrics.pixels;
     final delta = offset - _lastScrollOffset;
     _lastScrollOffset = offset;
@@ -652,7 +655,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           _datesWithEditions.add(dateKey);
         }
       }
-      if (!isToday) {
+      if (!isToday && (resetPreOpenSeen || !hasEditions)) {
         _pastDayTab = hasFootprint
             ? _PastDayTab.recap
             : (hasEditions ? _PastDayTab.catchup : _PastDayTab.recap);
@@ -731,6 +734,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   }
 
   Future<void> _selectDate(String dateKey) async {
+    _pastDayTab = _PastDayTab.recap;
     ref.read(selectedHubDateProvider.notifier).set(dateKey);
     _focusedCardId = null;
     _localNotice = null;
@@ -777,27 +781,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
 
   // ── Actions ───────────────────────────────────────────────────────────────
 
-  Future<void> _triggerDailyRun() =>
-      _triggerDailyRunForDate(targetDate: _selectedDate, isToday: _isToday);
-
-  Future<void> _triggerYesterdayRecapFromToday() async {
+  Future<void> _triggerYesterdayRecapFromToday() {
     unawaited(HapticFeedback.selectionClick());
-    await _triggerDailyRunForDate(
-      targetDate: _yesterdayDateKey,
-      isToday: false,
-    );
+    // Selection is synchronous. Start on the selected board immediately,
+    // without waiting for local history or following a later tab switch.
+    unawaited(_selectDate(_yesterdayDateKey));
+    return _triggerDailyRun();
   }
 
-  Future<void> _triggerDailyRunForDate({
-    required String targetDate,
-    required bool isToday,
-  }) async {
+  Future<void> _triggerDailyRun() async {
     final targetBoardId = _selectedBoardId;
     final res = ref
         .read(aiTaskOrchestratorProvider.notifier)
         .startDailyRun(
-          dateKey: targetDate,
-          isToday: isToday,
+          dateKey: _selectedDate,
+          isToday: _isToday,
           boardId: targetBoardId.isEmpty ? null : targetBoardId,
           providerBuilder: widget.providerBuilder,
         );
@@ -1232,14 +1230,11 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     final legacyYesterdayTaskId = AiTaskOrchestrator.dailyKey(
       _yesterdayDateKey,
     );
-    final scopedYesterdayTask = orchestratorState.tasks[scopedYesterdayTaskId];
-    final yesterdayTaskId = scopedYesterdayTask != null
-        ? scopedYesterdayTaskId
-        : (orchestratorState.tasks[legacyYesterdayTaskId] != null
-              ? legacyYesterdayTaskId
-              : scopedYesterdayTaskId);
-    final yesterdayTask = orchestratorState.tasks[yesterdayTaskId];
-    final yesterdayRunning = yesterdayTask?.isRunning ?? false;
+    final yesterdayRunning =
+        (orchestratorState.tasks[scopedYesterdayTaskId] ??
+                orchestratorState.tasks[legacyYesterdayTaskId])
+            ?.isRunning ??
+        false;
 
     // Use the just-saved snapshot while refreshing local stats and cursors.
     ref.listen<AiManagedTask?>(
@@ -1276,8 +1271,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         }
       },
     );
-    // When staying on Today and triggering Yesterday's recap inline via Plan A slip,
-    // refresh yesterday's recap summary automatically upon completion.
+    // Keep the bookmark up to date if the reader leaves before completion.
     ref.listen<AiManagedTask?>(
       aiTaskOrchestratorProvider.select(
         (s) => s.tasks[scopedYesterdayTaskId] ?? s.tasks[legacyYesterdayTaskId],
@@ -1307,7 +1301,14 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
     final aiSearchTask =
         orchestratorState.tasks[AiTaskOrchestrator.globalQaKey];
-    final catchup = _dailyArtifact?.payload.catchup;
+    // Never show the previous date's receipts while local reads are pending.
+    final selectedPayload =
+        _loadedDateKey == selectedDate && _loadedBoardId == selectedBoardId
+        ? _dailyArtifact?.payload
+        : null;
+    final catchup = selectedPayload?.catchup;
+    final legacyEntries =
+        selectedPayload?.timelineEntries ?? const <TimelineDeltaEntry>[];
     final editions = catchup?.editions ?? const <CatchupEdition>[];
     final latestEdition = editions.isNotEmpty ? editions.last : null;
     final dayRecap = catchup?.recap;
@@ -1335,12 +1336,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
           final isPhoneLandscape = profile.isPhoneLandscape;
           final isExpanded = width >= 1200 && !isPhoneLandscape;
           final isCompact = !profile.usesMasterDetail;
-          final hairlinePhase = running
-              ? mapAiRunPhase(dailyTask?.ledger?.phase ?? AiRunPhase.tooling)
-              : (isToday && yesterdayRunning)
-              ? mapAiRunPhase(
-                  yesterdayTask?.ledger?.phase ?? AiRunPhase.tooling,
-                )
+          final hairlinePhase = livePage
+              ? liveAiPhase(dailyTask?.ledger)
               : switch (dailyTask?.status) {
                   AiTaskStatus.completed => EditorialAiProgressPhase.completed,
                   AiTaskStatus.failed => EditorialAiProgressPhase.failed,
@@ -1392,7 +1389,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                 ],
                 if (isPhoneLandscape)
                   () {
-                    final landscapeStrip = running
+                    final landscapeStrip = isToday && running
                         ? SafeArea(
                             top: false,
                             left: false,
@@ -1404,7 +1401,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                               running: running,
                               dailyTask: dailyTask,
                               lastEditionToMs: effectiveLastEditionToMs,
-                              dailyTaskId: dailyTaskId,
                             ),
                           )
                         : const SizedBox.shrink();
@@ -1420,10 +1416,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                   }()
                 else if (isCompact)
                   () {
-                    final compactChrome =
-                        (_compactChromeCollapsed &&
-                            !running &&
-                            !(isToday && yesterdayRunning))
+                    final compactChrome = (_compactChromeCollapsed && !running)
                         ? const SizedBox.shrink()
                         : Column(
                             mainAxisSize: MainAxisSize.min,
@@ -1443,7 +1436,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                   running: running,
                                   dailyTask: dailyTask,
                                   lastEditionToMs: effectiveLastEditionToMs,
-                                  dailyTaskId: dailyTaskId,
                                 ),
                             ],
                           );
@@ -1496,14 +1488,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: <Widget>[
-                                      _buildErrorBanners(
-                                        tokens,
-                                        type,
-                                        dailyTask,
-                                        yesterdayTask: isToday
-                                            ? yesterdayTask
-                                            : null,
-                                      ),
+                                      _buildErrorBanners(dailyTask),
                                       if (isToday)
                                         DailyTodayView(
                                           key: ValueKey<String>(
@@ -1529,8 +1514,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                             tokens,
                                             type,
                                             yesterdayRunning: yesterdayRunning,
-                                            yesterdayTask: yesterdayTask,
-                                            yesterdayTaskId: yesterdayTaskId,
                                           ),
                                           running: running,
                                           stageProgress:
@@ -1545,11 +1528,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                                 ),
                                           streamingEdition: dailyTask
                                               ?.streamingCatchupEdition,
-                                          legacyEntries:
-                                              _dailyArtifact
-                                                  ?.payload
-                                                  .timelineEntries ??
-                                              const <TimelineDeltaEntry>[],
+                                          legacyEntries: legacyEntries,
                                           focusedCardId: _focusedCardId,
                                           developerMode: devMode,
                                           currentMaxFloorByTid:
@@ -1618,8 +1597,8 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
                                           tokens,
                                           type,
                                           dateKey: selectedDate,
-                                          editions: editions,
-                                          recap: dayRecap,
+                                          legacyEntries: legacyEntries,
+                                          catchup: catchup,
                                           running: running,
                                           dailyTask: dailyTask,
                                           dailyTaskId: dailyTaskId,
@@ -1689,21 +1668,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     required bool running,
     required AiManagedTask? dailyTask,
     required int? lastEditionToMs,
-    required String dailyTaskId,
   }) {
-    final stageProgress = dailyTask?.stageProgress;
-    final snap = dailyTask?.ledger;
-    final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-    final liveSteps = snap != null && snap.steps.isNotEmpty
-        ? mapAiStepEntries(snap.steps)
-        : <EditorialLiveStep>[
-            EditorialLiveStep(
-              id: 'stage_${stageProgress?.stepIndex ?? 1}',
-              title: stageProgress?.title ?? '正在同步版块',
-              detail: stageProgress?.detail ?? '准备追平窗口…',
-              status: EditorialStepStatus.running,
-            ),
-          ];
     final compactMaxTimelineH = math
         .min(220.0, MediaQuery.sizeOf(context).height * 0.32)
         .clamp(120.0, 220.0);
@@ -1714,26 +1679,12 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         color: tokens.bgSurface,
         border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
       ),
-      child: running
-          ? EditorialLiveStepLedger(
-              thumbnailBuilder: ReadingThumbnail.new,
+      child: running && dailyTask != null
+          ? managedAiTrajectory(
+              dailyTask,
+              ref.read(aiTaskOrchestratorProvider.notifier),
               key: const Key('daily_catchup_progress_card'),
-              phase: snap != null
-                  ? mapAiRunPhase(snap.phase)
-                  : EditorialAiProgressPhase.tooling,
-              headline: snap?.headline?.trim().isNotEmpty == true
-                  ? snap!.headline!
-                  : (stageProgress?.title ?? '正在同步版块'),
-              steps: liveSteps,
-              elapsedMs: dailyTask?.liveElapsedMs(nowMs) ?? 0,
-              effortLabel: snap?.effortLabel,
               maxTimelineHeight: compactMaxTimelineH,
-              onSkipTool: (tool) => ref
-                  .read(aiTaskOrchestratorProvider.notifier)
-                  .requestSkipTool(dailyTaskId, tool),
-              onStop: () => ref
-                  .read(aiTaskOrchestratorProvider.notifier)
-                  .cancel(dailyTaskId),
             )
           : LayoutBuilder(
               key: const Key('daily_catchup_bar'),
@@ -2919,53 +2870,10 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     DejavuThemeTokens tokens,
     DejavuTypography type, {
     required bool yesterdayRunning,
-    required AiManagedTask? yesterdayTask,
-    required String yesterdayTaskId,
   }) {
-    if (_yesterdayFootprintCount <= 0 && !yesterdayRunning) {
-      return null;
-    }
-
-    if (yesterdayRunning) {
-      final p = yesterdayTask?.stageProgress;
-      final snap = yesterdayTask?.ledger;
-      final steps = snap != null && snap.steps.isNotEmpty
-          ? mapAiStepEntries(snap.steps)
-          : <EditorialLiveStep>[
-              EditorialLiveStep(
-                id: 'stage_${p?.stepIndex ?? 1}',
-                title: p?.title ?? '整理昨日足迹',
-                detail:
-                    p?.detail ??
-                    '正在封卷 ${_shortDateLabel(_yesterdayDateKey)} 昨日手账…',
-                status: EditorialStepStatus.running,
-              ),
-            ];
-      final headline = snap?.headline?.trim().isNotEmpty == true
-          ? snap!.headline!
-          : (p?.title ?? '正在封卷昨日手账');
-      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
-      return EditorialLiveStepLedger(
-        thumbnailBuilder: ReadingThumbnail.new,
-        key: const Key('daily_yesterday_slip_progress'),
-        phase: snap != null
-            ? mapAiRunPhase(snap.phase)
-            : EditorialAiProgressPhase.tooling,
-        headline: '昨日手账 · $headline',
-        steps: steps,
-        elapsedMs: yesterdayTask?.liveElapsedMs(nowMs) ?? 0,
-        effortLabel: snap?.effortLabel,
-        maxTimelineHeight: 260,
-        onSkipTool: (tool) => ref
-            .read(aiTaskOrchestratorProvider.notifier)
-            .requestSkipTool(yesterdayTaskId, tool),
-        onStop: () => ref
-            .read(aiTaskOrchestratorProvider.notifier)
-            .cancel(yesterdayTaskId),
-      );
-    }
-
-    if (_yesterdaySlipDismissedToday) {
+    if (yesterdayRunning ||
+        _yesterdayFootprintCount <= 0 ||
+        _yesterdaySlipDismissedToday) {
       return null;
     }
 
@@ -3179,12 +3087,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
-  Widget _buildErrorBanners(
-    DejavuThemeTokens tokens,
-    DejavuTypography type,
-    AiManagedTask? task, {
-    AiManagedTask? yesterdayTask,
-  }) {
+  Widget _buildErrorBanners(AiManagedTask? task) {
     final banners = <Widget>[];
     if (_localNotice != null && _localNotice!.isNotEmpty) {
       banners.add(
@@ -3196,53 +3099,38 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
         ),
       );
     }
-    void appendTaskFailure(
-      AiManagedTask? failedTask, {
-      required VoidCallback onRetry,
-      String prefix = '',
-    }) {
-      if (failedTask == null || !failedTask.isFailed) return;
-      if (failedTask.outputLimitError != null) {
+    if (task != null && task.isFailed) {
+      if (task.outputLimitError != null) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.warn,
             message:
-                '$prefix模型输出达到单次上限（${failedTask.outputLimitError!.limit} Token），已保留原有内容。',
+                '模型输出达到单次上限（${task.outputLimitError!.limit} Token），已保留原有内容。',
             actionLabel: '调整输出上限',
             onAction: _openOutputLimitSettings,
           ),
         );
-      } else if (failedTask.budgetExceeded) {
+      } else if (task.budgetExceeded) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.warn,
-            message: '$prefix已达到配置的 AI Token 预算上限，原有内容已保留。',
+            message: '已达到配置的 AI Token 预算上限，原有内容已保留。',
             actionLabel: '预算设置',
             onAction: widget.onOpenSettings,
           ),
         );
-      } else if (failedTask.errorText.isNotEmpty) {
+      } else if (task.errorText.isNotEmpty) {
         banners.add(
           EditorialStatusBanner(
             tone: EditorialBannerTone.danger,
-            message: '$prefix${DiagnosticText.redact(failedTask.errorText)}',
+            message: DiagnosticText.redact(task.errorText),
             actionLabel: '重试',
-            onAction: onRetry,
+            onAction: _triggerDailyRun,
           ),
         );
       }
     }
 
-    appendTaskFailure(task, onRetry: _triggerDailyRun);
-    if (yesterdayTask != null &&
-        yesterdayTask.id != task?.id &&
-        !_yesterdaySlipDismissedToday) {
-      appendTaskFailure(
-        yesterdayTask,
-        onRetry: _triggerYesterdayRecapFromToday,
-        prefix: '昨日回顾：',
-      );
-    }
     if (banners.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
@@ -3262,21 +3150,21 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     DejavuThemeTokens tokens,
     DejavuTypography type, {
     required String dateKey,
-    required List<CatchupEdition> editions,
-    required DayRecap? recap,
+    required List<TimelineDeltaEntry> legacyEntries,
+    required DailyCatchupPayload? catchup,
     required bool running,
     required AiManagedTask? dailyTask,
     required String dailyTaskId,
     required bool devMode,
     required BoardCatalog catalog,
   }) {
+    final editions = catchup?.editions ?? const <CatchupEdition>[];
+    final recap = catchup?.recap;
     final hasFootprint =
         _pastDayLocalStats.footprints.isNotEmpty ||
         _discoveryDates.contains(dateKey) ||
         recap != null;
     final hasEditions = editions.isNotEmpty;
-    final legacyEntries =
-        _dailyArtifact?.payload.timelineEntries ?? const <TimelineDeltaEntry>[];
 
     if (!running && !hasFootprint && !hasEditions && legacyEntries.isEmpty) {
       return const EditorialEmptyState(
@@ -3292,9 +3180,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
       return DailyTodayView(
         key: ValueKey<String>('daily_past_only_${dateKey}_$_selectedBoardId'),
         editions: editions,
-        dismissedCardIds:
-            _dailyArtifact?.payload.catchup?.dismissedCardIds ??
-            const <String>{},
+        dismissedCardIds: catchup?.dismissedCardIds ?? const <String>{},
         preOpenSeenUpToMs: 0,
         localActiveCount: 0,
         showFreshRequest: _showFreshRequest,
@@ -3402,9 +3288,7 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
               'daily_past_tab_${dateKey}_$_selectedBoardId',
             ),
             editions: editions,
-            dismissedCardIds:
-                _dailyArtifact?.payload.catchup?.dismissedCardIds ??
-                const <String>{},
+            dismissedCardIds: catchup?.dismissedCardIds ?? const <String>{},
             preOpenSeenUpToMs: 0,
             localActiveCount: 0,
             showFreshRequest: _showFreshRequest,

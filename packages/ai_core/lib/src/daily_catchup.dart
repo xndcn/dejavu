@@ -843,7 +843,7 @@ final class DailyCatchupPayload {
   }
 }
 
-final class CatchupEdition {
+final class CatchupEdition implements AiRunReceipt {
   const CatchupEdition({
     this.streamingActiveSection,
     required this.id,
@@ -902,8 +902,11 @@ final class CatchupEdition {
   final int cacheHits;
   final int promptTokens;
   final int completionTokens;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
   bool get isQuiet => kind == 'quiet';
   bool get isBrief => brief != null;
@@ -2410,7 +2413,7 @@ final class RecapTomorrowItem {
       );
 }
 
-final class DayRecap {
+final class DayRecap implements AiRunReceipt {
   const DayRecap({
     required this.dayLine,
     this.journalTitle = '',
@@ -2455,8 +2458,11 @@ final class DayRecap {
   final List<String> footprintBoardIds;
   final int droppedClaims;
   final List<String> droppedReasons;
+  @override
   final List<AiStepEntry> steps;
+  @override
   final int elapsedMs;
+  @override
   final String auditSummary;
 
   bool get hasJournal => journalProse.trim().isNotEmpty;

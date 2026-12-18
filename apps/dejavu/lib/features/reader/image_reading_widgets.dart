@@ -50,12 +50,7 @@ class ImageActions {
           if (t.id == AiTaskOrchestrator.imageId(target.key)) {
             return (t.id, false);
           }
-          if (t.ledger?.steps.any(
-                (e) =>
-                    e.status == AiStepStatus.running &&
-                    e.artifacts.any((a) => a.startsWith('img:${target.key}|')),
-              ) ==
-              true) {
+          if (t.isReadingImage(target.key)) {
             return (t.id, true);
           }
         }
@@ -63,6 +58,13 @@ class ImageActions {
       }),
     );
     running = state != null;
+    progress = state != null && !state.$2
+        ? ref.watch(
+            aiTaskOrchestratorProvider.select(
+              (s) => s.taskById(state.$1)?.stageProgress,
+            ),
+          )
+        : null;
     cancel = () {
       if (state == null) return;
       final manager = ref.read(aiTaskOrchestratorProvider.notifier);
@@ -82,6 +84,7 @@ class ImageActions {
   final WidgetRef ref;
   final VoidCallback? askFloor;
   late final bool running, textOnly;
+  late final AiStageProgress? progress;
   late final StoredImageReading? reading;
   late final VoidCallback cancel;
   void ask() {

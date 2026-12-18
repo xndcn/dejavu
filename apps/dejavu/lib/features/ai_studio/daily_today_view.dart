@@ -4,8 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../reader/image_reading_widgets.dart';
-import 'ai_studio_ui_bridge.dart';
+import 'ai_trajectory.dart';
 import 'daily_brief_view.dart';
 import 'daily_streaming.dart';
 import 'daily_window_catalog.dart';
@@ -315,34 +314,12 @@ class _DailyTodayViewState extends State<DailyTodayView> {
     DejavuTypography type,
   ) {
     if (widget.running) {
-      final p = widget.stageProgress;
-      final snap = widget.stepLedger;
-      final steps = snap != null && snap.steps.isNotEmpty
-          ? mapAiStepEntries(snap.steps)
-          : <EditorialLiveStep>[
-              EditorialLiveStep(
-                id: 'stage_${p?.stepIndex ?? 1}',
-                title: p?.title ?? '正在同步版块',
-                detail: p?.detail ?? '准备追平窗口…',
-                status: EditorialStepStatus.running,
-              ),
-            ];
-      final headline = snap?.headline?.trim().isNotEmpty == true
-          ? snap!.headline!
-          : (p?.title ?? '正在同步版块');
-      return EditorialLiveStepLedger(
-        thumbnailBuilder: ReadingThumbnail.new,
+      return liveAiTrajectory(
         key: const Key('daily_catchup_progress_card'),
-        phase: snap != null
-            ? mapAiRunPhase(snap.phase)
-            : EditorialAiProgressPhase.tooling,
-        headline: headline,
-        steps: steps,
-        elapsedMs: widget.elapsedMs > 0
-            ? widget.elapsedMs
-            : (snap?.elapsedMs ?? 0),
-        effortLabel: snap?.effortLabel,
-        maxTimelineHeight: 280,
+        ledger: widget.stepLedger,
+        progress: widget.stageProgress,
+        fallbackTitle: '正在同步版块',
+        elapsedMs: widget.elapsedMs,
         onSkipTool: widget.onSkipTool,
         onStop: widget.onStopCatchup,
       );
@@ -584,24 +561,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
               if (filter != null)
                 _catalog(edition, DailyWindowCatalog(edition), filter),
             ],
-            if (edition.steps.isNotEmpty) ...<Widget>[
-              const SizedBox(height: 8),
-              EditorialLiveStepLedger(
-                thumbnailBuilder: ReadingThumbnail.new,
-                key: Key('catchup_edition_ledger_${edition.id}'),
-                phase: EditorialAiProgressPhase.completed,
-                headline: edition.auditSummary.isNotEmpty
-                    ? edition.auditSummary
-                    : '本期执行轨迹',
-                receiptSummary: edition.auditSummary.isNotEmpty
-                    ? edition.auditSummary
-                    : '已完成同步核验',
-                steps: mapAiStepEntries(edition.steps),
-                elapsedMs: edition.elapsedMs,
-                initiallyExpanded: false,
-                maxTimelineHeight: 280,
-              ),
-            ],
+            aiTrajectoryReceipt(
+              edition,
+              key: Key('catchup_edition_ledger_${edition.id}'),
+              padding: const EdgeInsets.only(top: 8),
+            ),
           ],
         ),
       );
@@ -768,24 +732,12 @@ class _DailyTodayViewState extends State<DailyTodayView> {
               );
             },
           ),
-        if (!isLiveStreaming && edition.steps.isNotEmpty) ...<Widget>[
-          const SizedBox(height: 8),
-          EditorialLiveStepLedger(
-            thumbnailBuilder: ReadingThumbnail.new,
+        if (!isLiveStreaming)
+          aiTrajectoryReceipt(
+            edition,
             key: Key('catchup_edition_ledger_${edition.id}'),
-            phase: EditorialAiProgressPhase.completed,
-            headline: edition.auditSummary.isNotEmpty
-                ? edition.auditSummary
-                : '本期执行轨迹',
-            receiptSummary: edition.auditSummary.isNotEmpty
-                ? edition.auditSummary
-                : '已完成本期编排',
-            steps: mapAiStepEntries(edition.steps),
-            elapsedMs: edition.elapsedMs,
-            initiallyExpanded: false,
-            maxTimelineHeight: 280,
+            padding: const EdgeInsets.only(top: 8),
           ),
-        ],
         if (edition.partial && !isLiveStreaming) ...<Widget>[
           const SizedBox(height: 8),
           Container(
@@ -1132,6 +1084,11 @@ class _DailyTodayViewState extends State<DailyTodayView> {
                       ),
                     ),
                     const SizedBox(height: 6),
+                    aiTrajectoryReceipt(
+                      widget.legacyEntries[i],
+                      key: ValueKey(widget.legacyEntries[i].id),
+                      padding: const EdgeInsets.only(bottom: 6),
+                    ),
                     AiEditorialMarkdownView(
                       markdown: widget.legacyEntries[i].markdown,
                       enableHoverPopover: false,

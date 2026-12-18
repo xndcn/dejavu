@@ -19,6 +19,7 @@ import 'package:dejavu/features/ai_studio/intelligence_hub_page.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1471,6 +1472,7 @@ void main() {
                 watermarkFromMs: ed1ToMs - 3600000,
                 watermarkToMs: ed1ToMs,
                 markdown: '### 旧版 Markdown 只读条目',
+                auditSummary: '今日归档摘要',
               ),
             ],
             catchup: DailyCatchupPayload(
@@ -1768,8 +1770,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('旧版 Markdown 只读条目'), findsOneWidget);
 
+      expect(find.text('今日归档摘要'), findsOneWidget);
       // ── 2. Past day with footprint (ungenerated -> frozen recap) ─────────
       await tester.tap(find.byKey(Key('date_ruler_$yesterdayKey')));
+      await tester.pump();
+      expect(find.byKey(const Key('daily_legacy_toggle')), findsNothing);
+      expect(find.text('今日归档摘要'), findsNothing);
       await _settle(tester);
       expect(
         find.byKey(Key('daily_recap_ungenerated_$yesterdayKey')),
@@ -3053,6 +3059,8 @@ void main() {
   testWidgets(
     'Dual-platform walkthrough: Hybrid VFS StepLedger (with canSkip tool action + Stop) renders cleanly across Compact 320px/1.5x & Expanded desktop in all 3 themes',
     (tester) async {
+      const longTitle = '按需拉取冷门候选帖并核对当日的楼层与后续回复';
+      const longDetail = '预注入 12 帖 · VFS 目录待命 30 帖，已读取主楼及当天讨论，剩余候选仅有标题';
       const liveLedger = AiStepLedgerSnapshot(
         phase: AiRunPhase.tooling,
         headline: '正在同步远端帖子正文',
@@ -3072,7 +3080,7 @@ void main() {
             id: 's2',
             phase: AiRunPhase.tooling,
             title: '预抓核心活跃帖正文',
-            detail: '预注入 12 帖 · VFS 目录待命 30 帖',
+            detail: longDetail,
             status: AiStepStatus.done,
             toolName: 'forum_sync',
             durationMs: 910,
@@ -3080,7 +3088,7 @@ void main() {
           AiStepEntry(
             id: 's3',
             phase: AiRunPhase.tooling,
-            title: '按需拉取冷门候选帖',
+            title: longTitle,
             detail: 'forum_sync · fetch_thread(T15)',
             status: AiStepStatus.running,
             toolName: 'forum_sync',
@@ -3169,14 +3177,19 @@ void main() {
           );
           await tester.pump();
           expect(tester.takeException(), isNull);
-          expect(
-            find.byKey(const Key('daily_catchup_progress_card')),
-            findsOneWidget,
-          );
-          expect(
-            find.byKey(const Key('daily_recap_progress_card')),
-            findsOneWidget,
-          );
+          for (final id in [
+            'daily_catchup_progress_card',
+            'daily_recap_progress_card',
+          ]) {
+            final ledger = find.byKey(Key(id));
+            expect(ledger, findsOneWidget);
+            for (final text in [longTitle, longDetail]) {
+              final paragraph = tester.renderObject<RenderParagraph>(
+                find.descendant(of: ledger, matching: find.text(text)),
+              );
+              expect(paragraph.didExceedMaxLines, isFalse);
+            }
+          }
           // Verify `跳过` button is rendered for the `canSkip: true` running
           // VFS tool step and triggers `onSkipTool('forum_sync')`.
           final skipBtn = find.text('跳过');
@@ -3198,7 +3211,7 @@ void main() {
   );
 
   testWidgets(
-    'Plan A + B: Today Yesterday-Recap slip (inline trigger -> live ledger -> sealed bookmark -> open), per-day dismiss persistence, and Archive picker (desktop popover & compact sheet)',
+    'Today slip opens Yesterday with a single scoped ledger and a background completion bookmark, per-day dismiss persistence, and Archive picker (desktop popover & compact sheet)',
     (tester) async {
       final env = await _setupEnv();
       addTearDown(() async {
@@ -3281,7 +3294,11 @@ void main() {
                 disableAnimations: true,
               ),
               child: MaterialApp(
-                theme: DejavuThemeFactory.materialTheme(theme),
+                theme: DejavuThemeFactory.materialTheme(theme).copyWith(
+                  platform: size.shortestSide < 600
+                      ? TargetPlatform.android
+                      : TargetPlatform.linux,
+                ),
                 home: DejavuKeyboardShortcutsLayer(
                   onOpenCommandPalette: () {},
                   child: Scaffold(
@@ -3338,19 +3355,55 @@ void main() {
       await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
       await _settle(tester);
       expect(find.byKey(const Key('daily_yesterday_slip')), findsOneWidget);
-      // 3. Inline trigger from Today slip -> live ledger appears while staying on Today.
+      // 3. Open yesterday immediately. No duplicate sticky ledger on rotation.
       await tester.tap(
         find.byKey(const Key('daily_yesterday_slip_generate_btn')),
       );
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(
-        find.byKey(const Key('daily_yesterday_slip_progress')),
-        findsOneWidget,
-      );
+      await tester.pump();
+      expect(container.read(selectedHubDateProvider), yesterdayKey);
+      final live = find.byKey(const Key('daily_recap_progress_card'));
+      expect(live, findsOneWidget);
+      expect(find.byType(DailyTodayView), findsNothing);
       expect(
         find.byKey(const Key('yesterday_tab_running_dot')),
         findsOneWidget,
       );
+
+      Future<void> switchDate(String date) async {
+        await tester.tap(find.byKey(Key('date_ruler_$date')));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      for (final size in const [
+        Size(1280, 820),
+        Size(360, 800),
+        Size(800, 360),
+        Size(320, 700),
+      ]) {
+        await pumpHub(
+          size,
+          textScale: size.width == 320 ? 1.5 : 1,
+          theme: DejavuThemeTokens.xuanQi,
+        );
+        expect(tester.takeException(), isNull);
+        expect(live, findsOneWidget);
+        expect(find.byType(EditorialLiveStepLedger), findsOneWidget);
+        expect(
+          find.byKey(const Key('editorial_step_ledger_stop')).hitTestable(),
+          findsOneWidget,
+        );
+        await switchDate(todayKey);
+        expect(find.byType(EditorialLiveStepLedger), findsNothing);
+        expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
+        expect(
+          find.byKey(const Key('yesterday_tab_running_dot')),
+          findsOneWidget,
+        );
+        await switchDate(yesterdayKey);
+        expect(live, findsOneWidget);
+      }
+      await switchDate(todayKey);
+      await pumpHub(const Size(1280, 820));
 
       // Complete the LLM call -> sealed bookmark appears on Today slip and opens Yesterday tab.
       llmCompleter.complete(
@@ -3375,6 +3428,15 @@ void main() {
         findsOneWidget,
       );
 
+      expect(
+        find.byKey(Key('daily_recap_ledger_$yesterdayKey')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const Key('editorial_step_ledger_header')));
+      await _settle(tester);
+      expect(find.text('整理当日阅读足迹'), findsOneWidget);
+      expect(find.text('整理同版块讨论'), findsOneWidget);
+
       // Returning to Today after reading sealed recap hides the one-shot bookmark.
       await tester.tap(find.byKey(Key('date_ruler_$todayKey')));
       await _settle(tester);
@@ -3383,6 +3445,8 @@ void main() {
         findsNothing,
       );
       expect(find.byKey(const Key('daily_yesterday_slip')), findsNothing);
+
+      expect(find.byType(EditorialLiveStepLedger), findsNothing);
 
       // 4. Verify "dismiss for today" persists across page rebuilds (remount).
       // Clear yesterday's recap so the ungenerated slip appears again.

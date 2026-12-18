@@ -1264,7 +1264,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required bool aiRunning,
   }) {
     final phase = aiRunning
-        ? mapAiRunPhase(aiTask?.ledger?.phase ?? AiRunPhase.tooling)
+        ? liveAiPhase(aiTask?.ledger)
         : EditorialAiProgressPhase.idle;
     final catalog = ref.watch(boardCatalogProvider);
     final visibleRoots = ref.watch(visibleRootBoardsProvider);

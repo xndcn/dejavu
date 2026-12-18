@@ -6,7 +6,7 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'ai_studio_ui_bridge.dart';
+import 'ai_trajectory.dart';
 import 'daily_reading.dart';
 import 'daily_streaming.dart';
 
@@ -129,46 +129,36 @@ class DailyRecapView extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
-    if (running && streamingRecap == null) {
-      return _buildRunningLedger('整理当日足迹');
+    // Keep the same ledger (and its expansion/scroll state) when the first
+    // preview arrives or a streaming retry clears the preview.
+    if (running) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _buildRunningLedger(),
+          if (streamingRecap case final preview?) ...[
+            const SizedBox(height: 16),
+            _buildRecap(context, tokens, type, preview),
+          ],
+        ],
+      );
     }
-    final visible = running ? streamingRecap : recap;
+    final visible = recap;
     if (visible == null) {
       return _buildUngenerated(context, tokens, type);
     }
     return _buildRecap(context, tokens, type, visible);
   }
 
-  Widget _buildRunningLedger(String fallbackTitle) {
-    final p = stageProgress;
-    final snap = stepLedger;
-    final steps = snap != null && snap.steps.isNotEmpty
-        ? mapAiStepEntries(snap.steps)
-        : <EditorialLiveStep>[
-            EditorialLiveStep(
-              id: 'stage_${p?.stepIndex ?? 1}',
-              title: p?.title ?? fallbackTitle,
-              detail: p?.detail,
-              status: EditorialStepStatus.running,
-            ),
-          ];
-    final headline = snap?.headline?.trim().isNotEmpty == true
-        ? snap!.headline!
-        : (p?.title ?? fallbackTitle);
-    return EditorialLiveStepLedger(
-      key: const Key('daily_recap_progress_card'),
-      phase: snap != null
-          ? mapAiRunPhase(snap.phase)
-          : EditorialAiProgressPhase.tooling,
-      headline: headline,
-      steps: steps,
-      elapsedMs: elapsedMs > 0 ? elapsedMs : (snap?.elapsedMs ?? 0),
-      effortLabel: snap?.effortLabel,
-      maxTimelineHeight: 280,
-      onSkipTool: onSkipTool,
-      onStop: onStopRecap,
-    );
-  }
+  Widget _buildRunningLedger() => liveAiTrajectory(
+    key: const Key('daily_recap_progress_card'),
+    ledger: stepLedger,
+    progress: stageProgress,
+    fallbackTitle: '整理当日足迹',
+    elapsedMs: elapsedMs,
+    onSkipTool: onSkipTool,
+    onStop: onStopRecap,
+  );
 
   Widget _buildUngenerated(
     BuildContext context,
@@ -307,26 +297,12 @@ class DailyRecapView extends StatelessWidget {
       key: Key('daily_recap_${running ? 'streaming' : 'frozen'}_$dateKey'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        if (running) ...<Widget>[
-          _buildRunningLedger('正在重新生成回顾'),
-          const SizedBox(height: 16),
-        ] else if (recap.steps.isNotEmpty) ...<Widget>[
-          EditorialLiveStepLedger(
+        if (!running)
+          aiTrajectoryReceipt(
+            recap,
             key: Key('daily_recap_ledger_$dateKey'),
-            phase: EditorialAiProgressPhase.completed,
-            headline: recap.auditSummary.isNotEmpty
-                ? recap.auditSummary
-                : '本期回顾执行轨迹',
-            receiptSummary: recap.auditSummary.isNotEmpty
-                ? recap.auditSummary
-                : '已完成日终回顾',
-            steps: mapAiStepEntries(recap.steps),
-            elapsedMs: recap.elapsedMs,
-            initiallyExpanded: false,
-            maxTimelineHeight: 280,
+            padding: const EdgeInsets.only(bottom: 12),
           ),
-          const SizedBox(height: 12),
-        ],
         // 1. Journal essay (Plan 2) or legacy day_line + 24h rhythm histogram
         if (recap.journalTitle.isNotEmpty ||
             recap.hasJournal ||

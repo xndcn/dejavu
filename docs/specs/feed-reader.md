@@ -190,6 +190,8 @@
 
 [图片菜单](../../apps/dejavu/lib/features/reader/post_image_menu.dart) 支持长按和桌面右键。[暗房底栏](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart) 支持主动读图、取消、抽屉对照和聚焦追问，路由层通过 PopScope 统一处理桌面 Esc 和 Android 系统返回。只有可见的图注抽屉消耗第一次返回，读图中仍可离开画廊。帖内查找显示图证来源。标注变化时重查已打开的查找条，保留当前楼层并避免主动跳页。见 [三主题、320dp × 1.5 回归](../../apps/dejavu/test/reader_test.dart)。
 
+[画廊](../../apps/dejavu/lib/features/gallery/image_gallery_page.dart)经 [ImageActions](../../apps/dejavu/lib/features/reader/image_reading_widgets.dart) 订阅本图手动读图任务的阶段进度，经[统一入口 aiStageCard](../../apps/dejavu/lib/features/ai_studio/ai_trajectory.dart) 创建 EditorialStageProgressCard，展示图片准备、模型读图与归档进度。保留取消读图入口。
+
 [跨帖走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 在下方命令追加 `--dart-define=IMAGE_WALK_CROSS_THREAD=true`。本地回环模型先按帖号检索，再通过 VFS 补读标题和第 101 楼。模拟第二张图两次超时，验证第一次委托只发送一图，第二次同参数委托恢复两图。检查主题、楼层和跨帖图证定位，按两页预置缓存校验楼层速览请求数。截图开关打开时聚焦引用、摘录与速览，Linux 可用 `IMAGE_WALK_OUT` 指定输出目录。Android 在 `Download/dejavu_image_walk/run-<时间戳>/` 分次保存，避免重装后覆盖旧截图被拒绝。
 
 [双端集成走查](../../apps/dejavu/integration_test/image_reading_walkthrough_test.dart) 使用合成铭牌、临时缓存、内存数据库和本机回环模型。进入 `apps/dejavu` 后执行 `flutter test -d linux integration_test/image_reading_walkthrough_test.dart`，Android 将设备名换为测试模拟器 ID。可加 `--dart-define=IMAGE_WALK_CAPTURE=true` 保存过程截图。走查涵盖菜单读图、取消重试、逐层返回、聚焦追问、图证放大、帖内查找和全站搜索回跳。
@@ -215,6 +217,7 @@
 
 - [EditorialComposerWorkspace](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 的弹窗、桌面快回和移动抽屉共用顶部 AI 入口。正文下、附件和原有发布栏上方展开[底部校样抽屉](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart)。画布和抽屉最大宽度 680px。工具区参考单帖追问的双行输入坞，状态和审阅行位于指令框上方。遵循减少动效与短屏滚动约束。桌面快回同样受阅读区剩余高度限制。
 - 仅提供一键纠错、帮拟标题和自增长自由指令。只有新主题和编辑首楼可以拟标题。候选区独立滚动，保留指令框和审阅栏。采纳标题前复核标题、正文与分类，避免覆盖等待期间的编辑。自由指令另检查回复目标语境。非空选区只替换发起时的范围，零改动给出通读回执。[正文原位校样](../../apps/dejavu/lib/features/compose/composer_ai_proof.dart) 用同字号、行高和内边距在编辑器上显示只读校样，完整保留选区前后文。底层输入控件保持挂载，待采纳的内容不进入原稿、自动保存或发布。初次预览定位到第一处改动。校样切换净稿保持滚动位置，放弃即回到原文，及时拒绝过期结果。采纳或撤回后恢复编辑焦点。自由指令还可追加。采纳前复核原文、Markdown 解析结构和编译器识别的附件引用。修改一次编辑器值，保留编辑器撤销能力，8 秒内可撤回原文，在同一字段继续输入后收起提示。
+- [发帖判重](../../apps/dejavu/lib/features/compose/composer_duplicate_strip.dart) 在核对原帖时保留先前工具步骤，并共用[轨迹适配](../../apps/dejavu/lib/features/ai_studio/ai_trajectory.dart)。[写作助手](../../apps/dejavu/lib/features/compose/composer_ai_controls.dart)和[划词解释](../../apps/dejavu/lib/features/reader/highlight_widgets.dart) 使用统一的紧凑阶段提示。[判重及搜索走查](../../apps/dejavu/integration_test/composer_ai_walkthrough_test.dart) 使用不同查询验证中止、跳过和交接追问。
 - [ComposerDuplicateStrip](../../apps/dejavu/lib/features/compose/composer_duplicate_strip.dart) 仅挂在新帖标题与分类分隔线下方。标题去两端空白后满四个码点展示 28px 触发条。按交易扩展切换文案，忽略仅限当前应用会话中的该草稿。输入不触发索引或模型。手动点击后原位展示真实阶段、步骤、跳过、停止及 2px 发丝线。结果默认展开一次，可收起、重查或忽略。撤回提示与校样抽屉分别预算高度，以便查看运行步骤、命中楼层与原因。改稿后标明上次结果，判重不参与发布校验。
 - 标题和楼层芯片都打开[站内速览](../../apps/dejavu/lib/features/reader/thread_peek_sheet.dart)，关闭速览后继续原稿。选择「保存草稿并跳转原帖」先保存再导航。选择「在 AI 搜索中继续追问」先保存草稿，再保存带来源与轨迹的首轮问答并按 ID 打开统一搜索。写入失败或保存期间更改了草稿内容、分类、选项或附件时留在书写坞。[交互与窄屏测试](../../apps/dejavu/test/compose_test.dart)
 - [阅读器快回坞](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) 在移动键盘收起时允许底坞按内容增高，额外放宽的高度上限取可用高度的 84% 与 460px 中的较小值。键盘过渡期间逐帧使用画布剩余高度约束底坞。键盘改变可用高度时，标题与正文保持同一输入连接、选区和撤销栈。
