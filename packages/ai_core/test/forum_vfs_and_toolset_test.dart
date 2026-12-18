@@ -376,6 +376,7 @@ void main() {
           forum: forum,
           citations: citations,
           cancelToken: LlmCancelToken(),
+          clock: () => DateTime.utc(2026, 12, 11),
           promptOverrides: const <AiPromptKey, PromptOverride>{
             AiPromptKey.toolSql: PromptOverride(
               AiPromptKey.toolSql,
@@ -434,6 +435,16 @@ void main() {
         })).output;
         expect(searchOut['ok'], isTrue);
         expect(searchOut['saved_to'], '/tmp/remote_search_1.tsv');
+        expect(searchOut['days'], 0);
+        // An older thread whose latest reply is exactly on the boundary.
+        final recent = (await syncTool(<String, dynamic>{
+          'action': 'search_remote',
+          'query': 'NAS',
+          'days': 1,
+        })).output;
+        expect(recent['returned'], 1);
+        expect(recent['tsv_preview'], contains('date\tlast_post'));
+        expect(recent['tsv_preview'], contains('\t2026-12-09\t'));
 
         final deltaOut = (await syncTool(<String, dynamic>{
           'action': 'board_delta',

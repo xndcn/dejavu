@@ -143,7 +143,7 @@
 ## 5. 全站生产切流、提示词工坊与开发者调试工具集成
 
 - **会话护栏**。所有工具工作流及基准运行器显式使用 `kAgentSafetyMaxTurns = 30` 作为底层保险丝。可用输入达到 75% 后在工具返回值中提示收口，首轮之后达到 88% 自动无工具汇总。Doom-Loop 检查最近 8 次调用，拦截重复成功调用，失败可重试一次。累计两次拦截或连续三轮无进展即收尾。取消优先。见 [Agent 循环护栏](ai.md#agent-循环护栏方案-a)。
-- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。`search_remote` 和端侧 `web_search` 各限每会话 6 次成功返回，异常与跳过不扣次。站内按去首尾空白、转小写的查询词、解析后的版块 ID 和搜索类型合并在途请求，复用成功结果和原 TSV 路径。失败即清除缓存，同词换版块或类型重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
+- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。`search_remote` 和端侧 `web_search` 各限每会话 6 次成功返回，异常与跳过不扣次。站内按去首尾空白、转小写的查询词、解析后的版块 ID、搜索类型和 days 合并在途请求，复用成功结果和原 TSV 路径。失败即清除缓存。标题离线降级时仍可读取本地 TSV，释放该次额度，联网后可按原条件重试。同词换版块、类型或时间范围重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
 - **全站生产服务统一接线**：
   - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验；成员画像挂载 `/current/member/`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，已授权图仍可由图片缓存按需下载，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`）；
@@ -162,7 +162,9 @@
 
 [工具定义](../../packages/ai_core/lib/src/prompt_registry.dart) 与 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 共用 `forum_sync`。纯本地模式不挂载该工具。[Schema 测试](../../packages/ai_core/test/prompt_preview_test.dart) 与[驱动自检](../../apps/dejavu/test/eval_driver_test.dart) 覆盖下列契约。
 
-- `action=search_remote` 的 `search_type` 默认 `title`，沿用近 90 天标题和本地合并结果。`fulltext` 不限天数，查站内正文和回复，两种模式共用 6 次成功查询额度。未知类型或有历史截止时间的全文请求在发出前拒绝。未配置、冷却或离线时明确返回全文搜索失败，提示改查本地。
+- `action=search_remote` 的 `search_type` 默认 `title`，可选 `fulltext` 查正文和回复。两者都可省略 `days` 或传整数 0 搜全部时间，显式近期范围支持 1、2、7、30、90、180、365 天，与[站方表单](../../packages/discuz7_adapter/test/fixtures/d-search-form.html)一致。未知类型、非法天数或有历史截止时间的全文请求在占用额度和发出请求前拒绝。两种模式共用 6 次成功查询额度，省略和 0 复用同一结果。
+- 回执包含 `days`。标题结果取首个远端页并合并本地缓存，指定天数时按末回时间再次过滤，离线回退也遵循该范围。TSV 中 `date` 是发帖日，`last_post` 是末回日。全文搜索把时间范围交给站方，未配置、冷却或离线时明确失败，提示改查本地。两种模式均须读取原楼核实日期。
+- [Discourse](https://meta.discourse.org/t/searching-for-content-effectively/273328) 和 [GitHub](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests) 将标题范围与日期筛选分开。本站[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart)支持单个相对时间窗口。精确起止日期需在覆盖目标时间段的结果中核实，不能把首个结果页的过滤当作完整区间查询。
 - [AgentRemoteSearchResult.postHits](../../packages/ai_core/lib/src/agent_tools.dart) 只取首个结果页。先过滤可见版块，再将 PID、版块、作者、标题和摘要写到 `/tmp/remote_search_N.tsv`，内联前 10 条。限定版块时只报告本页可见数量。摘要不登记引用，也不自动逐条请求定位。
 - `action=fetch_thread` 可单独传本轮可见的 `post_id`。按[缓存契约](cache.md#ai-全文搜索取页)读到目标页后再次核对 PID、删除状态、版块和已知 TID。成功才登记主题来源，返回原楼号、页码和 `/threads/<tid>/pages/pNN.md`，用 `sh` 核对原文。来源编号与其他检索路径共享，PID 不可充当楼号或主题 ID。
 

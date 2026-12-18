@@ -4,7 +4,7 @@ import 'package:test/test.dart';
 
 void main() {
   test(
-    'forum_sync advertises optional title/fulltext and PID lookup',
+    'forum_sync advertises optional search mode, rolling window and PID lookup',
     () async {
       final spec = await const PromptRegistry().resolveToolSpec(
         AiPromptKey.toolForumSync,
@@ -14,6 +14,10 @@ void main() {
         'title',
         'fulltext',
       ]);
+      final days = properties['days'] as Map<String, dynamic>;
+      expect(days['type'], 'integer');
+      expect(days['enum'], [0, 1, 2, 7, 30, 90, 180, 365]);
+      expect(days['description'], contains('省略或 0 不限时间'));
       expect((properties['post_id'] as Map<String, dynamic>)['type'], 'string');
       expect(spec.schema['required'], ['action']);
     },
@@ -32,6 +36,7 @@ void main() {
         expect(prompt, contains('严禁拆'));
         expect(prompt, contains('裸数字'));
       }
+      expect(search, contains('默认不限时间'));
       expect(search, isNot(contains('[#n]')));
       expect(search, contains('[I#]'));
       expect(search, contains('不得在自行推演的做法后挂原帖引用'));

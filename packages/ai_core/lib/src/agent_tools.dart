@@ -585,7 +585,7 @@ abstract class AgentForumContext {
     required String query,
     String? boardId,
     ForumSearchType searchType = ForumSearchType.title,
-    int days = 90,
+    int days = 0,
     ThreadListSort sort = ThreadListSort.lastPost,
     String? pagePath,
     LlmCancelToken? cancelToken,

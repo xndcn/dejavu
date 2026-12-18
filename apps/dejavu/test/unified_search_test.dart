@@ -1251,64 +1251,99 @@ void main() {
     },
   );
 
-  testWidgets(
-    'fulltext handoff keeps the keyword and asks for original posts',
-    (tester) async {
-      final h = await createHarness();
-      addTearDown(h.deps.database.close);
-      final container = ProviderContainer(
-        overrides: [
-          appDependenciesProvider.overrideWithValue(h.deps),
-          appSettingsProvider.overrideWith(
-            () => AppSettingsController(
-              prefs: h.prefs,
-              initialSecretStore: h.deps.secretStore,
-            ),
-          ),
-        ],
-      );
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.pump(const Duration(milliseconds: 50));
-        container.dispose();
-        await tester.pump(const Duration(milliseconds: 50));
-      });
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: DejavuThemeFactory.materialTheme(
-              DejavuThemeTokens.xuanPaper,
-            ),
-            home: Scaffold(
-              body: UnifiedSearchSurface(
-                onOpenThread: (_) {},
-                isDialog: true,
-                launchArgs: const UnifiedSearchLaunchArgs(
-                  initialQuery: '咖啡机',
-                  initialTrack: UnifiedSearchTrack.remote,
-                  initialRemoteType: ForumSearchType.fulltext,
+  for (final type in ForumSearchType.values) {
+    for (final days in [0, 7]) {
+      testWidgets(
+        '${type.name} handoff preserves the keyword, mode and window ($days days)',
+        (tester) async {
+          final compact = type == ForumSearchType.title;
+          if (compact) {
+            await tester.binding.setSurfaceSize(const Size(360, 720));
+            addTearDown(() => tester.binding.setSurfaceSize(null));
+          }
+          final h = await createHarness();
+          addTearDown(h.deps.database.close);
+          final container = ProviderContainer(
+            overrides: [
+              appDependenciesProvider.overrideWithValue(h.deps),
+              appSettingsProvider.overrideWith(
+                () => AppSettingsController(
+                  prefs: h.prefs,
+                  initialSecretStore: h.deps.secretStore,
+                ),
+              ),
+            ],
+          );
+          addTearDown(() async {
+            await tester.pumpWidget(const SizedBox.shrink());
+            await tester.pump(const Duration(milliseconds: 50));
+            container.dispose();
+            await tester.pump(const Duration(milliseconds: 50));
+          });
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: MaterialApp(
+                theme: DejavuThemeFactory.materialTheme(
+                  DejavuThemeTokens.xuanPaper,
+                ),
+                home: Scaffold(
+                  body: UnifiedSearchSurface(
+                    onOpenThread: (_) {},
+                    isDialog: !compact,
+                    launchArgs: UnifiedSearchLaunchArgs(
+                      initialQuery: '咖啡机',
+                      initialTrack: UnifiedSearchTrack.remote,
+                      initialRemoteType: type,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+          await tester.pumpAndSettle();
+          if (days > 0) {
+            await tester.tap(find.byKey(const Key('remote_filters_toggle')));
+            await tester.pumpAndSettle();
+            final choice = find.byKey(Key('remote_filter_days_$days'));
+            await tester.tap(choice);
+            await tester.pumpAndSettle();
+            Navigator.of(tester.element(choice)).pop();
+            await tester.pumpAndSettle();
+            expect(h.adapter.lastQuery?.days, days);
+          }
+          // The fixture's title hit is outside the selected board. Exercise
+          // both the empty-state action and the fulltext result footer.
+          final handoff = find.byKey(
+            type == ForumSearchType.title
+                ? const Key('unified_remote_empty_to_ai_btn')
+                : const Key('unified_remote_tail_to_ai_btn'),
+          );
+          if (type == ForumSearchType.title && days > 0) {
+            expect(find.text('近 $days 天内未找到含「咖啡机」的标题'), findsOneWidget);
+          }
+          await tester.ensureVisible(handoff);
+          await tester.tap(handoff);
+          await tester.pumpAndSettle();
+          // Without a configured model the exact request stays in the composer.
+          final track = tester.widget<AiSearchTrackView>(
+            find.byType(AiSearchTrackView),
+          );
+          expect(track.includeRemote, isTrue);
+          expect(
+            track.draftController.text,
+            contains(type == ForumSearchType.title ? '按标题' : '全文'),
+          );
+          expect(
+            track.draftController.text,
+            days == 0 ? isNot(contains('只查近')) : contains('只查近 $days 天'),
+          );
+          expect(track.draftController.text, contains('「咖啡机」'));
+          expect(track.draftController.text, contains('原楼'));
+        },
       );
-      await tester.pumpAndSettle();
-      final handoff = find.byKey(const Key('unified_remote_tail_to_ai_btn'));
-      await tester.ensureVisible(handoff);
-      await tester.tap(handoff);
-      await tester.pumpAndSettle();
-      // Without a configured model the exact request stays in the composer.
-      final track = tester.widget<AiSearchTrackView>(
-        find.byType(AiSearchTrackView),
-      );
-      expect(track.includeRemote, isTrue);
-      expect(track.draftController.text, contains('全文'));
-      expect(track.draftController.text, contains('「咖啡机」'));
-      expect(track.draftController.text, contains('原楼'));
-    },
-  );
+    }
+  }
 
   testWidgets(
     'Micro-plan A3 AI Search middle track: 3-track order, Tab cycle, zero double-input, default local-only persisted checkbox, one-tap remote upgrade, source rail + DockedEvidenceBar, adHocQa history, bridges, 320dp+1.5x & 3 themes',

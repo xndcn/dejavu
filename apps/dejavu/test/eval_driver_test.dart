@@ -78,10 +78,11 @@ void main() {
       List<driver.Json> calls,
       List<String> operations, {
       String board = '2',
+      String seed = 'empty',
     }) async {
       final trial = await driver.runTrial({
         'synthetic': true,
-        'seed': 'empty',
+        'seed': seed,
         'scopedBoardIds': [board],
         'steps': calls,
       }, root: root);
@@ -102,6 +103,151 @@ void main() {
       );
       return outputs;
     }
+
+    test(
+      'search windows separate cache entries and preserve old hits',
+      () async {
+        const old = {'action': 'search_remote', 'query': '原片'};
+        final out = await replay(
+          [
+            {'advanceMinutes': 120 * 1440},
+            {'forum_sync': old},
+            {
+              'forum_sync': {...old, 'days': 0},
+            },
+            {
+              'forum_sync': {...old, 'days': 90},
+            },
+            {
+              'forum_sync': {...old, 'days': 180},
+            },
+            {
+              'forum_sync': {...search, 'days': 7},
+            },
+            {'forum_sync': search},
+          ],
+          ['search', 'search', 'search', 'search', 'search'],
+        );
+        expect(out[1]['days'], 0);
+        expect(out[1]['tsv_preview'], contains('原片该放在哪里'));
+        expect(out[2]['saved_to'], out[1]['saved_to']);
+        expect(out[3]['days'], 90);
+        expect(out[3]['returned'], 0);
+        expect(out[4]['returned'], 1);
+        expect(out[5]['days'], 7);
+        expect(out[5]['returned'], 0);
+        expect(out[6]['days'], 0);
+        expect(out[6]['returned'], 1);
+      },
+    );
+
+    test('title window filters merged cache and offline fallback', () async {
+      const old = {'action': 'search_remote', 'query': '原片'};
+      final out = await replay(
+        [
+          {'advanceMinutes': 120 * 1440},
+          {
+            'forum_sync': {...old, 'days': 7},
+          },
+          {'offline': true},
+          {
+            'forum_sync': {...old, 'days': 30},
+          },
+          {'forum_sync': old},
+        ],
+        ['search', 'search', 'search'],
+        seed: 'titles',
+      );
+      expect(out[1]['remote_used'], isTrue);
+      expect(out[3]['remote_used'], isFalse);
+      for (final result in [out[1], out[3]]) {
+        expect(result['total_count'], 0);
+        expect(result['tsv_preview'], isNot(contains('9101')));
+      }
+      expect(out[4]['returned'], 1);
+    });
+
+    test(
+      'offline title fallback does not lock in a window or consume quota',
+      () async {
+        const query = {'action': 'search_remote', 'query': '原片'};
+        final out = await replay([
+          {'offline': true},
+          {'forum_sync': query},
+          {'offline': false},
+          for (final days in [0, 1, 2, 7, 30, 90])
+            {
+              'forum_sync': {...query, 'days': days},
+            },
+          {'forum_sync': query},
+        ], List.filled(7, 'search'));
+        expect(out[1]['remote_used'], isFalse);
+        expect(out[1]['returned'], 0);
+        for (final result in out.skip(3)) {
+          expect(result['remote_used'], isTrue);
+          expect(result['returned'], 1);
+        }
+        expect(out.last['saved_to'], out[3]['saved_to']);
+      },
+    );
+
+    test('invalid days do not use transport or consume quota', () async {
+      final out = await replay(
+        [
+          for (final days in [-1, 3, 366, 1.5, '7', null, true])
+            {
+              'forum_sync': {...search, 'days': days, 'ok': false},
+            },
+          {'forum_sync': search},
+        ],
+        ['search'],
+      );
+      for (final result in out.take(7)) {
+        expect(result['error'], contains('days'));
+      }
+      expect(out.last['returned'], 1);
+    });
+
+    test(
+      'grader checks actual title mode and window, including retries',
+      () async {
+        Future<driver.Json> grade(
+          List<driver.Json> queries,
+          int expected,
+        ) async {
+          final replies = [
+            for (final query in queries) _tool('forum_sync', query),
+            {'content': '未核实。'},
+          ];
+          final url = await _mockChat(() => replies.removeAt(0));
+          final trial = await driver.runTrial(
+            {
+              'workflow': 'search',
+              'question': '按标题搜防虫网',
+              'remote': true,
+              'seed': 'empty',
+              'synthetic': true,
+              'baseUrl': url,
+              'requireFirstTitleKeyword': '防虫网',
+              'requireSearchDays': expected,
+            },
+            apiKey: 'test-key',
+            trustedEndpoint: url,
+            root: root,
+          );
+          return driver.fields(trial['codeChecks']);
+        }
+
+        const week = {...title, 'days': 7};
+        expect((await grade([title], 0))['1.searchDays'], isTrue);
+        final recent = await grade([week], 7);
+        expect(recent['1.firstTitleKeyword'], isTrue);
+        expect(recent['1.searchDays'], isTrue);
+        expect((await grade([week, title], 7))['1.searchDays'], isFalse);
+        expect((await grade([search], 0))['1.firstTitleKeyword'], isFalse);
+        expect((await grade([], 0))['1.searchDays'], isFalse);
+      },
+    );
 
     test('title miss, PID-only hit, reuse and read the real floor', () async {
       final out = await replay(

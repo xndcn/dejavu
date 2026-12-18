@@ -269,9 +269,10 @@ class DejavuVfsToolset {
   // Only a visible hit from this session may trigger a PID lookup.
   final _postHits = <String, ForumSearchPostHit>{};
   int _remoteSearchCalls = 0;
+  static const _searchDays = ForumSearchQuery.supportedDays;
   final _remoteSearchCache =
       <
-        (String, String?, ForumSearchType),
+        (String, String?, ForumSearchType, int),
         Future<gk.ToolResult<Map<String, dynamic>>>
       >{};
   static const int _maxWebSearchCallsPerSession = 6;
@@ -520,6 +521,11 @@ class DejavuVfsToolset {
             'type': 'string',
             'enum': <String>['title', 'fulltext'],
             'description': 'search_remote 默认 title 搜标题，fulltext 搜正文与回复。摘要只作线索。',
+          },
+          'days': {
+            'type': 'integer',
+            'enum': _searchDays,
+            'description': 'search_remote 近 N 天。省略或 0 不限时间，仅在明确要求近期时设置。',
           },
           'post_id': <String, Object?>{
             'type': 'string',
@@ -855,7 +861,14 @@ class DejavuVfsToolset {
             : '历史回顾不支持检索当前全文。',
       });
     }
-    final key = (query.toLowerCase(), boardId, type);
+    final days = input.containsKey('days') ? input['days'] : 0;
+    if (days is! int || !_searchDays.contains(days)) {
+      return gk.ToolResult.response(<String, dynamic>{
+        'ok': false,
+        'error': 'days 仅支持整数 ${_searchDays.join('、')}，省略或 0 不限时间。',
+      });
+    }
+    final key = (query.toLowerCase(), boardId, type, days);
     if (_remoteSearchCache[key] case final cached?) return cached;
     // Each entry reserves exactly one slot, pending or successful.
     if (_remoteSearchCache.length >= _maxRemoteSearchCallsPerSession) {
@@ -866,10 +879,12 @@ class DejavuVfsToolset {
       });
     }
     try {
-      final pending = _searchRemote(query, boardId, type, token);
+      final pending = _searchRemote(query, boardId, type, days, token);
       _remoteSearchCache[key] = pending;
       final result = await pending;
-      if (result.output['ok'] != true) {
+      // Offline title fallback is readable, but it must not mask a later
+      // online retry or count towards the successful remote search limit.
+      if (result.output['remote_used'] != true) {
         unawaited(_remoteSearchCache.remove(key));
       }
       return result;
@@ -883,11 +898,12 @@ class DejavuVfsToolset {
     String query,
     String? boardId,
     ForumSearchType type,
+    int days,
     LlmCancelToken token,
   ) async {
     final res = await forum.searchForumRemote(
       searchType: type,
-      days: type == ForumSearchType.fulltext ? 0 : 90,
+      days: days,
       query: query,
       boardId: boardId,
       cancelToken: token,
@@ -895,15 +911,21 @@ class DejavuVfsToolset {
     token.check();
     _searchedRemote |= res.remoteUsed;
     if (type == ForumSearchType.fulltext) {
-      return _fulltextResults(res, query, token);
+      return _fulltextResults(res, query, days, token);
     }
 
     final searchId = ++_remoteSearchCalls;
+    // Title results can include unfiltered cache entries, even when online.
+    final since = days == 0 ? null : _clock().subtract(Duration(days: days));
     final visible = res.items
-        .where((t) => vfs.allowedBoardIds?.contains(t.boardId) != false)
+        .where(
+          (t) =>
+              vfs.allowedBoardIds?.contains(t.boardId) != false &&
+              (since == null || !t.lastPostAt.isBefore(since)),
+        )
         .toList();
     final buf = StringBuffer()
-      ..writeln('cite\ttid\tfid\tdate\treplies\tauthor\ttitle');
+      ..writeln('cite\ttid\tfid\tdate\tlast_post\treplies\tauthor\ttitle');
     for (final t in visible) {
       _threadSummaries[t.id] = t;
       final cite = citations.registerThread(
@@ -912,10 +934,15 @@ class DejavuVfsToolset {
         meta: forum.catalog.label(t.boardId),
       );
       vfs.markThreadActive(t.id, aliasKey: cite.key);
-      final date =
-          '${t.createdDate.year.toString().padLeft(4, '0')}-${t.createdDate.month.toString().padLeft(2, '0')}-${t.createdDate.day.toString().padLeft(2, '0')}';
+      // Discuz creation dates are date-only markers, not instants.
+      final date = t.createdDate.toIso8601String().substring(0, 10);
+      final lastPost = t.lastPostAt
+          .toLocal()
+          .toIso8601String()
+          .split('T')
+          .first;
       buf.writeln(
-        '[${cite.key}]\t${t.id}\t${t.boardId}\t$date\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
+        '[${cite.key}]\t${t.id}\t${t.boardId}\t$date\t$lastPost\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
       );
     }
     final outPath = '/tmp/remote_search_$searchId.tsv';
@@ -928,16 +955,20 @@ class DejavuVfsToolset {
       'action': 'search_remote',
       'query': query,
       'search_type': type.name,
+      'days': days,
       'remote_used': res.remoteUsed,
-      'total_count': vfs.allowedBoardIds == null
+      'cooldown_seconds': ?res.cooldownSeconds,
+      'total_count':
+          vfs.allowedBoardIds == null && visible.length == res.items.length
           ? res.totalCount
           : visible.length,
       'returned': visible.length,
       'saved_to': outPath,
       'tsv_preview': previewLines,
-      if (res.note != null) 'note': res.note,
+      'note':
+          '${res.note ?? '仅含站内首个结果页及本地匹配。'}date 为发帖日，last_post 为末回日。引用前核对原楼时间。',
       'summary':
-          '远端搜索「$query」命中 ${visible.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
+          '标题搜索「$query」${days == 0 ? '不限时间' : '近 $days 天'}命中 ${visible.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
       'artifacts': <String>['${visible.length} 帖', outPath],
     });
   }
@@ -945,6 +976,7 @@ class DejavuVfsToolset {
   Future<gk.ToolResult<Map<String, dynamic>>> _fulltextResults(
     AgentRemoteSearchResult res,
     String query,
+    int days,
     LlmCancelToken token,
   ) async {
     if (!res.remoteUsed) {
@@ -952,6 +984,7 @@ class DejavuVfsToolset {
         'ok': false,
         'action': 'search_remote',
         'search_type': ForumSearchType.fulltext.name,
+        'days': days,
         'remote_used': false,
         'cooldown_seconds': ?res.cooldownSeconds,
         'error': res.note ?? '未完成远端全文检索，请改查本地缓存。',
@@ -978,6 +1011,7 @@ class DejavuVfsToolset {
       'ok': true,
       'action': 'search_remote',
       'search_type': ForumSearchType.fulltext.name,
+      'days': days,
       'query': query,
       'remote_used': true,
       'total_count': allowed == null ? res.totalCount : hits.length,
@@ -986,7 +1020,8 @@ class DejavuVfsToolset {
       'tsv_preview': tsv.split('\n').take(11).join('\n'),
       'note':
           '仅展示首个结果页。摘要是未核实的线索。用 fetch_thread(post_id="命中的pid") 定位，再用 sh 读返回路径。pid 不是 tid 或楼号。',
-      'summary': '站内全文检索「$query」本页命中 ${hits.length} 条 · 已写入 $path',
+      'summary':
+          '站内全文检索「$query」${days == 0 ? '不限时间' : '近 $days 天'}本页命中 ${hits.length} 条 · 已写入 $path',
       'artifacts': <String>['${hits.length} 条', path],
     });
   }

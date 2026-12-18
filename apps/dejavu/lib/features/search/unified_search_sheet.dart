@@ -754,12 +754,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   void _jumpToAiWithCurrentQuery({required bool includeRemote}) {
     final keyword = _queryCtrl.text.trim();
-    final q =
-        _track == UnifiedSearchTrack.remote &&
-            _remoteType == ForumSearchType.fulltext &&
-            keyword.isNotEmpty
-        ? '请在 4D4Y 全文搜索「$keyword」，核实原楼后归纳讨论，逐项标注来源。'
-        : keyword;
+    var q = keyword;
+    if (_track == UnifiedSearchTrack.remote && keyword.isNotEmpty) {
+      final scope = _remoteType == ForumSearchType.fulltext ? '全文' : '按标题';
+      final window = _remoteDays > 0 ? '只查近 $_remoteDays 天，' : '';
+      q = '请在 4D4Y $scope搜索「$keyword」，$window核实原楼后归纳讨论，逐项标注来源。';
+    }
     unawaited(HapticFeedback.selectionClick());
     _setAiIncludeRemote(includeRemote);
     setState(() {
@@ -2209,12 +2209,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     }
   }
 
-  static String _remoteDaysLabel(int days) => switch (days) {
-    30 => '近 1 个月',
-    90 => '近 3 个月',
-    365 => '近 1 年',
-    _ => '全部时间',
-  };
+  static String _remoteDaysLabel(int days) => days == 0 ? '全部时间' : '近 $days 天';
 
   static String _remoteSortLabel(ThreadListSort sort) => switch (sort) {
     ThreadListSort.lastPost => '按末回',
@@ -2566,23 +2561,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 const SizedBox(height: 6),
                 choiceChips<int>(
                   current: _remoteDays,
-                  options: const <({Key key, int value, String label})>[
-                    (key: Key('remote_filter_days_0'), value: 0, label: '全部时间'),
-                    (
-                      key: Key('remote_filter_days_30'),
-                      value: 30,
-                      label: '近 1 个月',
-                    ),
-                    (
-                      key: Key('remote_filter_days_90'),
-                      value: 90,
-                      label: '近 3 个月',
-                    ),
-                    (
-                      key: Key('remote_filter_days_365'),
-                      value: 365,
-                      label: '近 1 年',
-                    ),
+                  options: [
+                    for (final days in ForumSearchQuery.supportedDays)
+                      (
+                        key: Key('remote_filter_days_$days'),
+                        value: days,
+                        label: _remoteDaysLabel(days),
+                      ),
                   ],
                   onSelect: (next) {
                     setState(() => _remoteDays = next);
@@ -3010,7 +2995,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             child: Column(
               children: <Widget>[
                 Text(
-                  '4D4Y 未找到匹配「$query」的${isFulltext ? '楼层正文' : '主题标题'}',
+                  '${_remoteDays > 0 ? '近 $_remoteDays 天内' : ''}未找到含「$query」的${isFulltext ? '正文' : '标题'}',
                   style: type.uiLabel.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),

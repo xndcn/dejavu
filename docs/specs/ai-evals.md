@@ -25,9 +25,19 @@
 
 [search_06_fulltext_handoff](../../evals/suites/public/workflows.yaml) 用[全文结果转查证](../../apps/dejavu/lib/features/search/unified_search_sheet.dart)的提问复测。`requireFirstFulltextKeyword` 要求首次站内搜索就按原词搜全文，避免先发标题请求。原楼查阅和引用沿用上述检查，先搜标题再搜全文的反例只通过普通全文检查。[交互回归](../../apps/dejavu/test/unified_search_test.dart) 另行验证转交输入、收键盘与精确摘录。2026-12-16 加入此题后按上方命令复验，程序判分 6/6、独立模型盲审 6/6、按步骤去重的引用获支持 23/23。
 
+### 搜索时间范围
+
+[搜索题库](../../evals/suites/public/workflows.yaml) 的 `search_07_title_history` 从空缓存推进 120 天，要求按标题找到旧帖并引用楼主最终决定。`search_08_title_recent` 要求只查近 7 天的标题并核对主楼报错。`search_06_fulltext_handoff` 另检查全文默认不限时间。
+
+[判分](../../tool/eval_checks.dart) 使用[模拟传输](../../apps/dejavu/tool/simulated_forum/remote.dart)记录的实际请求。`requireFirstTitleKeyword` 核对首次搜索类型和关键词，`requireSearchDays` 要求至少发起一次站内搜索，且所有搜索都使用指定天数，含重试。引用仍按 PID 核对。[离线回放](../../apps/dejavu/test/eval_driver_test.dart) 覆盖不同窗口、旧缓存混入、离线降级后同条件重试与成功额度、非法天数、错误模式、漏搜和越界重试。[盲审标准 v4](../../evals/rubrics/search.yaml) 核对日期、归因和覆盖边界。复测用 `--ids search_06_fulltext_handoff,search_07_title_history,search_08_title_recent`，此前六题成绩仅对应当时版本。
+
+[双端走查](../../apps/dejavu/integration_test/search_window_walkthrough_test.dart) 在应用内用同一组合成数据检查筛选器与转交草稿。在 `apps/dejavu` 下运行 `flutter test -d linux integration_test/search_window_walkthrough_test.dart`，Android 换成对应设备 ID。每端预期 5 次搜索，依次为全文不限时间、全文近 30 天、标题不限时间、标题近 90 天与标题近 365 天。时钟推进 120 天后，旧帖在近 90 天内消失，放宽至 365 天后恢复。重置复用不限时间的缓存，转交保留标题模式。此用例无需模型密钥。
+
+2026-12-17 用本地脚本模拟模型应答，按上述三道公开题运行编译后的评测驱动。离线程序检查 3/3 通过，模拟传输分别收到全文不限时间、标题不限时间、标题近 7 天，三题引用均指向目标 PID。真实模型程序判分和独立盲审未运行。该回放只验证检索、取证与判分流程，不能衡量模型自主选择参数的表现。
+
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 51 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 53 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 

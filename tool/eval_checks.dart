@@ -469,10 +469,25 @@ extension _Checks on _Trial {
                 7) {
       check('local', remote.isEmpty);
     }
+    final searches = remote.where((c) => c.operation == RemoteOperation.search);
+    if (args['requireSearchDays'] case final int days) {
+      check(
+        'searchDays',
+        searches.isNotEmpty &&
+            searches.every((c) => c.detail.endsWith('/days=$days')),
+      );
+    }
+    if (args['requireFirstTitleKeyword'] case final String keyword) {
+      final firstSearch = searches.firstOrNull;
+      check(
+        'firstTitleKeyword',
+        firstSearch != null &&
+            firstSearch.detail.startsWith('title/') &&
+            firstSearch.target == keyword,
+      );
+    }
     if (args['requireFirstFulltextKeyword'] case final String keyword) {
-      final firstSearch = remote
-          .where((c) => c.operation == RemoteOperation.search)
-          .firstOrNull;
+      final firstSearch = searches.firstOrNull;
       check(
         'firstFulltextKeyword',
         firstSearch != null &&
@@ -483,11 +498,7 @@ extension _Checks on _Trial {
     if (args['requireFulltextPid'] case final String pid) {
       check(
         'fulltextSearch',
-        remote.any(
-          (c) =>
-              c.operation == RemoteOperation.search &&
-              c.detail.startsWith('fulltext/'),
-        ),
+        searches.any((c) => c.detail.startsWith('fulltext/')),
       );
       check(
         'locatedHit',
