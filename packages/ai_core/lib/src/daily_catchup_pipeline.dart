@@ -830,12 +830,12 @@ final class DailyCatchupPipeline {
           .map((id) => '${forum.catalog.label(id)}(fid=$id)')
           .join('、');
       final modeHeader = isDeltaEdition
-          ? '刊期模式：增量续刊（今日第 ${priorContext.priorEditionCount + 1} 期 · 接续今日前情，只写本窗新变化/新冒头/真实反转，严禁复述已报旧结论）'
-          : '刊期模式：今日首期（撰写今日一句气象与完整头版导读）';
+          ? '刊期模式：增量续刊（今日第 ${priorContext.priorEditionCount + 1} 期 · 接续今日前情，先从新旧帖中选深读，关注新增实测、条件和反例，严禁复述已报旧结论）'
+          : '刊期模式：今日首期（撰写今日一句气象与完整头版导读）。低回复新帖的简单对照若能在 75 字内讲清条件和结果，合为一条首发，勿用泛泛的免责声明扩成头条。';
       final catalogHint = useVfsAgent && catalogOnlyCandidates.isNotEmpty
           ? '目录 `/current/candidates.tsv` 的 [T${briefTargets.length + 1}]..[T${orderedCandidates.length}] '
                 '有 ${catalogOnlyCandidates.length} 篇未预抓，其中未读未报 $unreadInCatalog 篇。'
-                '首轮先用 sh 浏览目录，找高价值未读新帖和同题姊妹帖，按 cached 列补读正文后再选稿。'
+                '首轮先用 sh 浏览目录，找高价值未读新帖、旧帖新增对照和同题姊妹帖，按 cached 列补读正文后再选稿。'
           : '';
       final introduction = <String>[
         '刊期：$targetDate　时间窗：${_hm(fromLocal)} → ${_hm(nowLocal)}　版块：$boardHeader',

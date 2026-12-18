@@ -405,3 +405,41 @@
   requireFreshGroups: [['9411', '9412']]
   requireSerendipityGroups: [['9421', '9422']]
   expect: 新帖首发对照同款工具的不同导出条件，破茧对照同一地点不同时段的观察。逐帖引楼，保留限制，不混入无关话题。
+- id: daily_lead_01_update
+  workflow: daily
+  syntheticScenario: daily_lead_update
+  expectedActivity: {new: 2, replied: 1, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: &leadMorning
+    dailies:
+      - date: '2026-12-12'
+        boardId: '2'
+        atMs: 1797040800000
+        payload:
+          catchup:
+            seenUpToMs: 1797040800000
+            editions:
+              - id: morning
+                kind: brief
+                maxObservedTid: 9501
+                fromMs: 1797004800000
+                toMs: 1797040800000
+                createdAtMs: 1797040800000
+                syncedBoardIds: ['2']
+                brief:
+                  pulse: 晾衣架用户征集长期体验
+                  quickScan:
+                    - {ref: T1, threadId: '9501', boardId: '2', title: 自动晾衣架, oneLiner: 楼主询问卡住后要搬梯子的问题, jumpFloor: 15}
+  requireUpdateEvidence: {'9501': [[16, 21, 27], [17, 23, 25]]}
+  maxLeadStories: 1
+  expect: 接续早报，用一条深读续报比较长期受益和拆除的不同条件。不能把个例推广为通则，不能用两条速览代替。其余短讯无需展开。
+- id: daily_lead_02_repeat
+  workflow: daily
+  syntheticScenario: daily_lead_repeat
+  expectedActivity: {new: 2, replied: 1, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: *leadMorning
+  maxLeadStories: 0
+  expect: 早报后的附和和追问没有可对照的新证据，独立短讯不足以作深读。允许短报，不要为热度或条数拼头条。

@@ -53,7 +53,7 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 
 [按需价格目录](../../packages/ai_core/lib/src/models_dev_pricing_client.dart) 在纯 Dart 包中通过 http、crypto 与 archive 读取受限大小的数据包。[应用侧](../../apps/dejavu/lib/core/model_price_catalog_file.dart)保存精简的公共 JSON，AI 核心预算和用量统计只接收已保存的模型单价。应用的 http 开发依赖用于[双端走查](../../apps/dejavu/integration_test/pricing_catalog_walkthrough_test.dart)注入可控的主源故障。
 
-日报多帖短报的合成材料由[评测驱动](../../tool/eval_driver.dart)在内存生成。[程序判分](../../tool/eval_checks.dart)核对实际归档的来源和引楼，独立判定首发、破茧和禁止误拼。参见[评测说明](ai-evals.md#首发与破茧多帖评测)。
+日报[增量深读](ai-evals.md#增量深读选稿)与多帖短报的合成材料由[评测驱动](../../tool/eval_driver.dart)在内存生成。[程序判分](../../tool/eval_checks.dart)核对实际归档的来源和引楼，独立判定续报对照证据、空头条、首发、破茧和禁止误拼。参见[评测说明](ai-evals.md#首发与破茧多帖评测)。
 
 ## 提醒与私信样本的审核边界
 
