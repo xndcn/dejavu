@@ -449,6 +449,190 @@ void main() {
     );
 
     test(
+      'native vision tools replay only in their own protocol ${mode.name}',
+      () async {
+        final responses = mode == LlmApiMode.responses;
+        final requests = <Map<String, dynamic>>[];
+        const name = 'inspect_image_detail';
+        const arguments =
+            '{"requests":[{"ref":"#1·1","ranges":[{"start":2,"count":1}]}]}';
+        const id = 'call_321';
+        const call = {'name': name, 'arguments': arguments};
+        final spec = (await const PromptRegistry().resolveToolSpec(
+          AiPromptKey.toolInspectImageDetail,
+        ))!;
+        final tool = (
+          name: name,
+          description: spec.description,
+          schema: spec.schema,
+        );
+        handler = (req) async {
+          requests.add(
+            jsonDecode(await utf8.decodeStream(req)) as Map<String, dynamic>,
+          );
+          final first = requests.length == 1 || requests.length == 6;
+          req.response.headers.contentType = ContentType.json;
+          if (requests.length == 3 || requests.length == 5) {
+            req.response.statusCode = 400;
+            req.response.write(
+              jsonEncode({
+                'error': {'message': 'This model does not support tools'},
+              }),
+            );
+          } else {
+            req.response.write(
+              jsonEncode(
+                responses
+                    ? {
+                        'id': 'resp',
+                        'object': 'response',
+                        'created_at': 1700000000,
+                        'status': 'completed',
+                        'output': first
+                            ? [
+                                {
+                                  'type': 'reasoning',
+                                  'id': 'rs_1',
+                                  'summary': <Object>[],
+                                  'encrypted_content': 'opaque',
+                                },
+                                {
+                                  'type': 'function_call',
+                                  'id': 'fc_item',
+                                  'call_id': id,
+                                  ...call,
+                                },
+                              ]
+                            : [
+                                {
+                                  'type': 'message',
+                                  'id': 'm_1',
+                                  'role': 'assistant',
+                                  'content': [
+                                    {'type': 'output_text', 'text': 'OK'},
+                                  ],
+                                },
+                              ],
+                      }
+                    : {
+                        'id': 'cmpl',
+                        'object': 'chat.completion',
+                        'created': 1700000000,
+                        'model': 'main',
+                        'choices': [
+                          {
+                            'index': 0,
+                            'message': {
+                              'role': 'assistant',
+                              if (first) ...{
+                                'reasoning_content': 'opaque',
+                                'tool_calls': [
+                                  {
+                                    'id': id,
+                                    'type': 'function',
+                                    'function': call,
+                                  },
+                                ],
+                              } else
+                                'content': 'OK',
+                            },
+                            'finish_reason': first ? 'tool_calls' : 'stop',
+                          },
+                        ],
+                      },
+              ),
+            );
+          }
+          await req.response.close();
+        };
+        final provider = OpenAiCompatibleProvider(
+          apiKey: 'key',
+          baseUrl: baseUrl,
+          model: 'main',
+          apiMode: mode,
+          traceObserver: observer,
+        );
+        addTearDown(provider.close);
+        Future<LlmResponse> inspect([VisionCall? prior]) =>
+            provider.inspectImages(
+              system: 'inspect',
+              question: 'JSON',
+              images: [
+                const LlmImageAttachment(
+                  mimeType: 'image/jpeg',
+                  base64Data: 'QUFB',
+                  width: 100,
+                  height: 50,
+                ),
+              ],
+              opts: LlmOptions(
+                visionTool: prior == null ? tool : null,
+                visionHistory: [
+                  if (prior != null)
+                    (
+                      call: prior,
+                      output: 'candidate',
+                      regions: const [
+                        (
+                          label: '#1·1 第2行',
+                          image: LlmImageAttachment(
+                            mimeType: 'image/jpeg',
+                            base64Data: 'QkJC',
+                            width: 50,
+                            height: 20,
+                          ),
+                        ),
+                      ],
+                    ),
+                ],
+              ),
+            );
+        final response = await inspect();
+        final first = requests.single;
+        expect(first['parallel_tool_calls'], false);
+        final def = (first['tools'] as List).single as Map<String, dynamic>;
+        final fn = responses ? def : def['function'] as Map<String, dynamic>;
+        expect(fn['name'], name);
+        expect(fn['strict'], true);
+        final result = response.visionCalls.single;
+        expect(result.id, id);
+        expect(result.arguments, arguments);
+        expect((await inspect(result)).text, 'OK');
+        final next = requests.last;
+        expect(next.containsKey('tools'), false);
+        final items = (next[responses ? 'input' : 'messages'] as List)
+            .cast<Map<String, dynamic>>();
+        final out = responses ? items.last : items[items.length - 2];
+        expect(out[responses ? 'call_id' : 'tool_call_id'], id);
+        if (responses) {
+          expect(out['type'], 'function_call_output');
+          final parts = (out['output'] as List).cast<Map<String, dynamic>>();
+          expect(parts.map((p) => p['type']), [
+            'input_text',
+            'input_text',
+            'input_image',
+          ]);
+          expect(parts.first['text'], 'candidate');
+          expect(items.where((m) => m['role'] == 'user'), hasLength(1));
+        } else {
+          expect(out['content'], 'candidate');
+        }
+        expect(jsonEncode(items.last), contains('#1·1 第2行'));
+        expect('QkJC'.allMatches(jsonEncode(items)), hasLength(1));
+        expect(jsonEncode(items.last), contains('QkJC'));
+        expect('QUFB'.allMatches(jsonEncode(items)), hasLength(1));
+        expect(jsonEncode(items), contains('opaque'));
+        expect((await inspect()).text, 'OK');
+        expect(requests, hasLength(4));
+        expect(requests.last.containsKey('tools'), false);
+        await expectLater(inspect(), throwsA(isA<LlmOtherException>()));
+        expect(requests, hasLength(6));
+        expect(requests.last.containsKey('tools'), false);
+        expect(provider.visionSupported, isTrue);
+      },
+    );
+
+    test(
       'isolated image request, trace and negotiation ${mode.name}',
       () async {
         var error = '', status = 400, calls = 0;

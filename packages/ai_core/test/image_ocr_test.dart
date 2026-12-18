@@ -9,24 +9,46 @@ const _image = LlmImageAttachment(
   width: 640,
   height: 480,
 );
-const _read = {
-  'read_image_text': [
-    '#1·1',
-    '#1·1',
-    'https://example.org/not-authorized',
-    '#2·1',
+VisionCall _call(String name, Map<String, Object> args) =>
+    VisionCall(id: 'call_$name', name: name, arguments: jsonEncode(args));
+final _read = _call('inspect_image_detail', {
+  'requests': [
+    for (final ref in [
+      '#1·1',
+      '#1·1',
+      'https://example.org/not-authorized',
+      '#2·1',
+    ])
+      {'ref': ref, 'ranges': <Object>[]},
   ],
-};
-const _zoom = {
-  'zoom_lines': [
-    {'ref': '#1·1', 'start': 0, 'end': 2},
-    {'ref': '#1·1', 'start': 1, 'end': 5},
-    {'ref': '#1·1', 'start': 2, 'end': 3},
-    {'ref': '#1·1', 'start': 3, 'end': 4},
-    {'ref': '#1·1', 'start': 4, 'end': 99},
-    {'ref': '#2·1', 'start': 1, 'end': 2},
-  ],
-};
+});
+VisionCall _regions(List<Object> ranges) => VisionCall(
+  id: 'crop',
+  name: 'inspect_image_detail',
+  arguments: jsonEncode({
+    'requests': [
+      {'ref': '#1·1', 'ranges': ranges},
+      {
+        'ref': '#2·1',
+        'ranges': [
+          {'start': 1, 'count': 2},
+        ],
+      },
+    ],
+  }),
+);
+final _zoom = _regions([
+  for (final (start, count) in [
+    (0, 3),
+    (1, 5),
+    (5, 2),
+    (2, 0),
+    (2, 2),
+    (3, 2),
+    (4, 96),
+  ])
+    {'start': start, 'count': count},
+]);
 const _good = {'line': 2, 'before': 'E7O2 磁盘只读', 'after': 'E702 磁盘只读'};
 Map<String, Object> _final(List<Object> edits, {String ref = '#1·1'}) => {
   'finding': '磁盘只读',
@@ -45,8 +67,10 @@ final class _Harness
         UsageLedger {
   final token = LlmCancelToken();
   final replies = <Object>[];
+  final offered = <String?>[];
   final reads = <String>[];
   final crops = <String>[];
+  int batches = 0;
   final writes = <int, String>{};
   final records = <UsageRecord>[];
   final messages = <({String system, String input, int imageCount})>[];
@@ -92,17 +116,19 @@ final class _Harness
   }
 
   @override
-  Future<LlmImageAttachment?> zoomLines(
+  Future<List<LlmImageAttachment>?> viewRegions(
     AiImageTarget target,
     AiOcrPage page,
-    int start,
-    int end,
+    List<AiOcrRange> ranges,
     LlmCancelToken token,
   ) async {
     expect(token, same(this.token));
-    crops.add('${target.ref} $start-$end');
+    batches++;
+    for (final r in ranges) {
+      crops.add('${target.ref} ${r.start}-${r.end}');
+    }
     if (cancelCrop) token.cancel();
-    return omitCrop ? null : _image;
+    return omitCrop ? null : List.filled(ranges.length, _image);
   }
 
   @override
@@ -156,10 +182,28 @@ final class _Harness
       opts?.responseFormat?.support,
       LlmStructuredOutputSupport.jsonObject,
     );
-    messages.add((system: system, input: question, imageCount: images.length));
+    offered.add(opts?.visionTool?.name);
+    messages.add((
+      system: system,
+      input: [
+        question,
+        for (final e in opts?.visionHistory ?? const <VisionExchange>[]) ...[
+          e.output,
+          ...e.regions.map((r) => r.label),
+        ],
+      ].join('\n'),
+      imageCount:
+          images.length +
+          (opts?.visionHistory.expand((e) => e.regions).length ?? 0),
+    ));
     final r = replies.removeAt(0);
     return LlmResponse(
-      text: r is String ? r : jsonEncode(r),
+      visionCalls: [if (r is VisionCall) r],
+      text: r is VisionCall
+          ? ''
+          : r is String
+          ? r
+          : jsonEncode(r),
       usage: const LlmUsage(promptTokens: 32, completionTokens: 8),
     );
   }
@@ -194,7 +238,7 @@ void main() {
       final h = _Harness()..ocrEnabled = enabled;
       h.replies.add(_final([_good]));
       expect((await h.run()).summaryText, '错误');
-      expect(h.messages.single.system.contains('read_image_text'), enabled);
+      expect(h.offered, [enabled ? 'inspect_image_detail' : null]);
       expect(h.reads, isEmpty);
       expect(h.writes, isEmpty);
     }
@@ -214,6 +258,7 @@ void main() {
         ]),
       ]);
       final result = await h.run();
+      expect(h.offered, ['inspect_image_detail', 'inspect_image_detail', null]);
       expect(h.reads, ['#1·1']);
       expect(h.crops, ['#1·1 2-3']);
       expect(h.messages.map((m) => m.imageCount), [1, 1, 2]);
@@ -243,12 +288,9 @@ void main() {
       final h = _Harness()..lines = List.generate(500, (i) => '编号 ${i + 1}');
       h.replies.addAll([
         _read,
-        {
-          'zoom_lines': [
-            for (var i = 200; i <= 205; i++)
-              {'ref': '#1·1', 'start': i, 'end': i},
-          ],
-        },
+        _regions([
+          for (var i = 200; i <= 205; i++) {'start': i, 'count': 1},
+        ]),
         _final([]),
       ]);
       await h.run();
@@ -257,6 +299,7 @@ void main() {
       expect(h.messages[1].input, isNot(contains('编号 200')));
       expect(h.messages.last.input, contains('编号 200'));
       expect(h.crops, hasLength(4));
+      expect(h.batches, 1);
     },
   );
 
@@ -296,7 +339,14 @@ void main() {
           _zoom,
           _final([_good], ref: omit ? '#1·1' : '#1·2'),
         ]);
-        await h.run();
+        if (!omit) {
+          await expectLater(h.run(), throwsA(isA<LlmOtherException>()));
+          expect(h.rows, isEmpty);
+        } else {
+          await h.run();
+          expect('E7O2'.allMatches(h.messages.last.input), hasLength(1));
+          expect(h.messages.last.input, contains('未取得原图局部'));
+        }
         expect(h.writes, isEmpty);
       }
     },
@@ -308,23 +358,70 @@ void main() {
       final h = _Harness()..failRead = true;
       h.replies.addAll([_read, '仍可识别为照片']);
       expect((await h.run()).summaryText, '仍可识别为照片');
-      expect(h.messages.last.system, isNot(contains('zoom_lines')));
+      expect(h.messages.last.system, isNot(contains('view_image')));
       expect(h.writes, isEmpty);
     },
   );
 
+  test(
+    'text commands, other tool names and malformed arguments cannot run OCR',
+    () async {
+      for (final bad in [
+        '{"inspect_image_detail":["#1·1"]}',
+        '{"finding":"draft","zoom_lines":[]}',
+        _zoom,
+        _call('view_image', {
+          'images': ['#1·1'],
+          'question': '递归',
+        }),
+        VisionCall(
+          id: 'retired',
+          name: 'read_image_text',
+          arguments: _read.arguments,
+        ),
+        '{"read_image_text":["#1·1"]}',
+        _call('zoom_lines', {'ranges': []}),
+        _call('inspect_image_detail', {'url': 'bad'}),
+        const VisionCall(
+          id: 'bad',
+          name: 'inspect_image_detail',
+          arguments: '{}...',
+        ),
+      ]) {
+        final h = _Harness()..replies.add(bad);
+        await expectLater(h.run(), throwsA(isA<LlmOtherException>()));
+        expect(h.reads, isEmpty);
+        expect(h.rows, isEmpty);
+      }
+    },
+  );
+
+  test('keep repeated text even when the second occurrence wraps', () async {
+    final h = _Harness()..lines = ['报道', '作者：陈星川', '错误码 E7O2', '（陈', '星川）'];
+    h.replies.addAll([
+      _read,
+      _zoom,
+      _final([
+        {'line': 2, 'before': '作者：陈星川', 'after': '作者：陈新川'},
+        {'line': 3, 'before': '错误码 E7O2', 'after': '错误码 E702'},
+      ]),
+    ]);
+    await h.run();
+    expect(h.writes, {3: '错误码 E702'});
+  });
+
   test('malformed or repeated tool requests are never archived', () async {
     for (final draft in [
-      '{"read_image_text":',
+      '{"inspect_image_detail":',
       _zoom,
       _read,
       {
         ..._final([_good]),
-        'zoom_lines': '2',
+        'view_image': '2',
       },
       {
         ..._final([_good]),
-        'read_image_text': <String>[],
+        'inspect_image_detail': <String>[],
       },
     ]) {
       final h = _Harness();

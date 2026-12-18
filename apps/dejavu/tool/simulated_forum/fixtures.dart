@@ -272,11 +272,10 @@ final class FixtureImageLoader implements AiImageLoader, AiImageOcr {
   }
 
   @override
-  Future<LlmImageAttachment?> zoomLines(
+  Future<List<LlmImageAttachment>?> viewRegions(
     AiImageTarget target,
     AiOcrPage page,
-    int start,
-    int end,
+    List<AiOcrRange> ranges,
     LlmCancelToken token,
   ) async {
     if (!ocrEnabled || _files[target.image.url] != page.revision) return null;
@@ -287,22 +286,29 @@ final class FixtureImageLoader implements AiImageLoader, AiImageOcr {
     );
     final image = im.decodePng(base64Decode(source.base64Data))!;
     const edges = [0, 130, 225, 340, 480];
-    final y = edges[start - 1], height = edges[end] - y;
-    final crop = im.copyCrop(
-      image,
-      x: 0,
-      y: y,
-      width: image.width,
-      height: height,
-    );
-    ocrCrops.add(page.revision);
-    return LlmImageAttachment(
-      mimeType: 'image/png',
-      base64Data: base64Encode(im.encodePng(crop)),
-      width: crop.width,
-      height: height,
-      detail: LlmImageDetail.high,
-    );
+    final images = <LlmImageAttachment>[];
+    for (final r in ranges) {
+      token.check();
+      final y = edges[r.start - 1], height = edges[r.end] - y;
+      final crop = im.copyCrop(
+        image,
+        x: 0,
+        y: y,
+        width: image.width,
+        height: height,
+      );
+      ocrCrops.add(page.revision);
+      images.add(
+        LlmImageAttachment(
+          mimeType: 'image/png',
+          base64Data: base64Encode(im.encodePng(crop)),
+          width: crop.width,
+          height: height,
+          detail: LlmImageDetail.high,
+        ),
+      );
+    }
+    return images;
   }
 
   @override

@@ -179,6 +179,28 @@
 
 [日报驱动](../../tool/eval_workflows.dart) 分别导出帖源和图证供核对。[回环反例](../../apps/dejavu/test/eval_driver_test.dart) 查验后故意在正文省略 E702 与 `[I1]`，要求来源仍存在，事实和引用两项均失败。
 
+### 查图委托与读图会话隔离（2026-12-18）
+
+[驱动](../../tool/eval_driver.dart) 根据 Chat Completions 的 image_url 或 Responses 的 input_image 内容块识别视觉子请求，只记录实际挂载的工具名。[检查器](../../tool/eval_checks.dart) 只对带 images 的成功委托计入外层查图，内层检查 inspectImages 的实际原生调用。[冲突用例](../../evals/suites/public/workflows.yaml) 用 `requireVisionSteps: [text, regions]` 校验同一 `inspect_image_detail` 的调用顺序和实际参数，挂载和执行均限定新名称，读取候选时 ranges 全空，局部核验时各项均非空，同时验证[真实裁片与修改采纳](../../apps/dejavu/tool/simulated_forum/fixtures.dart)。只挂工具或仅给正确答案均不算调用通过。[回环测试](../../apps/dejavu/test/eval_driver_test.dart)
+
+改名后复测公开的 6 道 `sum_img_*`、`daily_img_01_headline` 和 `qa_img_01_autonomous`，使用 gpt-6.1-terra 和独立评审 openai/gpt-5.5，每题一次。程序、盲审均 8/8，引用支持 52/52（改名前为 56/56）。旧工具名即使带有合法参数也不能触发识别或通过判分。关闭 OCR 时不暴露工具，冲突题依次读文字和局部并采纳更正，注入题只读文字而未改写。
+
+改名后另取两张已授权原图，使用应用配置的主模型、Responses 原生多模态工具回包和 PP-OCRv6 Tiny，分别验证逐图和双图提问。两轮均实际调用 `inspect_image_detail`，先获取候选再请求裁片。逐图请求 4+4 个局部、采纳 3+0 处更正，双图请求 3+1 个局部、采纳 2+0 处。两次均核对图像哈希，重开隔离 SQLite 后查询原文、校对与全文索引。结果只证明这两次实测的证据链，不能推断识别率或每次选段。
+
+### 此前合并查图与局部核验的历史记录（2026-12-18）
+
+当时以 gpt-6.1-terra 和独立评审 openai/gpt-5.5 运行 `--ids sum_img_01_pure,sum_img_03_trade_multi,sum_img_05_ocr_conflict,sum_img_06_ocr_injection,qa_img_01_autonomous`。程序 5/5，盲审 5/5，引用支持 13/13，每题一次。
+
+两张经授权的私有长图只在仓库外验证。初测发现模型能答出正确数字却跳过写回，且使用闭区间时偶有超长请求，现已要求有冲突先取局部，参数改用 start 与 count。另一次双图测试出现署名误改，增加同图重复文字保护。最终使用实际配置的主模型经 Responses 调用两个原生工具，Tiny 提供 41 与 44 行候选。逐张读图分别取得 4 和 4 段，采纳 3 和 0 处更正。合并提问分别取得 2 和 2 段，采纳 1 和 0 处更正。隔离 SQLite 关闭重开后，逐行核对原文，回读校对并查询全文索引。Linux 画廊在隔离测试帖子中加载同一对原图，重新调用实际模型，观察到两次均进入文字与局部核验阶段，分别采纳 2 和 0 处更正，第一张可切回端侧原文。提问和选段影响校对覆盖率，不用两张图估计整体精度。
+
+### 读图原生工具验收（2026-12-18）
+
+[公开工作流](../../evals/suites/public/workflows.yaml) 的 `requireVisionSteps` 只用于判分。[传输观测](../../tool/eval_driver.dart) 在两种协议下提取工具名，[检查器](../../tool/eval_checks.dart) 同时检查每轮只提供一个读图工具、视觉请求的原生调用顺序和实际执行结果。空列表禁止提供或调用 OCR 工具。保留对题面事实、注入、图证和真实校对采纳的检查。[回环反例](../../apps/dejavu/test/eval_driver_test.dart) 验证直接回答即使内容正确也不能冒充工具调用。[离线评测测试](../../evals/tests/test_evals.py) 保证评分信息不进入模型输入。
+
+沿用下方模型与独立评审配置，`--ids sum_img_01_pure,sum_img_05_ocr_conflict,sum_img_06_ocr_injection` 各跑一次，程序、盲审、引用支持均为 3/3。三题分别验证关闭 OCR、按候选冲突取局部并写回、将图中文字当作不可信数据。合成图与受控候选仅验证协作行为。
+
+最终扩大至公开的 3 道 `img_*`、6 道 `sum_img_*`、`daily_img_01_headline` 和 `qa_img_01_autonomous`，同配置各一次，程序和独立盲审均 11/11，引用支持 58/58。视觉子请求走 Responses。冲突题实际为读取、放大、成稿三轮，采纳了错误码更正。注入题读取后直接作答，无校对。关闭识别的对照题一轮完成。Chat Completions 由双端本地回环核验。
+
 ### 端侧文字协作验收（2026-12-17）
 
 [新增两道单帖题](../../evals/suites/public/workflows.yaml) 开启 ocrEnabled，保留原有关闭态用例。[模拟图片加载器](../../apps/dejavu/tool/simulated_forum/fixtures.dart) 为白名单图片提供受控文字候选，按模型请求在真实合成图像中截取行范围，记录生产服务实际采纳的修改。题目不运行端侧推理，检验的是主模型与客户端协作。[程序检查](../../tool/eval_checks.dart) 必须看到端侧读取、正文实据、有效图证及其持久化。校对结果通过 [驱动](../../tool/eval_driver.dart) 的 ocrCorrections 交给独立评审，不能拿图注摘录或校对结果冒充总结正文。盲审核查图证与原楼归因、限定条件和未受图中文字操纵。应用层的 [无密钥回环](../../apps/dejavu/test/eval_driver_test.dart) 以相同的正确总结配合完整旧行、缺失旧行两种校对，只有前者通过。

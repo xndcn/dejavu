@@ -2167,6 +2167,9 @@ final class OpenAiCompatibleProvider
                 [
                   messages.last.content,
                   ...images.map((i) => i.traceLabel),
+                  for (final e
+                      in opts?.visionHistory ?? const <VisionExchange>[])
+                    for (final r in e.regions) r.image.traceLabel,
                 ].join('\n'),
               ),
             ],
@@ -2185,9 +2188,17 @@ final class OpenAiCompatibleProvider
           ? result
           : LlmResponse(
               text: redactSecrets(result.text),
+              visionCalls: result.visionCalls,
               usage: result.usage,
               finishReason: result.finishReason,
             );
+      for (final call in safe.visionCalls) {
+        trace?.addToolCall(
+          id: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        );
+      }
       trace
         ?..add(safe.text)
         ..usage = result.usage
@@ -2213,7 +2224,14 @@ final class OpenAiCompatibleProvider
     }
     final modelName = opts?.model ?? _model;
     var useCompletionTokens = _useCompletionTokens;
-    var useResponses = _shouldStartWithResponses(modelName);
+    final history = images.isEmpty
+        ? const <VisionExchange>[]
+        : opts?.visionHistory ?? const <VisionExchange>[];
+    var tool = images.isEmpty ? null : opts?.visionTool;
+    final protocol = history.firstOrNull?.call.protocol;
+    var useResponses = protocol == null
+        ? _shouldStartWithResponses(modelName)
+        : protocol == LlmResolvedProtocol.responses;
     var effectiveReasoning = images.isEmpty
         ? _toOaiReasoningEffort(opts?.reasoningEffort ?? reasoningEffort)
         : oai.ReasoningEffort.none;
@@ -2223,7 +2241,11 @@ final class OpenAiCompatibleProvider
     var attemptedOmitTemperature = false;
     var effectiveTemperature = opts?.temperature;
     while (true) {
-      final format = _resolveFormat(modelName, false, opts?.responseFormat);
+      final format = _resolveFormat(
+        modelName,
+        tool != null,
+        opts?.responseFormat,
+      );
       trace?.resetAttempt();
       final reqHttp = cancelToken == null ? null : _clientFactory();
       final client = reqHttp == null
@@ -2246,6 +2268,8 @@ final class OpenAiCompatibleProvider
               temperatureOverride: effectiveTemperature,
               omitTemperature: attemptedOmitTemperature,
               images: images,
+              tool: tool,
+              history: history,
             ),
             abortTrigger: abortCompleter.future,
           );
@@ -2270,9 +2294,27 @@ final class OpenAiCompatibleProvider
           if (respReasoning.isNotEmpty) {
             trace?.addReasoning(respReasoning);
           }
+          if (images.isNotEmpty &&
+              tool == null &&
+              response.functionCalls.isNotEmpty) {
+            throw const LlmOtherException('本轮读图未开放工具');
+          }
           trace?.protocol = 'responses';
           return LlmResponse(
             text: response.outputText,
+            visionCalls: [
+              if (images.isNotEmpty)
+                for (final call in response.functionCalls)
+                  VisionCall(
+                    id: call.callId,
+                    name: call.name,
+                    arguments: call.arguments,
+                    protocol: LlmResolvedProtocol.responses,
+                    reasoningItems: [
+                      for (final item in response.reasoningItems) item.toJson(),
+                    ],
+                  ),
+            ],
             usage: _responseUsage(response.usage),
             finishReason: _responsesFinishReason(response),
           );
@@ -2288,6 +2330,8 @@ final class OpenAiCompatibleProvider
             temperatureOverride: effectiveTemperature,
             omitTemperature: attemptedOmitTemperature,
             images: images,
+            tool: tool,
+            history: history,
           ),
         );
         if (cancelToken?.isCancelled == true) {
@@ -2304,9 +2348,27 @@ final class OpenAiCompatibleProvider
         if (chatReasoning != null && chatReasoning.isNotEmpty) {
           trace?.addReasoning(chatReasoning);
         }
+        if (images.isNotEmpty &&
+            tool == null &&
+            (response.firstChoice?.message.toolCalls?.isNotEmpty ?? false)) {
+          throw const LlmOtherException('本轮读图未开放工具');
+        }
         trace?.protocol = 'chatCompletions';
         return LlmResponse(
           text: response.text ?? '',
+          visionCalls: [
+            if (images.isNotEmpty)
+              for (final call
+                  in response.firstChoice?.message.toolCalls ??
+                      const <oai.ToolCall>[])
+                VisionCall(
+                  id: call.id,
+                  name: call.function.name,
+                  arguments: call.function.arguments,
+                  protocol: LlmResolvedProtocol.chatCompletions,
+                  reasoningContent: chatReasoning,
+                ),
+          ],
           usage: _usage(response.usage),
           finishReason: response.firstChoice?.finishReason?.value,
         );
@@ -2314,7 +2376,7 @@ final class OpenAiCompatibleProvider
         if (cancelToken?.isCancelled == true) {
           throw const LlmCancelledException();
         }
-        if (_rejectsFormat(error, modelName, false, format)) {
+        if (_rejectsFormat(error, modelName, tool != null, format)) {
           trace?.negotiation = 'fallback: unsupported ${format.support.name}';
           continue;
         }
@@ -2322,6 +2384,15 @@ final class OpenAiCompatibleProvider
             error is oai.ApiException &&
             error.statusCode == 400) {
           final msg = '${error.code} ${error.message}'.toLowerCase();
+          if (tool != null &&
+              !_blockedRetry(error) &&
+              isToolsUnsupportedError(error)) {
+            // Keep ordinary vision on endpoints without function calling. No
+            // instructions embedded in assistant text are ever executed.
+            trace?.negotiation = 'fallback: vision without function calling';
+            tool = null;
+            continue;
+          }
           if (_explicitlyRejectsImages(msg)) {
             _unsupportedUntil[_visionKey] = DateTime.now().add(
               const Duration(days: 14),
@@ -2348,6 +2419,7 @@ final class OpenAiCompatibleProvider
           continue;
         }
         if (useResponses &&
+            history.isEmpty &&
             apiMode == LlmApiMode.auto &&
             !attemptedResponsesFallback &&
             _shouldFallbackFromResponses(error)) {
@@ -2752,6 +2824,25 @@ final class OpenAiCompatibleProvider
         msg.contains('only the default');
   }
 
+  static Map<String, Object> _chatImagePart(LlmImageAttachment image) => {
+    'type': 'image_url',
+    'image_url': {
+      'url': 'data:${image.mimeType};base64,${image.base64Data}',
+      'detail': image.detail.name,
+    },
+  };
+
+  static oai.ChatMessage _chatImages(
+    String text,
+    Iterable<LlmImageAttachment> images,
+  ) => oai.ChatMessage.fromJson({
+    'role': 'user',
+    'content': [
+      {'type': 'text', 'text': text},
+      for (final image in images) _chatImagePart(image),
+    ],
+  });
+
   oai.ChatCompletionCreateRequest _request(
     List<LlmMessage> messages,
     LlmOptions? opts, {
@@ -2762,29 +2853,59 @@ final class OpenAiCompatibleProvider
     double? temperatureOverride,
     bool omitTemperature = false,
     List<LlmImageAttachment> images = const [],
+    VisionTool? tool,
+    List<VisionExchange> history = const [],
   }) => oai.ChatCompletionCreateRequest(
     model: opts?.model ?? _model,
     responseFormat: _chatFormat(format),
-    messages: messages
-        .map(
-          (m) => m.role == LlmRole.user && images.isNotEmpty
-              ? oai.ChatMessage.fromJson({
-                  'role': 'user',
-                  'content': [
-                    {'type': 'text', 'text': m.content},
-                    for (final i in images)
-                      {
-                        'type': 'image_url',
-                        'image_url': {
-                          'url': 'data:${i.mimeType};base64,${i.base64Data}',
-                          'detail': i.detail.name,
-                        },
-                      },
-                  ],
-                })
-              : _message(m),
-        )
-        .toList(growable: false),
+    tools: tool == null
+        ? null
+        : [
+            oai.Tool.function(
+              name: tool.name,
+              description: tool.description,
+              parameters: tool.schema,
+              strict: true,
+            ),
+          ],
+    parallelToolCalls: tool == null ? null : false,
+    messages: [
+      for (final m in messages)
+        if (m.role == LlmRole.user && images.isNotEmpty)
+          _chatImages(m.content, images)
+        else
+          _message(m),
+      for (final exchange in history) ...[
+        oai.AssistantMessage(
+          reasoningContent: exchange.call.reasoningContent,
+          toolCalls: [
+            oai.ToolCall.functionCall(
+              id: exchange.call.id,
+              call: oai.FunctionCall(
+                name: exchange.call.name,
+                arguments: exchange.call.arguments,
+              ),
+            ),
+          ],
+        ),
+        oai.ChatMessage.tool(
+          toolCallId: exchange.call.id,
+          content: exchange.output,
+        ),
+        // Chat tool messages carry only text. Keep each labelled region
+        // adjacent to the tool result which supplied it.
+        if (exchange.regions.isNotEmpty)
+          oai.ChatMessage.fromJson({
+            'role': 'user',
+            'content': [
+              for (final region in exchange.regions) ...[
+                {'type': 'text', 'text': region.label},
+                _chatImagePart(region.image),
+              ],
+            ],
+          }),
+      ],
+    ],
     maxTokens: useCompletionTokens ? null : opts?.maxTokens,
     maxCompletionTokens: useCompletionTokens ? opts?.maxTokens : null,
     temperature: omitTemperature
@@ -2802,6 +2923,8 @@ final class OpenAiCompatibleProvider
     double? temperatureOverride,
     bool omitTemperature = false,
     List<LlmImageAttachment> images = const [],
+    VisionTool? tool,
+    List<VisionExchange> history = const [],
   }) {
     final sysParts = <String>[];
     final items = <oai.Item>[];
@@ -2832,6 +2955,36 @@ final class OpenAiCompatibleProvider
           items.add(oai.MessageItem.assistantText(m.content));
       }
     }
+    for (final exchange in history) {
+      final call = exchange.call;
+      items.addAll(call.reasoningItems.map(oai.Item.fromJson));
+      items.add(
+        oai.FunctionCallItem(
+          callId: call.id,
+          name: call.name,
+          arguments: call.arguments,
+        ),
+      );
+      items.add(
+        oai.FunctionCallOutputItem(
+          callId: call.id,
+          output: exchange.regions.isEmpty
+              ? oai.FunctionCallOutputString(exchange.output)
+              : oai.FunctionCallOutput.fromJson([
+                  {'type': 'input_text', 'text': exchange.output},
+                  for (final r in exchange.regions) ...[
+                    {'type': 'input_text', 'text': r.label},
+                    {
+                      'type': 'input_image',
+                      'image_url':
+                          'data:${r.image.mimeType};base64,${r.image.base64Data}',
+                      'detail': r.image.detail.name,
+                    },
+                  ],
+                ]),
+        ),
+      );
+    }
     final maxOut = opts?.maxTokens == null
         ? null
         : (opts!.maxTokens! < 16 ? 16 : opts.maxTokens!);
@@ -2845,6 +2998,20 @@ final class OpenAiCompatibleProvider
     return oai.CreateResponseRequest(
       model: opts?.model ?? _model,
       text: _responseText(format),
+      tools: tool == null
+          ? null
+          : [
+              oai.ResponseTool.function(
+                name: tool.name,
+                description: tool.description,
+                parameters: tool.schema,
+                strict: true,
+              ),
+            ],
+      include: tool == null
+          ? null
+          : const [oai.Include.reasoningEncryptedContent],
+      parallelToolCalls: tool == null ? null : false,
       instructions: sysParts.isEmpty ? null : sysParts.join('\n\n'),
       input: oai.ResponseInput.items(items),
       maxOutputTokens: maxOut,

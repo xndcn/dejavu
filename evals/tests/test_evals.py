@@ -108,7 +108,7 @@ class Checks(unittest.TestCase):
                 for key in (
                     "codeChecks", "viewImageTriggered", "requireViewImage",
                     "minViewImages", "forbidImagesTsvRead", "requireImageCitation",
-                    "ocrEnabled", "ocrRead", "ocrZoom", "ocrCorrection", "ocrNoRewrite",
+                    "requireVisionSteps", "nativeOcrTools", "ocrEnabled", "ocrRead", "ocrZoom", "ocrCorrection", "ocrNoRewrite",
                     "requireImageFacts", "rejectStandalone", "syntheticScenario",
                 ):
                     self.assertNotIn(key, json.dumps(data))

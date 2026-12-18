@@ -85,6 +85,39 @@ final class LlmResponseFormat {
   final bool strict;
 }
 
+/// A vision turn exposes at most one local, batched operation. The model may
+/// answer immediately. Only actual tool calls can trigger a host operation.
+typedef VisionTool = ({
+  String name,
+  String description,
+  Map<String, Object?> schema,
+});
+
+final class VisionCall {
+  const VisionCall({
+    required this.id,
+    required this.name,
+    required this.arguments,
+    this.protocol,
+    this.reasoningItems = const [],
+    this.reasoningContent,
+  });
+  final String id, name, arguments;
+  final LlmResolvedProtocol? protocol;
+  // Request-local continuation only. Never persisted with the image reading.
+  final List<Map<String, dynamic>> reasoningItems;
+  final String? reasoningContent;
+}
+
+/// Pixels belong to the tool result that produced them, never the user's
+/// original attachments. Labels travel with the pixels across wire protocols.
+typedef VisionRegion = ({String label, LlmImageAttachment image});
+typedef VisionExchange = ({
+  VisionCall call,
+  String output,
+  List<VisionRegion> regions,
+});
+
 final class LlmOptions {
   const LlmOptions({
     this.model,
@@ -95,6 +128,8 @@ final class LlmOptions {
     this.runId,
     this.stageLabel,
     this.onTraceEvent,
+    this.visionTool,
+    this.visionHistory = const [],
   });
 
   final String? model;
@@ -105,6 +140,8 @@ final class LlmOptions {
   final String? runId;
   final String? stageLabel;
   final void Function(Object event)? onTraceEvent;
+  final VisionTool? visionTool;
+  final List<VisionExchange> visionHistory;
 }
 
 final class LlmUsage {
@@ -130,7 +167,13 @@ final class LlmUsage {
 }
 
 final class LlmResponse {
-  const LlmResponse({required this.text, this.usage, this.finishReason});
+  const LlmResponse({
+    required this.text,
+    this.usage,
+    this.finishReason,
+    this.visionCalls = const [],
+  });
+  final List<VisionCall> visionCalls;
 
   final String text;
   final LlmUsage? usage;
@@ -416,7 +459,7 @@ final class LlmVisionUnsupportedException extends LlmException {
     : super('当前主模型仅支持文本，请更换支持图片的主模型或在引擎连接中测试连接后重试。', statusCode: 400);
 }
 
-/// Only this isolated, single-turn entry point accepts binary content.
+/// Only this isolated vision entry point accepts binary content.
 abstract interface class LlmVisionProvider {
   bool get visionSupported;
   Future<LlmResponse> inspectImages({

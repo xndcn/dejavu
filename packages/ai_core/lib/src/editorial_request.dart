@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:genkit/lite.dart' as gk;
 
 import 'citations.dart';
@@ -99,6 +101,9 @@ class EditorialRequest {
     bool streaming = true,
     LlmReasoningEffort? reasoningEffort,
     List<LlmImageAttachment> images = const [],
+    VisionTool? visionTool,
+    List<VisionExchange> visionHistory = const [],
+    void Function(List<VisionCall>)? onVisionCalls,
     double? temperature,
     AiRunTraceController? runTraceController,
     String? stageLabel,
@@ -114,13 +119,41 @@ class EditorialRequest {
     );
     final estimate =
         estimator.estimateMessages(messages) +
-        images.fold<int>(
+        (visionTool == null
+            ? 0
+            : estimator.estimateText(
+                visionTool.name +
+                    visionTool.description +
+                    jsonEncode(visionTool.schema),
+              )) +
+        visionHistory.fold<int>(
           0,
-          (n, i) =>
-              n +
-              85 +
-              170 * ((i.width + 511) ~/ 512) * ((i.height + 511) ~/ 512),
-        );
+          (total, e) =>
+              total +
+              e.regions.fold<int>(
+                0,
+                (n, r) => n + estimator.estimateText(r.label),
+              ) +
+              estimator.estimateText(
+                e.call.name +
+                    e.call.id +
+                    e.call.arguments +
+                    e.output +
+                    (e.call.reasoningContent ?? '') +
+                    jsonEncode(e.call.reasoningItems),
+              ),
+        ) +
+        images
+            .followedBy(
+              visionHistory.expand((e) => e.regions.map((r) => r.image)),
+            )
+            .fold<int>(
+              0,
+              (n, i) =>
+                  n +
+                  85 +
+                  170 * ((i.width + 511) ~/ 512) * ((i.height + 511) ~/ 512),
+            );
     final maxOut = (outputLimit ?? budget.maxOutputTokens).clamp(
       1,
       budget.maxOutputTokens,
@@ -139,9 +172,12 @@ class EditorialRequest {
     final buffer = StringBuffer();
     LlmUsage? usage;
     String? finishReason;
+    List<VisionCall> calls = const [];
     try {
       final opts = LlmOptions(
         model: model,
+        visionTool: visionTool,
+        visionHistory: visionHistory,
         maxTokens: maxOut,
         responseFormat: responseFormat,
         reasoningEffort: reasoningEffort,
@@ -164,13 +200,14 @@ class EditorialRequest {
                     opts: opts,
                     cancelToken: cancelToken,
                   )
-                  .then(
-                    (r) => LlmChunk(
+                  .then((r) {
+                    calls = r.visionCalls;
+                    return LlmChunk(
                       text: r.text,
                       usage: r.usage,
                       finishReason: r.finishReason,
-                    ),
-                  ),
+                    );
+                  }),
             )
           : streaming
           ? provider.stream(messages, opts: opts, cancelToken: cancelToken)
@@ -197,7 +234,9 @@ class EditorialRequest {
     } finally {
       usage ??= LlmUsage(
         promptTokens: estimate,
-        completionTokens: estimator.estimateText(buffer.toString()),
+        completionTokens: estimator.estimateText(
+          buffer.toString() + calls.map((c) => c.name + c.arguments).join(),
+        ),
       );
       await usageLedger.record(
         UsageRecord(
@@ -218,7 +257,9 @@ class EditorialRequest {
     if (finishReason == 'length') {
       throw LlmOutputLimitException(maxOut);
     }
-    if (buffer.toString().trim().isEmpty) {
+    if (calls.isNotEmpty && onVisionCalls != null) {
+      onVisionCalls(calls);
+    } else if (buffer.toString().trim().isEmpty) {
       throw const LlmOtherException('模型返回空正文，请重试');
     }
     return (text: buffer.toString(), usage: usage);
