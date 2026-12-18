@@ -8,7 +8,6 @@ Json _structuredBody(Json out) => Map.of(fields(out['structured']))
 String _outputBody(Json out) =>
     out['text'] as String? ?? jsonEncode(_structuredBody(out));
 
-final _storyCitation = RegExp(r'\[(T\d+)(?:#\d+楼?)?\]');
 final _threadRef = RegExp(r'^T\d+$');
 
 extension _Checks on _Trial {
@@ -192,7 +191,8 @@ extension _Checks on _Trial {
     // stories, pick destinations, sidebars or the edition-wide source list.
     final updates = <String, List<Set<int>>>{};
     final otherSections = {...featured};
-    final leads = <({Set<String> ids, Set<String> cited})>[];
+    final requiredFloors = fields(args['requireFusedFloors']);
+    final leads = <({Set<String> ids, Set<String> cited, Set<String> picks})>[];
     final floorCitedLeads = <String>{};
     for (final story in entries('leadStories')) {
       // Only the validated story's own parallel arrays map its prose to tids.
@@ -200,28 +200,30 @@ extension _Checks on _Trial {
       final refs = strings(story['threadRefs']) ?? const <String>[];
       final ids = strings(story['threadIds']) ?? const <String>[];
       final prose = story['prose'] as String? ?? '';
-      final floorRefs = floorCitation
-          .allMatches(prose)
-          .map((m) => m[1]!)
-          .toSet();
-      final citations = _storyCitation
-          .allMatches(prose)
-          .map((m) => m[1]!)
-          .toSet();
+      final byRef = <String, Set<int>>{};
+      for (final m in floorCitation.allMatches(prose)) {
+        (byRef[m[1]!] ??= {}).add(int.parse(m[2]!));
+      }
       final cited = <String>{};
       for (var i = 0; i < refs.length && i < ids.length; i++) {
         if (!_threadRef.hasMatch(refs[i])) continue;
         featured.add(ids[i]);
-        if (citations.remove(refs[i])) cited.add(ids[i]);
-        if (floorRefs.remove(refs[i])) floorCitedLeads.add(ids[i]);
+        final floors = byRef[refs[i]];
+        if (floors == null) continue;
+        floorCitedLeads.add(ids[i]);
+        // Some replies only ask for a comparison. Require a contributing
+        // observation in the same story when the case specifies such floors.
+        final allowed = (requiredFloors[ids[i]] as List?)?.cast<int>();
+        if (allowed == null || allowed.any(floors.contains)) cited.add(ids[i]);
         if (body['isDelta'] == true && story['isUpdate'] == true) {
-          (updates[ids[i]] ??= []).add({
-            for (final m in floorCitation.allMatches(prose))
-              if (m[1] == refs[i]) int.parse(m[2]!),
-          });
+          (updates[ids[i]] ??= []).add(floors);
         }
       }
-      leads.add((ids: ids.toSet(), cited: cited));
+      final picks = (story['picks'] as List? ?? const [])
+          .cast<Json>()
+          .map((p) => p['threadId'] as String)
+          .toSet();
+      leads.add((ids: ids.toSet(), cited: cited, picks: picks));
     }
     if (args['maxLeadStories'] case final int max) {
       check('maxLeadStories', leads.length <= max);
@@ -265,14 +267,14 @@ extension _Checks on _Trial {
         fresh.contains(tid) || floorCitedLeads.contains(tid),
       );
     }
-    final fusedCount = leads
-        .where((s) => s.ids.length >= 2 && s.cited.length >= 2)
-        .length;
+    // Demand proof for positives, count even padded declarations for negatives.
+    final multi = leads.where((s) => s.ids.length >= 2);
+    final fusedCount = multi.where((s) => s.cited.containsAll(s.ids)).length;
     if (args['minMultiThreadLeadStories'] case final int min) {
       check('minMultiThreadLeadStories', fusedCount >= min);
     }
     if (args['maxMultiThreadLeadStories'] case final int max) {
-      check('maxMultiThreadLeadStories', fusedCount <= max);
+      check('maxMultiThreadLeadStories', multi.length <= max);
     }
     for (final forbid in [false, true]) {
       final key = forbid
@@ -288,7 +290,19 @@ extension _Checks on _Trial {
         } else {
           check(
             'fusedGroup.$suffix',
-            matching.any((s) => s.cited.intersection(tids).length >= 2),
+            matching.any(
+              (s) =>
+                  s.cited.containsAll(s.ids) &&
+                  s.picks.intersection(tids).length >= 2,
+            ),
+          );
+          check(
+            'exclusiveGroup.$suffix',
+            tids.every(
+              (tid) =>
+                  !otherSections.contains(tid) &&
+                  leads.where((s) => s.ids.contains(tid)).length == 1,
+            ),
           );
         }
       }

@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 55)
+        self.assertEqual(len(suite), 59)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -111,15 +111,24 @@ class Checks(unittest.TestCase):
                     self.assertNotIn(key, json.dumps(data))
 
     def test_daily_discovery_packets(self):
-        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast,daily_lead_01_update,daily_lead_02_repeat"
+        ids = (
+            "daily_unread_01_delta_new,daily_lead_01_update,daily_lead_02_repeat,"
+            "daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,"
+            "daily_fusion_03_short,daily_fusion_04_contrast,"
+            "daily_fusion_05_mixed_choice,daily_fusion_06_unrelated,"
+            "daily_fusion_07_two_follows,daily_fusion_08_mention_only"
+        )
         fields = {
             "expectedActivity", "requireCatalogRead", "requireThreadIds", "requireFreshOrLeadThreadIds", "minFreshThreads", "requireSync",
             "minMultiThreadLeadStories", "maxMultiThreadLeadStories",
-            "requireFusedThreadGroups", "forbidFusedThreadGroups",
+            "requireFusedThreadGroups", "forbidFusedThreadGroups", "requireFusedFloors",
             "requireFreshGroups", "requireSerendipityGroups", "forbidMultiShorts",
             "requireUpdateEvidence", "maxLeadStories",
         }
-        checks = {"updateEvidence", "uniqueLead", "maxLeadStories", "catalogRead", "featuredTid", "freshOrLead", "fusedGroup", "noForcedFusion"}
+        checks = {
+            "updateEvidence", "uniqueLead", "maxLeadStories", "catalogRead",
+            "featuredTid", "freshOrLead", "fusedGroup", "exclusiveGroup", "noForcedFusion",
+        }
         seen = set()
         for case in cases("public", ids=ids):
             with self.subTest(case=case["id"]):
@@ -132,6 +141,23 @@ class Checks(unittest.TestCase):
                 for key in fields | checks | {"codeChecks", "syntheticScenario", "cachedThreadIds"}:
                     self.assertNotIn(key, blind)
         self.assertEqual(seen, fields)
+
+    def test_daily_choice_pairs_share_the_window_and_read_cursors(self):
+        daily = {c["id"]: c for c in cases("public", feature="daily")}
+        for positive, negative in (
+            ("daily_fusion_05_mixed_choice", "daily_fusion_06_unrelated"),
+            ("daily_fusion_07_two_follows", "daily_fusion_08_mention_only"),
+        ):
+            with self.subTest(positive=positive):
+                yes, no = daily[positive], daily[negative]
+                for key in ("atUtc", "boardIds", "persona", "expectedActivity", "expectedFollowing"):
+                    self.assertEqual(yes[key], no[key])
+                self.assertNotEqual(yes["syntheticScenario"], no["syntheticScenario"])
+                self.assertEqual(set(yes["requireFusedThreadGroups"][0]), set(yes["requireFusedFloors"]))
+                for cursor in yes["persona"]["reads"]:
+                    self.assertGreater(min(yes["requireFusedFloors"][cursor["tid"]]), cursor["floor"])
+                self.assertEqual(no["maxMultiThreadLeadStories"], 0)
+                self.assertTrue(no["forbidMultiShorts"])
 
     def test_read_intent_packets(self):
         ids = "daily_read_01_sources,recap_read_01_protected,mem_read_01_explicit"

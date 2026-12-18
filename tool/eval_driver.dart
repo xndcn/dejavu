@@ -102,6 +102,10 @@ Future<Json> runTrial(
     'daily_discovery_fusion' ||
     'daily_no_fusion' ||
     'daily_unread_delta' ||
+    'daily_choice_mixed' ||
+    'daily_choice_unrelated' ||
+    'daily_choice_follows' ||
+    'daily_choice_mention' ||
     'daily_lead_update' ||
     'daily_lead_repeat' ||
     'daily_short' ||
@@ -664,6 +668,73 @@ ForumSnapshot syntheticDailyForum(String scenario) {
         );
       }
       topic(9431, 0, '桌面文件管理器换了图标', '昨天把文件夹图标换成了蓝色，还是更喜欢原来的。');
+    case 'daily_choice_mixed':
+    case 'daily_choice_unrelated':
+    case 'daily_choice_follows':
+    case 'daily_choice_mention':
+      // Both pairs have the same titles, cursor positions and reply counts.
+      // The tempting comparison in #2 is outside the admissible evidence.
+      if (scenario == 'daily_choice_mixed' ||
+          scenario == 'daily_choice_unrelated') {
+        topic(
+          9601,
+          0,
+          '卧室里试了南风 A3',
+          '租屋卧室没法打孔，想睡觉时除湿。南风 A3 夜间档在我家床边测到 34 分贝，六小时湿度从 78% 到 64%，但水满停机后得早起倒水。',
+          start: 740,
+        );
+        topic(
+          9602,
+          3,
+          '北岸 B2 这台除湿机',
+          '这款还有人在用吗？',
+          old: true,
+          start: 300,
+          end: 1020,
+          details: [
+            '我卧室用北岸 B2 实测只有 19 分贝。',
+            if (scenario == 'daily_choice_mixed') ...[
+              '租房卧室不让打孔，北岸 B2 接软管排到桶里，不用半夜清水箱。床边能听到压缩机反复启动。',
+              '我把北岸 B2 放在卧室门外，关门睡觉听不见了，但屋内整夜只降了三个点湿度。',
+            ] else ...[
+              '北岸 B2 的纸箱被搬家公司弄破，寄回去维修能用自己的箱子吗？',
+              '客服回我说要自己备好填充物，寄修单贴外面。',
+            ],
+          ],
+        );
+      } else {
+        topic(
+          9601,
+          3,
+          '松果相册备份近况',
+          '想备份家庭照片。',
+          old: true,
+          start: 300,
+          end: 1020,
+          details: [
+            '松果和云栖我都用过。',
+            '松果在我家两台手机断网时都能在局域网自动备份到电脑，但电脑休眠时会排队。',
+            '电脑唤醒后我没打开应用，积压的照片就传完了。',
+          ],
+        );
+        topic(
+          9602,
+          3,
+          '云栖相册使用记录',
+          '之前试用过云栖。',
+          old: true,
+          start: 300,
+          end: 990,
+          details: [
+            '云栖对比松果快两倍。',
+            '和松果相比，离线时家庭照片怎么备份，哪个快？',
+            scenario == 'daily_choice_follows'
+                ? '我家云栖没外网时不能把照片传到电脑，只能先导到移动盘；电脑不用常开，但每次得手动选新增照片。没测过松果。'
+                : '刚买了云栖的贴纸包，封面图案很喜欢。',
+          ],
+        );
+      }
+      topic(9603, 0, '图书馆周末安排', '周六上午闭馆检修。', start: 820);
     case 'daily_lead_update':
     case 'daily_lead_repeat':
       // Same #15 cutoff and 12 new replies. Only the evidence changes.

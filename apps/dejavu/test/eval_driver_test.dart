@@ -1423,6 +1423,39 @@ void main() {
     },
   );
 
+  test('daily fusion requires evidence beyond a comparison question', () async {
+    final spec = {
+      ...discovery,
+      'requireFusedFloors': {
+        '9314': [2],
+      },
+    };
+    for (final (copy, passes) in [
+      ('故障 [T20#1]，补测 [T27#2]。', true),
+      ('故障 [T20#1]，只有帖号 [T27]。', false),
+      ('故障 [T20#1]，未引补测 [T27#1]。', false),
+      ('故障 [T20#1]，伪造 [T27#999]。', false),
+    ]) {
+      final checks = await replay(spec, [
+        catalog,
+        fetchPair,
+        readPair,
+        story(['T20', 'T27'], copy),
+      ]);
+      expect(checks['1.fusedGroup.9301.9314'], passes, reason: copy);
+      expect(checks['1.minMultiThreadLeadStories'], passes, reason: copy);
+      expect(checks['1.exclusiveGroup.9301.9314'], isTrue);
+    }
+    final padded = await replay(spec, [
+      catalog,
+      fetchPair,
+      readPair,
+      story(['T20', 'T27', 'T28'], '主帖 [T20#1]，补测 [T27#2]。'),
+    ]);
+    expect(padded['1.fusedGroup.9301.9314'], isFalse);
+    expect(padded['1.noForcedFusion.9301.9315'], isFalse);
+  });
+
   test('daily checks count distinct cited threads in one cold lead', () async {
     final checks = await replay(discovery, [
       catalog,
@@ -1460,7 +1493,8 @@ void main() {
       );
       expect(checks['1.featuredTid.9314'], isTrue);
       expect(checks['1.minMultiThreadLeadStories'], isFalse);
-      expect(checks['1.maxMultiThreadLeadStories'], isTrue);
+      // A padded source still appears in the published header.
+      expect(checks['1.maxMultiThreadLeadStories'], isFalse);
       expect(checks['1.fusedGroup.9301.9314'], isFalse);
       expect(checks['1.noForcedFusion.9301.9315'], isFalse);
     },

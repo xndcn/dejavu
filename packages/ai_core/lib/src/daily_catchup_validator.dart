@@ -1381,6 +1381,7 @@ ValidatedBriefResult _mapBrief(
 
   // 2. lead_stories (narrative cross-thread brief + takeaway + optional sides + picks)
   final leadStories = <BriefLeadStory>[];
+  final fusedIds = <String>{};
   final rawLeads = map['lead_stories'];
   if (rawLeads is List) {
     for (final (index, item) in rawLeads.indexed) {
@@ -1423,9 +1424,11 @@ ValidatedBriefResult _mapBrief(
           }
         }
       }
-      // Also pick up any [T#] cited directly inside prose if threads array omitted it.
+      // cleanRefs has already downgraded out-of-range floors to bare refs.
+      final grounded = <String>{};
       for (final m in _briefRefRegex.allMatches(prose)) {
         final ref = m[1]!.toUpperCase();
+        if (m[2] != null) grounded.add(ref);
         final meta = threadsByRef[ref];
         if (meta != null && seenLeadT.add(ref)) {
           tRefs.add(ref);
@@ -1488,8 +1491,13 @@ ValidatedBriefResult _mapBrief(
           );
         }
       }
-      if (!preview && picks.isEmpty) {
-        for (final ref in tRefs.take(2)) {
+      // A declared source alone must not hide the reader's follow-up.
+      final fused = tIds.toSet().length > 1 && tRefs.every(grounded.contains);
+      if (fused) fusedIds.addAll(tIds);
+      if (!preview && (picks.isEmpty || fused && picks.length < 2)) {
+        for (final ref in tRefs) {
+          if (picks.length >= 2) break;
+          if (!seenPickRefs.add(ref)) continue;
           final meta = threadsByRef[ref]!;
           final jf = resolveJumpFloor(meta, null, prose);
           picks.add(
@@ -1529,6 +1537,11 @@ ValidatedBriefResult _mapBrief(
       );
       if (leadStories.length >= kBriefMaxLeadStories) break;
     }
+  }
+
+  if (fusedIds.isNotEmpty) {
+    followUpdates.removeWhere((f) => fusedIds.contains(f.threadId));
+    quietFollowRefs.removeWhere((f) => fusedIds.contains(f.threadId));
   }
 
   // OP summaries share the same evidence table in previews and final copy.

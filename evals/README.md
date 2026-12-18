@@ -1,6 +1,6 @@
 # Dejavu AI 评测
 
-在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 55 题、13 个工作流，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)，五题覆盖[书写坞纠错与拟标题](../docs/specs/ai-evals.md#书写坞纠错与拟标题)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
+在仓库根目录运行。CI 只执行 `./tool/check.sh`，无需 Python 或密钥。日常测试先看程序检查及 trace，再看盲审证据。公开集共 59 题、13 个工作流，包含脱敏快照的结构题与纯合成语义题，其中六题覆盖[自主读图](../docs/specs/ai-evals.md#自主读图回归)，五题覆盖[书写坞纠错与拟标题](../docs/specs/ai-evals.md#书写坞纠错与拟标题)。真实快照、私有题、标注及所有实验日志仅保存在仓库外。
 
 ## 安装与验收
 
@@ -72,6 +72,14 @@ python -m dejavu_eval.tasks --suite "$case_dir/case.yaml" --tier private --epoch
 ```
 
 case.yaml 的 snapshotPath 定位本机子快照。移动目录后可改成相对该 YAML 的路径。probe.json 是给 Dart 直接使用的绝对路径版本。只有运行记录里能定位的材料会随包导出，无法回溯缓存中已经被替换的历史版本。
+
+## 跨帖专题回归
+
+[配对题](../docs/specs/ai-evals.md#跨帖选择专题)检验新帖与追更、两篇追更能否围绕相同需求合写，同时排除同类不同问题、只有点名和已读证据的误拼。只跑配对题可使用以下命令。
+
+```sh
+python -m dejavu_eval.tasks --tier public --ids daily_fusion_05_mixed_choice,daily_fusion_06_unrelated,daily_fusion_07_two_follows,daily_fusion_08_mention_only --model gpt-6.1-terra --judge-mode api --judge-model openai/gpt-5.5
+```
 
 ## 增量深读回归
 

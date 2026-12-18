@@ -955,6 +955,58 @@ void main() {
 
   group('validateDailyBriefOutput & validateDreamMemoryOutput', () {
     test(
+      'verified fusion claims both follow slots and fills a missing pick',
+      () {
+        final refs = {
+          for (final i in [1, 2])
+            'T$i': BriefThreadInputMeta(
+              ref: 'T$i',
+              threadId: 't$i',
+              boardId: '2',
+              title: '方案$i',
+              following: true,
+              readCursorFloor: 2,
+              validFloors: {3, 4},
+              postIdByFloor: {3: 'p${i}3', 4: 'p${i}4'},
+            ),
+        };
+        ValidatedBriefResult run(String citation) => validateDailyBriefOutput(
+          threadsByRef: refs,
+          isDelta: true,
+          rawText: jsonEncode({
+            'follow_updates': [
+              {'ref': 'T1', 'update': '省力 [T1#3]', 'jump_floor': 3},
+            ],
+            'quiet_follows': ['T2'],
+            'lead_stories': [
+              {
+                'threads': ['T1', 'T2'],
+                'headline': '取舍',
+                'prose': '一款省力 [T1#3]，另一款可离线 $citation。',
+                'picks': [
+                  {'ref': 'T1', 'label': '省力', 'jump_floor': 3},
+                ],
+              },
+            ],
+          }),
+        );
+        final good = run('[T2#4]');
+        expect(good.droppedClaims, 0);
+        expect(good.brief!.followUpdates, isEmpty);
+        expect(good.brief!.quietFollowRefs, isEmpty);
+        expect(good.brief!.leadStories.single.picks.map((p) => p.jumpPostId), [
+          'p13',
+          'p24',
+        ]);
+        for (final citation in ['[T2]', '[T2#2]', '']) {
+          final partial = run(citation).brief!;
+          expect(partial.followUpdates.single.ref, 'T1');
+          expect(partial.quietFollowRefs.single.ref, 'T2');
+        }
+      },
+    );
+
+    test(
       'multi-thread leads retain cited cold floors and scope picks to the story',
       () {
         final refs = {
