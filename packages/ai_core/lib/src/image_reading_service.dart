@@ -12,6 +12,7 @@ import 'prompt_registry.dart';
 import 'stores.dart';
 
 part 'image_ocr.dart';
+part 'image_inspection_session.dart';
 
 /// Only the host and the VFS can construct targets. Tool input never supplies a URL.
 final class AiImageTarget {
@@ -179,9 +180,6 @@ final class ImageReadingService {
         detail: '主模型解析中 · ${attachments.length} 张',
       ),
     );
-    final prompt = await request.prompts.resolve(
-      AiPromptKey.imageReadingPrompt,
-    );
     final ocr = switch (loader) {
       AiImageOcr host when host.ocrEnabled => _OcrInspection(
         host,
@@ -191,60 +189,21 @@ final class ImageReadingService {
       ),
       _ => null,
     };
-    var raw = '';
-    Map<String, dynamic>? json;
-    Future<void> ask(
-      String rules,
-      String stage, {
-      bool includeEvidence = false,
-    }) async {
-      cancelToken.check();
-      final evidence = includeEvidence ? ocr! : null;
-      Future<({String text, LlmUsage usage})> send(LlmCancelToken token) =>
-          request.stream(
-            siteId,
-            AiFeature.imageReading,
-            [
-              LlmMessage.system('${prompt.text}$rules'),
-              LlmMessage.user(
-                '图片顺序：${targets.map((t) => t.ref).join('、')}\n$scope$question\n'
-                '${evidence?.evidence ?? ""}\n只输出 JSON。',
-              ),
-            ],
-            images: [...attachments, ...?evidence?.crops.values],
-            responseFormat: const LlmResponseFormat.jsonObject(),
-            streaming: false,
-            cancelToken: token,
-            beforeDispatch: evidence?.checkAccess,
-            stageLabel: stage,
-            runTraceController: trace,
-          );
-      final response =
-          await (evidence?.withEvidence(send) ?? send(cancelToken));
-      cancelToken.check();
-      raw = response.text.trim();
-      json = _decode(raw);
-    }
-
-    await ask(ocr == null ? '' : imageOcrReadRules, 'AI 读图');
-    final read = json?['read_image_text'];
-    if (ocr != null && read is List && read.isNotEmpty) {
-      await ocr.read(read);
-      await ask(
-        ocr.pages.isEmpty ? imageOcrFinishRules : imageOcrZoomRules,
-        '核对端侧文字',
-        includeEvidence: true,
-      );
-      final zoom = json?['zoom_lines'];
-      if (ocr.pages.isNotEmpty && zoom is List && zoom.isNotEmpty) {
-        await ocr.zoom(zoom);
-        await ask(imageOcrFinishRules, '核对原图局部', includeEvidence: true);
-      }
-    }
+    final raw = await _ImageInspectionSession(request, ocr).run(
+      siteId: siteId,
+      question:
+          '图片顺序：${targets.map((t) => t.ref).join('、')}\n$scope$question\n最终答案只输出 JSON。',
+      attachments: attachments,
+      cancelToken: cancelToken,
+      trace: trace,
+    );
+    final json = _decode(raw);
     // An invalid or repeated request is not a reading, even if a provider
     // also supplied a partial draft. Never publish its tool text or edits.
     if ((json == null && (raw.startsWith('{') || raw.startsWith('```json'))) ||
+        json?.containsKey(kInspectImageDetailToolName) == true ||
         json?.containsKey('read_image_text') == true ||
+        json?.containsKey('view_image') == true ||
         json?.containsKey('zoom_lines') == true) {
       throw const LlmOtherException('读图结果不完整，请重试。');
     }
@@ -275,14 +234,24 @@ final class ImageReadingService {
                 .toList()
           : const <Map<String, dynamic>>[];
       final entry = matches.firstOrNull;
-      // Never associate an unlabelled multi-image answer with a specific image.
-      if (entry == null && requested.length > 1) continue;
+      // Preparation and attribution are separate. A missing or ambiguous
+      // reading cannot become a citation or poison the complete-result cache.
+      if (matches.length > 1 ||
+          (entry == null &&
+              (requested.length > 1 ||
+                  entries is List && entries.isNotEmpty))) {
+        failures.add('${target.ref} 图注缺失或图号不匹配');
+        continue;
+      }
       final summary = _clip(
         entry?['summary'] ?? (requested.length == 1 ? answer : ''),
         160,
       );
       final excerpt = _clip(entry?['ocr'], 3000);
-      if (summary.isEmpty && excerpt.isEmpty) continue;
+      if (summary.isEmpty && excerpt.isEmpty) {
+        failures.add('${target.ref} 图注为空');
+        continue;
+      }
       final label = _clip(entry?['short_label'], 18);
       final old = await store.loadByKey(siteId, target.key);
       final high = detail == LlmImageDetail.high;

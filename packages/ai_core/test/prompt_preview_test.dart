@@ -4,6 +4,67 @@ import 'package:test/test.dart';
 
 void main() {
   test(
+    'view_image delegates only; both local phases share one stable tool',
+    () async {
+      const registry = PromptRegistry();
+      final outer = (await registry.resolveToolSpec(
+        AiPromptKey.toolViewImage,
+      ))!;
+      expect(
+        (outer.schema['properties']! as Map<String, Object?>).keys,
+        unorderedEquals(['images', 'question', 'detail']),
+      );
+      final inner = (await registry.resolveToolSpec(
+        AiPromptKey.toolInspectImageDetail,
+      ))!;
+      for (final phase in [ImageReadingPhase.read, ImageReadingPhase.zoom]) {
+        final preview = composeFullSystemPromptPreview(
+          registry: registry,
+          scenarioKey: AiPromptKey.imageReadingPrompt,
+          imagePhase: phase,
+        );
+        expect(preview.tools.single.name, 'inspect_image_detail');
+        expect(preview.systemPrompt, contains('inspect_image_detail'));
+        expect(preview.systemPrompt, isNot(contains('read_image_text')));
+        expect(preview.tools.single.description, contains('原图裁片'));
+        expect(preview.tools.single.schema, inner.schema);
+        expect(
+          preview.includedPromptKeys,
+          isNot(contains(AiPromptKey.toolViewImage)),
+        );
+      }
+    },
+  );
+  test(
+    'vision previews expose only the current operation with workshop overrides',
+    () {
+      for (final phase in ImageReadingPhase.values) {
+        final result = composeFullSystemPromptPreview(
+          registry: const PromptRegistry(),
+          scenarioKey: AiPromptKey.imageReadingPrompt,
+          imagePhase: phase,
+          // Persisted workshop keys predate the wire-level rename.
+          overrides: const {
+            AiPromptKey('toolReadImageText'): PromptOverride(
+              AiPromptKey('toolReadImageText'),
+              '测试工具说明',
+            ),
+          },
+        );
+        expect(result.tools.map((t) => t.name), [
+          if (phase.toolName != null) phase.toolName,
+        ]);
+        if (result.tools.isNotEmpty) {
+          expect(result.tools.single.description, startsWith('测试工具说明'));
+          expect(result.tools.single.schema['additionalProperties'], false);
+        }
+        expect(result.systemPrompt, endsWith(phase.rules));
+        expect(result.systemPrompt, isNot(contains('{"inspect_image_detail"')));
+      }
+    },
+  );
+
+  test(
     'forum_sync advertises optional search mode, rolling window and PID lookup',
     () async {
       final spec = await const PromptRegistry().resolveToolSpec(
@@ -141,7 +202,7 @@ void main() {
     'daily catchup prompts register keys, omit empty memory noise, and tail-mount scenario-sliced <reader_memory>',
     () async {
       const registry = PromptRegistry();
-      expect(registry.definitions.length, 37);
+      expect(registry.definitions.length, 38);
       expect(registry.forKey(AiPromptKey.dailyCatchupBrief), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupTriage), isNotNull);
       expect(registry.forKey(AiPromptKey.dailyCatchupCard), isNotNull);

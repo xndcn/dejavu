@@ -326,19 +326,34 @@ void main() {
       expect(page!.lines, ['2340', '例']);
       expect(calls, 1);
       expect(progress, [0, .6, null]);
-      final image = (await loader.zoomLines(_target, page, 1, 1, token))!;
+      final images = (await loader.viewRegions(_target, page, [
+        (start: 1, end: 1),
+        (start: 2, end: 2),
+      ], token))!;
+      expect(images, hasLength(2));
+      expect(images.last.width, 48);
+      final image = images.first;
       final crop = im.decodeJpg(base64Decode(image.base64Data))!;
       expect(crop.width, 108);
       expect(crop.height, 48);
       expect(crop.exif.isEmpty, isTrue);
-      expect(await loader.zoomLines(_target, page, 0, 2, token), isNull);
-      expect(await loader.zoomLines(_target, page, 1, 3, token), isNull);
+      expect(
+        await loader.viewRegions(_target, page, [(start: 0, end: 2)], token),
+        isNull,
+      );
+      expect(
+        await loader.viewRegions(_target, page, [(start: 1, end: 3)], token),
+        isNull,
+      );
       await loader.correctText(_target, page, {1: '340'}, token);
       expect(status.value.document!.text, '340\n例');
       expect(status.value.document!.originalText, '2340\n例');
       await loader.correctText(_target, page, {1: '999'}, token);
       expect(status.value.document!.text, '340\n例');
-      expect(await loader.zoomLines(_target, page, 1, 1, token), isNull);
+      expect(
+        await loader.viewRegions(_target, page, [(start: 1, end: 1)], token),
+        isNull,
+      );
       expect(fixture.http.requests, hasLength(1));
       final after = create();
       final saved = (await after.recognize(_url, original))!;
@@ -393,7 +408,10 @@ void main() {
       final page = (await loader.readText(_target, token))!;
       expect(page.lines, ['2340', '例']);
       await original.file.writeAsBytes(replacement);
-      expect(await loader.zoomLines(_target, page, 1, 1, token), isNull);
+      expect(
+        await loader.viewRegions(_target, page, [(start: 1, end: 1)], token),
+        isNull,
+      );
       await loader.correctText(_target, page, {1: '340'}, token);
       expect(s.watch(_url).value.document!.corrected, isFalse);
       final refreshed = (await loader.readText(_target, token))!;

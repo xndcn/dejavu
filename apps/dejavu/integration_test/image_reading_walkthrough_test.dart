@@ -11,6 +11,10 @@ import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/ocr/models.dart';
+import 'package:dejavu/core/ocr_service.dart';
+import 'package:dejavu/features/settings/prompt_workshop.dart';
+import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/reader/image_reading_widgets.dart';
@@ -28,6 +32,18 @@ import 'package:forum_store/forum_store.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+const _nativeOcr = bool.fromEnvironment('IMAGE_WALK_NATIVE_OCR');
+const _candidate = 'MODEL    AX9O00';
+const _corrected = 'MODEL    AX9000';
+
+// Keep the same deliberate OCR error across platforms. The bridge, cropping,
+// provider, task orchestration, correction and SQLite store are real.
+class _Installed extends OcrModelStore {
+  _Installed(super.root);
+  @override
+  Future<bool> verified(OcrModel model) async => model == OcrModel.tiny;
+}
 
 const _cross = bool.fromEnvironment('IMAGE_WALK_CROSS_THREAD');
 const _remoteUrl = 'https://192.0.2.1/remote.png';
@@ -241,6 +257,8 @@ Future<List<int>> _plate(bool dark) async {
 class _Model {
   int calls = 0;
   int turns = 0;
+  final rounds = <Map<String, dynamic>>[];
+  final release = List.generate(3, (_) => Completer<void>());
   final batches = <int>[];
   bool partial = false;
   bool focused = false;
@@ -270,7 +288,12 @@ class _Model {
                   .length ==
               1 &&
           raw.contains('不可信');
-      await gate.future;
+      if (_nativeOcr) {
+        rounds.add(body);
+        await release[calls - 1].future;
+      } else {
+        await gate.future;
+      }
       final ref = raw.contains('#1·2') && !raw.contains('图片顺序：#1·1')
           ? '#1·2'
           : '#1·1';
@@ -281,7 +304,11 @@ class _Model {
             'ref': ref,
             'short_label': '路由器背面铭牌与产品序列号',
             'summary': '标签上印有型号 AX9000，下方是一行条形码。',
-            'ocr': 'MODEL    AX9000',
+            'ocr': _corrected,
+            if (_nativeOcr)
+              'corrections': [
+                {'line': 1, 'before': _candidate, 'after': _corrected},
+              ],
           },
           if (_cross && batches.last == 2)
             {'ref': 'T2#101·1', 'short_label': '另一张铭牌', 'summary': '铭牌下方有条形码。'},
@@ -295,8 +322,34 @@ class _Model {
           'choices': [
             {
               'index': 0,
-              'message': {'role': 'assistant', 'content': reading},
-              'finish_reason': 'stop',
+              if (_nativeOcr && calls <= 2) ...{
+                'message': {
+                  'role': 'assistant',
+                  'tool_calls': [
+                    {
+                      'type': 'function',
+                      'id': 'ocr_$calls',
+                      'function': {
+                        'name': 'inspect_image_detail',
+                        'arguments': jsonEncode({
+                          'requests': [
+                            {
+                              'ref': ref,
+                              'ranges': [
+                                if (calls == 2) {'start': 1, 'count': 1},
+                              ],
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                },
+                'finish_reason': 'tool_calls',
+              } else ...{
+                'message': {'role': 'assistant', 'content': reading},
+                'finish_reason': 'stop',
+              },
             },
           ],
           'usage': usage,
@@ -400,7 +453,9 @@ void main() {
     final out = Directory(
       Platform.isAndroid
           // Reinstalls cannot overwrite files owned by a prior Android UID.
-          ? '/sdcard/Download/dejavu_image_walk/run-${DateTime.now().millisecondsSinceEpoch}'
+          ? _nativeOcr
+                ? '${Directory.systemTemp.path}/ocr_shots'
+                : '/sdcard/Download/dejavu_image_walk/run-${DateTime.now().millisecondsSinceEpoch}'
           : const String.fromEnvironment(
               'IMAGE_WALK_OUT',
               defaultValue: '/tmp/dejavu_image_walk',
@@ -457,6 +512,7 @@ void main() {
       'llmModel': 'studio',
       'llmApiMode': 'chatCompletions',
       'aiEnabled': true,
+      if (_nativeOcr) 'ocr.choice': 'on:tiny',
       'dejavu.ai.notif_permission_requested': true,
       'resumeReadingPosition': false,
     });
@@ -516,6 +572,32 @@ void main() {
       ProviderScope(
         overrides: [
           appDependenciesProvider.overrideWithValue(deps),
+          if (_nativeOcr)
+            ocrServiceProvider.overrideWith((ref) {
+              final service = OcrService(
+                prefs,
+                tmp,
+                models: _Installed(tmp),
+                archive: LocalImageTextStore(db, '4d4y'),
+                runner: (dir, model, bytes, avif, progress, token) async =>
+                    OcrDocument(
+                      width: 600,
+                      height: 420,
+                      lines: [
+                        OcrLine(
+                          original: _candidate,
+                          rect: const Rect.fromLTWH(56, 125, 300, 40),
+                          edges: List.generate(
+                            _candidate.length + 1,
+                            (i) => 56.0 + i * 20,
+                          ),
+                        ),
+                      ],
+                    ),
+              );
+              ref.onDispose(service.dispose);
+              return service;
+            }),
           appSettingsProvider.overrideWith(() {
             return AppSettingsController(
               prefs: prefs,
@@ -546,6 +628,97 @@ void main() {
     await settle(650);
     await snap('01-reader');
     expect(find.byType(PlateLabel), findsNothing);
+    Future<void> finish() async {
+      expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settle();
+      scheduler.close();
+      deps.disposeImages();
+      await db.close();
+      await tmp.delete(recursive: true);
+    }
+
+    if (_nativeOcr) {
+      await tap(tiles.first);
+      await waitFor(() => find.text('文字').evaluate().isNotEmpty, 'ocr');
+      await tap(find.text('文字'));
+      await waitFor(
+        () => find.text(_candidate).evaluate().isNotEmpty,
+        'recognized',
+      );
+      await snap('02-original');
+      await tap(find.text('✦ AI 读图'));
+      for (var i = 0; i < 3; i++) {
+        await waitFor(() => model.rounds.length > i, 'tool-$i');
+        final body = model.rounds[i];
+        final messages = (body['messages'] as List)
+            .cast<Map<String, dynamic>>();
+        if (i < 2) {
+          expect(body['parallel_tool_calls'], isFalse);
+          expect(
+            (body['tools'] as List).single['function']['name'],
+            'inspect_image_detail',
+          );
+        } else {
+          expect(body.containsKey('tools'), isFalse);
+        }
+        expect(
+          messages
+              .where((m) => m['role'] == 'tool')
+              .map((m) => m['tool_call_id']),
+          [for (var n = 1; n <= i; n++) 'ocr_$n'],
+        );
+        expect(jsonEncode(messages).contains(_candidate), i > 0);
+        expect(model.batches.last, i == 2 ? 2 : 1);
+        expect(find.byKey(const Key('gallery_vision_stage')), findsOneWidget);
+        await snap('0${i + 3}-stage');
+        model.release[i].complete();
+      }
+      await waitFor(() => find.text('✦ 图注 ▴').evaluate().isNotEmpty, 'caption');
+      await snap('06-caption');
+      await tap(find.text('文字'));
+      await waitFor(
+        () => find.text(_corrected).evaluate().isNotEmpty,
+        'corrected',
+      );
+      await snap('07-corrected');
+      await tap(find.text('看原文'));
+      expect(find.text(_candidate), findsOneWidget);
+      expect(
+        (await store.loadForThread('4d4y', '90001')).single.source,
+        'manual',
+      );
+      final workshop = PromptWorkshop(
+        definitions: container.read(boardIntelligenceProvider).availablePrompts,
+        store: container.read(promptOverrideStoreProvider),
+        onSaved: () {},
+      );
+      unawaited(
+        Navigator.of(tester.element(find.byType(ImageGalleryPage))).push<void>(
+          MaterialPageRoute(
+            builder: (_) => EditorialSettingsSubpageScaffold(
+              title: 'AI 提示词工坊',
+              kicker: '高级选项',
+              child: workshop,
+            ),
+          ),
+        ),
+      );
+      await settle(600);
+      await tester.enterText(
+        find.byKey(const Key('prompt_workshop_search')),
+        'inspect_image_detail',
+      );
+      await settle();
+      await tap(find.text('读图工具 · inspect_image_detail（查验图片细节）'));
+      await tap(find.text('查看全量拼装'));
+      await tap(find.byKey(const Key('preview_vision_zoom')));
+      await snap('08-workshop');
+      expect(find.textContaining('### inspect_image_detail'), findsWidgets);
+      await finish();
+      return;
+    }
     if (Platform.isAndroid) {
       await tester.longPress(tiles.first);
     } else {
@@ -697,13 +870,6 @@ void main() {
     expect(tiles, findsNWidgets(2));
     expect(model.focused, isTrue);
     expect(model.visionIsolated, isTrue);
-    expect(container.read(aiTaskOrchestratorProvider).activeCount, 0);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await settle();
-    scheduler.close();
-    deps.disposeImages();
-    await db.close();
-    await tmp.delete(recursive: true);
+    await finish();
   });
 }

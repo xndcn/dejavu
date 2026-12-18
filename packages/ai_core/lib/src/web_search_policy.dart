@@ -333,6 +333,7 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
   Map<AiPromptKey, PromptOverride> overrides =
       const <AiPromptKey, PromptOverride>{},
   FullPromptPreviewWebMode webMode = FullPromptPreviewWebMode.clientWeb,
+  ImageReadingPhase imagePhase = ImageReadingPhase.plain,
   Map<String, String> variables = const <String, String>{},
   bool includeTradeExtension = true,
   String? vfsGuideManifest,
@@ -403,8 +404,29 @@ FullSystemPromptPreview composeFullSystemPromptPreview({
 
   // Standalone non-agent prompts (followup refresh / floor explain) do not wrap
   // with buildAgentToolSystemPrompt.
-  if (scenarioKey == AiPromptKey.imageReadingPrompt ||
-      scenarioKey == AiPromptKey.threadQaFollowups ||
+  if (scenarioKey == AiPromptKey.imageReadingPrompt) {
+    final key = imagePhase.key;
+    final tool = key == null ? null : registry.forKey(key);
+    final spec = tool == null
+        ? null
+        : registry.assembleToolSpec(tool, overrides[key]);
+    if (tool != null) included.add(tool.key);
+    return FullSystemPromptPreview(
+      scenarioKey: scenarioKey,
+      scenarioTitle: def.title,
+      systemPrompt: base + imagePhase.rules,
+      includedPromptKeys: included,
+      tools: [
+        if (spec != null)
+          (
+            name: imagePhase.toolName!,
+            description: spec.description,
+            schema: spec.schema,
+          ),
+      ],
+    );
+  }
+  if (scenarioKey == AiPromptKey.threadQaFollowups ||
       scenarioKey == AiPromptKey.composerProofread ||
       scenarioKey == AiPromptKey.composerSuggestTitles ||
       scenarioKey == AiPromptKey.composerCustomAssist ||

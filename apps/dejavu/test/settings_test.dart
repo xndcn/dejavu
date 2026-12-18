@@ -1278,7 +1278,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('置顶 1 条'), findsOneWidget);
 
-      final workshop = find.text('提示词工坊 · 已自定义 0/37 项');
+      final workshop = find.text('提示词工坊 · 已自定义 0/38 项');
       await tester.ensureVisible(workshop);
       await tester.pumpAndSettle();
       await tester.tap(workshop);
@@ -3504,7 +3504,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final openWorkshop = find.text('提示词工坊 · 已自定义 0/37 项');
+      final openWorkshop = find.text('提示词工坊 · 已自定义 0/38 项');
       await tester.ensureVisible(openWorkshop);
       await tester.tap(openWorkshop);
       await tester.pumpAndSettle();
@@ -3582,7 +3582,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Back'));
       await tester.pumpAndSettle();
-      expect(find.text('提示词工坊 · 已自定义 1/37 项'), findsOneWidget);
+      expect(find.text('提示词工坊 · 已自定义 1/38 项'), findsOneWidget);
 
       // 2. Desktop Expanded 1280x820 walkthrough on XuanQi dark theme + trade extension toggle
       tester.platformDispatcher.clearTextScaleFactorTestValue();
@@ -3614,7 +3614,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/37 项');
+      final desktopWorkshop = find.text('提示词工坊 · 已自定义 1/38 项');
       await tester.ensureVisible(desktopWorkshop);
       await tester.pumpAndSettle();
       await tester.tap(desktopWorkshop);
@@ -3630,12 +3630,12 @@ void main() {
         findsOneWidget,
       );
 
-      // Disable trade extension live -> count drops from 37 to 36 cleanly
+      // Disable trade extension live -> count drops from 38 to 37 cleanly
       await container
           .read(appSettingsProvider.notifier)
           .setTradeExtensionEnabled(false);
       await tester.pumpAndSettle();
-      expect(find.text('已自定义 1/36 项'), findsOneWidget);
+      expect(find.text('已自定义 1/37 项'), findsOneWidget);
       expect(tester.takeException(), isNull);
       // Verify full assembled system prompt overview sheet (scenarios + web modes + tool schemas)
       final fullPreviewBtn = find.byKey(
@@ -4772,7 +4772,7 @@ void main() {
       );
 
       // Open inline desktop PromptWorkshop and verify full-assembly preview slices
-      await tester.tap(find.text('提示词工坊 · 已自定义 0/36 项'));
+      await tester.tap(find.text('提示词工坊 · 已自定义 0/37 项'));
       await tester.pumpAndSettle();
       final fullBtn = find.text('查看全量拼装');
       await tester.ensureVisible(fullBtn);

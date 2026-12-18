@@ -285,6 +285,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
   List<AiPromptDefinition> get _fullPreviewScenarios => widget.definitions
       .where(
         (d) =>
+            d.key == AiPromptKey.imageReadingPrompt ||
             d.category == AiPromptCategory.threadStudio ||
             d.category == AiPromptCategory.intelligence,
       )
@@ -300,6 +301,9 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
     final scenarios = _fullPreviewScenarios;
     if (scenarios.any((d) => d.key == _definition.key)) {
       return _definition.key;
+    }
+    if (_definition.key == AiPromptKey.toolInspectImageDetail) {
+      return AiPromptKey.imageReadingPrompt;
     }
     if (_definition.key == AiPromptKey.agentWebEditionPolicy) {
       return AiPromptKey.forumGlobalQa;
@@ -346,7 +350,10 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
         : _definition.key == AiPromptKey.agentOfflineCitationHint
         ? FullPromptPreviewWebMode.offline
         : FullPromptPreviewWebMode.clientWeb;
-    var showTools = _definition.isToolSchema;
+    var imagePhase = ImageReadingPhase.read;
+    var showTools =
+        _definition.isToolSchema ||
+        selectedScenario == AiPromptKey.imageReadingPrompt;
     var showDefault = false;
     var copied = false;
 
@@ -355,7 +362,10 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
       if (includeTools && result.tools.isNotEmpty) {
         const encoder = JsonEncoder.withIndent('  ');
         buf.writeln('\n\n==============================');
-        buf.writeln('附加 Agent 工具清单（${result.tools.length} 个）');
+        final label = result.scenarioKey == AiPromptKey.imageReadingPrompt
+            ? '读图'
+            : 'Agent';
+        buf.writeln('附加 $label 工具清单（${result.tools.length} 个）');
         buf.writeln('==============================');
         for (final t in result.tools) {
           buf.writeln('\n### ${t.name}');
@@ -372,11 +382,13 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
         desktopMaxWidth: 680,
         builder: (ctx, isDialog) => StatefulBuilder(
           builder: (ctx, setSheetState) {
+            final vision = selectedScenario == AiPromptKey.imageReadingPrompt;
             final current = composeFullSystemPromptPreview(
               registry: registry,
               scenarioKey: selectedScenario,
               overrides: effectiveOverrides,
               webMode: webMode,
+              imagePhase: imagePhase,
               variables: sampleVars,
               readerMemory: widget.readerMemory,
             );
@@ -384,6 +396,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
               registry: registry,
               scenarioKey: selectedScenario,
               webMode: webMode,
+              imagePhase: imagePhase,
               variables: sampleVars,
               readerMemory: widget.readerMemory,
             );
@@ -396,7 +409,7 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
             return EditorialSheetContainer(
               title: '全量系统提示词总览',
               subtitle:
-                  '${current.scenarioTitle} · ${webMode.label} · 约 $shownTokens Token',
+                  '${current.scenarioTitle} · ${vision ? imagePhase.label : webMode.label} · 约 $shownTokens Token',
               isDialog: isDialog,
               trailing: IconButton(
                 tooltip: copied ? '已复制完整系统提示词' : '复制完整系统提示词',
@@ -432,30 +445,51 @@ class _PromptWorkshopState extends State<PromptWorkshop> {
                                   : EditorialButtonVariant.subtle,
                               onPressed: () => setSheetState(() {
                                 selectedScenario = s.key;
+                                if (s.key == AiPromptKey.imageReadingPrompt) {
+                                  showTools = true;
+                                }
                                 copied = false;
                               }),
                             ),
                         ],
                       ),
                       const SizedBox(height: 10),
-                      Text('运行模式', style: type.microCaps),
+                      Text(
+                        vision ? '读图阶段 · 按需查验图片细节' : '运行模式',
+                        style: type.microCaps,
+                      ),
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: <Widget>[
-                          for (final mode in FullPromptPreviewWebMode.values)
-                            EditorialButton(
-                              label: mode.label,
-                              compact: true,
-                              variant: mode == webMode
-                                  ? EditorialButtonVariant.ai
-                                  : EditorialButtonVariant.subtle,
-                              onPressed: () => setSheetState(() {
-                                webMode = mode;
-                                copied = false;
-                              }),
-                            ),
+                          if (vision)
+                            for (final phase in ImageReadingPhase.values)
+                              EditorialButton(
+                                key: ValueKey('preview_vision_${phase.name}'),
+                                label: phase.label,
+                                compact: true,
+                                variant: phase == imagePhase
+                                    ? EditorialButtonVariant.ai
+                                    : EditorialButtonVariant.subtle,
+                                onPressed: () => setSheetState(() {
+                                  imagePhase = phase;
+                                  copied = false;
+                                }),
+                              )
+                          else
+                            for (final mode in FullPromptPreviewWebMode.values)
+                              EditorialButton(
+                                label: mode.label,
+                                compact: true,
+                                variant: mode == webMode
+                                    ? EditorialButtonVariant.ai
+                                    : EditorialButtonVariant.subtle,
+                                onPressed: () => setSheetState(() {
+                                  webMode = mode;
+                                  copied = false;
+                                }),
+                              ),
                         ],
                       ),
                       const SizedBox(height: 10),

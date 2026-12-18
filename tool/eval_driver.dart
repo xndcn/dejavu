@@ -904,7 +904,28 @@ final class _Wire extends http.BaseClient {
       final format = fields(
         data['response_format'] ?? fields(data['text'])['format'],
       );
+      // Identify vision by actual image input, not the tool name.
+      final parts = data['input'] ?? data['messages'];
+      final vision =
+          parts is List<Object?> &&
+          parts.any((item) {
+            if (item is! Map<String, dynamic>) return false;
+            final content = item['content'];
+            return content is List<Object?> &&
+                content.any(
+                  (c) =>
+                      c is Map<String, dynamic> &&
+                      const {'input_image', 'image_url'}.contains(c['type']),
+                );
+          });
+      final toolNames = <String>[
+        for (final raw in (data['tools'] as List? ?? const []))
+          if ((fields(raw)['name'] ?? fields(fields(raw)['function'])['name'])
+              case final String name)
+            name,
+      ];
       events.add({
+        if (vision && toolNames.isNotEmpty) 'visionFunctions': toolNames,
         'format': format['type'],
         'schema': format['name'] ?? fields(format['json_schema'])['name'],
         'reasoning':

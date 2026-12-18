@@ -99,11 +99,10 @@ final class AiImageLoaderBridge implements AiImageLoader, AiImageOcr {
   }
 
   @override
-  Future<LlmImageAttachment?> zoomLines(
+  Future<List<LlmImageAttachment>?> viewRegions(
     AiImageTarget target,
     AiOcrPage page,
-    int start,
-    int end,
+    List<AiOcrRange> ranges,
     LlmCancelToken token,
   ) async {
     token.check();
@@ -112,15 +111,20 @@ final class AiImageLoaderBridge implements AiImageLoader, AiImageOcr {
     final original = store.cached(url);
     if (doc == null ||
         original == null ||
-        start < 1 ||
-        end < start ||
-        end > doc.lines.length ||
-        end - start >= 4) {
+        ranges.isEmpty ||
+        ranges.length > 4 ||
+        ranges.any(
+          (r) =>
+              r.start < 1 ||
+              r.end < r.start ||
+              r.end > doc.lines.length ||
+              r.end - r.start >= 4,
+        )) {
       return null;
     }
-    final image = await _crop(original, doc, page.revision, start, end);
+    final images = await _cropRegions(original, doc, page.revision, ranges);
     token.check();
-    return ocr?.snapshot(url, page.revision) == doc ? image : null;
+    return ocr?.snapshot(url, page.revision) == doc ? images : null;
   }
 
   @override
@@ -148,18 +152,21 @@ Future<bool> _matches(CachedForumImage file, String revision) =>
       return revision.startsWith('$digest:');
     });
 
-Future<LlmImageAttachment?> _crop(
+Future<List<LlmImageAttachment>?> _cropRegions(
   CachedForumImage file,
   OcrDocument doc,
   String revision,
-  int start,
-  int end,
+  List<AiOcrRange> ranges,
 ) => Isolate.run(() {
   final bytes = file.file.readAsBytesSync();
   if (!revision.startsWith('${sha256.convert(bytes)}:')) return null;
   final image = decodePixels(bytes, file.info.mimeExt == 'avif');
   if (doc.width != image.width || doc.height != image.height) return null;
-  final lines = doc.lines.sublist(start - 1, end);
+  return [for (final r in ranges) _crop(image, doc, r)];
+});
+
+LlmImageAttachment _crop(im.Image image, OcrDocument doc, AiOcrRange range) {
+  final lines = doc.lines.sublist(range.start - 1, range.end);
   final bounds = lines
       .map((l) => l.rect)
       .reduce((a, b) => a.expandToInclude(b));
@@ -174,7 +181,7 @@ Future<LlmImageAttachment?> _crop(
     height: math.min(image.height, bounds.bottom.ceil() + pad) - y,
   );
   return _prepare(crop, LlmImageDetail.high, quality: 95);
-});
+}
 
 /// Reconstruct from pixels only. No EXIF, ICC, comment or thumbnail is copied.
 Future<LlmImageAttachment> prepareImageAttachment(

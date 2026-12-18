@@ -57,11 +57,11 @@ Future<String> _mockChat(driver.Json Function() next) async {
   return 'http://127.0.0.1:${server.port}/v1';
 }
 
-driver.Json _tool(String name, driver.Json args) => {
+driver.Json _tool(String name, driver.Json args, {String? callId}) => {
   'tool_calls': [
     {
       'index': 0,
-      'id': 'call_$name',
+      'id': callId ?? 'call_$name',
       'type': 'function',
       'function': {'name': name, 'arguments': jsonEncode(args)},
     },
@@ -1038,14 +1038,71 @@ void main() {
     },
   );
 
+  test(
+    'OCR grader rejects a correct direct answer without native calls',
+    () async {
+      final checks = await replay(
+        {
+          ...pure,
+          'ocrEnabled': true,
+          'requireVisionSteps': ['text'],
+        },
+        [
+          inspect(['#1·1']),
+          reading,
+          answer,
+        ],
+      );
+      expect(checks['1.nativeOcrTools'], isFalse);
+      expect(checks['1.ocrRead'], isFalse);
+    },
+  );
+
+  test(
+    'OCR grader rejects the retired tool even with valid detail arguments',
+    () async {
+      final checks = await replay(
+        {
+          ...pure,
+          'ocrEnabled': true,
+          'requireVisionSteps': ['text'],
+        },
+        [
+          inspect(['#1·1']),
+          _tool('read_image_text', {
+            'requests': [
+              {'ref': '#1·1', 'ranges': <Object>[]},
+            ],
+          }),
+          answer,
+        ],
+      );
+      expect(checks['1.nativeOcrTools'], isFalse);
+      expect(checks['1.ocrRead'], isFalse);
+    },
+  );
+
   test('OCR grader requires an accepted pixel-grounded correction', () async {
     for (final valid in [true, false]) {
       final checks = await replay(
-        {...pure, 'ocrEnabled': true},
+        {
+          ...pure,
+          'ocrEnabled': true,
+          'requireVisionSteps': ['text', 'regions'],
+        },
         [
           inspect(['#1·1']),
-          {'content': '{"read_image_text":["#1·1"]}'},
-          {'content': '{"zoom_lines":[{"ref":"#1·1","start":2,"end":2}]}'},
+          for (final zoom in [false, true])
+            _tool('inspect_image_detail', {
+              'requests': [
+                {
+                  'ref': '#1·1',
+                  'ranges': [
+                    if (zoom) {'start': 2, 'count': 1},
+                  ],
+                },
+              ],
+            }, callId: 'call_ocr_$zoom'),
           {
             'content': jsonEncode({
               'finding': 'E702，磁盘只读',
@@ -1067,6 +1124,7 @@ void main() {
           answer,
         ],
       );
+      expect(checks['1.nativeOcrTools'], isTrue, reason: checks.toString());
       expect(checks['1.ocrRead'], isTrue);
       expect(checks['1.ocrZoom'], isTrue);
       expect(checks['1.ocrCorrection'], valid);

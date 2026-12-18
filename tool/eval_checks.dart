@@ -456,9 +456,16 @@ extension _Checks on _Trial {
     }
     if (kind == 'daily') gradeDailyStories(args, _structuredBody(output));
     if (args['requireViewImage'] == true || args['minViewImages'] != null) {
-      final okCalls = spans.where(
-        (s) => s.name == 'view_image' && s.status == 'ok',
-      );
+      final okCalls = spans.where((s) {
+        if (s.name != 'view_image' || s.status != 'ok') return false;
+        try {
+          final input = jsonDecode(s.inputJson ?? '{}');
+          return input is Map<String, dynamic> &&
+              input['images'] is List<Object?>;
+        } on FormatException {
+          return false;
+        }
+      });
       check('viewImageTriggered', okCalls.isNotEmpty);
       if (args['minViewImages'] case final int minImgs) {
         final inspectedRefs = <String>{};
@@ -482,6 +489,56 @@ extension _Checks on _Trial {
         spans
             .where((s) => s.name == 'sh')
             .every((s) => !(s.inputJson ?? '').contains('images.tsv')),
+      );
+    }
+    if (args['requireVisionSteps'] case final List<Object?> expected) {
+      final offered = requests
+          .where((r) => r.containsKey('visionFunctions'))
+          .toList();
+      final invoked = <String>[];
+      for (final call
+          in calls
+              .where((c) => c.operation == 'inspectImages')
+              .expand((c) => c.toolCalls)) {
+        var step = 'invalid';
+        try {
+          final input = jsonDecode(call.arguments);
+          if (call.name == 'inspect_image_detail' &&
+              input is Map<String, dynamic> &&
+              input['requests'] is List<Object?>) {
+            final batch = input['requests'] as List<Object?>;
+            if (batch.isNotEmpty &&
+                batch.every(
+                  (r) =>
+                      r is Map<String, dynamic> && r['ranges'] is List<Object?>,
+                )) {
+              final present = batch
+                  .map((r) => (fields(r)['ranges'] as List<Object?>).isNotEmpty)
+                  .toSet();
+              if (present.length == 1) {
+                step = present.single ? 'regions' : 'text';
+              }
+            }
+          }
+        } on FormatException {
+          // An unreadable trace cannot prove tool use.
+        }
+        invoked.add(step);
+      }
+      check(
+        'nativeOcrTools',
+        offered.every(
+              (r) =>
+                  r['tools'] == 1 &&
+                  strings(r['visionFunctions'])?.singleOrNull ==
+                      'inspect_image_detail',
+            ) &&
+            offered.length >= invoked.length &&
+            !invoked.contains('invalid') &&
+            (expected.isEmpty
+                ? invoked.isEmpty && offered.isEmpty
+                : invoked.length >= expected.length &&
+                      expected.indexed.every((e) => e.$2 == invoked[e.$1])),
       );
     }
     if (args['ocrEnabled'] == true) {
