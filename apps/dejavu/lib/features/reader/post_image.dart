@@ -12,11 +12,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
 import '../../core/network_policy_monitor.dart';
+import '../../core/ocr_service.dart';
 import '../gallery/image_actions.dart';
 import '../gallery/image_progress.dart';
 import '../gallery/photo_hero_flight.dart';
 import 'content_view.dart' show ContentImageWidgetBuilder;
 import 'post_image_menu.dart';
+import 'reader_image_ocr.dart';
 import 'image_reading_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -304,6 +306,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   ForumImageInfo? _info;
   ImageTransfer? _lastPreviewProgress, _lastFullProgress;
   bool _expanded = false, _saving = false, _visible = false;
+  bool _autoFull = false;
   bool _visibilityScheduled = false;
   bool _decodeFailed = false, _animateExpansion = false;
   double _expandedHeight = 0;
@@ -512,18 +515,22 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final viewport = RenderAbstractViewport.maybeOf(box);
     final visible = viewport == null || _intersectsViewport(box, viewport);
-    if (_visible != visible) {
-      setState(() => _visible = visible);
-      if (_thumb != null) {
-        environment.store.setThumbnailVisible(_source, this, visible);
-      }
+    final autoFull =
+        _thumb == null || environment.network.allows(environment.mode);
+    final visibleChanged = _visible != visible;
+    if (visibleChanged || _autoFull != autoFull) {
+      setState(() {
+        _visible = visible;
+        _autoFull = autoFull;
+      });
+    }
+    if (visibleChanged && _thumb != null) {
+      environment.store.setThumbnailVisible(_source, this, visible);
     }
     environment.store.setVisible(
       _source,
       this,
-      visible &&
-          !_decodeFailed &&
-          (_thumb == null || environment.network.allows(environment.mode)),
+      visible && !_decodeFailed && autoFull,
     );
   }
 
@@ -1001,6 +1008,13 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
                   )?.path.toLowerCase().endsWith('.gif') ==
                   true);
       final topLeftBadge = widget.topLeftBadge;
+      // A preview painted while the original is on its way is only a
+      // placeholder. Never request a different file just to populate search.
+      final scan = _decodedFull == _fullImage && _decodedFull != null
+          ? _decodedFull
+          : previewDecoded && _fullImage == null && (!_autoFull || failed)
+          ? _decodedPreview
+          : null;
 
       return Align(
         alignment: Alignment.centerLeft,
@@ -1266,6 +1280,24 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
                                               ImageTransferPhase.loading,
                                     ),
                                   ),
+                                ),
+                              ),
+                            if (ai != null &&
+                                scan != null &&
+                                _visible &&
+                                !active &&
+                                state?.pending != true &&
+                                ModalRoute.isCurrentOf(context) != false)
+                              Positioned.fill(
+                                key: ValueKey((ai.target.ocrOrigin, scan)),
+                                child: ReaderImageOcr(
+                                  origin: ai.target.ocrOrigin,
+                                  image: scan,
+                                  thumbnail: scan == _decodedPreview,
+                                  reserveRight: showOriginal || collapsed,
+                                  showLabel:
+                                      widget.gridHeight == null ||
+                                      (!ai.running && ai.reading == null),
                                 ),
                               ),
                             if (ai != null &&

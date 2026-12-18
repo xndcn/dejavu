@@ -70,10 +70,12 @@ class OcrService extends ChangeNotifier {
         ? _prefs.getString('ocr.model')
         : choice.split(':').last;
     _selected = OcrModel.values.where((m) => m.name == name).firstOrNull;
+    _autoOcr = _prefs.getBool(_autoKey) ?? true;
     initialized = _init();
   }
   // A single preference avoids reviving a previous enabled bit with a new model.
   static const _choiceKey = 'ocr.choice';
+  static const _autoKey = 'ocr.autoReader';
   final SharedPreferences _prefs;
   Future<void> _settingsTail = Future.value();
   Future<void> _settings(Future<void> Function() action) {
@@ -104,6 +106,10 @@ class OcrService extends ChangeNotifier {
   OcrModel? _selected, _downloading;
   CancelToken? _download;
   LlmCancelToken _generation = LlmCancelToken();
+  LlmCancelToken _readerToken = LlmCancelToken();
+  late bool _autoOcr;
+  bool get autoOcr => _autoOcr;
+  bool get readerEnabled => enabled && autoOcr && installed(OcrModel.tiny);
   double _progress = 0;
   String? _error;
   bool get enabled => _enabled;
@@ -144,6 +150,24 @@ class OcrService extends ChangeNotifier {
     }
   }
 
+  void _cancelReader() {
+    _readerToken.cancel();
+    _readerToken = LlmCancelToken();
+  }
+
+  Future<void> setAutoOcr(bool on) async {
+    if (_disposed || on == _autoOcr) return;
+    _autoOcr = on;
+    if (!on) _cancelReader();
+    _error = null;
+    _notify();
+    await _settings(() async {
+      if (!await _prefs.setBool(_autoKey, on)) {
+        throw const FileSystemException('未能保存设置');
+      }
+    });
+  }
+
   void _reset() {
     _generation.cancel();
     _generation = LlmCancelToken();
@@ -155,7 +179,11 @@ class OcrService extends ChangeNotifier {
     }
   }
 
-  Future<void> activate(OcrModel model) async {
+  Future<void> activate(OcrModel model) => _install(model, activate: true);
+
+  Future<void> installReaderModel() => _install(OcrModel.tiny, activate: false);
+
+  Future<void> _install(OcrModel model, {required bool activate}) async {
     await initialized;
     final store = _models;
     if (_disposed || _download != null) return;
@@ -180,6 +208,7 @@ class OcrService extends ChangeNotifier {
         if (token.isCancelled) return;
         _installed.add(model);
       }
+      if (!activate) return;
       await _settings(() async {
         if (_disposed || token.isCancelled) return;
         await _persist(model, true);
@@ -206,6 +235,7 @@ class OcrService extends ChangeNotifier {
     await initialized;
     cancelDownload();
     _enabled = false;
+    _cancelReader();
     _reset();
     _error = null;
     _notify();
@@ -222,6 +252,7 @@ class OcrService extends ChangeNotifier {
         _selected = null;
         await _settings(() => _persist(null, false));
       }
+      if (model == OcrModel.tiny) _cancelReader();
       await _models?.remove(model);
       _installed.remove(model);
     } on Exception {
@@ -275,6 +306,101 @@ class OcrService extends ChangeNotifier {
 
   ValueListenable<OcrState> watch(String url) => _slot(url);
 
+  static const _byteLimit = 48 * 1024 * 1024;
+  bool _tooLarge(CachedForumImage image) {
+    final size = image.info.dimensions;
+    return size.width * size.height > 32000000 || image.bytes > _byteLimit;
+  }
+
+  Future<Uint8List> _read(CachedForumImage image) async {
+    if (await image.file.length() > _byteLimit) throw const FormatException();
+    return image.file.readAsBytes();
+  }
+
+  // Admit one reader job at a time to the shared serial queue. Interactive
+  // requests never have to wait for an entire grid of photos.
+  Future<void> _readerTail = Future.value();
+
+  /// Index only. Neither preview coordinates nor a different model's lines
+  /// may leak into the gallery's selection or the AI correction snapshot.
+  Future<void> indexReaderImage(
+    OcrOrigin origin,
+    CachedForumImage image, {
+    required bool thumbnail,
+    required void Function(double) onProgress,
+    required bool Function() wanted,
+  }) async {
+    await initialized;
+    if (_disposed ||
+        !readerEnabled ||
+        origin.threadId.isEmpty ||
+        origin.postId.isEmpty ||
+        origin.url.isEmpty ||
+        _tooLarge(image)) {
+      return;
+    }
+    final token = _readerToken;
+    bool current() => !token.isCancelled && !_disposed && readerEnabled;
+    const model = OcrModel.tiny;
+    return _readerTail = _readerTail.then(
+      (_) => _queue(() async {
+        try {
+          if (!current() || !wanted()) return;
+          final bytes = await _read(image);
+          if (!current() || !wanted()) return;
+          final hash = await _digest(bytes);
+          if (!current() || !wanted()) return;
+          Future<bool> bind([LocalImageTextRow? row]) => archive.bindReader(
+            origin,
+            hash,
+            model.archiveId,
+            thumbnail: thumbnail,
+            preferredOriginalModel: OcrModel.small.archiveId,
+            current: current,
+            recognized: row,
+          );
+          if (await bind() || !current() || !wanted()) return;
+          final key = forumImageKey(origin.url);
+          void report(double value) {
+            if (!current()) return;
+            onProgress(value);
+            // If the user opened this very original during Tiny inference,
+            // let the gallery show its progress while waiting for the bind.
+            final slot = _slots[key];
+            if (!thumbnail &&
+                slot != null &&
+                slot.pending != null &&
+                slot.source == (model, image) &&
+                slot.value.document == null) {
+              slot.value = OcrState(progress: value);
+            }
+          }
+
+          report(0);
+          final doc = await _runner(
+            _models!.directory(model),
+            model,
+            bytes,
+            image.info.mimeExt == 'avif',
+            report,
+            token,
+          );
+          if (!current()) return;
+          final row = await prepareArchive(
+            doc,
+            archive.siteId,
+            hash,
+            model.archiveId,
+          );
+          if (current()) await bind(row);
+        } catch (_) {
+          // Evicted previews, unsupported files and cancelled scans leave the
+          // previous index intact. The gallery can still retry the original.
+        }
+      }),
+    );
+  }
+
   Future<OcrDocument?> recognize(
     String url,
     CachedForumImage image, {
@@ -302,16 +428,11 @@ class OcrService extends ChangeNotifier {
       bool current() => !token.isCancelled && slot.source == source;
       if (!current()) return null;
       try {
-        final size = image.info.dimensions;
-        if (size.width * size.height > 32000000 ||
-            image.bytes > 48 * 1024 * 1024) {
+        if (_tooLarge(image)) {
           slot.value = const OcrState(error: '原图过大，暂时无法识别');
           return null;
         }
-        if (await image.file.length() > 48 * 1024 * 1024) {
-          throw const FormatException();
-        }
-        final bytes = await image.file.readAsBytes();
+        final bytes = await _read(image);
         final fingerprint = await _digest(bytes);
         if (!current()) return null;
         final saved = force
@@ -459,6 +580,7 @@ class OcrService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _readerToken.cancel();
     _generation.cancel();
     cancelDownload();
     _models?.close();

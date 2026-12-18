@@ -93,6 +93,8 @@ class _OcrSettingsState extends State<_OcrSettings> {
         title: '移除 ${model.label} 模型？',
         subtitle: service.enabled && model == service.selected
             ? '移除后会关闭本机文字识别。再次使用需要重新下载。'
+            : model == OcrModel.tiny && service.readerEnabled
+            ? '移除后正文自动 OCR 将暂停，画廊仍使用 Small。'
             : '再次使用此模型需要重新下载。',
         child: Wrap(
           alignment: WrapAlignment.end,
@@ -217,14 +219,58 @@ class _OcrSettingsState extends State<_OcrSettings> {
               ],
             ),
             const SizedBox(height: 8),
-            Text('在画廊打开原图后自动识别并保存在本机。长按图片选字，或点「文字」查看全文。', style: secondary),
+            Text('画廊用所选模型识别原图，更新本机搜索结果。长按图片选字，或点「文字」查看全文。', style: secondary),
             const SizedBox(height: 8),
             Text(
               '离线识别无需配置 AI。使用 AI 读图时，所选 AI 服务可能收到图中文字和局部原图。',
               style: secondary,
             ),
             const SizedBox(height: 20),
-            Text('PP-OCRv6', style: type.microCaps),
+            Row(
+              children: [
+                Expanded(child: Text('正文自动 OCR', style: type.feedTitle)),
+                const SizedBox(width: 10),
+                Semantics(
+                  label: '正文自动 OCR',
+                  child: EditorialSwitch(
+                    key: const Key('ocr_auto_reader_switch'),
+                    value: service.autoOcr,
+                    activeColor: tokens.accentAi,
+                    onChanged: _busy
+                        ? null
+                        : (on) =>
+                              unawaited(_change(() => service.setAutoOcr(on))),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '用 Tiny 识别正文图片，方便搜索图中文字。已加载原图就识别原图，否则识别缩略图，不额外下载图片。',
+              style: secondary,
+            ),
+            if (service.autoOcr && !enabled)
+              Text('启用本机文字识别并安装 Tiny 后生效。', style: secondary)
+            else if (service.autoOcr && !service.installed(OcrModel.tiny)) ...[
+              Text('正文识别已暂停。下载 Tiny 后，画廊仍使用 Small。', style: secondary),
+              if (service.downloading != OcrModel.tiny)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: EditorialButton(
+                    key: const Key('ocr_install_reader'),
+                    label:
+                        '下载 Tiny · ${(OcrModel.tiny.bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
+                    icon: FLucideIcons.download,
+                    variant: EditorialButtonVariant.subtle,
+                    onPressed: _busy
+                        ? null
+                        : () => _change(service.installReaderModel),
+                  ),
+                ),
+            ] else if (!service.autoOcr)
+              Text('保留已识别的文字，画廊仍按本机文字识别设置运行。', style: secondary),
+            const SizedBox(height: 20),
+            Text('画廊与 AI 读图 · PP-OCRv6', style: type.microCaps),
             const SizedBox(height: 8),
             DejavuSurface(
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -339,6 +385,11 @@ class _OcrSettingsState extends State<_OcrSettings> {
           children: [
             Text(model.label, style: type.feedTitle),
             Text('$size MiB', style: type.metaMono),
+            if (model == OcrModel.tiny && service.readerEnabled && !active)
+              Text(
+                '正文使用中',
+                style: type.uiLabel.copyWith(color: tokens.accentAi),
+              ),
           ],
         ),
         const SizedBox(height: 4),
@@ -359,11 +410,13 @@ class _OcrSettingsState extends State<_OcrSettings> {
             onPressed: service.cancelDownload,
           )
         else if (active)
-          Text('使用中', style: type.uiLabel.copyWith(color: tokens.accentAi))
+          Text('画廊使用中', style: type.uiLabel.copyWith(color: tokens.accentAi))
         else
           EditorialButton(
             key: Key('ocr_activate_${model.name}'),
-            label: installed ? '启用' : '下载并启用',
+            label: service.enabled
+                ? (installed ? '用于画廊' : '下载并切换')
+                : (installed ? '启用' : '下载并启用'),
             icon: installed ? FLucideIcons.check : FLucideIcons.download,
             variant: EditorialButtonVariant.subtle,
             onPressed: _busy

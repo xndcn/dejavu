@@ -29,6 +29,89 @@ OcrOrigin source([String pid = 'p1']) =>
 
 void main() {
   test(
+    'an obsolete Tiny model revision cannot satisfy a new original scan',
+    () async {
+      final db = DejavuDatabase(NativeDatabase.memory());
+      addTearDown(db.close);
+      final store = LocalImageTextStore(db, '4d4y');
+      await store.save(sample('旧版识别'), [source()]);
+      Future<bool> refresh([LocalImageTextRow? row]) => store.bindReader(
+        source(),
+        'pixelHash',
+        'tiny-v2',
+        thumbnail: false,
+        preferredOriginalModel: 'small-v1',
+        current: () => true,
+        recognized: row,
+      );
+      expect(await refresh(), isFalse);
+      final search = UnifiedLocalSearchStore(db, siteId: '4d4y');
+      expect((await search.searchAll('旧版识别')).hits, hasLength(1));
+      expect(await refresh(sample('新版识别').copyWith(model: 'tiny-v2')), isTrue);
+      expect(await refresh(), isTrue);
+      expect((await search.searchAll('旧版识别')).hits, isEmpty);
+      expect((await search.searchAll('新版识别')).hits, hasLength(1));
+    },
+  );
+
+  test(
+    'v32 originals survive migration, late previews and empty gallery results',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('dj-v32-ocr');
+      addTearDown(() => dir.delete(recursive: true));
+      final file = File('${dir.path}/db');
+      var db = DejavuDatabase(NativeDatabase(file));
+      final original = sample('原图文字', hash: 'full').copyWith(model: 'small-v1');
+      await LocalImageTextStore(db, '4d4y').save(original, [source()]);
+      await db.customStatement(
+        'ALTER TABLE local_image_source DROP COLUMN thumbnail',
+      );
+      await db.customStatement('PRAGMA user_version=32');
+      await db.close();
+      db = DejavuDatabase(NativeDatabase(file));
+      addTearDown(db.close);
+      final store = LocalImageTextStore(db, '4d4y');
+      final search = UnifiedLocalSearchStore(db, siteId: '4d4y');
+      final preview = sample('误识文字', hash: 'thumb');
+      Future<bool> reader(
+        LocalImageTextRow row, {
+        bool thumbnail = true,
+        bool publish = true,
+      }) => store.bindReader(
+        source('p2'),
+        row.imageHash,
+        row.model,
+        thumbnail: thumbnail,
+        preferredOriginalModel: 'small-v1',
+        current: () => true,
+        recognized: publish ? row : null,
+      );
+      expect(
+        (await db.select(db.localImageSourceTable).getSingle()).thumbnail,
+        isFalse,
+      );
+      expect(await reader(preview), isTrue);
+      expect(
+        await reader(sample('降级', hash: 'full'), thumbnail: false),
+        isTrue,
+      );
+      expect((await search.searchAll('原图文字')).hits, hasLength(2));
+      expect((await search.searchAll('误识文字')).hits, isEmpty);
+      expect(await db.select(db.localImageTextTable).get(), hasLength(1));
+      final changed = sample('图片已换', hash: 'new');
+      expect(await reader(changed, thumbnail: false, publish: false), isFalse);
+      expect(await reader(changed, thumbnail: false), isTrue);
+      expect((await search.searchAll('图片已换')).hits, hasLength(2));
+      await store.save(sample('', hash: 'new').copyWith(model: 'small-v1'), [
+        source(),
+      ]);
+      expect(await reader(preview), isTrue);
+      expect((await search.searchAll('图片已换')).hits, isEmpty);
+      expect((await search.searchAll('误识文字')).hits, isEmpty);
+    },
+  );
+
+  test(
     'v30 text-only entries remain searchable until reconciled with full geometry',
     () async {
       final dir = await Directory.systemTemp.createTemp('dj-v30');

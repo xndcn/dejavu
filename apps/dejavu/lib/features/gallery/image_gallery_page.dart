@@ -129,7 +129,11 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
     super.initState();
     _index = widget.initialIndex.clamp(0, widget.items.length - 1);
     _pager = ExtendedPageController(initialPage: _index);
-    _activateCurrent();
+    // Queuing a missing original synchronously notifies the still-mounted
+    // reader behind this route. Wait until the route has finished building.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _activateCurrent();
+    });
   }
 
   void _activateCurrent() {

@@ -1,7 +1,7 @@
 # 本地存储与响应式同步（`forum_store`）
 
 > 状态：Schema v33（正文 OCR 来源质量，v32 媒体缓存与 AI 中断任务，v31 图片文字档案，v30 端侧图片文字检索，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v32 数据库升级）
-> 核对日期：2026-12-17
+> 核对日期：2026-12-18
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
 ## 持久化边界
@@ -231,6 +231,11 @@
 [NoticeHistory](../../packages/forum_store/lib/src/notice_history.dart) 通过 [forum_store](../../packages/forum_store/lib/forum_store.dart) 导出。按站点、账号、tid 聚合完整本机计数，以最新提醒时间排序。每个主题只取最新一条元信息及最多两条候选预览，优先 NEW，避免被历史数据的分页边界截断。预览通过 site、tid、pid 左连接有效正文，投影楼号和最多 320 字符的纯文本。没有缓存时不猜楼号，不复制正文到提醒表。
 
 单帖查询将范围、字面搜索、排序及页码限制放在 SQLite 侧，同一事务内计算匹配条数、校正页码并读取一页。支持按提醒键重新定位分页。隐私模式排除作者、楼号和正文匹配。沿用 v29，无额外表。[长帖、删除、搜索和淘汰测试](../../packages/forum_store/test/notice_history_test.dart)
+
+## Schema v33 · 正文自动 OCR 与搜索来源
+
+- [来源表](../../packages/forum_store/lib/src/tables.dart)和[升级](../../packages/forum_store/lib/src/database.dart)为 local_image_source 增加 thumbnail，默认 false。v32 的原图记录无需重算，v30 占位仍由模型标记区分。档案按实际输入字节的 SHA-256、站点和模型版本共享，来源始终用原图 URL 和图键。
+- [LocalImageTextStore.bindReader](../../packages/forum_store/lib/src/local_image_text_store.dart) 查命中只投影档案版本，未命中在识别完成后事务内复核。缩略图不能替换已绑定的原图，同一原图的后台 Tiny 不能替换画廊模型或校对。原图字节变化或旧版 Tiny 档案不满足当前版本时重新识别，命中当前 Small 原图时保持其绑定。画廊成功时把同图各楼切换到当前模型的原图档案，空结果也保留来源以防旧词重新命中。旧档案可按指纹复用，搜索仅关联当前来源。[迁移与多楼回归](../../packages/forum_store/test/local_image_text_test.dart)
 
 从主线 v32 升级时，先补建可能缺少的图片文字和来源表，再补充缩略图标记。已有识别档案继续保留。
 

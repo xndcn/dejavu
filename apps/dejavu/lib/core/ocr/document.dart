@@ -1,6 +1,6 @@
 import 'dart:ui';
 
-/// Source coordinates refer to the oriented original, never its thumbnail.
+/// Coordinates refer to the oriented input. Gallery and AI use only originals.
 class OcrLine {
   const OcrLine({
     required this.original,
