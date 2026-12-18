@@ -120,6 +120,37 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
 
 void main() {
   testWidgets(
+    'installing Tiny for automatic OCR keeps the selected gallery model',
+    (tester) async {
+      final (service, store) = await _panel(tester, narrow: true);
+      final toggle = find.byKey(const Key('ocr_auto_reader_switch'));
+      expect(tester.widget<EditorialSwitch>(toggle).value, isTrue);
+      await _tap(tester, find.byKey(const Key('ocr_activate_small')));
+      store.transfer.complete();
+      await tester.pumpAndSettle();
+      expect(service.readerEnabled, isFalse);
+      final install = find.byKey(const Key('ocr_install_reader'));
+      expect(find.text('下载并切换'), findsOneWidget);
+      await _tap(tester, install);
+      store.transfer.complete();
+      await tester.pumpAndSettle();
+      expect(service.readerEnabled, isTrue);
+      expect(service.selected, OcrModel.small);
+      expect(install, findsNothing);
+      expect(find.text('正文使用中'), findsOneWidget);
+      expect(find.text('画廊使用中'), findsOneWidget);
+      expect(find.text('用于画廊'), findsOneWidget);
+      await _tap(tester, toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('正文使用中'), findsNothing);
+      expect(service.readerEnabled, isFalse);
+      expect(service.enabled, isTrue);
+      expect(service.selected, OcrModel.small);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a slow cancelled scan cannot clear a newer test or relabel its result',
     (tester) async {
       final (service, store) = await _panel(tester);

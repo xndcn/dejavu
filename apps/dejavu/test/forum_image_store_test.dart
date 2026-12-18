@@ -559,6 +559,10 @@ void main() {
       );
 
       final thumb = (await store.ensureThumbnail(source))!;
+      final originalKey = ForumImageStore.fileKey(original);
+      expect(store.byKey(originalKey), isNull);
+      expect(store.previewByKey(originalKey), same(thumb));
+      expect(fixture.http.requests, hasLength(1));
       final provider = store.provider(thumb, width: 160);
       final key = await provider.obtainKey(ImageConfiguration.empty);
       final imageInfo = Completer<ImageInfo>();
@@ -612,6 +616,7 @@ void main() {
 
       response.release();
       final full = (await gallery)!;
+      expect(store.previewByKey(originalKey), same(full));
       expect(await full.file.readAsBytes(), fullBytes);
       expect(full.info.mimeExt, 'png');
       expect(full.info.dimensions, (width: 320, height: 900));

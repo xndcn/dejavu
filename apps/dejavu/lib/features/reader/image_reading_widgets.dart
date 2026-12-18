@@ -475,7 +475,7 @@ class ReadingThumbnail extends ConsumerWidget {
         child: ValueListenableBuilder(
           valueListenable: store.revision,
           builder: (context, _, child) {
-            final cached = store.byKey(imageKey);
+            final cached = store.previewByKey(imageKey);
             Widget fallback() => ColoredBox(
               color: t.bgSubtle,
               child: Icon(FLucideIcons.image, size: 15, color: t.inkMuted),

@@ -322,7 +322,7 @@ final class ForumImageStore {
     final newOriginal = _originalKeys.add(key);
     final thumb = thumbnailUrl(source);
     final newLink =
-        thumb != null && _thumbs.putIfAbsent(full, () => {}).add(thumb);
+        thumb != null && _thumbs.putIfAbsent(key, () => {}).add(thumb);
     if (!_clearing &&
         !_closed &&
         (newOriginal || newLink) &&
@@ -595,6 +595,19 @@ final class ForumImageStore {
   }
 
   CachedForumImage? byKey(String key) => _images[key];
+
+  /// Display-only fallback for search hits that identify the original.
+  /// Original-only consumers must continue using [byKey] or [cached].
+  CachedForumImage? previewByKey(String key) {
+    final full = byKey(key);
+    if (full != null) return full;
+    for (final url in _thumbs[key] ?? const <String>{}) {
+      final image = cached(url);
+      if (image != null) return image;
+    }
+    return null;
+  }
+
   final _visionWaiters = <String, int>{};
   Future<CachedForumImage?> ensureVisionImage(
     ForumImageSource source,
@@ -1240,7 +1253,7 @@ final class ForumImageStore {
   }
 
   Future<void> _retireThumbnails(String full) async {
-    for (final thumb in _thumbs[full] ?? const <String>{}) {
+    for (final thumb in _thumbs[fileKey(full)] ?? const <String>{}) {
       final key = fileKey(thumb);
       if (_originalKeys.contains(key)) continue;
       final task = _tasks[thumb];

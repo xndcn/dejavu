@@ -14,6 +14,7 @@ import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/forum_attachment_service.dart';
 import 'package:dejavu/core/image_save_service.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
+import 'package:dejavu/core/ocr_service.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/gallery/image_gallery_page.dart';
 import 'package:dejavu/features/gallery/image_progress.dart';
@@ -61,6 +62,30 @@ Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
   }))!;
   addTearDown(fixture.close);
   return fixture;
+}
+
+class _ReaderOcr extends ChangeNotifier implements OcrService {
+  @override
+  bool readerEnabled = true;
+  final inputs = <(OcrOrigin, CachedForumImage, bool)>[];
+  final finish = Completer<void>();
+
+  @override
+  Future<void> indexReaderImage(
+    OcrOrigin origin,
+    CachedForumImage image, {
+    required bool thumbnail,
+    required void Function(double) onProgress,
+    required bool Function() wanted,
+  }) async {
+    if (!wanted()) return;
+    inputs.add((origin, image, thumbnail));
+    onProgress(.65);
+    await finish.future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _ReaderStubAdapter implements ForumAdapter {
@@ -228,6 +253,7 @@ _newRepliesTestReader(
   DejavuThemeTokens tokens = DejavuThemeTokens.xuanPaper,
   Future<void>? pageTwoReady,
   bool withInbox = false,
+  OcrService? ocr,
 }) async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final prefs = await SharedPreferences.getInstance();
@@ -264,6 +290,10 @@ _newRepliesTestReader(
   final container = ProviderContainer(
     overrides: [
       appDependenciesProvider.overrideWithValue(deps),
+      if (ocr != null) ...[
+        ocrServiceProvider.overrideWithValue(ocr),
+        imageReadingProvider.overrideWith((ref, key) => Stream.value(null)),
+      ],
       appSettingsProvider.overrideWith(
         () => AppSettingsController(
           prefs: prefs,
@@ -2533,6 +2563,142 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
+
+  for (final full in [false, true]) {
+    testWidgets('reader automatic OCR follows image policy (original=$full)', (
+      tester,
+    ) async {
+      final ocr = _ReaderOcr();
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      addTearDown(ocr.dispose);
+      final harness = await _newRepliesTestReader(
+        tester,
+        {},
+        clock: DateTime.now,
+        ocr: ocr,
+      );
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      final fixture = await createImageFixture(tester);
+      const source = ForumImageSource(
+        'https://forum.test/photo',
+        thumbUrl: 'https://forum.test/thumb',
+      );
+      late ImageResponseFixture reply;
+      await tester.runAsync(() async {
+        final bytes = await photoBytes(640, 400);
+        reply = fixture.http.reply(
+          source.fullUrl,
+          bytes,
+          pauseAfter: bytes.length ~/ 2,
+        );
+        fixture.http.reply(source.thumbUrl!, await photoBytes(112, 70));
+        await fixture.store.ensureThumbnail(source);
+        final preview = fixture.store.watch(source.thumbUrl!).value.image!;
+        await warmPhoto(fixture.store.provider(preview, width: 320));
+        if (full) {
+          unawaited(fixture.store.ensureFullImage(source));
+          await waitImageState(
+            fixture.store,
+            source.fullUrl,
+            (s) => s.receivedBytes > 0,
+          );
+        }
+      });
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: harness.container,
+          child: MaterialApp(
+            theme: DejavuThemeFactory.materialTheme(
+              DejavuThemeTokens.xuanPaper,
+            ),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 320,
+                  child: ReadingScope(
+                    threadId: '101',
+                    child: PostContentView(
+                      postId: 'p1',
+                      content: Content([
+                        ImageBlock(
+                          url: source.fullUrl,
+                          thumbUrl: source.thumbUrl,
+                        ),
+                      ]),
+                      imageEnvironment: (
+                        store: fixture.store,
+                        saver: ImageSaveService(fixture.store),
+                        network: network,
+                        mode: full
+                            ? AutoFullImageMode.always
+                            : AutoFullImageMode.off,
+                        referer: null,
+                      ),
+                      imageFloor: (
+                        floor: 3,
+                        askAi: null,
+                        isBookmarked: false,
+                        hasNote: false,
+                        toggleBookmark: null,
+                        editBookmarkNote: null,
+                        removeBookmark: null,
+                        copyText: () {},
+                        copyLink: () {},
+                        openBrowser: () {},
+                      ),
+                      onOpenImage: (_, _) {},
+                      onLocatePost: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImageFrames(tester);
+      await tester.pumpAndSettle();
+      if (full) {
+        expect(ocr.inputs, isEmpty);
+        expect(find.byKey(const Key('reader_image_progress')), findsOneWidget);
+        await tester.runAsync(() async {
+          reply.release();
+          final state = await waitImageState(
+            fixture.store,
+            source.fullUrl,
+            (s) => s.image != null,
+          );
+          await warmPhoto(fixture.store.provider(state.image!, width: 320));
+        });
+        await settleImageFrames(tester);
+        await tester.pumpAndSettle();
+      } else {
+        expect(find.text('加载原图').hitTestable(), findsOneWidget);
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+      final input = ocr.inputs.single;
+      expect(input.$1, (
+        url: source.fullUrl,
+        postId: 'p1',
+        threadId: '101',
+        floor: 3,
+        imageIndex: 1,
+      ));
+      expect(input.$2.info.dimensions.width, full ? 640 : 112);
+      expect(input.$3, !full);
+      expect(fixture.http.requests, hasLength(full ? 2 : 1));
+      final progress = find.byKey(const Key('reader_ocr_progress'));
+      expect(tester.widget<ImageProgress>(progress).fraction, .65);
+      expect(find.text('OCR 65%'), findsOneWidget);
+      ocr.finish.complete();
+      await tester.pumpAndSettle();
+      expect(progress, findsNothing);
+      expect(ocr.inputs, hasLength(1));
+      await harness.close();
+    });
+  }
 
   testWidgets('preview and original progress, photo flight and path feedback', (
     tester,

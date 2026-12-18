@@ -243,6 +243,52 @@ void main() {
     },
   );
 
+  testWidgets(
+    'opening a preview does not notify the reader during route build',
+    (tester) async {
+      const item = GalleryImageItem(
+        url: 'https://forum.test/original.png',
+        thumbUrl: 'https://forum.test/preview.png',
+        heroTag: 'preview',
+      );
+      final fixture = (await tester.runAsync(() async {
+        final f = await ImageStoreFixture.create();
+        f.http.reply(item.thumbUrl!, await photoBytes(80, 60));
+        await f.store.ensureThumbnail(item.source);
+        f.http.reply(item.url, await photoBytes(320, 240), pauseAfter: 8);
+        return f;
+      }))!;
+      addTearDown(fixture.close);
+      final transfer = fixture.store.watch(item.url);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: transfer,
+              builder: (context, state, _) => GestureDetector(
+                onTap: () => ImageGalleryPage.open(
+                  context,
+                  items: const [item],
+                  store: fixture.store,
+                ),
+                child: Text(state.phase.name),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('idle'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(tester.takeException(), isNull);
+      expect(transfer.value.pending, isTrue);
+      expect(find.byType(ImageGalleryPage), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.store.cancel(item.url);
+    },
+  );
+
   testWidgets('A partial original and a decoded thumbnail never start OCR', (
     tester,
   ) async {

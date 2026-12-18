@@ -114,6 +114,193 @@ void main() {
     fixture.http.reply(_url, await photoBytes(240, 200));
   });
 
+  Future<void> index(
+    OcrService service,
+    CachedForumImage image, {
+    bool thumbnail = false,
+    List<double>? progress,
+  }) => service.indexReaderImage(
+    _target.ocrOrigin,
+    image,
+    thumbnail: thumbnail,
+    wanted: () => true,
+    onProgress: (v) => progress?.add(v),
+  );
+
+  test(
+    'Tiny previews are searchable but never selectable, and a gallery original supersedes them across restarts',
+    () async {
+      final models = <OcrModel>[];
+      final service = create(
+        runner: (_, model, bytes, avif, progress, token) async {
+          models.add(model);
+          progress(.75);
+          if (model == OcrModel.small) {
+            return const OcrDocument(
+              width: 240,
+              height: 200,
+              lines: [
+                OcrLine(
+                  original: '全文正确',
+                  rect: Rect.fromLTRB(1, 1, 9, 3),
+                  edges: [1, 3, 5, 7, 9],
+                ),
+              ],
+            );
+          }
+          return _doc;
+        },
+      );
+      const source = ForumImageSource(
+        _url,
+        thumbUrl: 'https://forum.test/preview',
+      );
+      fixture.http.reply(source.thumbUrl!, await photoBytes(120, 100));
+      await fixture.store.ensureThumbnail(source);
+      final preview = fixture.store.watch(source.thumbUrl!).value.image!;
+      expect(service.autoOcr, isTrue);
+      await index(service, preview, thumbnail: true);
+      expect(models, isEmpty);
+      await service.activate(OcrModel.small);
+      final progress = <double>[];
+      await index(service, preview, thumbnail: true, progress: progress);
+      await index(service, preview, thumbnail: true, progress: progress);
+      expect(models, [OcrModel.tiny]);
+      expect(progress, [0, .75]);
+      expect(service.page(_url), isNull);
+      expect(service.watch(_url).value.document, isNull);
+      final search = UnifiedLocalSearchStore(database, siteId: '4d4y');
+      expect(
+        (await search.searchAll('2340')).hits.single.imageKey,
+        _target.key,
+      );
+      expect(fixture.http.requests, hasLength(1));
+      final original = (await fixture.store.ensureFullImage(source))!;
+      await service.recognize(_url, original, origin: _target.ocrOrigin);
+      expect(models, [OcrModel.tiny, OcrModel.small]);
+      expect((await search.searchAll('2340')).hits, isEmpty);
+      expect((await search.searchAll('全文正确')).hits.single.postId, '2');
+      final after = create();
+      await index(after, original);
+      await after.recognize(_url, original, origin: _target.ocrOrigin);
+      expect(after.page(_url)!.lines, ['全文正确']);
+      expect(calls, 0);
+      expect(fixture.http.requests, hasLength(2));
+    },
+  );
+
+  test(
+    'reader and gallery share Tiny original work, auto opt-out does not disable the gallery',
+    () async {
+      final started = Completer<void>(), release = Completer<void>();
+      final service = create(
+        runner: (_, model, bytes, avif, progress, token) async {
+          calls++;
+          started.complete();
+          await release.future;
+          progress(.8);
+          return _doc;
+        },
+      );
+      await service.activate(OcrModel.tiny);
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      final reader = index(service, original);
+      await started.future;
+      final watch = service.watch(_url);
+      final updates = <double?>[];
+      watch.addListener(() => updates.add(watch.value.progress));
+      final gallery = service.recognize(
+        _url,
+        original,
+        origin: _target.ocrOrigin,
+      );
+      release.complete();
+      await reader;
+      expect((await gallery)!.text, _doc.text);
+      expect(updates, contains(.8));
+      expect(calls, 1);
+      await service.setAutoOcr(false);
+      final after = create();
+      await after.initialized;
+      expect(after.autoOcr, isFalse);
+      expect(after.enabled, isTrue);
+      await after.activate(OcrModel.small);
+      await index(after, original);
+      expect(calls, 1);
+      await after.recognize(_url, original, origin: _target.ocrOrigin);
+      expect(calls, 2);
+      expect(fixture.http.requests, hasLength(1));
+    },
+  );
+
+  test('a failed Small upgrade leaves the Tiny original searchable', () async {
+    final models = <OcrModel>[];
+    final service = create(
+      runner: (_, model, bytes, avif, progress, token) async {
+        models.add(model);
+        if (model == OcrModel.small) throw const FormatException();
+        return _doc;
+      },
+    );
+    await service.activate(OcrModel.small);
+    final original = (await fixture.store.ensureFullImage(
+      const ForumImageSource(_url),
+    ))!;
+    await index(service, original);
+    expect(service.page(_url), isNull);
+    expect(
+      await service.recognize(_url, original, origin: _target.ocrOrigin),
+      isNull,
+    );
+    expect(models, [OcrModel.tiny, OcrModel.small]);
+    final search = UnifiedLocalSearchStore(database, siteId: '4d4y');
+    expect((await search.searchAll('2340')).hits.single.postId, '2');
+    await service.activate(OcrModel.tiny);
+    expect(
+      (await service.recognize(
+        _url,
+        original,
+        origin: _target.ocrOrigin,
+      ))!.text,
+      _doc.text,
+    );
+    expect(models, hasLength(2));
+  });
+
+  test(
+    'cancelling auto OCR discards queued and late results without cancelling foreground OCR',
+    () async {
+      final started = Completer<LlmCancelToken>(), release = Completer<void>();
+      final service = create(
+        runner: (_, model, bytes, avif, progress, token) async {
+          calls++;
+          started.complete(token);
+          await release.future;
+          return _doc;
+        },
+      );
+      await service.activate(OcrModel.small);
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      final first = index(service, original);
+      final token = await started.future;
+      final second = index(service, original);
+      await service.setAutoOcr(false);
+      expect(token.isCancelled, isTrue);
+      expect(service.generation.isCancelled, isFalse);
+      release.complete();
+      await Future.wait([first, second]);
+      expect(calls, 1);
+      expect(
+        await database.select(database.localImageTextTable).get(),
+        isEmpty,
+      );
+    },
+  );
+
   test(
     'opting out during preference commit never re-enables OCR on restart',
     () async {
