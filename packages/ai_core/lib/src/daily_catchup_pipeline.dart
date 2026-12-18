@@ -156,7 +156,8 @@ final class DailyCatchupPipeline {
       final singleBoardLabel = boards.length == 1
           ? forum.catalog.label(boards.first)
           : null;
-      onProgress?.call(
+      ledger.reportProgress(
+        syncStepId,
         AiStageProgress(
           stepIndex: 1,
           totalSteps: 3,
@@ -166,6 +167,7 @@ final class DailyCatchupPipeline {
               ? '同步 $singleBoardLabel 0/1'
               : '同步版块 0/${boards.length}',
         ),
+        onProgress,
       );
 
       await _runPool<String>(boards, concurrency: 2, cancelToken: token, (
@@ -186,7 +188,8 @@ final class DailyCatchupPipeline {
           // Single-board failure degrades gracefully to local cache.
         } finally {
           boardsDone++;
-          onProgress?.call(
+          ledger.reportProgress(
+            syncStepId,
             AiStageProgress(
               stepIndex: 1,
               totalSteps: 3,
@@ -198,6 +201,7 @@ final class DailyCatchupPipeline {
                   ? '同步 $singleBoardLabel $boardsDone/${boards.length}'
                   : '同步版块 $boardsDone/${boards.length}',
             ),
+            onProgress,
           );
         }
       });
@@ -444,7 +448,8 @@ final class DailyCatchupPipeline {
         detail: '$split · VFS 目录待命 ${catalogOnlyCandidates.length} 帖',
         toolName: 'forum_sync',
       );
-      onProgress?.call(
+      ledger.reportProgress(
+        hydrateStepId,
         AiStageProgress(
           stepIndex: 2,
           totalSteps: 3,
@@ -452,6 +457,7 @@ final class DailyCatchupPipeline {
           title: '抓取核心活跃帖正文',
           detail: '正文 0/${briefTargets.length}',
         ),
+        onProgress,
       );
       final postsByTid = <String, List<Post>>{};
       var hydratedDone = 0;
@@ -492,7 +498,8 @@ final class DailyCatchupPipeline {
             );
           } finally {
             hydratedDone++;
-            onProgress?.call(
+            ledger.reportProgress(
+              hydrateStepId,
               AiStageProgress(
                 stepIndex: 2,
                 totalSteps: 3,
@@ -502,6 +509,7 @@ final class DailyCatchupPipeline {
                 title: '抓取核心活跃帖正文',
                 detail: '正文 $hydratedDone/${briefTargets.length}',
               ),
+              onProgress,
             );
           }
         },
@@ -1482,9 +1490,8 @@ final class DailyCatchupPipeline {
       final stage0Started = DateTime.now().toUtc();
       final collectStepId = ledger.startStep(
         phase: AiRunPhase.tooling,
-        title: '整理当日阅读足迹与同版块讨论',
-        detail: '读取本地足迹、划线/笔记与错过候选…',
-        toolName: 'sql',
+        title: '整理当日阅读足迹',
+        detail: '读取本地足迹、划线与笔记…',
       );
       onProgress?.call(
         const AiStageProgress(
@@ -1519,7 +1526,19 @@ final class DailyCatchupPipeline {
         );
         if (proposals.isEmpty) throw StateError('$dateKey 没有阅读足迹，无法生成日终回顾');
         final now = clock().millisecondsSinceEpoch;
+        final summary = '已整理 ${proposals.length} 条破茧阅读';
+        ledger.updateStep(
+          collectStepId,
+          status: AiStepStatus.done,
+          detail: summary,
+          durationMs: stage0Watch.elapsedMilliseconds,
+        );
+        ledger.complete(receiptSummary: summary);
+        final snapshot = ledger.snapshot;
         final recap = DayRecap(
+          steps: snapshot.steps,
+          elapsedMs: snapshot.elapsedMs,
+          auditSummary: snapshot.buildReceiptSummary(),
           dayLine: '速览中发现了一个新方向',
           generatedAtMs: now,
           dreamProposals: proposals,
@@ -1543,13 +1562,12 @@ final class DailyCatchupPipeline {
         );
         token.check();
         await store.save(next);
-        ledger.complete(receiptSummary: '已整理 1 条破茧阅读');
         onProgress?.call(
-          const AiStageProgress(
+          AiStageProgress(
             stepIndex: 2,
             totalSteps: 2,
             fraction: 1,
-            title: '已整理 1 条破茧阅读',
+            title: summary,
           ),
         );
         runTrace.finish(status: 'completed', finalOutputPreview: recap.dayLine);
@@ -1630,14 +1648,18 @@ final class DailyCatchupPipeline {
           token.check();
           postsByReadTid[fp.threadId] = posts;
           checkedReads++;
-          onProgress?.call(
+          final detail = '已核对 $checkedReads/${footprints.length} 帖';
+
+          ledger.reportProgress(
+            collectStepId,
             AiStageProgress(
               stepIndex: 1,
               totalSteps: 2,
               fraction: 0.10 + 0.2 * checkedReads / footprints.length,
               title: '整理当日阅读足迹',
-              detail: '已核对 $checkedReads/${footprints.length} 帖',
+              detail: detail,
             ),
+            onProgress,
           );
         },
       );
@@ -1802,6 +1824,20 @@ final class DailyCatchupPipeline {
       }
       // ── Missed candidates M# (strictly within footprintBoardIds, D4 & D6) ──
       token.check();
+      final readSummary =
+          '足迹 ${footprints.length} 帖（活跃 ${activeReadExcerptBlocks.length}，安静 ${quietReads.length}）';
+      ledger.updateStep(
+        collectStepId,
+        status: AiStepStatus.done,
+        detail: readSummary,
+        durationMs: stage0Watch.elapsedMilliseconds,
+      );
+      final missedStart = stage0Watch.elapsedMilliseconds;
+      final missedStepId = ledger.startStep(
+        phase: AiRunPhase.tooling,
+        title: '整理同版块讨论',
+        detail: '筛选当天错过的帖子…',
+      );
       final dayCatchupWin = CatchupWindow(
         dateKey: dateKey,
         fromMs: dayWin.startMs,
@@ -1857,7 +1893,26 @@ final class DailyCatchupPipeline {
           .take(kRecapMaxMissedExcerpts)
           .toList();
 
-      // Polite sync for top 6 missed threads (only when within 7 days)
+      // Count checked candidates, including those with only a title available.
+      var checkedMissed = 0;
+      void reportMissedProgress() {
+        final total = topMissedExcerptTargets.length;
+        final detail = '已核对 $checkedMissed/$total 篇候选帖';
+
+        ledger.reportProgress(
+          missedStepId,
+          AiStageProgress(
+            stepIndex: 1,
+            totalSteps: 2,
+            fraction: 0.30 + 0.20 * checkedMissed / total,
+            title: '整理同版块讨论',
+            detail: detail,
+          ),
+          onProgress,
+        );
+      }
+
+      if (topMissedExcerptTargets.isNotEmpty) reportMissedProgress();
       final missedPostsByTid = <String, List<Post>>{};
       await _runPool<({ThreadSummary thread, int? dayReplies})>(
         topMissedExcerptTargets,
@@ -1881,6 +1936,9 @@ final class DailyCatchupPipeline {
               throw const LlmCancelledException();
             }
           }
+          token.check();
+          checkedMissed++;
+          reportMissedProgress();
         },
       );
 
@@ -1965,18 +2023,15 @@ final class DailyCatchupPipeline {
       }
 
       stage0Watch.stop();
-      final stage0RecapSummary =
-          '足迹 ${footprints.length} 帖（活跃 ${activeReadExcerptBlocks.length}，安静 ${quietReads.length}）· 错过候选 ${topMissed.length} 帖';
+      final missedSummary =
+          '错过候选 ${topMissed.length} 帖，含摘录 ${missedExcerptBlocks.length} 帖';
       ledger.updateStep(
-        collectStepId,
+        missedStepId,
         status: AiStepStatus.done,
-        detail: stage0RecapSummary,
-        durationMs: stage0Watch.elapsedMilliseconds,
-        artifacts: <String>[
-          '足迹${footprints.length}帖',
-          '错过${topMissed.length}帖',
-        ],
+        detail: missedSummary,
+        durationMs: stage0Watch.elapsedMilliseconds - missedStart,
       );
+      final stage0RecapSummary = '$readSummary · $missedSummary';
       runTrace.recordStage(
         name: 'Stage 0 · 收集足迹与同版块讨论',
         durationMs: stage0Watch.elapsedMilliseconds,
@@ -2022,6 +2077,7 @@ final class DailyCatchupPipeline {
       }
 
       // ── Stage 1 · Bounded VFS Recap Agent (with Plain Single-Shot Fallback) ─
+      ledger.setPhase(AiRunPhase.tooling, headline: '生成日终回顾');
       onProgress?.call(
         const AiStageProgress(
           stepIndex: 2,
@@ -2297,6 +2353,14 @@ final class DailyCatchupPipeline {
 
       final recapReceipt =
           '真结局 ${validated.readUpdates.length} · 补看 ${validated.missed.length}';
+      // Section titles describe the live preview. Archive the validated result
+      // on the same synthesis step, preserving any earlier tool rounds.
+      final synthesis = ledger.snapshot.steps.lastOrNull;
+      if (synthesis != null &&
+          synthesis.phase == AiRunPhase.streaming &&
+          synthesis.status == AiStepStatus.done) {
+        ledger.updateStep(synthesis.id, title: '生成日终回顾', detail: recapReceipt);
+      }
       if (ledger.snapshot.phase != AiRunPhase.completed) {
         ledger.complete(receiptSummary: recapReceipt);
       }

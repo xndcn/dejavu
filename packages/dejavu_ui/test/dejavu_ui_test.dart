@@ -2088,6 +2088,11 @@ void main() {
         expect(scrollFinder, findsOneWidget);
         final scrollView = tester.widget<SingleChildScrollView>(scrollFinder);
         final controller = scrollView.controller!;
+        final thumb = tester.widget<RawScrollbar>(
+          find.ancestor(of: scrollFinder, matching: find.byType(RawScrollbar)),
+        );
+        expect(thumb.thumbVisibility, isTrue);
+        expect(thumb.controller, same(controller));
         expect(controller.position.maxScrollExtent, greaterThan(0));
         // Running multi-step ledger auto-scrolls to the newest bottom step on mount.
         expect(

@@ -18,6 +18,7 @@ import '../debug/debug_ai_run_inspector.dart';
 import '../reader/thread_reader_pane.dart';
 import '../settings/settings_subpages.dart' show AiEngineSettingsPage;
 import '../../core/forum_link_router.dart';
+import 'ai_trajectory.dart';
 import 'ai_studio_ui_bridge.dart';
 import 'ai_task_companion_widgets.dart';
 import 'external_ai_handoff_widgets.dart';
@@ -250,51 +251,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
       ..addAll(session?.turns ?? []);
     _qaPostIdsBySeq = session?.postIdsBySequence ?? {};
     _editing = null;
-  }
-
-  Widget _buildLedger({
-    required AiStepLedgerSnapshot? ledger,
-    required AiStageProgress fallbackProgress,
-    required bool running,
-    required VoidCallback onStop,
-    required void Function(String toolName) onSkipTool,
-    int? liveElapsedMs,
-    Key? key,
-  }) {
-    final phase = ledger != null
-        ? mapAiRunPhase(ledger.phase)
-        : (running
-              ? EditorialAiProgressPhase.tooling
-              : EditorialAiProgressPhase.completed);
-    final steps = ledger != null && ledger.steps.isNotEmpty
-        ? mapAiStepEntries(ledger.steps)
-        : <EditorialLiveStep>[
-            EditorialLiveStep(
-              id: 'stage_${fallbackProgress.stepIndex}',
-              title: fallbackProgress.title,
-              detail: fallbackProgress.detail,
-              status: running
-                  ? EditorialStepStatus.running
-                  : EditorialStepStatus.done,
-            ),
-          ];
-    final headline =
-        ledger?.headline != null && ledger!.headline!.trim().isNotEmpty
-        ? ledger.headline!
-        : fallbackProgress.title;
-    final receipt = ledger?.buildReceiptSummary() ?? '';
-    return EditorialLiveStepLedger(
-      thumbnailBuilder: ReadingThumbnail.new,
-      key: key,
-      phase: phase,
-      headline: headline,
-      steps: steps,
-      elapsedMs: liveElapsedMs ?? ledger?.elapsedMs ?? 0,
-      receiptSummary: receipt,
-      effortLabel: ledger?.effortLabel,
-      onStop: running ? onStop : null,
-      onSkipTool: running ? onSkipTool : null,
-    );
   }
 
   LlmReasoningEffort? _summaryEffortOverride;
@@ -1731,17 +1687,10 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
               ? threadSummaryTasks.firstWhere((t) => t.isRunning)
               : null);
     final summaryHairlinePhase = activeRunningSummaryTask != null
-        ? mapAiRunPhase(
-            activeRunningSummaryTask.ledger?.phase ?? AiRunPhase.tooling,
-          )
+        ? liveAiPhase(activeRunningSummaryTask.ledger)
         : EditorialAiProgressPhase.idle;
     final qaHairlinePhase = qaGenerating
-        ? mapAiRunPhase(
-            (qaRunning
-                    ? qaTask?.ledger?.phase
-                    : followupsTask?.ledger?.phase) ??
-                AiRunPhase.tooling,
-          )
+        ? liveAiPhase((qaRunning ? qaTask : followupsTask)?.ledger)
         : EditorialAiProgressPhase.idle;
     final activeHairlinePhase = _activeTab == AiStudioTab.summary
         ? summaryHairlinePhase
@@ -2406,7 +2355,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     required bool lensDiffersFromCache,
   }) {
     final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
-    final summaryLedger = summaryTask?.ledger;
     if (_loadingCache) {
       return const SingleChildScrollView(
         padding: EdgeInsets.all(20),
@@ -2425,27 +2373,14 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     }
     if (generating && summaryTask != null) {
       final streamBuffer = orchestrator.streamBufferFor(summaryTask.id);
-      final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
       return ListView(
         controller: _summaryScrollController,
         padding: const EdgeInsets.all(16),
         children: <Widget>[
-          _buildLedger(
-            ledger: summaryLedger,
-            fallbackProgress:
-                summaryTask.stageProgress ??
-                const AiStageProgress(
-                  stepIndex: 1,
-                  totalSteps: 2,
-                  fraction: 0,
-                  title: '整理全帖楼层',
-                  detail: '读取本地缓存',
-                ),
-            running: true,
-            liveElapsedMs: summaryTask.liveElapsedMs(nowMs),
+          managedAiTrajectory(
+            summaryTask,
+            orchestrator,
             onStop: _cancelGeneration,
-            onSkipTool: (tool) =>
-                orchestrator.requestSkipTool(summaryTask.id, tool),
           ),
           const SizedBox(height: 14),
           if (streamBuffer != null)
@@ -2665,42 +2600,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                     ),
                   ),
                 ),
-              if (cachedSummary.auditSummary.isNotEmpty ||
-                  cachedSummary.steps.isNotEmpty ||
-                  (summaryTask?.resultSummary?.mode == cachedSummary.mode &&
-                      summaryLedger != null &&
-                      summaryLedger.steps.isNotEmpty)) ...<Widget>[
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: EditorialLiveStepLedger(
-                    thumbnailBuilder: ReadingThumbnail.new,
-                    key: ValueKey<String>(
-                      'summary_ledger_${cachedSummary.threadId}_${cachedSummary.mode.name}_${cachedSummary.createdAt.millisecondsSinceEpoch}',
-                    ),
-                    phase: EditorialAiProgressPhase.completed,
-                    headline: cachedSummary.auditSummary.isNotEmpty
-                        ? cachedSummary.auditSummary
-                        : (summaryLedger?.buildReceiptSummary() ?? '已完成脉络分析'),
-                    receiptSummary: cachedSummary.auditSummary.isNotEmpty
-                        ? cachedSummary.auditSummary
-                        : (summaryLedger?.buildReceiptSummary() ?? ''),
-                    steps: cachedSummary.steps.isNotEmpty
-                        ? mapAiStepEntries(cachedSummary.steps)
-                        : (summaryTask?.resultSummary?.mode ==
-                                      cachedSummary.mode &&
-                                  summaryLedger != null
-                              ? mapAiStepEntries(summaryLedger.steps)
-                              : const <EditorialLiveStep>[]),
-                    elapsedMs: cachedSummary.elapsedMs > 0
-                        ? cachedSummary.elapsedMs
-                        : (summaryTask?.resultSummary?.mode ==
-                                  cachedSummary.mode
-                              ? (summaryLedger?.elapsedMs ?? 0)
-                              : 0),
-                    initiallyExpanded: false,
-                  ),
+              aiTrajectoryReceipt(
+                cachedSummary,
+                key: ValueKey<String>(
+                  'summary_ledger_${cachedSummary.threadId}_${cachedSummary.mode.name}_${cachedSummary.createdAt.millisecondsSinceEpoch}',
                 ),
-              ],
+                padding: const EdgeInsets.only(bottom: 10),
+              ),
               AiEditorialMarkdownView(
                 markdown: cachedSummary.summaryMd,
                 citationsByKey: _buildCitationsMap(
@@ -3053,17 +2959,6 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
     required bool keyboardOpen,
   }) {
     final orchestrator = ref.read(aiTaskOrchestratorProvider.notifier);
-    final activeQaTask = qaRefreshingFollowups ? followupsTask : qaTask;
-    final qaLedger = activeQaTask?.ledger;
-    final qaProgress =
-        activeQaTask?.stageProgress ??
-        const AiStageProgress(
-          stepIndex: 1,
-          totalSteps: 2,
-          fraction: 0,
-          title: '整理追问上下文',
-          detail: '读取本地缓存',
-        );
     final qaActiveQuestion = qaTask?.activeQuestion ?? '';
     final qaStreamBuffer = qaTask != null && qaTask.isRunning
         ? orchestrator.streamBufferFor(qaTask.id)
@@ -3300,26 +3195,13 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: <Widget>[
-                            if (turn.auditSummary.isNotEmpty ||
-                                turn.steps.isNotEmpty) ...<Widget>[
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 8),
-                                child: EditorialLiveStepLedger(
-                                  thumbnailBuilder: ReadingThumbnail.new,
-                                  key: ValueKey<String>(
-                                    'qa_turn_ledger_${turn.id.isNotEmpty ? turn.id : index}',
-                                  ),
-                                  phase: EditorialAiProgressPhase.completed,
-                                  headline: turn.auditSummary.isNotEmpty
-                                      ? turn.auditSummary
-                                      : '已完成回答',
-                                  receiptSummary: turn.auditSummary,
-                                  steps: mapAiStepEntries(turn.steps),
-                                  elapsedMs: turn.elapsedMs,
-                                  initiallyExpanded: false,
-                                ),
+                            aiTrajectoryReceipt(
+                              turn,
+                              key: ValueKey<String>(
+                                'qa_turn_ledger_${turn.id.isNotEmpty ? turn.id : index}',
                               ),
-                            ],
+                              padding: const EdgeInsets.only(bottom: 8),
+                            ),
                             AiEditorialMarkdownView(
                               markdown: turn.answer,
                               citationsByKey: _buildCitationsMap(
@@ -3417,17 +3299,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                             focusedFloor: qaTask.focusedFloor ?? _focusedFloor,
                           ),
                           const SizedBox(height: 10),
-                          _buildLedger(
+                          managedAiTrajectory(
+                            qaTask,
+                            orchestrator,
                             key: const Key('qa_active_step_ledger'),
-                            ledger: qaLedger,
-                            fallbackProgress: qaProgress,
-                            running: true,
-                            liveElapsedMs: qaTask.liveElapsedMs(
-                              DateTime.now().toUtc().millisecondsSinceEpoch,
-                            ),
                             onStop: _cancelQaGeneration,
-                            onSkipTool: (tool) =>
-                                orchestrator.requestSkipTool(qaTask.id, tool),
                           ),
                           const SizedBox(height: 10),
                           DejavuSurface(
@@ -3473,17 +3349,11 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                   else if (qaGenerating &&
                       qaRefreshingFollowups &&
                       followupsTask != null) ...<Widget>[
-                    _buildLedger(
+                    managedAiTrajectory(
+                      followupsTask,
+                      orchestrator,
                       key: const Key('qa_active_step_ledger'),
-                      ledger: qaLedger,
-                      fallbackProgress: qaProgress,
-                      running: true,
-                      liveElapsedMs: followupsTask.liveElapsedMs(
-                        DateTime.now().toUtc().millisecondsSinceEpoch,
-                      ),
                       onStop: _cancelQaGeneration,
-                      onSkipTool: (tool) =>
-                          orchestrator.requestSkipTool(followupsTask.id, tool),
                     ),
                     const SizedBox(height: 12),
                   ],

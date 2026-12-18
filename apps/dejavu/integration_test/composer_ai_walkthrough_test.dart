@@ -4,8 +4,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:ai_core/ai_core.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dejavu/core/app.dart';
 import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -229,13 +231,20 @@ class _Gateway {
     final schema = body['response_format']?['json_schema']?['name'];
     if (schema == 'composer_duplicate_check') {
       final round = messages.where((m) => m['role'] == 'tool').length;
+      // The next draft needs fresh queries to exercise cancellation instead of cached results.
       final actions = [
         (
           'sql',
           {'query': 'SELECT tid, title FROM v_threads WHERE tid = \'100\''},
         ),
-        ('forum_sync', {'action': 'search_remote', 'query': '夜拍 防抖'}),
-        ('forum_sync', {'action': 'search_remote', 'query': '行人 快门'}),
+        (
+          'forum_sync',
+          {'action': 'search_remote', 'query': checks == 0 ? '夜拍 防抖' : '街拍 防抖'},
+        ),
+        (
+          'forum_sync',
+          {'action': 'search_remote', 'query': checks == 0 ? '行人 快门' : '夜景 快门'},
+        ),
         (
           'forum_sync',
           {'action': 'fetch_thread', 'thread_id': 'T1', 'mode': 'peek'},
@@ -410,6 +419,11 @@ void main() {
     final secrets = MemorySecretStore();
     final summaries = DriftSummaryStore(db);
     final deps = AppDependencies(
+      // The gateway is local. Desktop test hosts can lack a system D-Bus.
+      networkPolicy: NetworkPolicyMonitor(
+        check: () async => const [ConnectivityResult.wifi],
+        changes: const Stream.empty(),
+      ),
       adapter: forum,
       database: db,
       scheduler: scheduler,
@@ -773,6 +787,26 @@ void main() {
           .focusNode!;
       if (isPhone) expect(searchFocus.hasFocus, isFalse);
       await snap('10-handoff');
+      final receipt = key('ai_search_trace_toggle_${saved.qaTurns.single.id}');
+      final header = find.descendant(
+        of: receipt,
+        matching: key('editorial_step_ledger_header'),
+      );
+      final steps = find.descendant(
+        of: receipt,
+        matching: key('editorial_step_ledger_timeline'),
+      );
+      expect(header, findsOneWidget);
+      expect(steps, findsNothing);
+      await hit(header, 'expand-search-steps');
+      expect(steps, findsOneWidget);
+      expect(
+        tester.widget<EditorialLiveStepLedger>(receipt).steps.length,
+        saved.qaTurns.single.steps.length,
+      );
+      await snap('10a-search-steps');
+      await hit(header, 'collapse-search-steps');
+      expect(steps, findsNothing);
       await tester.enterText(key('ai_search_composer_input'), '具体快门速度是多少？');
       await settle();
       await tap('ai_search_send_btn');
@@ -785,6 +819,7 @@ void main() {
       expect((await store.load('4d4y', saved.id))!.qaTurns, hasLength(2));
       expect(gateway.hasHandoff, isTrue);
       if (isPhone) expect(searchFocus.hasFocus, isFalse);
+      expect(find.byType(EditorialLiveStepLedger), findsNWidgets(2));
       await snap('11-followup');
       await tap(
         isPhone ? 'unified_search_back_btn' : 'unified_search_close_btn',

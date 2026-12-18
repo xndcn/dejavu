@@ -16,6 +16,7 @@ import '../../core/avatar_cache.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
+import '../ai_studio/ai_trajectory.dart';
 import '../ai_studio/markdown_editorial_view.dart';
 import '../ai_studio/streaming_markdown.dart';
 import '../debug/debug_ai_run_inspector.dart';
@@ -386,7 +387,6 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
 
   // Tab 1 (AI Profile) state
   LlmReasoningEffort? _localEffortOverride;
-  bool _showPersistedLedger = false;
   EditorialCitationData? _lockedCitation;
   final TextEditingController _qaCtrl = TextEditingController();
   final FocusNode _qaFocus = FocusNode();
@@ -788,7 +788,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
     final isAnyAiRunning = activeTask != null;
 
     final hairlinePhase = activeTask != null
-        ? mapAiRunPhase(activeTask.ledger?.phase ?? AiRunPhase.tooling)
+        ? liveAiPhase(activeTask.ledger)
         : EditorialAiProgressPhase.idle;
 
     final hasLlmConfigured =
@@ -1387,31 +1387,6 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                             color: tokens.inkMuted,
                           ),
                         ),
-                        if (hasProfile && artifact.payload.steps.isNotEmpty)
-                          InkWell(
-                            key: const Key('member_ai_toggle_ledger'),
-                            onTap: () => setState(
-                              () =>
-                                  _showPersistedLedger = !_showPersistedLedger,
-                            ),
-                            borderRadius: BorderRadius.circular(
-                              DejavuThemeTokens.rXs,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 1,
-                              ),
-                              child: Text(
-                                _showPersistedLedger ? '轨迹 ▴' : '轨迹 ▾',
-                                style: type.metaMono.copyWith(
-                                  fontSize: 10.5,
-                                  color: tokens.accentAi,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
                         if (ref.watch(debugVisibleProvider))
                           Tooltip(
                             message: '查看人物画像 AI 调试链路',
@@ -1518,20 +1493,10 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
 
                   // Live step ledger while generating profile
                   if (isProfileRunning && profileTask != null) ...<Widget>[
-                    EditorialLiveStepLedger(
-                      phase: mapAiRunPhase(
-                        profileTask.ledger?.phase ?? AiRunPhase.tooling,
-                      ),
-                      headline: profileTask.currentStepHeadline,
-                      steps: mapAiStepEntries(
-                        profileTask.ledger?.steps ?? const <AiStepEntry>[],
-                      ),
-                      elapsedMs: profileTask.elapsedMs,
-                      effortLabel: profileTask.ledger?.effortLabel,
-                      onSkipTool: (toolName) => orchestrator.requestSkipTool(
-                        profileTask.id,
-                        toolName,
-                      ),
+                    managedAiTrajectory(
+                      profileTask,
+                      orchestrator,
+                      externalStop: true,
                     ),
                     const SizedBox(height: 12),
                     if (profileStreamBuffer != null)
@@ -1550,21 +1515,12 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                       ),
                   ],
 
-                  // Persisted step ledger (toggled via `轨迹 ▾`)
-                  if (!isProfileRunning &&
-                      hasProfile &&
-                      _showPersistedLedger &&
-                      artifact.payload.steps.isNotEmpty) ...<Widget>[
-                    EditorialLiveStepLedger(
-                      phase: EditorialAiProgressPhase.completed,
-                      headline: '人物画像执行轨迹',
-                      steps: mapAiStepEntries(artifact.payload.steps),
-                      elapsedMs: artifact.payload.elapsedMs,
-                      receiptSummary: artifact.payload.auditSummary,
-                      initiallyExpanded: true,
+                  if (!isProfileRunning && hasProfile)
+                    aiTrajectoryReceipt(
+                      artifact.payload,
+                      key: const Key('member_ai_toggle_ledger'),
+                      padding: const EdgeInsets.only(bottom: 12),
                     ),
-                    const SizedBox(height: 12),
-                  ],
 
                   // Completed Portrait Prose
                   if (!isProfileRunning && hasProfile) ...<Widget>[
@@ -1681,18 +1637,10 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
                       ),
                     ),
                     const SizedBox(height: 6),
-                    EditorialLiveStepLedger(
-                      phase: mapAiRunPhase(
-                        qaTask.ledger?.phase ?? AiRunPhase.tooling,
-                      ),
-                      headline: qaTask.currentStepHeadline,
-                      steps: mapAiStepEntries(
-                        qaTask.ledger?.steps ?? const <AiStepEntry>[],
-                      ),
-                      elapsedMs: qaTask.elapsedMs,
-                      effortLabel: qaTask.ledger?.effortLabel,
-                      onSkipTool: (toolName) =>
-                          orchestrator.requestSkipTool(qaTask.id, toolName),
+                    managedAiTrajectory(
+                      qaTask,
+                      orchestrator,
+                      externalStop: true,
                     ),
                     const SizedBox(height: 8),
                     if (qaStreamBuffer != null)
@@ -1833,6 +1781,11 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           ),
         ),
         const SizedBox(height: 6),
+        aiTrajectoryReceipt(
+          turn,
+          key: ValueKey('member_qa_ledger_${turn.id}'),
+          padding: const EdgeInsets.only(bottom: 8),
+        ),
         Container(
           padding: const EdgeInsets.only(left: 11),
           decoration: BoxDecoration(

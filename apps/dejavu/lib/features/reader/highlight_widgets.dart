@@ -7,6 +7,8 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai_studio/ai_trajectory.dart';
+
 /// Maps a [HighlightColor] from `forum_core` to `dejavu_ui`'s [EditorialHighlightSlot].
 EditorialHighlightSlot highlightColorToSlot(HighlightColor color) =>
     switch (color) {
@@ -1176,14 +1178,7 @@ class _HighlightInlineAnnotationDrawerState
                     ? null
                     : () => widget.onMode!(mode),
               ),
-            if (live != null)
-              EditorialStageProgressCard(
-                inline: true,
-                stepIndex: live.stage.stepIndex,
-                totalSteps: live.stage.totalSteps,
-                fraction: live.stage.fraction,
-                title: live.stage.title,
-              ),
+            if (live != null) inlineAiStage(live.stage),
           ],
         ),
         const SizedBox(height: 8),

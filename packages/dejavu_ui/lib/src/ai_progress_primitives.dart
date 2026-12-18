@@ -352,6 +352,7 @@ class EditorialLiveStepLedger extends StatefulWidget {
     this.thumbnailBuilder,
     this.initiallyExpanded,
     this.maxTimelineHeight,
+    this.wrapText = false,
     super.key,
   });
 
@@ -375,6 +376,10 @@ class EditorialLiveStepLedger extends StatefulWidget {
   /// long multi-turn runs stay scrollable without overflowing sticky headers
   /// or pushing content off-screen.
   final double? maxTimelineHeight;
+
+  /// Allow full titles and details in scrollable articles. Sticky progress
+  /// strips keep their bounded text layout.
+  final bool wrapText;
 
   @override
   State<EditorialLiveStepLedger> createState() =>
@@ -423,14 +428,15 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.phase != widget.phase) {
       if (widget.phase == EditorialAiProgressPhase.tooling) {
-        _userToggled = false;
-        _expanded = _hasMultiSteps;
+        // Streaming may yield to another tool within the same run.
         if (oldWidget.phase != EditorialAiProgressPhase.streaming) {
+          _userToggled = false;
           _runOrigin = DateTime.now().subtract(
             Duration(milliseconds: widget.elapsedMs.clamp(0, 3600000)),
           );
           _liveElapsedMs = widget.elapsedMs;
         }
+        if (!_userToggled) _expanded = _hasMultiSteps;
       } else if (widget.phase == EditorialAiProgressPhase.streaming &&
           !_userToggled) {
         // A1 cadence: smoothly collapse to a single line on first token.
@@ -669,6 +675,7 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
           _StepTimelineRow(
             thumbnailBuilder: widget.thumbnailBuilder,
             step: items[i].step,
+            wrapText: widget.wrapText,
             isLast: i == items.length - 1,
             reduceMotion: reduceMotion,
             onSkip: items[i].onSkip,
@@ -708,6 +715,8 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                 builder: (context, constraints) {
                   final textScale = MediaQuery.textScalerOf(context).scale(1);
                   final compact =
+                      (widget.wrapText &&
+                          constraints.maxWidth < 480 * textScale) ||
                       constraints.maxWidth < 260 ||
                       (constraints.maxWidth < 360 && textScale > 1.25);
                   final toggleHint = canToggleTimeline
@@ -745,8 +754,10 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                       Expanded(
                         child: Text(
                           activeTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                          maxLines: widget.wrapText ? null : 1,
+                          overflow: widget.wrapText
+                              ? TextOverflow.clip
+                              : TextOverflow.ellipsis,
                           style: running
                               ? type.uiLabel.copyWith(
                                   fontSize: 12.5,
@@ -838,8 +849,10 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                     Expanded(
                       child: Text(
                         inlineCaption,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        maxLines: widget.wrapText ? null : 2,
+                        overflow: widget.wrapText
+                            ? TextOverflow.clip
+                            : TextOverflow.ellipsis,
                         style: type.metaMono.copyWith(
                           fontSize: 11,
                           color: tokens.inkSecondary,
@@ -883,11 +896,26 @@ class _EditorialLiveStepLedgerState extends State<EditorialLiveStepLedger> {
                       }
                       return true;
                     },
-                    child: SingleChildScrollView(
-                      key: const Key('editorial_step_ledger_scroll'),
-                      controller: _timelineScrollCtrl,
-                      primary: false,
-                      child: listWidget,
+                    // An overflow cue must be visible before the first drag.
+                    // Keep it clear of durations and skip buttons.
+                    child: ScrollConfiguration(
+                      behavior: ScrollConfiguration.of(
+                        context,
+                      ).copyWith(scrollbars: false),
+                      child: RawScrollbar(
+                        controller: _timelineScrollCtrl,
+                        thumbVisibility: true,
+                        thickness: 3,
+                        radius: const Radius.circular(2),
+                        thumbColor: tokens.inkMuted.withValues(alpha: 0.55),
+                        child: SingleChildScrollView(
+                          key: const Key('editorial_step_ledger_scroll'),
+                          controller: _timelineScrollCtrl,
+                          primary: false,
+                          padding: const EdgeInsetsDirectional.only(end: 7),
+                          child: listWidget,
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -1108,12 +1136,14 @@ class _StepTimelineRow extends StatelessWidget {
   const _StepTimelineRow({
     this.thumbnailBuilder,
     required this.step,
+    required this.wrapText,
     required this.isLast,
     required this.reduceMotion,
     this.onSkip,
   });
 
   final EditorialLiveStep step;
+  final bool wrapText;
   final bool isLast;
   final bool reduceMotion;
   final VoidCallback? onSkip;
@@ -1261,8 +1291,10 @@ class _StepTimelineRow extends StatelessWidget {
                     const SizedBox(height: 2),
                     Text(
                       step.detail!.trim(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                      maxLines: wrapText ? null : 2,
+                      overflow: wrapText
+                          ? TextOverflow.clip
+                          : TextOverflow.ellipsis,
                       style: type.metaMono.copyWith(
                         fontSize: 11,
                         color: tokens.inkSecondary,

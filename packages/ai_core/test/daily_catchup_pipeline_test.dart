@@ -655,6 +655,8 @@ void main() {
       final result = await agent.runDayRecap(dateKey: day, boardIds: ['2']);
       final recap = result.payload.catchup!.recap!;
       expect(recap.totalReadCount, 0);
+      expect(recap.steps.single.status, AiStepStatus.done);
+      expect(recap.auditSummary, contains('已整理 1 条破茧阅读'));
       expect(recap.dreamProposals.single.label, '街拍');
       await agent.resolveDreamProposal(
         dateKey: day,
@@ -1211,10 +1213,20 @@ void main() {
 
         final previews = <CatchupEdition>[];
         final progress = <AiStageProgress>[];
+        final snapshots = <AiStepLedgerSnapshot>[];
         final art = await agent.runDailyCatchup(
           onEditionUpdate: previews.add,
+          onLedger: snapshots.add,
           onProgress: progress.add,
         );
+        final liveDetails = snapshots.map((s) => s.activeStep?.detail).toSet();
+        final counts = progress.where(
+          (p) => p.stepIndex <= 2 && p.detail?.contains('/') == true,
+        );
+        expect(counts.map((p) => p.stepIndex).toSet(), {1, 2});
+        for (final p in counts) {
+          expect(liveDetails, contains(p.detail));
+        }
         expect(provider.streamedFormats, ['daily_brief']);
         expect(previews.length, greaterThanOrEqualTo(2));
         expect(previews.first.streamingActiveSection, 'pulse');
@@ -3644,7 +3656,25 @@ void main() {
         expect(gem.postIdByFloor[1], 'm_cold_gem_p1');
         expect(gem.angle, contains('[M12#1]'));
         expect(
-          ledgerSnapshots.last.steps.any((s) => s.toolName == 'sh'),
+          ledgerSnapshots.map((s) => s.activeStep?.detail),
+          containsAllInOrder(['已核对 1/1 帖', '已核对 1/10 篇候选帖', '已核对 10/10 篇候选帖']),
+        );
+        final archived = DayRecap.fromJson(recap.toJson());
+        expect(
+          archived.steps.map((s) => s.id),
+          ledgerSnapshots.last.steps.map((s) => s.id),
+        );
+        expect(archived.steps.first.detail, contains('足迹 1 帖'));
+        expect(archived.steps.last.title, '生成日终回顾');
+        expect(archived.steps.last.detail, contains('补看 1'));
+        expect(archived.steps[1].detail, contains('错过候选 12 帖'));
+        expect(archived.steps.any((s) => s.toolName == 'sh'), isTrue);
+        expect(
+          archived.steps.any((s) => s.phase == AiRunPhase.streaming),
+          isTrue,
+        );
+        expect(
+          archived.steps.every((s) => s.status != AiStepStatus.running),
           isTrue,
         );
       },

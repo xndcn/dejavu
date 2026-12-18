@@ -851,13 +851,29 @@ void main() {
       themePreference: DejavuThemePreference.songYan,
     );
     await snap('04e-ink');
-    await tap('date_ruler_$yesterday');
-    await tap('daily_recap_generate_btn');
+    await tester.ensureVisible(key('daily_yesterday_slip_generate_btn'));
+    await settle();
+    await tap('daily_yesterday_slip_generate_btn');
+    expect(container.read(selectedHubDateProvider), yesterday);
+    expect(key('daily_recap_progress_card'), findsOneWidget);
+    expect(key('daily_catchup_progress_card'), findsNothing);
     await waitFor(() => find.text('昨夜的街头').evaluate().isNotEmpty, 'journal');
     await snap('05-journal');
+    final progressHeader = find.descendant(
+      of: key('daily_recap_progress_card'),
+      matching: key('editorial_step_ledger_header'),
+    );
+    await tester.tap(progressHeader);
+    await snap('05a-steps');
+    expect(find.text('整理当日阅读足迹'), findsOneWidget);
+    expect(find.text('整理同版块讨论'), findsOneWidget);
     expect(await load(yesterday), isNull);
     expect(key('daily_recap_dream_proposals'), findsNothing);
     await tap('date_ruler_$today');
+    expect(key('daily_recap_progress_card'), findsNothing);
+    expect(key('daily_yesterday_slip_generate_btn'), findsNothing);
+    expect(find.text('整理当日阅读足迹'), findsNothing);
+    await snap('05b-today');
     await tap('date_ruler_$yesterday');
     await waitFor(() => find.text('昨夜的街头').evaluate().isNotEmpty, 'resume');
     expect(recaps, 1);
@@ -866,6 +882,16 @@ void main() {
       () => key('daily_recap_dream_proposals').evaluate().isNotEmpty,
       'proposal',
     );
+    final receiptHeader = find.descendant(
+      of: key('daily_recap_ledger_$yesterday'),
+      matching: key('editorial_step_ledger_header'),
+    );
+    await tester.tap(receiptHeader);
+    await snap('05c-receipt');
+    expect(find.text('整理当日阅读足迹'), findsOneWidget);
+    expect(find.text('整理同版块讨论'), findsOneWidget);
+    await tester.tap(receiptHeader);
+    await settle();
     await tester.ensureVisible(key('daily_recap_dream_proposals'));
     await snap('06-sealed');
     final saved = (await load(yesterday))!.payload.catchup!.recap!;

@@ -9090,9 +9090,7 @@ class _InlineAiBriefCardState extends ConsumerState<_InlineAiBriefCard> {
           .toStringAsFixed(1);
       final ratio = runningTask.stepRatioLabel;
       final detail = runningTask.currentStepDetail;
-      final hairlinePhase = mapAiRunPhase(
-        runningTask.ledger?.phase ?? AiRunPhase.tooling,
-      );
+      final hairlinePhase = liveAiPhase(runningTask.ledger);
       return Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(

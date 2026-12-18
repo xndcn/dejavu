@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
+import '../ai_studio/ai_trajectory.dart';
 import 'image_actions.dart';
 import 'package:ai_core/ai_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -505,9 +506,18 @@ class _ImageGalleryPageState extends State<ImageGalleryPage> {
               duration: DejavuMotion.standard(context),
               alignment: Alignment.bottomCenter,
               child: ai.running
-                  ? const EditorialAiHairline(
-                      phase: EditorialAiProgressPhase.tooling,
-                    )
+                  ? switch (ai.progress) {
+                      final p? => ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 680),
+                        child: aiStageCard(
+                          p,
+                          key: const Key('gallery_vision_stage'),
+                        ),
+                      ),
+                      null => const EditorialAiHairline(
+                        phase: EditorialAiProgressPhase.tooling,
+                      ),
+                    }
                   : _drawer && ai.reading != null
                   ? ClipRRect(
                       borderRadius: BorderRadius.circular(8),

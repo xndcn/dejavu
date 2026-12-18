@@ -3,6 +3,8 @@ import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../ai_studio/ai_trajectory.dart';
+
 String composerAiError(Object error) => switch (error) {
   LlmException() => DiagnosticText.redact(error.message),
   _ => '暂时无法完成，请检查网络与 AI 配置后重试',
@@ -95,12 +97,5 @@ class ComposerAiStage extends StatelessWidget {
   const ComposerAiStage(this.stage, {super.key});
   final AiStageProgress stage;
   @override
-  Widget build(BuildContext context) => EditorialStageProgressCard(
-    stepIndex: stage.stepIndex,
-    totalSteps: stage.totalSteps,
-    fraction: stage.fraction,
-    title: stage.title,
-    detail: stage.detail,
-    inline: true,
-  );
+  Widget build(BuildContext context) => inlineAiStage(stage);
 }

@@ -11,6 +11,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/providers.dart';
+import '../ai_studio/ai_trajectory.dart';
 import '../ai_studio/markdown_editorial_view.dart';
 import 'debug_ai_run_inspector.dart';
 import 'debug_vfs_sandbox_card.dart';
@@ -725,19 +726,9 @@ class _Lab extends ConsumerState<DebugAiLabTab> {
             ]),
             if (progress case final p?) ...<Widget>[
               const SizedBox(height: 12),
-              EditorialLiveStepLedger(
-                phase: p.fraction >= 0.5
-                    ? EditorialAiProgressPhase.streaming
-                    : EditorialAiProgressPhase.tooling,
-                headline: p.title,
-                steps: <EditorialLiveStep>[
-                  EditorialLiveStep(
-                    id: 'sandbox_probe',
-                    title: p.title,
-                    detail: p.detail,
-                    status: EditorialStepStatus.running,
-                  ),
-                ],
+              liveAiTrajectory(
+                progress: p,
+                streaming: p.fraction >= 0.5,
                 onStop: () => token?.cancel(),
               ),
             ],

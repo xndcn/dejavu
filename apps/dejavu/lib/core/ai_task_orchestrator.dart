@@ -282,6 +282,16 @@ final class AiManagedTask {
   bool get isCancelled => status == AiTaskStatus.cancelled;
   bool get isInterrupted => status == AiTaskStatus.interrupted;
 
+  /// A tool may inspect several images concurrently within a single run.
+  bool isReadingImage(String imageKey) =>
+      isRunning &&
+      (ledger?.steps.any(
+            (step) =>
+                step.status == AiStepStatus.running &&
+                step.artifacts.any((a) => a.startsWith('img:$imageKey|')),
+          ) ??
+          false);
+
   /// Compact step ratio such as `7/21` or `2/3` when available.
   String get stepRatioLabel {
     if (restoredProgress case final p?) {
@@ -307,21 +317,7 @@ final class AiManagedTask {
       if (p.completed > 0) return '上次研究意外中断（已执行 ${p.completed} 步）';
       return p.headline.isEmpty ? '上次研究意外中断' : '上次研究意外中断 · ${p.headline}';
     }
-    final l = ledger;
-    if (l != null) {
-      final running = l.activeStep;
-      if (running != null && running.title.trim().isNotEmpty) {
-        return running.title.trim();
-      }
-      if (l.headline != null && l.headline!.trim().isNotEmpty) {
-        return l.headline!.trim();
-      }
-    }
-    final p = stageProgress;
-    if (p != null && p.title.trim().isNotEmpty) {
-      return p.title.trim();
-    }
-    return switch (kind) {
+    return ledger.currentTitle(stageProgress, switch (kind) {
       AiTaskKind.imageReading => '正在读图…',
       AiTaskKind.dailyDelta => '正在追平社区新讨论…',
       AiTaskKind.dailyHistorical => '正在生成日终回顾…',
@@ -331,23 +327,10 @@ final class AiManagedTask {
       AiTaskKind.threadFollowups => '正在刷新推荐追问…',
       AiTaskKind.memberProfile => '正在统计本地发言与撰写人物志…',
       AiTaskKind.memberProfileQa => '正在检索成员发言并核验回答…',
-    };
+    });
   }
 
-  String get currentStepDetail {
-    final l = ledger;
-    if (l != null) {
-      final running = l.activeStep;
-      if (running?.detail != null && running!.detail!.trim().isNotEmpty) {
-        return running.detail!.trim();
-      }
-    }
-    final p = stageProgress;
-    if (p != null && (p.detail?.trim().isNotEmpty ?? false)) {
-      return p.detail!.trim();
-    }
-    return '';
-  }
+  String get currentStepDetail => ledger.currentDetail(stageProgress);
 
   String get errorText {
     final err = error;
@@ -813,15 +796,17 @@ final aiTaskNavigationHandleProvider = Provider<AiTaskNavigationHandle>(
 
 final class _ActiveTaskRuntime {
   _ActiveTaskRuntime({
+    required this.taskId,
     required this.cancelToken,
     required this.streamBuffer,
     required this.skippedTools,
   });
 
+  final String taskId;
   final LlmCancelToken cancelToken;
   final AiTextBuffer streamBuffer;
   final Set<String> skippedTools;
-  final Map<String, int> stepStartedAtMs = <String, int>{};
+  final stages = AiStageLedger();
   LlmProvider? provider;
 
   void dispose() {
@@ -1695,44 +1680,32 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
       task: task,
       provider: provider,
       runner: (runtime) async {
-        // A stopped run can still finish unwinding after the user has
-        // already started its replacement under the same date/board key.
-        bool current() =>
-            !runtime.cancelToken.isCancelled &&
-            identical(_runtimes[taskId], runtime);
-        void progress(AiStageProgress p) {
-          if (current()) _onStageProgress(taskId, p, hasLiveLedger: true);
-        }
-
-        void ledger(AiStepLedgerSnapshot snap) {
-          if (current()) _onLedger(taskId, snap, effectiveEffort);
-        }
-
         final agent = _buildResearchAgent(settings, provider: provider);
         final result = isToday
             ? await agent.runDailyCatchup(
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onProgress: progress,
-                onLedger: ledger,
+                onProgress: (p) => _onStageProgress(runtime, p),
+                onLedger: (s) => _onLedger(runtime, s),
                 onToolSkipRequested: runtime.skippedTools.contains,
-                onEditionUpdate: (ed) {
-                  if (current()) _onCatchupEditionUpdate(taskId, ed);
-                },
+                onEditionUpdate: (ed) => _onDailyPreview(
+                  runtime,
+                  ed.streamingActiveSection,
+                  edition: ed,
+                ),
               )
             : await agent.runDayRecap(
-                onRecapUpdate: (recap, section) {
-                  if (current()) _onRecapUpdate(taskId, recap, section);
-                },
+                onRecapUpdate: (recap, section) =>
+                    _onDailyPreview(runtime, section, recap: recap),
                 dateKey: dateKey,
                 boardIds: targetBoardIds,
                 cancelToken: runtime.cancelToken,
-                onProgress: progress,
-                onLedger: ledger,
+                onProgress: (p) => _onStageProgress(runtime, p),
+                onLedger: (s) => _onLedger(runtime, s),
                 onToolSkipRequested: runtime.skippedTools.contains,
               );
-        if (current()) _completeTask(taskId, resultArtifact: result);
+        _completeTask(runtime, resultArtifact: result);
       },
     );
     return slot;
@@ -1934,12 +1907,12 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           scopedBoardIds: effectiveScope,
           sessionIdOverride: sessionId,
           cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) => _onStreamDelta(taskId, d),
+          onLedger: (s) => _onLedger(runtime, s),
+          onDelta: (d) => _onStreamDelta(runtime, d),
           onToolSkipRequested: runtime.skippedTools.contains,
         );
         _completeTask(
-          taskId,
+          runtime,
           resultArtifact: updated,
           updatedRoute: AiTaskTargetRoute(
             searchArtifactId: updated.id,
@@ -2023,11 +1996,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           question: q,
           webSearchEnabled: webOn,
           cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) => _onStreamDelta(taskId, d),
+          onLedger: (s) => _onLedger(runtime, s),
+          onDelta: (d) => _onStreamDelta(runtime, d),
           onToolSkipRequested: runtime.skippedTools.contains,
         );
-        _completeTask(taskId, resultArtifact: updated);
+        _completeTask(runtime, resultArtifact: updated);
       },
     );
     return slot;
@@ -2140,7 +2113,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
                 boardId: boardId!,
                 title: displayTitle,
                 token: runtime.cancelToken,
-                report: (p) => _onStageProgress(taskId, p),
+                report: (p) => _onStageProgress(runtime, p),
               );
         if (suffix == null) base = null;
         final loaded =
@@ -2150,7 +2123,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
               initialTitle: threadTitle,
               initialBoardId: boardId,
               cancelToken: runtime.cancelToken,
-              reportProgress: (p) => _onStageProgress(taskId, p),
+              reportProgress: (p) => _onStageProgress(runtime, p),
             );
         runtime.cancelToken.check();
         if (loaded.posts.isEmpty) {
@@ -2205,16 +2178,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           cancelToken: runtime.cancelToken,
           boardName: boardName,
           webSearchEnabled: webConfig.isEnabled,
-          onProgress: (p) => _onStageProgress(taskId, p),
-          onStepLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onProgress: (p) => _onStageProgress(runtime, p),
+          onStepLedger: (s) => _onLedger(runtime, s),
           onToolSkipRequested: runtime.skippedTools.contains,
-          onTextDelta: (delta) {
-            _ensureStreamingPhase(taskId, '正在撰写脉络总结…', effectiveEffort);
-            _onStreamDelta(taskId, delta);
-          },
+          onTextDelta: (delta) =>
+              _onStreamDelta(runtime, delta, headline: '正在撰写脉络总结…'),
         );
         _completeTask(
-          taskId,
+          runtime,
           resultSummary: result.summary,
           resultUsage: result.usage,
           resultPostsById: <String, Post>{
@@ -2323,11 +2294,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
             thumbUrl: image.image.thumbUrl,
             forceReread: forceReread,
             cancelToken: runtime.cancelToken,
-            onProgress: (progress) => _onStageProgress(id, progress),
+            onProgress: (progress) => _onStageProgress(runtime, progress),
           );
           runtime.cancelToken.check();
           trace.finish(status: 'completed');
-          _completeTask(id);
+          _completeTask(runtime);
         } catch (error) {
           trace.finish(
             status: runtime.cancelToken.isCancelled ? 'cancelled' : 'error',
@@ -2425,7 +2396,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           initialTitle: threadTitle,
           initialBoardId: boardId,
           cancelToken: runtime.cancelToken,
-          reportProgress: (p) => _onStageProgress(taskId, p),
+          reportProgress: (p) => _onStageProgress(runtime, p),
         );
         runtime.cancelToken.check();
         if (loaded.posts.isEmpty) {
@@ -2470,7 +2441,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           agentForum: agentForum,
         );
         _onStageProgress(
-          taskId,
+          runtime,
           AiStageProgress(
             stepIndex: 2,
             totalSteps: 2,
@@ -2493,16 +2464,14 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           history: List<ThreadQaTurn>.of(history),
           focusedPostId: focusedPostId,
           webSearchEnabled: webConfig.isEnabled,
-          onStepLedger: (s) => _onLedger(taskId, s, effectiveEffort),
+          onStepLedger: (s) => _onLedger(runtime, s),
           onToolSkipRequested: runtime.skippedTools.contains,
-          onTextDelta: (delta) {
-            _ensureStreamingPhase(taskId, '正在撰写回答…', effectiveEffort);
-            _onStreamDelta(taskId, delta);
-          },
+          onTextDelta: (delta) =>
+              _onStreamDelta(runtime, delta, headline: '正在撰写回答…'),
           cancelToken: runtime.cancelToken,
         );
         _completeTask(
-          taskId,
+          runtime,
           resultSession: result.session,
           resultUsage: result.usage,
           resultPostIdsBySequence: result.postIdsBySequence,
@@ -2599,7 +2568,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           boardName: boardName,
           cancelToken: runtime.cancelToken,
         );
-        _completeTask(taskId, resultSession: session);
+        _completeTask(runtime, resultSession: session);
       },
     );
     return slot;
@@ -2658,14 +2627,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           username: displayName,
           webSearchEnabled: webOn,
           cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) {
-            _ensureStreamingPhase(taskId, '正在撰写人物志…', effectiveEffort);
-            _onStreamDelta(taskId, d);
-          },
+          onLedger: (s) => _onLedger(runtime, s),
+          onDelta: (d) => _onStreamDelta(runtime, d, headline: '正在撰写人物志…'),
           onToolSkipRequested: runtime.skippedTools.contains,
         );
-        _completeTask(taskId, resultArtifact: artifact);
+        _completeTask(runtime, resultArtifact: artifact);
       },
     );
     return slot;
@@ -2734,14 +2700,11 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           existingProfile: existingProfile,
           webSearchEnabled: webOn,
           cancelToken: runtime.cancelToken,
-          onLedger: (s) => _onLedger(taskId, s, effectiveEffort),
-          onDelta: (d) {
-            _ensureStreamingPhase(taskId, '正在整理溯源回答…', effectiveEffort);
-            _onStreamDelta(taskId, d);
-          },
+          onLedger: (s) => _onLedger(runtime, s),
+          onDelta: (d) => _onStreamDelta(runtime, d, headline: '正在整理溯源回答…'),
           onToolSkipRequested: runtime.skippedTools.contains,
         );
-        _completeTask(taskId, resultArtifact: updated);
+        _completeTask(runtime, resultArtifact: updated);
       },
     );
     return slot;
@@ -2914,6 +2877,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     oldRuntime?.dispose();
 
     final runtime = _ActiveTaskRuntime(
+      taskId: task.id,
       cancelToken: LlmCancelToken(),
       streamBuffer: AiTextBuffer(),
       skippedTools: <String>{},
@@ -2988,14 +2952,20 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     }
   }
 
-  void _onLedger(
-    String taskId,
-    AiStepLedgerSnapshot snapshot,
-    LlmReasoningEffort effort,
-  ) {
-    if (_disposed || !ref.mounted) return;
+  // A cancelled run may still be unwinding when a replacement starts under
+  // the same task ID. Every event, including completion, belongs to one run.
+  bool _isCurrent(_ActiveTaskRuntime runtime) =>
+      !_disposed &&
+      ref.mounted &&
+      !runtime.cancelToken.isCancelled &&
+      identical(_runtimes[runtime.taskId], runtime);
+
+  void _onLedger(_ActiveTaskRuntime runtime, AiStepLedgerSnapshot snapshot) {
+    if (!_isCurrent(runtime)) return;
+    final taskId = runtime.taskId;
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
+    final effort = existing.effort;
     final resolvedEffort =
         snapshot.effortLabel ??
         (effort == LlmReasoningEffort.auto ? null : effort.shortLabel);
@@ -3010,6 +2980,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
             effortLabel: resolvedEffort,
             fraction: snapshot.fraction,
           );
+    runtime.stages.accept(normalized);
     final now = _nowMs;
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = existing.copyWith(
@@ -3022,157 +2993,72 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     _pushBackgroundProgressIfNeeded();
   }
 
-  void _onStageProgress(
-    String taskId,
-    AiStageProgress progress, {
-    bool hasLiveLedger = false,
-  }) {
-    if (_disposed || !ref.mounted) return;
+  void _onStageProgress(_ActiveTaskRuntime runtime, AiStageProgress progress) {
+    if (!_isCurrent(runtime)) return;
+    final taskId = runtime.taskId;
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
     final now = _nowMs;
     final elapsedMs = existing.liveElapsedMs(now);
-    final runtime = _runtimes[taskId];
-    if (hasLiveLedger) {
-      state = state.copyWith(
-        tasks: {
-          ...state.tasks,
-          taskId: existing.copyWith(
-            stageProgress: progress,
-            clearStreamingCatchupEdition: progress.resetPreview,
-            updatedAtMs: now,
-            elapsedMs: elapsedMs,
-          ),
-        },
-      );
-      return;
-    }
-    final prevSteps = existing.ledger?.steps ?? const <AiStepEntry>[];
-    final stepId = 'stage_${progress.stepIndex}';
-    final isFinalizing = progress.fraction >= 1.0;
-    final updatedSteps = <AiStepEntry>[];
-    var matched = false;
-    for (final s in prevSteps) {
-      if (s.id == stepId) {
-        matched = true;
-        final startedAt = runtime?.stepStartedAtMs[s.id];
-        updatedSteps.add(
-          s.copyWith(
-            title: progress.title,
-            detail: progress.detail,
-            status: isFinalizing ? AiStepStatus.done : AiStepStatus.running,
-            durationMs: isFinalizing && startedAt != null
-                ? (now - startedAt).clamp(0, 3600000)
-                : s.durationMs,
-          ),
-        );
-      } else if (s.status == AiStepStatus.running) {
-        final startedAt = runtime?.stepStartedAtMs[s.id];
-        updatedSteps.add(
-          s.copyWith(
-            status: AiStepStatus.done,
-            durationMs: startedAt != null
-                ? (now - startedAt).clamp(0, 3600000)
-                : s.durationMs,
-          ),
-        );
-      } else {
-        updatedSteps.add(s);
-      }
-    }
-    if (!matched) {
-      runtime?.stepStartedAtMs[stepId] = now;
-      updatedSteps.add(
-        AiStepEntry(
-          id: stepId,
-          phase: AiRunPhase.tooling,
-          title: progress.title,
-          detail: progress.detail,
-          status: isFinalizing ? AiStepStatus.done : AiStepStatus.running,
-          durationMs: isFinalizing ? 0 : null,
+    final ledger = runtime.stages.report(
+      progress,
+      elapsedMs: elapsedMs,
+      effortLabel: existing.effort == LlmReasoningEffort.auto
+          ? null
+          : existing.effort.shortLabel,
+    );
+    state = state.copyWith(
+      tasks: {
+        ...state.tasks,
+        taskId: existing.copyWith(
+          stageProgress: progress,
+          clearStreamingCatchupEdition: progress.resetPreview,
+          ledger: ledger,
+          updatedAtMs: now,
+          elapsedMs: elapsedMs,
         ),
-      );
-    }
-    final nextLedger = AiStepLedgerSnapshot(
-      phase: isFinalizing ? AiRunPhase.completed : AiRunPhase.tooling,
-      steps: updatedSteps,
-      elapsedMs: elapsedMs,
-      headline: progress.title,
-      effortLabel:
-          existing.ledger?.effortLabel ??
-          (existing.effort == LlmReasoningEffort.auto
-              ? null
-              : existing.effort.shortLabel),
-      fraction: progress.fraction,
+      },
     );
-    final next = Map<String, AiManagedTask>.of(state.tasks);
-    next[taskId] = existing.copyWith(
-      stageProgress: progress,
-      ledger: nextLedger,
-      updatedAtMs: now,
-      elapsedMs: elapsedMs,
-    );
-    state = state.copyWith(tasks: next);
     unawaited(_persistActiveDrafts());
     _pushBackgroundProgressIfNeeded();
   }
 
-  void _ensureStreamingPhase(
-    String taskId,
-    String headline,
-    LlmReasoningEffort effort,
-  ) {
-    if (_disposed || !ref.mounted) return;
-    final existing = state.tasks[taskId];
-    if (existing == null || !existing.isRunning) return;
-    if (existing.ledger?.phase == AiRunPhase.streaming) return;
-    final now = _nowMs;
-    final next = Map<String, AiManagedTask>.of(state.tasks);
-    next[taskId] = existing.copyWith(
-      ledger: AiStepLedgerSnapshot(
-        phase: AiRunPhase.streaming,
-        headline: headline,
-        steps: existing.ledger?.steps ?? const <AiStepEntry>[],
-        elapsedMs: existing.liveElapsedMs(now),
-        effortLabel: effort == LlmReasoningEffort.auto
-            ? null
-            : effort.shortLabel,
-        fraction: 0.9,
-      ),
-      updatedAtMs: now,
-      elapsedMs: existing.liveElapsedMs(now),
-    );
-    state = state.copyWith(tasks: next);
-    _pushBackgroundProgressIfNeeded();
-  }
-
-  void _onStreamDelta(String taskId, String delta) {
-    final runtime = _runtimes[taskId];
-    if (runtime == null || runtime.cancelToken.isCancelled) return;
-    // Append directly to the task's orchestrator-owned AiTextBuffer (40ms
-    // batched ValueNotifier). Because the buffer lives in the orchestrator,
-    // remounted widgets immediately recover all streamed text WITHOUT forcing
-    // Riverpod state rebuilds of surrounding chrome/footers on every delta!
+  void _onStreamDelta(
+    _ActiveTaskRuntime runtime,
+    String delta, {
+    String? headline,
+  }) {
+    if (!_isCurrent(runtime)) return;
+    // Change chrome once, then append deltas to the batched buffer only.
+    if (headline != null) {
+      final task = state.tasks[runtime.taskId];
+      if (task == null || !task.isRunning) return;
+      final ledger = task.ledger;
+      if (ledger?.phase != AiRunPhase.streaming) {
+        _onLedger(
+          runtime,
+          AiStepLedgerSnapshot(
+            phase: AiRunPhase.streaming,
+            headline: headline,
+            steps: ledger?.steps ?? const <AiStepEntry>[],
+            elapsedMs: task.liveElapsedMs(_nowMs),
+            effortLabel: ledger?.effortLabel,
+            fraction: 0.9,
+          ),
+        );
+      }
+    }
     runtime.streamBuffer.append(delta);
   }
 
-  void _onRecapUpdate(String taskId, DayRecap recap, String? section) =>
-      _onDailyPreview(taskId, section, recap: recap);
-
-  void _onCatchupEditionUpdate(String taskId, CatchupEdition partialEdition) =>
-      _onDailyPreview(
-        taskId,
-        partialEdition.streamingActiveSection,
-        edition: partialEdition,
-      );
-
   void _onDailyPreview(
-    String taskId,
+    _ActiveTaskRuntime runtime,
     String? section, {
     DayRecap? recap,
     CatchupEdition? edition,
   }) {
-    if (_disposed || !ref.mounted) return;
+    if (!_isCurrent(runtime)) return;
+    final taskId = runtime.taskId;
     final existing = state.tasks[taskId];
     if (existing == null || !existing.isRunning) return;
     final now = _nowMs;
@@ -3188,7 +3074,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   }
 
   void _completeTask(
-    String taskId, {
+    _ActiveTaskRuntime runtime, {
     LivingArtifact? resultArtifact,
     StoredSummary? resultSummary,
     StoredThreadQaSession? resultSession,
@@ -3198,12 +3084,12 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     String? updatedTitle,
     AiTaskTargetRoute? updatedRoute,
   }) {
-    if (_disposed || !ref.mounted) return;
+    if (!_isCurrent(runtime)) return;
+    final taskId = runtime.taskId;
     final existing = state.tasks[taskId];
     if (existing == null) return;
     final now = _nowMs;
     final elapsedMs = existing.liveElapsedMs(now);
-    final runtime = _runtimes[taskId];
     final finalizedLedger = existing.ledger == null
         ? null
         : AiStepLedgerSnapshot(
@@ -3213,12 +3099,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
                 if (s.status == AiStepStatus.running)
                   s.copyWith(
                     status: AiStepStatus.done,
-                    durationMs: runtime?.stepStartedAtMs[s.id] != null
-                        ? (now - runtime!.stepStartedAtMs[s.id]!).clamp(
-                            0,
-                            3600000,
-                          )
-                        : s.durationMs,
+                    durationMs: runtime.stages.durationOf(s, elapsedMs),
                   )
                 else
                   s,

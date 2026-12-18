@@ -2956,6 +2956,18 @@ final app = 'Dejavu';
       );
       expect(storedProfile, isNotNull);
       expect(storedProfile!.kind, LivingArtifactKind.memberProfile);
+      final qaReceipt = find.byKey(
+        Key('member_qa_ledger_${storedProfile.qaTurns.single.id}'),
+      );
+      expect(qaReceipt, findsOneWidget);
+      expect(find.byKey(const Key('member_ai_toggle_ledger')), findsOneWidget);
+      await tester.ensureVisible(qaReceipt);
+      await tester.tap(qaReceipt);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('editorial_step_ledger_timeline')),
+        findsOneWidget,
+      );
 
       final hubDailies = await livingStore.listByKind(
         '4d4y',

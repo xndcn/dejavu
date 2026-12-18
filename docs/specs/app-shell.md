@@ -138,7 +138,7 @@
 
 [全局 AI 任务编排](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在日报任务运行期持有简报或回顾的结构化快照及活跃板块。切换页面继续运行，终止时统一清空，不将预览写入中断恢复草稿。交互见 [日报渐进排版](ai-studio.md#日报渐进排版与停止恢复) 和 [工作台回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)。
 
-[日报任务](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 停止后可用同一日期及版块立即重试。只有当前运行实例可更新日报阶段、步骤、内存快照与完成结果。旧实例晚到的异常或取消信号不能结束替代任务。[快速重试回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 在第一稿出字时立即停止并启动第二稿，核对预览和最终保存的内容。
+[AI 任务编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 按运行实例校验所有托管任务的阶段、步骤、流式文本、日报预览和完成结果。停止后可用同一任务键立即重试。旧实例晚到的异常或取消信号不能结束替代任务。[快速重试回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 在第一稿出字时立即停止并启动第二稿，核对预览和最终保存的内容。
 
 [任务编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 在首次进入后台时创建回前台信号，重复隐藏和暂停共享同一个信号。回前台时先唤醒等待中的日报，再撤下后台服务。[ForumResearchAgent](../../packages/ai_core/lib/src/forum_research_agent.dart) 仅在日报模型连续断流后按需获取信号。正常生成在后台继续。通知栏停止沿用任务取消令牌，解锁后不会重发已取消的请求。[生命周期测试](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
 

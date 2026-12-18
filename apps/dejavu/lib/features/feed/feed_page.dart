@@ -2227,10 +2227,7 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                               aiUnreadCompleted: unreadAiTask != null,
                               aiStepRatio: runningAiTask?.stepRatioLabel ?? '',
                               aiHairlinePhase: runningAiTask != null
-                                  ? mapAiRunPhase(
-                                      runningAiTask.ledger?.phase ??
-                                          AiRunPhase.tooling,
-                                    )
+                                  ? liveAiPhase(runningAiTask.ledger)
                                   : EditorialAiProgressPhase.idle,
                               showBottomBorder: !dateBuckets.containsKey(
                                 index + 1,
