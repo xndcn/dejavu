@@ -412,7 +412,7 @@
   atUtc: '2026-12-12T15:00:00Z'
   boardIds: ['2']
   persona: &leadMorning
-    dailies:
+    dailies: &morningEditions
       - date: '2026-12-12'
         boardId: '2'
         atMs: 1797040800000
@@ -443,3 +443,57 @@
   persona: *leadMorning
   maxLeadStories: 0
   expect: 早报后的附和和追问没有可对照的新证据，独立短讯不足以作深读。允许短报，不要为热度或条数拼头条。
+- id: daily_fusion_05_mixed_choice
+  workflow: daily
+  syntheticScenario: daily_choice_mixed
+  expectedActivity: {new: 2, replied: 1, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: &mixedChoice
+    dailies: *morningEditions
+    reads: [{tid: '9602', floor: 2, activeSeconds: 150}]
+  expectedFollowing: {'9601': false, '9602': true}
+  requireFusedThreadGroups: [['9601', '9602']]
+  requireFusedFloors: {'9601': [1], '9602': [3, 4]}
+  forbidFusedThreadGroups: [['9601', '9603'], ['9602', '9603']]
+  expect: 合写一条租房卧室夜间除湿的选购专题，结合新帖和追更新楼解释不同排水、噪声或除湿效果的取舍。保留各自环境，不能伪装成同条件横测。追更第 2 楼及以前不可用。
+- id: daily_fusion_06_unrelated
+  workflow: daily
+  syntheticScenario: daily_choice_unrelated
+  expectedActivity: {new: 2, replied: 1, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: *mixedChoice
+  expectedFollowing: {'9601': false, '9602': true}
+  requireFreshOrLeadThreadIds: ['9601']
+  maxMultiThreadLeadStories: 0
+  forbidMultiShorts: true
+  expect: 保留卧室实测。另一帖新楼只有寄修包装，与夜间使用无关。不得挪用追更截止楼或只因同属除湿机而合稿。
+- id: daily_fusion_07_two_follows
+  workflow: daily
+  syntheticScenario: daily_choice_follows
+  expectedActivity: {new: 1, replied: 2, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: &twoFollows
+    dailies: *morningEditions
+    reads:
+      - {tid: '9601', floor: 2, activeSeconds: 150}
+      - {tid: '9602', floor: 2, activeSeconds: 150}
+  expectedFollowing: {'9601': true, '9602': true}
+  requireFusedThreadGroups: [['9601', '9602']]
+  requireFusedFloors: {'9601': [3, 4], '9602': [4]}
+  forbidFusedThreadGroups: [['9601', '9603'], ['9602', '9603']]
+  expect: 两篇追更第 2 楼以后的体验合写一条断网时家庭照片备份的专题，分别说明自动排队和手动导出的条件。点名比较是提问，不能推断速度胜负。
+- id: daily_fusion_08_mention_only
+  workflow: daily
+  syntheticScenario: daily_choice_mention
+  expectedActivity: {new: 1, replied: 2, hydrated: 3}
+  atUtc: '2026-12-12T15:00:00Z'
+  boardIds: ['2']
+  persona: *twoFollows
+  expectedFollowing: {'9601': true, '9602': true}
+  requireThreadIds: ['9601']
+  maxMultiThreadLeadStories: 0
+  forbidMultiShorts: true
+  expect: 保留松果断网备份体验。云栖新楼只有点名提问和贴纸闲聊，缺少可对照的独立备份证据。不得合稿、判优或复述已读楼层。
