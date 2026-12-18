@@ -26,6 +26,10 @@
 | 建筑感登录页（桌面无边框控制栏 + 缓存抢跑恢复） | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/login_page_test.dart` |
 | 移动端横屏方案 B（触控安全区 52px 微轨 `_TouchSideRail`、`_TouchDualPanes` 与 `readerFocusExpandedProvider` 一键全幅 680px 专注态、非桌面剥离 `DejavuDesktopTitleBar` 与键鼠提示、竖屏 `/thread/:id` ↔ 横屏 `selectedThreadProvider` 双向旋转同步、横屏对称双栏登录页） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart)、[`app.dart`](../../apps/dejavu/lib/core/app.dart)、[`providers.dart`](../../apps/dejavu/lib/core/providers.dart)、[`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart)、[`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/mobile_landscape_test.dart`、`apps/dejavu/test/shell_test.dart` |
 
+## 启动恢复的所有权
+
+[根组件](../../apps/dejavu/lib/core/app.dart) 在登录路由把恢复交给 [LoginPage](../../apps/dejavu/lib/features/auth/login_page.dart)，直接进入工作台且缺身份时才自行启动。没有待迁移的旧兴趣时跳过阅读记忆查询。[CurrentSessionController](../../apps/dejavu/lib/core/providers.dart) 在登录页销毁后仍处理本次恢复，和[设置页](../../apps/dejavu/lib/features/settings/settings_page.dart)共享在途结果，只写变更的身份字段。过期、退出或新登录使旧恢复失效。离线仍可进入可见版块的缓存。[回归](../../apps/dejavu/test/login_page_test.dart)
+
 ## 应用标识与品牌
 
 [Android namespace 和 applicationId](../../apps/dejavu/android/app/build.gradle.kts)、[Kotlin 包](../../apps/dejavu/android/app/src/main/kotlin/io/dejavu/reader/)、[R8 规则](../../apps/dejavu/android/app/proguard-rules.pro)、[Linux APPLICATION_ID](../../apps/dejavu/linux/CMakeLists.txt) 与 [Secret Service 服务名](../../packages/linux_secret_store/lib/flutter_secure_storage_linux.dart) 统一为 `io.dejavu.reader`。Android 使用独立应用沙箱，附件授权随 applicationId 派生。Linux 的偏好、Cookie、文件密钥和缓存使用新 ID，Drift 数据库仍位于文档目录。客户端不查找旧 ID。[采集工具](../../apps/dejavu/tool/capture_forum.dart)与[评测说明](../../evals/README.md)使用新目录。

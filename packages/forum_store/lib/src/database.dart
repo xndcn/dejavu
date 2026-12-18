@@ -423,7 +423,7 @@ class DejavuDatabase extends _$DejavuDatabase {
           "SELECT name FROM sqlite_master WHERE type = 'table'",
         ).get()).map((r) => r.read<String>('name')).toSet();
         final m = createMigrator();
-        await _ensureReadOrigins(m);
+        await _ensureReadOrigins(m, existing: existing);
         if (!existing.contains('forum_favorite_thread')) {
           await m.createTable(forumFavoriteThreadTable);
           await m.createIndex(forumFavoriteThreadOrderIdx);
@@ -445,24 +445,6 @@ class DejavuDatabase extends _$DejavuDatabase {
           localPostNoteTable.explicitBookmark,
           'explicit_bookmark',
         );
-        if (existing.contains('post_cache')) {
-          await _addColumnIfMissing(
-            m,
-            'post_cache',
-            postCacheTable,
-            postCacheTable.clientTagUrl,
-            'client_tag_url',
-          );
-        }
-        if (existing.contains('post_cache')) {
-          await _addColumnIfMissing(
-            m,
-            'post_cache',
-            postCacheTable,
-            postCacheTable.canEdit,
-            'can_edit',
-          );
-        }
         if (!existing.contains('my_thread_mirror')) {
           await m.createTable(myThreadMirrorTable);
           await m.createIndex(myThreadMirrorOrderIdx);
@@ -475,24 +457,6 @@ class DejavuDatabase extends _$DejavuDatabase {
           await m.createTable(authoredPostSourceTable);
           await m.createIndex(authoredPostSourceThreadIdx);
         }
-        if (existing.contains('read_state')) {
-          await _addColumnIfMissing(
-            m,
-            'read_state',
-            readStateTable,
-            readStateTable.activeSeconds,
-            'active_seconds',
-          );
-        }
-        if (existing.contains('daily_read_log')) {
-          await _addColumnIfMissing(
-            m,
-            'daily_read_log',
-            dailyReadLogTable,
-            dailyReadLogTable.activeSeconds,
-            'active_seconds',
-          );
-        }
         if (!existing.contains('local_post_highlight')) {
           await m.createTable(localPostHighlightTable);
           await m.createIndex(localPostHighlightPostIdx);
@@ -503,13 +467,11 @@ class DejavuDatabase extends _$DejavuDatabase {
             'CREATE INDEX IF NOT EXISTS post_cache_author_idx '
             'ON post_cache (site_id, author_id, posted_at_ms)',
           );
-          await _addColumnIfMissing(
-            m,
-            'post_cache',
-            postCacheTable,
+          await _ensureColumns(m, postCacheTable, [
+            postCacheTable.clientTagUrl,
+            postCacheTable.canEdit,
             postCacheTable.plainText,
-            'plain_text',
-          );
+          ]);
           await _ensurePostSearchFts();
         }
         if (existing.contains('ai_summary')) {
@@ -634,62 +596,46 @@ class DejavuDatabase extends _$DejavuDatabase {
     await customStatement('DROP TABLE _ai_summary_old_v18');
   }
 
-  Future<void> _ensureReadOrigins(Migrator m) async {
+  Future<void> _ensureReadOrigins(Migrator m, {Set<String>? existing}) async {
     final state = readStateTable;
     final log = dailyReadLogTable;
-    await _createTableIfMissing(m, 'read_state', state);
-    await _createTableIfMissing(m, 'daily_read_log', log);
-    await _addColumnIfMissing(
-      m,
-      'read_state',
-      state,
+    for (final table in <TableInfo<Table, Object?>>[state, log]) {
+      if (existing == null) {
+        await _createTableIfMissing(m, table.actualTableName, table);
+      } else if (!existing.contains(table.actualTableName)) {
+        await m.createTable(table);
+      }
+    }
+    await _ensureColumns(m, state, [
       state.lastTailPage,
-      'last_tail_page',
-    );
-    await _addColumnIfMissing(
-      m,
-      'read_state',
-      state,
       state.lastTailPostId,
-      'last_tail_post_id',
-    );
-    await _addColumnIfMissing(
-      m,
-      'read_state',
-      state,
       state.markedUnread,
-      'marked_unread',
-    );
-    await _addColumnIfMissing(m, 'read_state', state, state.origin, 'origin');
-    await _addColumnIfMissing(
-      m,
-      'read_state',
-      state,
+      state.origin,
       state.fullSeconds,
-      'full_seconds',
-    );
-    await _addColumnIfMissing(
-      m,
-      'read_state',
-      state,
       state.readVersion,
-      'read_version',
-    );
-    await _addColumnIfMissing(m, 'daily_read_log', log, log.origin, 'origin');
-    await _addColumnIfMissing(
-      m,
-      'daily_read_log',
-      log,
+      state.activeSeconds,
+    ]);
+    await _ensureColumns(m, log, [
+      log.origin,
       log.fullSeconds,
-      'full_seconds',
-    );
-    await _addColumnIfMissing(
-      m,
-      'daily_read_log',
-      log,
       log.readVersion,
-      'read_version',
-    );
+      log.activeSeconds,
+    ]);
+  }
+
+  /// One schema read per table, including on the common no-repair startup path.
+  Future<void> _ensureColumns(
+    Migrator m,
+    TableInfo<Table, Object?> table,
+    List<GeneratedColumn<Object>> columns,
+  ) async {
+    final rows = await customSelect(
+      'PRAGMA table_info(${table.actualTableName})',
+    ).get();
+    final names = rows.map((row) => row.read<String>('name')).toSet();
+    for (final column in columns) {
+      if (!names.contains(column.name)) await m.addColumn(table, column);
+    }
   }
 
   Future<void> _addColumnIfMissing(

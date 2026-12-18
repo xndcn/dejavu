@@ -551,6 +551,34 @@ void main() {
     }
 
     test(
+      'one authenticated board response supplies identity and latest page',
+      () async {
+        var requests = 0;
+        final adapter = makeAdapter((options) async {
+          requests++;
+          expect(options.uri.queryParameters, {'fid': '6', 'page': '1'});
+          return ResponseBody.fromBytes(_loadFixture('d-fid6.html'), 200);
+        });
+        addTearDown(adapter.close);
+        final result = (await adapter.restoreSessionWithPage('6'))!;
+        expect(result.session.userId, isNotEmpty);
+        expect(result.page!.boardId, '6');
+        expect(result.page!.threads, isNotEmpty);
+        expect(requests, 1);
+        expect(sink.events, hasLength(1));
+      },
+    );
+
+    test('guest HTML is never handed to the feed', () async {
+      final adapter = makeAdapter(
+        (_) async =>
+            ResponseBody.fromBytes(_loadFixture('d-fid2-guest.html'), 200),
+      );
+      addTearDown(adapter.close);
+      expect(await adapter.restoreSessionWithPage('2'), isNull);
+    });
+
+    test(
       'login, restoreSession, fetchBoards, fetchThreadList, fetchThreadPage, logout',
       () async {
         final adapter = makeAdapter((options) async {

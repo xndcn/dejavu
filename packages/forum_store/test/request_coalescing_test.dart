@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:ai_core/ai_core.dart' show LlmCancelToken;
+import 'package:drift/drift.dart'
+    show QueryInterceptor, QueryExecutor, ApplyInterceptor, driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -125,6 +128,37 @@ class _GatedAdapter
   Future<void> close() async {}
 }
 
+class _EntryAdapter extends _GatedAdapter implements EntryForumAdapter {
+  final restores = <String>[];
+  final gate = Completer<RestoredEntry?>();
+
+  @override
+  Future<RestoredEntry> loginWithPage(
+    LoginRequest request,
+    String boardId,
+  ) async => (await restoreSessionWithPage(boardId))!;
+
+  @override
+  Future<RestoredEntry?> restoreSessionWithPage(String boardId) {
+    restores.add(boardId);
+    return gate.future;
+  }
+}
+
+class _Reads extends QueryInterceptor {
+  final statements = <String>[];
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return executor.runSelect(statement, args);
+  }
+}
+
 Post _post(int pid, String text) => Post(
   id: '$pid',
   sortKey: pid,
@@ -150,6 +184,211 @@ ThreadPage _page(int page, String text, {int totalPages = 3}) => ThreadPage(
 Future<void> _settle() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  test('reopening the database probes each repaired table once', () async {
+    final dir = await Directory.systemTemp.createTemp('dejavu_schema_');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/db.sqlite');
+    final first = DejavuDatabase(NativeDatabase(file));
+    await first.customSelect('SELECT 1').get();
+    await first.close();
+    // Drift uses a separate executor for migrations. Capture native SQL there.
+    final statements = <String>[];
+    final previous = driftRuntimeOptions.debugPrint;
+    addTearDown(() => driftRuntimeOptions.debugPrint = previous);
+    driftRuntimeOptions.debugPrint = statements.add;
+    final reopened = DejavuDatabase(NativeDatabase(file, logStatements: true));
+    addTearDown(reopened.close);
+    await reopened.customSelect('SELECT 1').get();
+    for (final table in ['post_cache', 'read_state', 'daily_read_log']) {
+      expect(
+        statements.where((sql) => sql.contains('PRAGMA table_info($table)')),
+        hasLength(1),
+      );
+    }
+  });
+
+  group('login to feed', () {
+    late _EntryAdapter adapter;
+    late ForumRepository repo;
+    late _Reads reads;
+    late DateTime clock;
+    final now = DateTime.utc(2026, 12, 16);
+    final session = Session(
+      siteId: '4d4y',
+      userId: '42',
+      username: 'u',
+      restoredAt: now,
+    );
+    ThreadListPage page(String id, {String board = '2'}) => ThreadListPage(
+      boardId: board,
+      page: 1,
+      totalPages: 1,
+      threads: [
+        ThreadSummary(
+          id: id,
+          boardId: board,
+          title: id,
+          authorName: 'A',
+          authorId: '1',
+          createdDate: now,
+          replyCount: 0,
+          viewCount: 1,
+          lastPostAt: now,
+          lastPosterName: 'A',
+        ),
+      ],
+    );
+
+    setUp(() {
+      reads = _Reads();
+      adapter = _EntryAdapter();
+      final db = DejavuDatabase(NativeDatabase.memory().interceptWith(reads));
+      final scheduler = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+      );
+      clock = now;
+      repo = ForumRepository(
+        adapter: adapter,
+        db: db,
+        scheduler: scheduler,
+        clock: () => clock,
+      );
+      addTearDown(db.close);
+      addTearDown(scheduler.close);
+    });
+
+    test(
+      'warm start reads the frozen page once before network, buffers new rows',
+      () async {
+        await repo.commitThreadListPage(page('old'));
+        reads.statements.clear();
+        final entry = repo.openEntry('2');
+        expect(await entry.cachedBoard, '2');
+        final stream = StreamIterator(
+          repo.watchThreadList(
+            '2',
+            entry: entry,
+            deferRevalidationCommit: true,
+          ),
+        );
+        expect(await stream.moveNext(), isTrue);
+        expect(stream.current, same(entry.readyPage('2')));
+        expect(stream.current.threads.single.id, 'old');
+        expect(adapter.gate.isCompleted, isFalse);
+        adapter.gate.complete((session: session, page: page('new')));
+        expect(await stream.moveNext(), isTrue);
+        expect(stream.current.threads.single.id, 'new');
+        expect(await stream.moveNext(), isFalse);
+        expect(adapter.restores, ['2']);
+        expect(adapter.listCalls, isEmpty);
+        expect(
+          reads.statements.where(
+            (sql) => sql.contains('board_list_page_cache'),
+          ),
+          hasLength(1),
+        );
+        expect(
+          reads.statements.where((sql) => sql.contains('thread_meta')),
+          isEmpty,
+        );
+        expect(
+          (await repo.watchThreadList('2').first).threads.single.id,
+          'old',
+        );
+        expect((await repo.cachedThread('new'))!.id, 'new');
+      },
+    );
+
+    test(
+      'cold start consumes a completed response once, force gets a new one',
+      () async {
+        final entry = repo.openEntry('2');
+        adapter.gate.complete((session: session, page: page('new')));
+        expect(await entry.session, session);
+        final rows = await repo.watchThreadList('2', entry: entry).toList();
+        expect(rows.single.threads.single.id, 'new');
+        expect(adapter.listCalls, isEmpty);
+        adapter.listGate.complete(page('forced'));
+        final next = await repo
+            .watchThreadList('2', entry: entry, force: true)
+            .toList();
+        expect(next.last.threads.single.id, 'forced');
+        expect(adapter.listCalls, ['list:2:1']);
+      },
+    );
+
+    test('manual login hands the landing page to the selected board', () async {
+      adapter.gate.complete((
+        session: session,
+        page: page('manual', board: '6'),
+      ));
+      final result = await repo.login(
+        const LoginRequest(username: 'u', password: 'p'),
+        '6',
+      );
+      final rows = await repo
+          .watchThreadList('6', entry: result.entry)
+          .toList();
+      expect(rows.single.threads.single.id, 'manual');
+      expect(adapter.restores, ['6']);
+      expect(adapter.listCalls, isEmpty);
+    });
+
+    test('a mismatched response cannot seed a different board', () async {
+      final entry = repo.openEntry('2');
+      adapter.gate.complete((
+        session: session,
+        page: page('wrong', board: '6'),
+      ));
+      adapter.listGate.complete(page('right'));
+      final rows = await repo.watchThreadList('2', entry: entry).toList();
+      expect(rows.single.threads.single.id, 'right');
+      expect(adapter.listCalls, ['list:2:1']);
+      expect(await repo.cachedThread('wrong'), isNull);
+    });
+
+    test(
+      'offline startup keeps cache without a second failed request',
+      () async {
+        await repo.commitThreadListPage(page('cached'));
+        final entry = repo.openEntry('2');
+        final failure = expectLater(
+          entry.session,
+          throwsA(isA<NetworkException>()),
+        );
+        adapter.gate.completeError(const NetworkException('offline'));
+        await failure;
+        await expectLater(
+          repo.watchThreadList('2', entry: entry),
+          emitsInOrder([
+            isA<ThreadListPage>(),
+            emitsError(isA<NetworkException>()),
+          ]),
+        );
+        expect(adapter.listCalls, isEmpty);
+      },
+    );
+
+    test(
+      'different visible fallback board keeps its own revalidation',
+      () async {
+        await repo.commitThreadListPage(page('fallback', board: '6'));
+        // The catalog already provides navigation for this fresh page.
+        expect(await repo.watchThreadList('6').toList(), hasLength(1));
+        expect(adapter.listCalls, isEmpty);
+        clock = now.add(const Duration(minutes: 2));
+        final entry = repo.openEntry('2', allowedRootIds: {'2', '6'});
+        expect(await entry.cachedBoard, '6');
+        adapter.gate.complete((session: session, page: page('wrong')));
+        adapter.listGate.complete(page('right', board: '6'));
+        final rows = await repo.watchThreadList('6', entry: entry).toList();
+        expect(rows.map((p) => p.threads.single.id), ['fallback', 'right']);
+        expect(adapter.listCalls, ['list:6:1']);
+      },
+    );
+  });
+
   group('SingleFlight', () {
     test('shares one execution and survives one caller leaving', () async {
       final flights = SingleFlight<String, int>();

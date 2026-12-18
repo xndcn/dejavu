@@ -243,3 +243,10 @@
 | `ai_task_draft` | 站点、任务 ID | 每条只存轻量恢复描述。按调用顺序对比最近成功提交的快照，变更与删除在同一批事务执行。完成、取消和丢弃后移除。 |
 
 [迁移和故障测试](../../packages/forum_store/test/runtime_storage_test.dart)覆盖 v29 升级、原有阅读记录、跨站隔离、冷重开、写入顺序、失败回滚和重试。[双端走查](../../apps/dejavu/integration_test/sqlite_runtime_walkthrough_test.dart)使用独立文件库和离线样本，在 Linux、Android 上验证重开后的中断队列、视频封面命中、目录更新、清理失败与重试，最后重新打开三张 SQLite 表并独立核对 JSON 目录与已保存的单价。
+
+## 库打开与列表批量写入
+
+[DejavuDatabase.beforeOpen](../../packages/forum_store/lib/src/database.dart) 复用已有表名集合，按表一次检查 `read_state`、`daily_read_log`、`post_cache` 所需列，仅补缺失字段。[ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的 `hasCachedThreadList` 和候选版查询只投影所需字段。列表落盘在原事务内批量 UPSERT，省去按主题逐行查旧值。冲突时保留正文总页数和抓取时间，旁路抓取不改列表槽位，合入胶囊只更新槽位并保留现有统计。[读取次数](../../packages/forum_store/test/request_coalescing_test.dart) · [迁移和快照隔离](../../packages/forum_store/test/forum_store_test.dart)
+
+
+[收藏](../../packages/forum_store/lib/src/collections_store.dart)和[回帖草稿](../../packages/forum_store/lib/src/compose_draft_store.dart)的列表标记只投影主题 ID。草稿总数及分版数量在 SQL 中聚合，不读取正文、引用和附件 JSON。[收藏测试](../../packages/forum_store/test/collections_store_test.dart) · [草稿测试](../../packages/forum_store/test/compose_draft_store_test.dart)

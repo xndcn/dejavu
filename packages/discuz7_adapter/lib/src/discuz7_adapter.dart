@@ -28,6 +28,7 @@ import 'user_threads_parser.dart';
 /// Discuz! 7.2 adapter for 4D4Y (Discovery `fid=2` & Buy & Sell `fid=6`).
 class Discuz7Adapter
     implements
+        EntryForumAdapter,
         InboxForumAdapter,
         WritableForumAdapter,
         EditableForumAdapter,
@@ -107,7 +108,14 @@ class Discuz7Adapter
   Future<List<Board>> fetchBoards() async => catalog.roots;
 
   @override
-  Future<Session> login(LoginRequest request) async {
+  Future<Session> login(LoginRequest request) async =>
+      (await loginWithPage(request, catalog.roots.first.id)).session;
+
+  @override
+  Future<RestoredEntry> loginWithPage(
+    LoginRequest request,
+    String boardId,
+  ) async {
     final formhash = await _readLogin(
       await _sendRequest('logging.php?action=login'),
       (html) {
@@ -147,36 +155,68 @@ class Discuz7Adapter
       }
     });
     _expiredNotified = false;
-    final restored = await restoreSession();
-    if (restored != null) {
-      return restored;
-    }
-    return Session(
-      siteId: siteId,
-      userId: '0',
-      username: request.username,
-      restoredAt: DateTime.now().toUtc(),
+    final restored = await restoreSessionWithPage(boardId);
+    if (restored != null) return restored;
+    return (
+      session: Session(
+        siteId: siteId,
+        userId: '0',
+        username: request.username,
+        restoredAt: DateTime.now().toUtc(),
+      ),
+      page: null,
     );
   }
 
   @override
-  Future<Session?> restoreSession() async {
+  Future<Session?> restoreSession() async =>
+      (await _restore(catalog.roots.first.id, includePage: false))?.session;
+
+  @override
+  Future<RestoredEntry?> restoreSessionWithPage(String boardId) =>
+      _restore(boardId, includePage: true);
+
+  Future<RestoredEntry?> _restore(
+    String boardId, {
+    required bool includePage,
+  }) async {
+    if (!catalog.boards.any((b) => b.id == boardId)) {
+      throw ForbiddenException('暂不支持的版块 fid=$boardId');
+    }
     try {
       final response = await _sendRequest(
-        'forumdisplay.php?fid=${catalog.roots.first.id}&page=1',
+        'forumdisplay.php',
+        queryParameters: {'fid': boardId, 'page': '1'},
       );
-      final identity = await _parse(
-        response,
-        (doc, guard, _) => PageGuard.identityFromDocument(doc),
-        notifyExpired: false,
-      );
+      final parseList = includePage && response.redirects == 0;
+      final isBuySell = _trade.applies(boardId);
+      final parsed = await _parse(response, (doc, guard, _) {
+        final identity = PageGuard.identityFromDocument(doc);
+        ThreadListPage? page;
+        if (parseList && identity != null) {
+          // A redirect or a permission page can still have a valid #umenu.
+          final list = DiscuzThreadListParser.parse(
+            doc,
+            boardId: boardId,
+            requestedPage: 1,
+            mode: ThreadListMode.latest,
+            isBuySellSection: isBuySell,
+          );
+          if (list.page == 1 && list.threads.isNotEmpty) page = list;
+        }
+        return (identity: identity, page: page);
+      }, notifyExpired: includePage);
+      final identity = parsed.identity;
       if (identity == null) return null;
       _expiredNotified = false;
-      return Session(
-        siteId: siteId,
-        userId: identity.userId,
-        username: identity.username,
-        restoredAt: DateTime.now().toUtc(),
+      return (
+        session: Session(
+          siteId: siteId,
+          userId: identity.userId,
+          username: identity.username,
+          restoredAt: DateTime.now().toUtc(),
+        ),
+        page: parsed.page,
       );
     } on AuthRequiredException {
       return null;

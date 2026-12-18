@@ -243,6 +243,63 @@ final class CachedThreadLinkMeta {
   final int? lastReadFloor;
 }
 
+typedef _CachedList = ({ThreadListPage page, DateTime? fetchedAt});
+
+/// A single navigation from login to the feed. No process-wide response cache:
+/// a later visit, manual refresh or another account cannot replay this pair.
+final class ForumEntry {
+  ForumEntry._(
+    this._repo,
+    this._preferred,
+    Future<_CachedList?> local,
+    this._remote,
+  ) {
+    _local = local.then((value) => _ready = value);
+    // Either side of the race can finish before a route subscribes to it.
+    _local.ignore();
+    _remote.ignore();
+  }
+
+  final ForumRepository _repo;
+  final String _preferred;
+  final Future<RestoredEntry?> _remote;
+  late final Future<_CachedList?> _local;
+  _CachedList? _ready;
+  bool _used = false;
+
+  Future<Session?> get session async => (await _remote)?.session;
+  Future<String?> get cachedBoard async => (await _local)?.page.boardId;
+
+  /// The feed can paint this synchronously when disk won the race.
+  ThreadListPage? readyPage(String boardId) =>
+      _ready?.page.boardId == boardId ? _ready?.page : null;
+
+  bool _claim(ForumRepository repo, String boardId) {
+    if (_used || !identical(_repo, repo)) return false;
+    if (_preferred != boardId && readyPage(boardId) == null) return false;
+    _used = true;
+    return true;
+  }
+
+  Future<_CachedList?> _cachedFor(String boardId) async {
+    final cached = await _local;
+    return cached?.page.boardId == boardId ? cached : null;
+  }
+
+  Future<ThreadListPage?> _networkPage() async {
+    final restored = await _remote;
+    if (restored == null) throw const AuthRequiredException();
+    final page = restored.page;
+    if (page == null ||
+        page.boardId != _preferred ||
+        page.page != 1 ||
+        page.mode != ThreadListMode.latest) {
+      return null;
+    }
+    return page;
+  }
+}
+
 /// Local-first SWR + Drift-reactive repository for threads, posts, read states, and snapshots.
 class ForumRepository {
   ForumRepository({
@@ -271,33 +328,88 @@ class ForumRepository {
     await persistCatalog?.call();
   }
 
+  /// Never retry the credentials POST as part of a scheduled read.
+  Future<({Session session, ForumEntry? entry})> login(
+    LoginRequest request,
+    String boardId,
+  ) async {
+    final source = adapter;
+    if (source is! EntryForumAdapter) {
+      return (session: await source.login(request), entry: null);
+    }
+    final result = await source.loginWithPage(request, boardId);
+    final entry = ForumEntry._(
+      this,
+      boardId,
+      _readCachedThreadList(boardId, 1),
+      Future.value(result),
+    );
+    return (session: result.session, entry: entry);
+  }
+
+  ForumEntry openEntry(String preferred, {Set<String>? allowedRootIds}) {
+    final local = _readEntry(preferred, allowedRootIds);
+    final source = adapter;
+    final remote = scheduler.schedule<RestoredEntry?>(() async {
+      if (source is EntryForumAdapter) {
+        return source.restoreSessionWithPage(preferred);
+      }
+      final session = await source.restoreSession();
+      return session == null ? null : (session: session, page: null);
+    });
+    return ForumEntry._(this, preferred, local, remote);
+  }
+
   Future<String?> cachedEntryBoard(
     String preferred, {
     Set<String>? allowedRootIds,
-  }) async {
-    bool isAllowed(String boardId) {
-      if (allowedRootIds == null || allowedRootIds.isEmpty) return true;
-      return allowedRootIds.contains(catalog.rootOf(boardId));
-    }
+  }) async => (await _readEntry(preferred, allowedRootIds))?.page.boardId;
 
-    if (isAllowed(preferred) && await hasCachedThreadList(preferred)) {
-      return preferred;
+  Future<_CachedList?> _readEntry(
+    String preferred,
+    Set<String>? allowedRootIds,
+  ) async {
+    bool isAllowed(String boardId) =>
+        allowedRootIds == null ||
+        allowedRootIds.isEmpty ||
+        allowedRootIds.contains(catalog.rootOf(boardId));
+
+    if (isAllowed(preferred)) {
+      final cached = await _readCachedThreadList(preferred, 1);
+      if (cached != null) return cached;
     }
-    final snapshotQuery = db.select(db.boardListPageTable)
-      ..where((t) => t.siteId.equals(siteId) & t.page.equals(1))
-      ..orderBy([(t) => OrderingTerm.desc(t.fetchedAtMs)])
-      ..limit(allowedRootIds == null ? 1 : 50);
-    final snapshotRows = await snapshotQuery.get();
-    for (final row in snapshotRows) {
-      if (isAllowed(row.boardId)) return row.boardId;
-    }
-    final query = db.select(db.threadMetaTable)
-      ..where((t) => t.siteId.equals(siteId) & t.listPage.equals(1))
-      ..orderBy([(t) => OrderingTerm.desc(t.listFetchedAtMs)])
-      ..limit(allowedRootIds == null ? 1 : 50);
-    final rows = await query.get();
-    for (final row in rows) {
-      if (isAllowed(row.boardId)) return row.boardId;
+    // Project IDs only. Fetching JSON for every hidden board can be expensive.
+    final snapshots = db.boardListPageTable;
+    final meta = db.threadMetaTable;
+    final seen = {preferred};
+    for (final (query, site, board, page, time) in [
+      (
+        db.selectOnly(snapshots),
+        snapshots.siteId,
+        snapshots.boardId,
+        snapshots.page,
+        snapshots.fetchedAtMs,
+      ),
+      (
+        db.selectOnly(meta),
+        meta.siteId,
+        meta.boardId,
+        meta.listPage,
+        meta.listFetchedAtMs,
+      ),
+    ]) {
+      final latest = time.max();
+      query
+        ..addColumns([board, latest])
+        ..where(site.equals(siteId) & page.equals(1))
+        ..groupBy([board])
+        ..orderBy([OrderingTerm.desc(latest)]);
+      for (final row in await query.get()) {
+        final id = row.read(board)!;
+        if (!seen.add(id) || !isAllowed(id)) continue;
+        final cached = await _readCachedThreadList(id, 1);
+        if (cached != null) return cached;
+      }
     }
     return null;
   }
@@ -406,9 +518,16 @@ class ForumRepository {
     ForumCancellation? cancellation,
     bool joinDispatched = true,
     Future<V> Function(Future<V> response, FlightContext flight)? within,
+    Future<V?> Function()? reuse,
   }) => flights.run(
     key,
-    (flight) {
+    (flight) async {
+      if (reuse != null) {
+        // Already dispatched by openEntry. Forced callers must take a new flight.
+        flight.markDispatched();
+        final value = await reuse();
+        if (value != null) return value;
+      }
       final response = scheduler.schedule(
         () {
           flight.markDispatched();
@@ -437,28 +556,24 @@ class ForumRepository {
   DateTime get now => _clock();
 
   Future<bool> hasCachedThreadList(String boardId) async {
-    final snapshot =
-        await (db.select(db.boardListPageTable)
-              ..where(
-                (t) =>
-                    t.siteId.equals(siteId) &
-                    t.boardId.equals(boardId) &
-                    t.page.equals(1),
-              )
-              ..limit(1))
-            .getSingleOrNull();
-    if (snapshot != null) return true;
-    final row =
-        await (db.select(db.threadMetaTable)
-              ..where(
-                (t) =>
-                    t.siteId.equals(siteId) &
-                    t.boardId.equals(boardId) &
-                    t.listPage.equals(1),
-              )
-              ..limit(1))
-            .getSingleOrNull();
-    return row != null;
+    final snapshots = db.boardListPageTable;
+    final meta = db.threadMetaTable;
+    for (final (query, site, board, page) in [
+      (
+        db.selectOnly(snapshots),
+        snapshots.siteId,
+        snapshots.boardId,
+        snapshots.page,
+      ),
+      (db.selectOnly(meta), meta.siteId, meta.boardId, meta.listPage),
+    ]) {
+      query
+        ..addColumns([board])
+        ..where(site.equals(siteId) & board.equals(boardId) & page.equals(1))
+        ..limit(1);
+      if (await query.getSingleOrNull() != null) return true;
+    }
+    return false;
   }
 
   /// The cache contains only ordered pages actually returned by member search.
@@ -800,6 +915,7 @@ class ForumRepository {
     String? scope,
     TransferProgressCallback? onProgress,
     bool deferRevalidationCommit = false,
+    ForumEntry? entry,
   }) async* {
     if (mode != ThreadListMode.latest) {
       yield await refreshThreadList(
@@ -812,7 +928,19 @@ class ForumRepository {
       return;
     }
 
-    final cached = await _readCachedThreadList(boardId, page);
+    final startup =
+        !force && page == 1 && entry != null && entry._claim(this, boardId)
+        ? entry
+        : null;
+    final cached = startup == null
+        ? await _readCachedThreadList(boardId, page)
+        : await startup._cachedFor(boardId);
+    final reuse =
+        startup != null &&
+            startup._preferred == boardId &&
+            adapter is EntryForumAdapter
+        ? startup._networkPage
+        : null;
     if (cached != null) {
       yield cached.page;
     }
@@ -822,16 +950,18 @@ class ForumRepository {
       cachedAt: cached?.fetchedAt,
       now: _clock(),
       force: force,
-      missingSubforumNavigation: page == 1,
+      missingSubforumNavigation:
+          page == 1 && (cached?.page.subforums.isEmpty ?? true),
     );
-    if (!shouldFetch) return;
+    if (!shouldFetch && reuse == null) return;
 
     final isRevalidation = cached != null;
     final updateListCache =
         force || !isRevalidation || !deferRevalidationCommit;
     final fresh = await ForumRequestContext.run(
-      () => refreshThreadList(
+      () => _refreshThreadList(
         boardId,
+        reuse: reuse,
         page: page,
         mode: mode,
         scope: scope,
@@ -855,63 +985,7 @@ class ForumRepository {
     _listWriteGeneration[genKey] = generation;
     await _registerBoards(page);
     if (_listWriteGeneration[genKey] != generation) return;
-    final nowMs = _clock().millisecondsSinceEpoch;
-    await db.transaction(() async {
-      await _writeBoardListPageSnapshot(page, nowMs: nowMs);
-      await (db.update(db.threadMetaTable)..where(
-            (t) =>
-                t.siteId.equals(siteId) &
-                t.boardId.equals(page.boardId) &
-                t.listPage.equals(page.page),
-          ))
-          .write(const ThreadMetaTableCompanion(listPage: Value<int?>(-1)));
-      for (final thread in page.threads) {
-        final existing = await _readThreadMeta(thread.id);
-        if (existing != null) {
-          await (db.update(db.threadMetaTable)..where(
-                (t) => t.siteId.equals(siteId) & t.threadId.equals(thread.id),
-              ))
-              .write(
-                ThreadMetaTableCompanion(
-                  listPage: Value<int?>(page.page),
-                  listTotalPages: Value<int?>(page.totalPages),
-                  listFetchedAtMs: Value<int?>(nowMs),
-                ),
-              );
-        } else {
-          await db
-              .into(db.threadMetaTable)
-              .insertOnConflictUpdate(
-                ThreadMetaTableCompanion.insert(
-                  siteId: siteId,
-                  threadId: thread.id,
-                  boardId: thread.boardId,
-                  title: thread.title,
-                  typeLabel: Value<String?>(thread.typeLabel),
-                  authorName: thread.authorName,
-                  authorId: thread.authorId,
-                  createdDateMs: thread.createdDate
-                      .toUtc()
-                      .millisecondsSinceEpoch,
-                  replyCount: Value<int>(thread.replyCount),
-                  viewCount: Value<int>(thread.viewCount),
-                  lastPostAtMs: thread.lastPostAt
-                      .toUtc()
-                      .millisecondsSinceEpoch,
-                  lastPosterName: thread.lastPosterName,
-                  isSticky: Value<bool>(thread.isSticky),
-                  hasImage: Value<bool>(thread.hasImage),
-                  hasAttachment: Value<bool>(thread.hasAttachment),
-                  isDigest: Value<bool>(thread.isDigest),
-                  listPage: Value<int?>(page.page),
-                  listTotalPages: Value<int?>(page.totalPages),
-                  listFetchedAtMs: Value<int?>(nowMs),
-                  fetchedAtMs: nowMs,
-                ),
-              );
-        }
-      }
-    });
+    await _saveThreadListPage(page, commitOnly: true);
   }
 
   Future<ThreadListPage> refreshThreadList(
@@ -924,6 +998,29 @@ class ForumRepository {
     TransferProgressCallback? onProgress,
     bool updateListCache = true,
     bool joinDispatched = true,
+  }) => _refreshThreadList(
+    boardId,
+    page: page,
+    mode: mode,
+    priority: priority,
+    scope: scope,
+    cancellation: cancellation,
+    onProgress: onProgress,
+    updateListCache: updateListCache,
+    joinDispatched: joinDispatched,
+  );
+
+  Future<ThreadListPage> _refreshThreadList(
+    String boardId, {
+    required int page,
+    required ThreadListMode mode,
+    required bool updateListCache,
+    required bool joinDispatched,
+    RequestPriority priority = RequestPriority.user,
+    String? scope,
+    ForumCancellation? cancellation,
+    TransferProgressCallback? onProgress,
+    Future<ThreadListPage?> Function()? reuse,
   }) async {
     final genKey = '$boardId:$page';
     int? generation;
@@ -947,6 +1044,7 @@ class ForumRepository {
       scope: scope,
       cancellation: cancellation,
       joinDispatched: joinDispatched,
+      reuse: reuse,
     );
 
     await _registerBoards(fresh);
@@ -3167,10 +3265,7 @@ class ForumRepository {
     return query.watch().map((rows) => rows.map((r) => r.threadId).toSet());
   }
 
-  Future<({ThreadListPage page, DateTime? fetchedAt})?> _readCachedThreadList(
-    String boardId,
-    int page,
-  ) async {
+  Future<_CachedList?> _readCachedThreadList(String boardId, int page) async {
     final snapshot =
         await (db.select(db.boardListPageTable)..where(
               (t) =>
@@ -3284,6 +3379,7 @@ class ForumRepository {
   Future<void> _saveThreadListPage(
     ThreadListPage page, {
     bool filtered = false,
+    bool commitOnly = false,
   }) async {
     final nowMs = _clock().millisecondsSinceEpoch;
     await db.transaction(() async {
@@ -3298,56 +3394,63 @@ class ForumRepository {
             ))
             .write(const ThreadMetaTableCompanion(listPage: Value<int?>(-1)));
       }
-      for (final thread in page.threads) {
-        final existing = await _readThreadMeta(thread.id);
-        await db
-            .into(db.threadMetaTable)
-            .insertOnConflictUpdate(
-              ThreadMetaTableCompanion.insert(
-                siteId: siteId,
-                threadId: thread.id,
-                boardId: thread.boardId,
-                title: thread.title,
-                typeLabel: Value<String?>(thread.typeLabel),
-                authorName: thread.authorName,
-                authorId: thread.authorId,
-                createdDateMs: thread.createdDate
-                    .toUtc()
-                    .millisecondsSinceEpoch,
-                replyCount: Value<int>(thread.replyCount),
-                viewCount: Value<int>(thread.viewCount),
-                lastPostAtMs: thread.lastPostAt.toUtc().millisecondsSinceEpoch,
-                lastPosterName: thread.lastPosterName,
-                isSticky: Value<bool>(thread.isSticky),
-                hasImage: Value<bool>(thread.hasImage),
-                hasAttachment: Value<bool>(thread.hasAttachment),
-                isDigest: Value<bool>(thread.isDigest),
-                totalPages: Value<int?>(existing?.totalPages),
-                listPage: filtered
-                    ? const Value.absent()
-                    : Value<int?>(page.page),
-                listTotalPages: filtered
-                    ? const Value.absent()
-                    : Value<int?>(page.totalPages),
-                listFetchedAtMs: filtered
-                    ? const Value.absent()
-                    : Value<int?>(nowMs),
-                fetchedAtMs: existing?.fetchedAtMs ?? nowMs,
-              ),
-            );
-
-        await db
-            .into(db.threadStatSnapshotTable)
-            .insertOnConflictUpdate(
-              ThreadStatSnapshotTableCompanion.insert(
-                siteId: siteId,
-                threadId: thread.id,
-                tsMs: nowMs,
-                replyCount: thread.replyCount,
-                viewCount: thread.viewCount,
-              ),
-            );
-      }
+      await db.batch((batch) {
+        for (final thread in page.threads) {
+          final row = ThreadMetaTableCompanion.insert(
+            siteId: siteId,
+            threadId: thread.id,
+            boardId: thread.boardId,
+            title: thread.title,
+            typeLabel: Value<String?>(thread.typeLabel),
+            authorName: thread.authorName,
+            authorId: thread.authorId,
+            createdDateMs: thread.createdDate.toUtc().millisecondsSinceEpoch,
+            replyCount: Value<int>(thread.replyCount),
+            viewCount: Value<int>(thread.viewCount),
+            lastPostAtMs: thread.lastPostAt.toUtc().millisecondsSinceEpoch,
+            lastPosterName: thread.lastPosterName,
+            isSticky: Value<bool>(thread.isSticky),
+            hasImage: Value<bool>(thread.hasImage),
+            hasAttachment: Value<bool>(thread.hasAttachment),
+            isDigest: Value<bool>(thread.isDigest),
+            listPage: filtered ? const Value.absent() : Value<int?>(page.page),
+            listTotalPages: filtered
+                ? const Value.absent()
+                : Value<int?>(page.totalPages),
+            listFetchedAtMs: filtered
+                ? const Value.absent()
+                : Value<int?>(nowMs),
+            fetchedAtMs: nowMs,
+          );
+          // Preserve detail-page freshness and page count. Applying a buffered
+          // view must not regress newer global stats or sample velocity twice.
+          batch.insert(
+            db.threadMetaTable,
+            row,
+            onConflict: DoUpdate(
+              (_) => commitOnly
+                  ? ThreadMetaTableCompanion(
+                      listPage: row.listPage,
+                      listTotalPages: row.listTotalPages,
+                      listFetchedAtMs: row.listFetchedAtMs,
+                    )
+                  : row.copyWith(fetchedAtMs: const Value.absent()),
+            ),
+          );
+          if (commitOnly) continue;
+          batch.insert(
+            db.threadStatSnapshotTable,
+            ThreadStatSnapshotTableCompanion.insert(
+              siteId: siteId,
+              threadId: thread.id,
+              tsMs: nowMs,
+              replyCount: thread.replyCount,
+              viewCount: thread.viewCount,
+            ),
+            mode: InsertMode.insertOrReplace,
+          );
+        }
+      });
     });
   }
 

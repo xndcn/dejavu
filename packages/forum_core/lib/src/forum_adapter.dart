@@ -81,6 +81,15 @@ abstract interface class ForumAdapter {
   Future<void> close();
 }
 
+/// Optional capability when the authenticated landing page also contains a feed.
+/// A valid identity does not imply that the server returned a usable list.
+typedef RestoredEntry = ({Session session, ThreadListPage? page});
+
+abstract interface class EntryForumAdapter implements ForumAdapter {
+  Future<RestoredEntry?> restoreSessionWithPage(String boardId);
+  Future<RestoredEntry> loginWithPage(LoginRequest request, String boardId);
+}
+
 /// Write contract for adapters that support posting replies, threads, and image uploads.
 final class ReplyRequest {
   const ReplyRequest({

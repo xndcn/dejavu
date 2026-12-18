@@ -659,13 +659,16 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _linkNavHandle.navigateBackInReaderHistory = _navigateBackInReaderHistory;
     // Touch orchestrator early so native Android callbacks & interrupted drafts bind on launch.
     ref.read(aiTaskOrchestratorProvider);
-    unawaited(
-      loadReaderMemoryProfileWithMigration(
-        store: ref.read(livingArtifactStoreProvider),
-        siteId: ref.read(forumRepositoryProvider).siteId,
-        settingsController: ref.read(appSettingsProvider.notifier),
-      ),
-    );
+    final settings = ref.read(appSettingsProvider.notifier);
+    if (settings.legacyAiUserInterests.trim().isNotEmpty) {
+      unawaited(
+        loadReaderMemoryProfileWithMigration(
+          store: ref.read(livingArtifactStoreProvider),
+          siteId: ref.read(forumRepositoryProvider).siteId,
+          settingsController: settings,
+        ),
+      );
+    }
     _router = GoRouter(
       navigatorKey: _rootNavKey,
       observers: [_hudRoutes],
@@ -773,29 +776,25 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _sessionSub = adapter.sessionChanges.listen((state) {
       if (state == SessionState.expired && !_handlingExpiry) {
         _handlingExpiry = true;
+        ref.read(currentSessionProvider.notifier).invalidateRestore();
         ref.read(boardLatestSnapshotsProvider).clear();
         unawaited(_readFlusher.flushNow());
-        _router.go('/login?expired=1');
+        // A first-time visitor already on the login page has no session to lose.
+        if (_router.routeInformationProvider.value.uri.path != '/login' ||
+            ref.read(currentSessionProvider) != null) {
+          _router.go('/login?expired=1');
+        }
       } else if (state == SessionState.authenticated) {
         _handlingExpiry = false;
       }
     });
-    if (ref.read(currentSessionProvider) == null) {
-      unawaited(
-        adapter
-            .restoreSession()
-            .then((restored) {
-              if (!mounted || restored == null) return;
-              if (ref.read(currentSessionProvider) == null) {
-                unawaited(
-                  ref
-                      .read(currentSessionProvider.notifier)
-                      .setSession(restored),
-                );
-              }
-            })
-            .catchError((_) {}),
-      );
+    // Login owns the startup race. Direct routes still need an identity.
+    final initialPath = Uri.parse(widget.initialLocation).path;
+    if (initialPath != '/login' && ref.read(currentSessionProvider) == null) {
+      final entry = initialPath == '/' && adapter is EntryForumAdapter
+          ? deps.repository.openEntry(ref.read(activeParentBoardProvider))
+          : null;
+      ref.read(currentSessionProvider.notifier).restore(entry: entry).ignore();
     }
   }
 

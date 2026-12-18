@@ -21,6 +21,10 @@
 | Discuz 回复头、行内楼层链接与引用来源 | [`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart)、[`content_codec.dart`](../../packages/forum_core/lib/src/content_codec.dart) | `discuz7_adapter_test.dart` 中 29 处真实回复头及其 `rawHtml` 重解析 |
 | 站内链接解析与客户端小尾巴提取（Parser v4） | [`forum_link.dart`](../../packages/forum_core/lib/src/forum_link.dart)、[`forum_link_parser.dart`](../../packages/discuz7_adapter/lib/src/forum_link_parser.dart)、[`content_parser.dart`](../../packages/discuz7_adapter/lib/src/content_parser.dart) | `packages/discuz7_adapter/test/forum_link_parser_test.dart` |
 
+## 会话与列表共用响应
+
+可选的 [EntryForumAdapter](../../packages/forum_core/lib/src/forum_adapter.dart) 提供 `restoreSessionWithPage` 和 `loginWithPage`。[Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 对请求版块的第一页做一次下载、解码和 DOM 构建，由 PageGuard 确认身份，在同一文档上解析主题。未确认身份、发生重定向、没有主题或页号不符时不交付该列表。仅查身份的 `restoreSession` 保留原有语义。[GBK 样本和请求计数](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
+
 ## 关键契约与边界
 - 全程使用统一桌面 UA（`kDiscuzDesktopUserAgent`），避免 WAP 版丢失未插入正文的附件图；关闭原生自动解压并在 Isolate 中执行单次 Gzip 解压 + GBK 解码 + DOM 解析。
 - 登录支持可选 `questionid` / `answer`，明文密码仅在内存求 UTF-8 MD5 提交，绝不落盘；Linux cookie 目录收紧至 `0700`、文件 `0600`。
