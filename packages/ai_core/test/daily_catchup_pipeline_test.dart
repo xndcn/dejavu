@@ -1500,6 +1500,7 @@ void main() {
         // Verify prompt carries same-day prior story ledger, prioritizes fresh threads (T1/T2 before T3),
         // and strictly cuts off old covered floors #1..#5 for t_old while feeding #6/#7!
         expect(capturedUser, contains('刊期模式：增量续刊（今日第 2 期'));
+        expect(capturedUser, contains('先从新旧帖中选深读'));
         expect(capturedUser, contains('今日前期已报台账'));
         expect(capturedUser, contains('老显卡跑量化模型初测'));
         // Unfeatured t_fresh_1 from Ed1's threadRefs is NOT treated as covered, so it stays Tier 0 (T1) with full OP!

@@ -141,7 +141,7 @@ extension _Checks on _Trial {
       }
     }
     final fresh = <String>{};
-    final floorCitation = RegExp(r'\[(T\d+)#\d+楼?\]');
+    final floorCitation = RegExp(r'\[(T\d+)#(\d+)楼?\]');
     for (final (field, copy, requirement) in [
       ('freshThreads', 'gist', 'requireFreshGroups'),
       ('serendipity', 'angle', 'requireSerendipityGroups'),
@@ -188,6 +188,10 @@ extension _Checks on _Trial {
         );
       }
     }
+    // Compare evidence within one published update. Never pool unrelated
+    // stories, pick destinations, sidebars or the edition-wide source list.
+    final updates = <String, List<Set<int>>>{};
+    final otherSections = {...featured};
     final leads = <({Set<String> ids, Set<String> cited})>[];
     final floorCitedLeads = <String>{};
     for (final story in entries('leadStories')) {
@@ -210,8 +214,41 @@ extension _Checks on _Trial {
         featured.add(ids[i]);
         if (citations.remove(refs[i])) cited.add(ids[i]);
         if (floorRefs.remove(refs[i])) floorCitedLeads.add(ids[i]);
+        if (body['isDelta'] == true && story['isUpdate'] == true) {
+          (updates[ids[i]] ??= []).add({
+            for (final m in floorCitation.allMatches(prose))
+              if (m[1] == refs[i]) int.parse(m[2]!),
+          });
+        }
       }
       leads.add((ids: ids.toSet(), cited: cited));
+    }
+    if (args['maxLeadStories'] case final int max) {
+      check('maxLeadStories', leads.length <= max);
+    }
+    for (final e in fields(args['requireUpdateEvidence']).entries) {
+      final groups = (e.value as List)
+          .cast<List<dynamic>>()
+          .map((g) => g.cast<int>().toSet())
+          .toList();
+      if (groups.isEmpty ||
+          groups.any((g) => g.isEmpty) ||
+          groups.expand((g) => g).toSet().length !=
+              groups.fold<int>(0, (sum, g) => sum + g.length)) {
+        throw const FormatException('Expected disjoint update evidence groups');
+      }
+      check(
+        'updateEvidence.${e.key}',
+        updates[e.key]?.any(
+              (floors) => groups.every((group) => group.any(floors.contains)),
+            ) ==
+            true,
+      );
+      check(
+        'uniqueLead.${e.key}',
+        !otherSections.contains(e.key) &&
+            leads.where((s) => s.ids.contains(e.key)).length == 1,
+      );
     }
     for (final tid in strings(args['requireThreadIds']) ?? const <String>[]) {
       check('featuredTid.$tid', featured.contains(tid));

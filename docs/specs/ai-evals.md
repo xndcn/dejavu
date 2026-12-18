@@ -37,7 +37,7 @@
 
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 53 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 55 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 
@@ -90,6 +90,18 @@
 | `forbidFusedThreadGroups` | `noForcedFusion.<排序后的 tid>` 只要整组出现在同一头条就失败，即使正文没有交叉引用。 |
 
 两道首期题额外提供 13 个竞争主题，使关键补读样本仍落在 24 个预抓目标之外。BA-3 变更的离线验收运行 `eval_driver_test.dart` 和 `evals/tests/test_evals.py`，包括首发判分正反例、跨帖查证、判分键隔离。下列历史结果对应原题，未计作本次真实模型或独立盲审通过。
+
+### 增量深读选稿
+
+[公开题库](../../evals/suites/public/workflows.yaml)与[模拟论坛](../../tool/eval_driver.dart)固定同一早报、楼层水位、候选和热度。早报已报到 #15，新增 12 回，另有两个新主题。仅替换 12 条回复的内容。按 `--ids daily_lead_01_update,daily_lead_02_repeat` 复测，同时运行 `--feature daily` 可检查低回复首发、破茧、异题不合并及跨目录补读。
+
+- `daily_lead_01_update` 要求形成一条有取舍的续报。[检查器](../../tool/eval_checks.dart) 的 `requireUpdateEvidence` 按 tid 声明互不相交的楼号组。对照长期受益与拆除两组证据，要求同一增量头条标记续报，正文按自身 ref 映射到该 tid，每组至少命中一个有效楼层。标题、来源数组、入口、两条不同头条及速览不能拼分。目标帖只占一条头条且不能重复占短栏。判定基于生产校验后的刊期，包括自动推断的续报标记。
+- `daily_lead_02_repeat` 只有附和、提问和独立短讯，`maxLeadStories: 0` 防止无证据凑数。正例上限为 1，条数约束仅适用于这些题。[盲审标准 v4](../../evals/rubrics/daily.yaml)另核对条件、归因与取舍，程序分不证明语义。
+- [驱动回环](../../apps/dejavu/test/eval_driver_test.dart)覆盖正反例、只引同一侧、拆成两条、跨栏重复及空头条。[盲审隔离](../../evals/tests/test_evals.py)检查楼号组、条数要求、判分键均不进入评审包。真实运行的帖子、账号、图像及摘录不进入题库。
+
+#### 2026-12-18 回归记录
+
+使用 `gpt-6.1-terra`、3200 输出上限和独立 `openai/gpt-5.5` 盲审，每轮每题一次。第一批两道新增题、未读增量与四道融合题，程序 6/7、盲审 7/7。对照题 04 的简短新帖被提升成头条，虽有引楼却未满足首发契约。保留原判分，只调整首期输入中 75 字可容纳的简单对照规则，复测四道融合题均双通过。另四道日报题均双通过。按各题适用版本汇总，增量三题 3/3、首期复测 4/4、其余 4/4，总计程序与盲审均 11/11，受支持引用 188/188。分批结果不能估计多次运行的稳定性。离线驱动回环、Python 题库与门禁另行验证。
 
 ### BA-3 验收（2026-12-16）
 
@@ -292,7 +304,7 @@ Linux 默认使用 ~/.local/share/dejavu-labs/evals/regressions/，移动端在�
 
 [公开题库](../../evals/suites/public/workflows.yaml)用[合成快照](../../tool/eval_driver.dart)分别检验互补与对照。daily_fusion_03_short 需要目录拖放与隐藏项合成首发，排练预约与入口合成破茧。daily_fusion_04_contrast 需要区分原片与压缩导出、同地点早晚观察，不得累加可能重复的个体。daily_fusion_02_no_forced_merge 同时约束两栏和头条不得拼接独立话题。daily_fusion_01_cross_catalog 保持跨目录融合和补读要求。
 
-[程序检查](../../tool/eval_checks.dart)按每条主帖和 related 取去重 tid 集合，requireFreshGroups 和 requireSerendipityGroups 要求指定栏目内有一条来源集合完全匹配的稿件，各帖均在正文有楼层引用。forbidMultiShorts 禁止两栏出现任何多帖条目。minFreshThreads 按被引原帖数计，不能用登记未入选的来源凑数。[驱动离线正反例](../../apps/dejavu/test/eval_driver_test.dart)覆盖二来源、填数组、错楼及禁止合稿。[题库测试](../../evals/tests/test_evals.py)验证检查项隔离。[日报标准 v3](../../evals/rubrics/daily.yaml)另核实事实、归因、证据范围、是否错误归组。运行命令使用 `python -m dejavu_eval.tasks --feature daily --judge-mode agent`，只测融合时用 `--ids daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast`。
+[程序检查](../../tool/eval_checks.dart)按每条主帖和 related 取去重 tid 集合，requireFreshGroups 和 requireSerendipityGroups 要求指定栏目内有一条来源集合完全匹配的稿件，各帖均在正文有楼层引用。forbidMultiShorts 禁止两栏出现任何多帖条目。minFreshThreads 按被引原帖数计，不能用登记未入选的来源凑数。[驱动离线正反例](../../apps/dejavu/test/eval_driver_test.dart)覆盖二来源、填数组、错楼及禁止合稿。[题库测试](../../evals/tests/test_evals.py)验证检查项隔离。[日报标准 v4](../../evals/rubrics/daily.yaml)另核实事实、归因、证据范围、是否错误归组。运行命令使用 `python -m dejavu_eval.tasks --feature daily --judge-mode agent`，只测融合时用 `--ids daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast`。
 
 ### 2026-12-16 多帖短报迭代
 

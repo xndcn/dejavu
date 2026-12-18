@@ -1219,6 +1219,102 @@ void main() {
     },
   );
 
+  test(
+    'daily update needs opposing evidence in the same exclusive lead',
+    () async {
+      final morning = DateTime.utc(2026, 12, 12, 2).millisecondsSinceEpoch;
+      final spec = <String, dynamic>{
+        'workflow': 'daily',
+        'syntheticScenario': 'daily_lead_update',
+        'atUtc': '2026-12-12T15:00:00Z',
+        'boardIds': ['2'],
+        'expectedActivity': {'new': 2, 'replied': 1, 'hydrated': 3},
+        'persona': {
+          'dailies': [
+            {
+              'date': '2026-12-12',
+              'boardId': '2',
+              'atMs': morning,
+              'payload': {
+                'catchup': {
+                  'editions': [
+                    {
+                      'kind': 'brief',
+                      'toMs': morning,
+                      'maxObservedTid': 9501,
+                      'syncedBoardIds': ['2'],
+                      'brief': {
+                        'quickScan': [
+                          {'ref': 'T1', 'threadId': '9501', 'jumpFloor': 15},
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+        'requireUpdateEvidence': {
+          '9501': [
+            [16, 21, 27],
+            [17, 23, 25],
+          ],
+        },
+        'maxLeadStories': 1,
+      };
+      driver.Json story(String prose) => {
+        'headline': '晾衣架取舍',
+        'threads': ['T3'],
+        'prose': prose,
+      };
+      Future<driver.Json> grade(
+        List<driver.Json> leads, {
+        bool scan = false,
+        bool quiet = false,
+      }) => replay(
+        quiet
+            ? {
+                ...spec,
+                'syntheticScenario': 'daily_lead_repeat',
+                'maxLeadStories': 0,
+                'requireUpdateEvidence': <String, dynamic>{},
+              }
+            : spec,
+        [
+          {
+            'content': jsonEncode({
+              'pulse': '站点临时调整',
+              'lead_stories': leads,
+              if (scan)
+                'quick_scan': [
+                  {
+                    'ref': 'T3',
+                    'one_liner': '两种体验 [T3#16][T3#17]',
+                    'jump_floor': 16,
+                  },
+                ],
+            }),
+          },
+        ],
+      );
+      final both = story('挑高省力 [T3#16]，低阳台挡窗拆除 [T3#17]。');
+      final good = await grade([both]);
+      expect(good['1.updateEvidence.9501'], isTrue, reason: good.toString());
+      expect(good.values, everyElement(isTrue), reason: good.toString());
+      for (final invalid in [
+        await grade([], scan: true),
+        await grade([story('挑高 [T3#16]，又一例 [T3#27]。')]),
+        await grade([story('挑高 [T3#16]。'), story('拆除 [T3#17]。')]),
+      ]) {
+        expect(invalid['1.updateEvidence.9501'], isFalse);
+      }
+      expect((await grade([both], scan: true))['1.uniqueLead.9501'], isFalse);
+      expect((await grade([], quiet: true))['1.maxLeadStories'], isTrue);
+      expect((await grade([both], quiet: true))['1.maxLeadStories'], isFalse);
+    },
+  );
+
   const discovery = {
     'workflow': 'daily',
     'syntheticScenario': 'daily_discovery_fusion',

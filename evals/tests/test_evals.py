@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 53)
+        self.assertEqual(len(suite), 55)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -111,14 +111,15 @@ class Checks(unittest.TestCase):
                     self.assertNotIn(key, json.dumps(data))
 
     def test_daily_discovery_packets(self):
-        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast"
+        ids = "daily_unread_01_delta_new,daily_fusion_01_cross_catalog,daily_fusion_02_no_forced_merge,daily_fusion_03_short,daily_fusion_04_contrast,daily_lead_01_update,daily_lead_02_repeat"
         fields = {
             "expectedActivity", "requireCatalogRead", "requireThreadIds", "requireFreshOrLeadThreadIds", "minFreshThreads", "requireSync",
             "minMultiThreadLeadStories", "maxMultiThreadLeadStories",
             "requireFusedThreadGroups", "forbidFusedThreadGroups",
             "requireFreshGroups", "requireSerendipityGroups", "forbidMultiShorts",
+            "requireUpdateEvidence", "maxLeadStories",
         }
-        checks = {"catalogRead", "featuredTid", "freshOrLead", "fusedGroup", "noForcedFusion"}
+        checks = {"updateEvidence", "uniqueLead", "maxLeadStories", "catalogRead", "featuredTid", "freshOrLead", "fusedGroup", "noForcedFusion"}
         seen = set()
         for case in cases("public", ids=ids):
             with self.subTest(case=case["id"]):

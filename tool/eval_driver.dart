@@ -102,6 +102,8 @@ Future<Json> runTrial(
     'daily_discovery_fusion' ||
     'daily_no_fusion' ||
     'daily_unread_delta' ||
+    'daily_lead_update' ||
+    'daily_lead_repeat' ||
     'daily_short' ||
     'daily_contrast' => syntheticDailyForum(
       spec['syntheticScenario'] as String,
@@ -662,6 +664,45 @@ ForumSnapshot syntheticDailyForum(String scenario) {
         );
       }
       topic(9431, 0, '桌面文件管理器换了图标', '昨天把文件夹图标换成了蓝色，还是更喜欢原来的。');
+    case 'daily_lead_update':
+    case 'daily_lead_repeat':
+      // Same #15 cutoff and 12 new replies. Only the evidence changes.
+      topic(
+        9501,
+        26,
+        '第一批装自动晾衣架的家庭还在用吗',
+        '我家常要搬梯子处理卡住的衣架，大家体验如何？',
+        old: true,
+        start: 180,
+        end: 960,
+        details: [
+          ...chatter.take(14),
+          if (scenario == 'daily_lead_update') ...[
+            '我家用八年没修过，阳台挑高，升降比手摇省力。',
+            '装在低阳台，即使收到顶也挡窗，最终拆回了固定杆。',
+            '有人换过电机吗？',
+            '蹲个答复。',
+            '是装在顶上吗？',
+            '用了五年没坏过，家里老人不用踮脚了。',
+            '我家是衣架挂钩卡在横梁上，电机本身没出故障。',
+            '后来拆了，卧室外的阳台夜里升降声太大。',
+            '有图吗？',
+            '我家层高不够，升到顶仍会撞柜门，已经拆掉。',
+            '下个月装修，来看看。',
+            '挑高阳台用了七年，老人晾床单很省力。',
+          ],
+        ],
+      );
+      topic(9502, 0, '周末读书会在哪集合', '这次还是老地方吗？', start: 760);
+      topic(
+        9503,
+        1,
+        '公交站挪了',
+        '南门站临时挪到街角。',
+        start: 800,
+        end: 900,
+        details: ['谢谢。'],
+      );
     case 'daily_unread_delta':
       // Ten uncovered cached conversations compete with four new threads.
       // The four morning stories already covered through #11 are separate.
