@@ -22,7 +22,7 @@ abstract final class VideoLinkRecognizer {
     if (host == 'youtu.be' ||
         host.endsWith('.youtube.com') ||
         host == 'youtube.com') {
-      final videoId = _extractYouTubeId(uri);
+      final videoId = youtubeId(uri);
       if (videoId != null) {
         return EmbedBlock(
           kind: EmbedKind.video,
@@ -83,20 +83,21 @@ abstract final class VideoLinkRecognizer {
     return null;
   }
 
-  static String? _extractYouTubeId(Uri uri) {
-    final host = uri.host.toLowerCase();
-    if (host == 'youtu.be') {
-      final id = uri.pathSegments.isNotEmpty ? uri.pathSegments.first : null;
-      return _validYtId(id);
-    }
-    if (uri.path == '/watch') {
-      return _validYtId(uri.queryParameters['v']);
-    }
-    if (uri.pathSegments.length >= 2 &&
-        (uri.pathSegments[0] == 'shorts' ||
-            uri.pathSegments[0] == 'embed' ||
-            uri.pathSegments[0] == 'live')) {
-      return _validYtId(uri.pathSegments[1]);
+  /// Extract a single video after the caller has checked the YouTube host.
+  /// Uri.tryParse can succeed even if decoding a path or query later fails
+  /// (e.g. a legacy GBK byte in an otherwise well-formed link).
+  static String? youtubeId(Uri uri) {
+    try {
+      if (uri.host == 'youtu.be') {
+        return _validYtId(uri.pathSegments.firstOrNull);
+      }
+      if (uri.path == '/watch') return _validYtId(uri.queryParameters['v']);
+      if (uri.pathSegments.length >= 2 &&
+          const {'shorts', 'embed', 'live'}.contains(uri.pathSegments.first)) {
+        return _validYtId(uri.pathSegments[1]);
+      }
+    } on FormatException {
+      return null;
     }
     return null;
   }

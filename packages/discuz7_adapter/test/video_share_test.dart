@@ -5,6 +5,70 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 void main() {
+  test('YouTube accepts video destinations only and canonicalizes offsets', () {
+    const id = 'abc01234_-X';
+    for (final url in [
+      'https://www.youtube.com/watch?v=$id&t=62s&si=drop',
+      'http://youtu.be/$id#t=1m2s',
+      'https://m.youtube.com/shorts/$id?t=62',
+      'https://www.youtube-nocookie.com/embed/$id?start=62',
+      'https://youtube.com/live/$id?t=1m2s',
+    ]) {
+      final share = VideoShareRecognizer.recognize(url)!;
+      expect(share.kind, VideoShareKind.youtubeVideo);
+      expect(share.uri.toString(), 'https://www.youtube.com/watch?v=$id&t=62');
+    }
+    for (final url in [
+      'https://youtube.com.example.org/watch?v=$id',
+      'https://unrelated.youtube.com/watch?v=$id',
+      'https://evil.example@youtube.com/watch?v=$id',
+      'https://youtube.com:8443/watch?v=$id',
+      'https://youtube.com/playlist?list=$id',
+      'https://youtube.com/watch?v=short',
+      'https://youtu.be/abc01234_%22X',
+      'https://youtu.be/$id/extra',
+      'https://youtube.com/embed/$id/extra',
+      'https://youtu.be/%FF',
+      'https://youtube.com/watch?v=%FF',
+      'https://youtu.be/$id?t=%FF',
+    ]) {
+      expect(VideoShareRecognizer.recognize(url), isNull, reason: url);
+    }
+    for (final bad in [
+      'https://youtu.be/%FF',
+      'https://youtube.com/watch?v=%FF',
+    ]) {
+      expect(VideoLinkRecognizer.recognize(bad), isNull);
+      final post = DiscuzContentParser.parseRawHtml(
+        '<a href="$bad">保留原文</a>',
+      ).content;
+      expect(post.plainText(), contains('保留原文'));
+      expect(VideoShareRecognizer.scan(post), isEmpty);
+    }
+    const url = 'https://youtu.be/$id';
+    final block = TextBlock(const [TextRun('一起看 $url，值得回看。')]);
+    final projection = VideoShareRecognizer.projectTextBlock(
+      block,
+      blockIndex: 1,
+    )!;
+    expect(projection.remainingLines, ['一起看 $url，值得回看。']);
+    expect(projection.shares.single.share.videoId, id);
+    expect(
+      VideoShareRecognizer.projectTextBlock(
+        TextBlock(const [TextRun(url, href: 'https://example.org/')]),
+        blockIndex: 2,
+      ),
+      isNull,
+    );
+    expect(
+      VideoShareRecognizer.projectTextBlock(
+        TextBlock(const [TextRun(url)]),
+        blockIndex: 3,
+      )!.strippedAll,
+      isTrue,
+    );
+  });
+
   test('replay GBK shares without changing the stored content', () {
     final html = gbkCodec.decode(
       File('test/fixtures/d-video-shares.html').readAsBytesSync(),
@@ -239,7 +303,7 @@ void main() {
   });
 
   test(
-    'projectEmbedBlock handles bilibili/douyin/directVideo and ignores others',
+    'projectEmbedBlock handles bilibili, douyin, direct video and YouTube',
     () {
       final bili = VideoShareRecognizer.projectEmbedBlock(
         const EmbedBlock(
@@ -274,7 +338,7 @@ void main() {
         ),
         blockIndex: 2,
       );
-      expect(yt, isNull);
+      expect(yt?.effectivePlatform, VideoPlatform.youtube);
     },
   );
 

@@ -15,7 +15,9 @@ import '../../core/forum_image_store.dart';
 import '../gallery/image_progress.dart';
 import 'post_image.dart' show ImageReflowAnchorHost;
 import 'post_image_layout.dart';
+import 'video_platform_labels.dart';
 import 'video_player_backend.dart';
+import 'youtube_video_session.dart';
 
 /// Maximum tiles visible before a merged video contact-sheet folds at the 6th
 /// tile with a `+N` darkroom overlay.
@@ -67,49 +69,10 @@ String _formatPlaybackDuration(Duration d) {
   return '$mins:$secs';
 }
 
-String _platformLabel(ProjectedVideoShare share, ResolvedVideoMedia? resolved) {
-  if (resolved != null) {
-    return switch (resolved.platform) {
-      ResolvedVideoPlatform.bilibili => 'BILIBILI',
-      ResolvedVideoPlatform.douyin => 'DOUYIN',
-      ResolvedVideoPlatform.xiaohongshu => 'XIAOHONGSHU',
-      ResolvedVideoPlatform.directVideo => 'VIDEO',
-    };
-  }
-  return switch (share.share.kind) {
-    VideoShareKind.bilibiliVideo ||
-    VideoShareKind.bilibiliShort ||
-    VideoShareKind.bilibiliLive => 'BILIBILI',
-    VideoShareKind.douyinVideo ||
-    VideoShareKind.douyinShort ||
-    VideoShareKind.douyinLive => 'DOUYIN',
-    VideoShareKind.xiaohongshuNote ||
-    VideoShareKind.xiaohongshuLive => 'XIAOHONGSHU',
-  };
-}
-
-String _shortPlatformTag(
+String _platformLabel(
   ProjectedVideoShare share,
   ResolvedVideoMedia? resolved,
-) {
-  if (resolved != null) {
-    return switch (resolved.platform) {
-      ResolvedVideoPlatform.bilibili => 'B站',
-      ResolvedVideoPlatform.douyin => '抖音',
-      ResolvedVideoPlatform.xiaohongshu => '小红书',
-      ResolvedVideoPlatform.directVideo => '视频',
-    };
-  }
-  return switch (share.share.kind) {
-    VideoShareKind.bilibiliVideo ||
-    VideoShareKind.bilibiliShort ||
-    VideoShareKind.bilibiliLive => 'B站',
-    VideoShareKind.douyinVideo ||
-    VideoShareKind.douyinShort ||
-    VideoShareKind.douyinLive => '抖音',
-    VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => '小红书',
-  };
-}
+) => videoPlatformFor(share, resolved).label;
 
 /// Formats viewer counts compactly for live room badges (`32 人在看`, `1.2万人在看`).
 String formatLiveViewerCount(int? viewers) {
@@ -129,6 +92,7 @@ double defaultAspectRatioForShare(ProjectedVideoShare share) =>
       VideoShareKind.douyinShort || VideoShareKind.douyinLive => 9 / 16,
       VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => 3 / 4,
       VideoShareKind.douyinVideo => 9 / 16,
+      VideoShareKind.youtubeVideo ||
       VideoShareKind.bilibiliVideo ||
       VideoShareKind.bilibiliShort ||
       VideoShareKind.bilibiliLive => 16 / 9,
@@ -167,6 +131,7 @@ class EditorialVideoCard extends StatefulWidget {
 
 class _EditorialVideoCardState extends State<EditorialVideoCard> {
   final _rootKey = GlobalKey();
+  final _inlinePlayerKey = GlobalKey();
   final _endKey = GlobalKey();
   final ValueNotifier<ResolvedVideoMedia?> _resolvedNotifier =
       ValueNotifier<ResolvedVideoMedia?>(null);
@@ -214,12 +179,18 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
   @override
   void didUpdateWidget(EditorialVideoCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final changedShare =
+        oldWidget.share.cacheKey != widget.share.cacheKey ||
+        oldWidget.playerKey != widget.playerKey;
+    if (changedShare ||
+        oldWidget.environment.coordinator != widget.environment.coordinator) {
+      _retireSession(oldWidget);
+    }
     if (oldWidget.environment.coordinator != widget.environment.coordinator) {
       oldWidget.environment.coordinator.removeListener(_onCoordinatorChanged);
       widget.environment.coordinator.addListener(_onCoordinatorChanged);
     }
-    if (oldWidget.share.cacheKey != widget.share.cacheKey ||
-        oldWidget.playerKey != widget.playerKey) {
+    if (changedShare) {
       _metaCancel?.cancel();
       _playCancel?.cancel();
       _playError = null;
@@ -262,14 +233,22 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     }
     _scrollPosition?.removeListener(_onScrollCheckVisibility);
     widget.environment.coordinator.removeListener(_onCoordinatorChanged);
-    if (widget.environment.coordinator.isActive(widget.playerKey) &&
-        !widget.environment.coordinator.hasFullscreen) {
-      final keyToStop = widget.playerKey;
-      final coord = widget.environment.coordinator;
-      scheduleMicrotask(() => unawaited(coord.stop(keyToStop)));
-    }
+    if (!widget.environment.coordinator.hasFullscreen) _retireSession(widget);
     _resolvedNotifier.dispose();
     super.dispose();
+  }
+
+  // A refreshed post can reuse the same player key for a different URL.
+  // Defer notification past build and never stop a newly mounted replacement.
+  void _retireSession(EditorialVideoCard card) {
+    final coord = card.environment.coordinator;
+    final session = coord.activeSession;
+    if (!coord.isActive(card.playerKey) || session == null) return;
+    scheduleMicrotask(() {
+      if (identical(coord.activeSession, session)) {
+        unawaited(coord.stop(card.playerKey));
+      }
+    });
   }
 
   void _onCoordinatorChanged() {
@@ -283,14 +262,18 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     if (!coord.isActive(widget.playerKey) || coord.hasFullscreen) return;
     final session = coord.activeSession;
     if (session == null || !session.state.value.playing) return;
-    final box = _rootKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.attached || !box.hasSize) return;
-    final top = box.localToGlobal(Offset.zero).dy;
-    final bottom = top + box.size.height;
-    final screenH = MediaQuery.sizeOf(context).height;
-    if (bottom < -24 || top > screenH + 24) {
-      unawaited(session.pause());
-    }
+    if (!_playerVisible) unawaited(session.pause());
+  }
+
+  bool get _playerVisible {
+    final box = (_inlinePlayerKey.currentContext ?? _rootKey.currentContext)
+        ?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return false;
+    final viewport = RenderAbstractViewport.maybeOf(box);
+    final bounds =
+        viewport?.paintBounds ?? Offset.zero & MediaQuery.sizeOf(context);
+    final origin = box.localToGlobal(Offset.zero, ancestor: viewport);
+    return bounds.overlaps(origin & box.size);
   }
 
   void _preserveAboveViewport() {
@@ -346,10 +329,33 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     }
   }
 
+  bool get _isYouTube => widget.share.share.kind == VideoShareKind.youtubeVideo;
+
+  void _activateYouTube() {
+    final session = YouTubeVideoSession(widget.share.share);
+    // A scroll while the iframe is loading precedes its first playing event.
+    session.onPlaying = () {
+      if (mounted) _onScrollCheckVisibility();
+    };
+    unawaited(
+      widget.environment.coordinator.activate(widget.playerKey, session),
+    );
+    unawaited(session.initialize());
+  }
+
   Future<void> _startInlinePlayback({
     bool immediateSurface = true,
     bool forceRefresh = false,
   }) async {
+    if (_isYouTube) {
+      final width = _rootKey.currentContext?.size?.width ?? 0;
+      if (!Platform.isAndroid || width < 200) {
+        await _openFullscreen();
+      } else {
+        _activateYouTube();
+      }
+      return;
+    }
     if (_resolvingPlay && !forceRefresh) return;
     _playCancel?.cancel();
     final cancel = VideoCancellationToken();
@@ -506,7 +512,10 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
 
   Future<void> _openFullscreen() async {
     final coord = widget.environment.coordinator;
-    if (!coord.isActive(widget.playerKey)) {
+    if (coord.hasFullscreen) return;
+    if (_isYouTube && !coord.isActive(widget.playerKey)) {
+      _activateYouTube();
+    } else if (!coord.isActive(widget.playerKey)) {
       // Enter the unified player immediately (deferred session) and push
       // fullscreen darkroom without waiting for stream init, so loading happens
       // once inside the fullscreen player surface itself.
@@ -535,48 +544,84 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
     final isLive = media?.isLiveStream ?? widget.share.isExplicitLive;
     final playerKey = widget.playerKey;
     coord.setFullscreenKey(playerKey);
+    var resumeInline = false;
     try {
-      await Navigator.of(context, rootNavigator: true).push<void>(
-        PageRouteBuilder<void>(
-          opaque: false,
-          barrierDismissible: false,
-          pageBuilder: (_, _, _) => EditorialVideoDarkroomPage(
-            session: session,
-            coordinator: coord,
-            playerKey: playerKey,
-            mediaListenable: _resolvedNotifier,
-            platformLabel: _platformLabel(widget.share, media),
-            title: _displayTitle,
-            aspectRatio: aspect,
-            hasKnownAspectRatio: hasKnownAspect,
-            canonicalUrl: media?.canonicalUrl ?? widget.share.cacheKey,
-            posterBackdrop: backdrop,
-            isLive: isLive,
-            liveViewerCount: media?.liveViewerCount,
-            onReconnectLive: () {
-              if (mounted) {
-                unawaited(
-                  _startInlinePlayback(
-                    immediateSurface: true,
-                    forceRefresh: true,
-                  ),
-                );
-              }
-            },
-            onLiveEndedCheck: () {
-              if (mounted) {
-                unawaited(_loadMetadataSilently(forceRefresh: true));
-              }
-            },
-            onOpenExternalUrl: widget.environment.onOpenExternalUrl,
-          ),
-          transitionsBuilder: (_, anim, _, child) =>
-              FadeTransition(opacity: anim, child: child),
+      final route = PageRouteBuilder<void>(
+        opaque: false,
+        transitionDuration: _isYouTube
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
+        barrierDismissible: false,
+        pageBuilder: (_, _, _) => EditorialVideoDarkroomPage(
+          session: session,
+          coordinator: coord,
+          playerKey: playerKey,
+          mediaListenable: _resolvedNotifier,
+          platformLabel: _platformLabel(widget.share, media),
+          title: _displayTitle,
+          aspectRatio: aspect,
+          hasKnownAspectRatio: hasKnownAspect,
+          canonicalUrl: media?.canonicalUrl ?? widget.share.cacheKey,
+          posterBackdrop: backdrop,
+          isLive: isLive,
+          liveViewerCount: media?.liveViewerCount,
+          onReconnectLive: () {
+            if (mounted) {
+              unawaited(
+                _startInlinePlayback(
+                  immediateSurface: true,
+                  forceRefresh: true,
+                ),
+              );
+            }
+          },
+          onLiveEndedCheck: () {
+            if (mounted) {
+              unawaited(_loadMetadataSilently(forceRefresh: true));
+            }
+          },
+          onOpenExternalUrl: widget.environment.onOpenExternalUrl,
         ),
+        transitionsBuilder: (_, anim, _, child) =>
+            FadeTransition(opacity: anim, child: child),
       );
+      await Navigator.of(context, rootNavigator: true).push<void>(route);
+      // A platform view may only have one parent. Wait for the outgoing
+      // route's overlay entries to detach before restoring the inline view.
+      if (session is YouTubeVideoSession) {
+        resumeInline = Platform.isAndroid && session.state.value.playing;
+        await route.completed;
+      }
     } finally {
+      if (session is YouTubeVideoSession &&
+          identical(coord.activeSession, session) &&
+          (!Platform.isAndroid ||
+              !mounted ||
+              (_rootKey.currentContext?.size?.width ?? 0) < 200)) {
+        await coord.stop(playerKey);
+        if (mounted && widget.showCloseDockButton) widget.onCloseDock?.call();
+      }
       if (coord.fullscreenKey == playerKey) {
         coord.setFullscreenKey(null);
+      }
+      // Android pauses media while detaching a WebView. Restore only a
+      // playing session after the inline platform view has been mounted.
+      if (session is YouTubeVideoSession &&
+          resumeInline &&
+          mounted &&
+          identical(coord.activeSession, session)) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (mounted &&
+            identical(coord.activeSession, session) &&
+            !coord.hasFullscreen &&
+            _playerVisible &&
+            ModalRoute.of(context)?.isCurrent == true &&
+            (WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.resumed ||
+                WidgetsBinding.instance.lifecycleState ==
+                    AppLifecycleState.inactive)) {
+          await session.resumeAfterAttach();
+        }
       }
       // If the originating card unmounted while fullscreen was open (e.g.
       // thread switch/filter change), stop playback cleanly so no orphaned
@@ -874,14 +919,23 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         ),
       );
     }
-    return AspectRatio(
-      aspectRatio: _effectiveAspectRatio.clamp(1.2, 2.2),
-      child: _buildStageContent(
-        context,
-        tokens,
-        type,
-        isPlayingHere: isPlayingHere,
-        compactControls: false,
+    return ConstrainedBox(
+      // Leave room for the footer actions in short landscape windows.
+      constraints: _isYouTube
+          ? BoxConstraints(
+              minHeight: 200,
+              maxHeight: math.max(200, MediaQuery.sizeOf(context).height * .68),
+            )
+          : const BoxConstraints(),
+      child: AspectRatio(
+        aspectRatio: _effectiveAspectRatio.clamp(1.2, 2.2),
+        child: _buildStageContent(
+          context,
+          tokens,
+          type,
+          isPlayingHere: isPlayingHere,
+          compactControls: false,
+        ),
       ),
     );
   }
@@ -914,6 +968,14 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
         );
 
     if (isPlayingHere) {
+      final active = widget.environment.coordinator.activeSession!;
+      if (active is YouTubeVideoSession) {
+        return ColoredBox(
+          key: _inlinePlayerKey,
+          color: DejavuThemeTokens.xuanQi.bgCanvas,
+          child: active.buildVideoSurface(context),
+        );
+      }
       Widget? backdrop;
       if (coverUrl != null && coverUrl.isNotEmpty) {
         backdrop = buildPosterLayer(showTransferProgress: false);
@@ -1133,6 +1195,18 @@ class _EditorialVideoCardState extends State<EditorialVideoCard> {
       runSpacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
+        if (_isYouTube &&
+            widget.environment.coordinator.isActive(widget.playerKey) &&
+            !widget.environment.coordinator.hasFullscreen &&
+            !widget.showCloseDockButton)
+          _CardCompactIconButton(
+            key: ValueKey('video_stop_${widget.playerKey}'),
+            icon: FLucideIcons.square,
+            tooltip: '停止播放',
+            onTap: () => unawaited(
+              widget.environment.coordinator.stop(widget.playerKey),
+            ),
+          ),
         if (hasRaw)
           _CardCompactIconButton(
             key: ValueKey('video_raw_toggle_${widget.playerKey}'),
@@ -2000,7 +2074,7 @@ class _EditorialVideoRunState extends State<EditorialVideoRun> {
                   top: 6,
                   child: _OverlayMicroBadge(
                     label:
-                        '${idx + 1}/$total · ${_shortPlatformTag(share, resolved)}',
+                        '${idx + 1}/$total · ${videoPlatformFor(share, resolved).shortLabel}',
                   ),
                 ),
                 if (showTitle)
@@ -2156,16 +2230,8 @@ class _EditorialVideoDarkroomPageState
   String get _effectiveCanonicalUrl =>
       _liveMedia?.canonicalUrl ?? widget.canonicalUrl;
 
-  String get _effectivePlatformLabel {
-    final m = _liveMedia;
-    if (m == null) return widget.platformLabel;
-    return switch (m.platform) {
-      ResolvedVideoPlatform.bilibili => 'BILIBILI',
-      ResolvedVideoPlatform.douyin => 'DOUYIN',
-      ResolvedVideoPlatform.xiaohongshu => 'XIAOHONGSHU',
-      ResolvedVideoPlatform.directVideo => 'VIDEO',
-    };
-  }
+  String get _effectivePlatformLabel =>
+      _liveMedia?.platform.label ?? widget.platformLabel;
 
   @override
   void initState() {
@@ -2173,6 +2239,13 @@ class _EditorialVideoDarkroomPageState
     _liveMedia = widget.mediaListenable?.value;
     widget.mediaListenable?.addListener(_onMediaChanged);
     _currentSession = _resolveCurrentSession();
+    if (_currentSession case final YouTubeVideoSession session) {
+      session.onEscape = () {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+        }
+      };
+    }
     _lastSnapshot = _currentSession.state.value;
     _currentSession.state.addListener(_onSessionStateChanged);
     widget.coordinator?.addListener(_onCoordinatorChanged);
@@ -2185,6 +2258,9 @@ class _EditorialVideoDarkroomPageState
 
   @override
   void dispose() {
+    if (_currentSession case final YouTubeVideoSession session) {
+      session.onEscape = null;
+    }
     widget.mediaListenable?.removeListener(_onMediaChanged);
     widget.coordinator?.removeListener(_onCoordinatorChanged);
     if (!_sessionDetached) {
@@ -2225,7 +2301,9 @@ class _EditorialVideoDarkroomPageState
         }
         if (mounted) {
           setState(() {});
-          Navigator.of(context).maybePop();
+          if (ModalRoute.of(context)?.isCurrent == true) {
+            Navigator.of(context).maybePop();
+          }
         }
         return;
       }
@@ -2352,6 +2430,60 @@ class _EditorialVideoDarkroomPageState
   Widget build(BuildContext context) {
     final dark = DejavuThemeTokens.xuanQi;
     final type = DejavuTypography.of(context);
+    if (!_sessionDetached && _currentSession is YouTubeVideoSession) {
+      return Focus(
+        focusNode: _focusNode,
+        autofocus: true,
+        onKeyEvent: _handleKey,
+        child: Material(
+          color: dark.bgCanvas,
+          child: SafeArea(
+            child: Column(
+              children: [
+                SizedBox(
+                  height: YouTubeVideoSession.toolbarHeight,
+                  child: Row(
+                    children: [
+                      IconButton(
+                        key: const ValueKey('youtube_close'),
+                        tooltip: '退出全屏',
+                        icon: Icon(FLucideIcons.x, color: dark.inkPrimary),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                      Expanded(
+                        child: Text(
+                          _effectiveTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: type.uiLabel.copyWith(color: dark.inkPrimary),
+                        ),
+                      ),
+                      IconButton(
+                        key: const ValueKey('youtube_external'),
+                        tooltip: '在原站打开',
+                        icon: Icon(
+                          FLucideIcons.externalLink,
+                          color: dark.inkPrimary,
+                        ),
+                        onPressed: () {
+                          unawaited(_currentSession.pause());
+                          widget.onOpenExternalUrl(_effectiveCanonicalUrl);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: SizedBox.expand(
+                    child: _currentSession.buildVideoSurface(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Focus(
       focusNode: _focusNode,
       autofocus: true,

@@ -25,6 +25,8 @@
 
 [视频分享样本](../../packages/discuz7_adapter/test/fixtures/d-video-shares.html)（20 楼 GBK 节选）在 [脱敏工具](../../tool/scrub_fixture.dart) 登记。该 GBK 样本由多个帖子的局部 DOM 组合，原链接标识和分享尾码均替换，离线测试禁止跟随短链。应用组合根（`apps/dejavu`）通过 `video_player` + `fvp`（libmdk）提供 Android 与 Linux 双端应用内视频与直播流播放；纯 Dart 核心包继续保持零 Flutter 依赖。
 
+YouTube 播放由应用层 [YouTubeVideoSession](../../apps/dejavu/lib/features/reader/youtube_video_session.dart) 承载[官方 IFrame API](https://developers.google.com/youtube/iframe_api_reference)。Android 依赖 `webview_flutter` 和系统 WebView，使用 Hybrid Composition 避免旋屏时沿用旧纹理尺寸。Linux [GTK runner](../../apps/dejavu/linux/runner/youtube_player.cc) 在用户点播后动态加载 WebKitGTK 4.1 或 4.0，需要系统 GStreamer 解码支持。构建不依赖 WebKit 开发包，缺少运行库时保留原站入口。
+
 ## 约束
 - **数据库优先。** 论坛业务记录、索引、元数据、可恢复的任务状态和目录缓存优先通过 `forum_store` 写入 SQLite。需要单独存文件时，须在动手前说明原因、路径和清理策略，并取得开发者明确确认。结构化载荷可以使用表内 JSON 列。具体边界见[存储规范](storage.md#持久化边界)。
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。

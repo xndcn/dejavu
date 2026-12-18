@@ -91,6 +91,63 @@ final class _FakeVideoTransport
 
 void main() {
   test(
+    'YouTube shares one oEmbed request, no HTML, cookies or stream',
+    () async {
+      final transport = _FakeVideoTransport((uri, headers, redirects) async {
+        expect(uri.host, 'www.youtube.com');
+        expect(uri.path, '/oembed');
+        expect(
+          uri.queryParameters['url'],
+          'https://www.youtube.com/watch?v=abc01234_-X',
+        );
+        expect(headers.containsKey('Cookie'), isFalse);
+        expect(redirects, isFalse);
+        return (
+          statusCode: 200,
+          location: null,
+          finalUrl: '$uri',
+          body: jsonEncode({
+            'type': 'video',
+            'title': '标题',
+            'author_name': '作者',
+            'html': '<iframe src="https://example.org"></iframe>',
+            'thumbnail_url': 'http://localhost/private',
+          }),
+        );
+      });
+      final resolver = VideoMediaResolver(transport: transport);
+      addTearDown(resolver.dispose);
+      final share = ProjectedVideoShare(
+        share: VideoShareRecognizer.recognize(
+          'https://youtu.be/abc01234_-X?t=1m&si=tracking',
+        )!,
+        sourceBlockIndex: 0,
+      );
+      final cancelled = VideoCancellationToken();
+      final first = resolver.resolve(share, cancellation: cancelled);
+      final second = resolver.resolve(share, resolveStream: true);
+      cancelled.cancel();
+      await expectLater(
+        first,
+        throwsA(isA<VideoResolutionCancelledException>()),
+      );
+      final media = await second;
+      expect(media.platform, ResolvedVideoPlatform.youtube);
+      expect(media.title, '标题');
+      expect(media.author, '作者');
+      expect(
+        media.coverUrl,
+        'https://i.ytimg.com/vi/abc01234_-X/hqdefault.jpg',
+      );
+      expect(media.canonicalUrl, endsWith('&t=60'));
+      expect(media.candidateStreamUrls, isEmpty);
+      expect(jsonEncode(media.toMetadataJson()), isNot(contains('iframe')));
+      expect(await resolver.resolve(share), same(media));
+      expect(transport.requestedUris, hasLength(1));
+    },
+  );
+
+  test(
     'Bilibili b23 short link resolves lightweight metadata first, then MP4 stream on play',
     () async {
       final transport = _FakeVideoTransport((

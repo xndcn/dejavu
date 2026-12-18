@@ -7,7 +7,9 @@ import 'package:dejavu/core/video_metadata_cache.dart';
 
 import 'package:dejavu/features/reader/content_view.dart';
 import 'package:dejavu/features/reader/editorial_video_widgets.dart';
+import 'package:dejavu/features/reader/thread_minimap_model.dart';
 import 'package:dejavu/features/reader/video_player_backend.dart';
+import 'package:dejavu/features/reader/youtube_video_session.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'support/image_fixtures.dart';
@@ -125,6 +127,227 @@ Widget _wrapReader(Widget child, {double width = 680}) => MaterialApp(
 );
 
 void main() {
+  testWidgets(
+    'YouTube landscape stop is visible and edits retire the old session',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(914, 411);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final coordinator = ReaderVideoPlaybackCoordinator();
+      addTearDown(coordinator.dispose);
+      final resolver = VideoMediaResolver();
+      addTearDown(resolver.dispose);
+      final env = ReaderVideoEnvironment(
+        resolver: resolver,
+        coordinator: coordinator,
+        onOpenExternalUrl: (_) => fail('Unexpected external navigation'),
+        autoResolveMetadata: false,
+      );
+      Widget card(String id) => _wrapReader(
+        PostContentView(
+          content: DiscuzContentParser.parseRawHtml(
+            '<a href="https://youtu.be/$id">标题</a><br />接着阅读',
+          ).content,
+          postId: 'edit',
+          onLocatePost: (_) {},
+          onOpenImage: (_, _) {},
+          videoEnvironment: env,
+        ),
+      );
+      await tester.pumpWidget(card('abc01234_-X'));
+      YouTubeVideoSession player() => YouTubeVideoSession(
+        VideoShareRecognizer.recognize('https://youtu.be/abc01234_-X')!,
+      );
+      await coordinator.activate('video_edit_0', player());
+      await tester.pump();
+      final stop = find.byKey(const ValueKey('video_stop_video_edit_0'));
+      expect(stop.hitTestable(), findsOneWidget);
+      await tester.tap(stop);
+      await tester.pump();
+      expect(coordinator.activeSession, isNull);
+      await coordinator.activate('video_edit_0', player());
+      await tester.pump();
+      await tester.pumpWidget(card('abc01234_-Y'));
+      await tester.pump();
+      expect(coordinator.activeSession, isNull);
+    },
+  );
+
+  testWidgets(
+    'YouTube uses the reader session even when metadata fails, with explicit fallback',
+    (tester) async {
+      const channel = MethodChannel('dejavu/youtube');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final coordinator = ReaderVideoPlaybackCoordinator();
+      addTearDown(coordinator.dispose);
+      final external = <String>[];
+      var requests = 0;
+      final resolver = VideoMediaResolver(
+        transport: _FakeHttpTransport((uri, headers, _) async {
+          requests++;
+          return (statusCode: 403, location: null, finalUrl: '$uri', body: '');
+        }),
+      );
+      addTearDown(resolver.dispose);
+      const url = 'https://youtu.be/abc01234_-X?t=1m2s&amp;si=drop';
+      final content = DiscuzContentParser.parseRawHtml(
+        '<a href="$url" target="_blank">示例标题</a><br />我的补充',
+      ).content;
+      final original = ContentCodec.encode(content);
+      expect(
+        ThreadMinimapSnapshot.extractVideoBadges(content).single.platformLabel,
+        'YouTube',
+      );
+      await tester.pumpWidget(
+        _wrapReader(
+          PostContentView(
+            content: content,
+            postId: 'yt',
+            onLocatePost: (_) {},
+            onOpenImage: (_, _) {},
+            videoEnvironment: ReaderVideoEnvironment(
+              resolver: resolver,
+              coordinator: coordinator,
+              onOpenExternalUrl: external.add,
+              sessionFactory: (_, _) =>
+                  throw StateError('A watch page is not a stream'),
+            ),
+          ),
+          width: 280,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('我的补充'), findsOneWidget);
+      expect(calls, isEmpty);
+      final stage = find.byKey(const ValueKey('video_stage_video_yt_0'));
+      expect(tester.getSize(stage).height, greaterThanOrEqualTo(200));
+      await tester.tap(stage);
+      await tester.pumpAndSettle();
+      expect(calls.single.method, 'show');
+      expect(coordinator.activeSession, isA<YouTubeVideoSession>());
+      expect(coordinator.hasFullscreen, isTrue);
+      final args = calls.single.arguments as Map<Object?, Object?>;
+      expect(args['origin'], 'https://io.dejavu.reader');
+      expect(args['html'], contains('/embed/abc01234_-X?'));
+      expect(args['html'], contains('start=62'));
+      expect(args['html'], isNot(contains('si=drop')));
+      expect(args['html'], isNot(contains('示例标题')));
+      expect(
+        find.byKey(const ValueKey('video_player_tap_canvas')),
+        findsNothing,
+      );
+      await messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(
+          MethodCall('event', "${args['id']}:error:150"),
+        ),
+        (_) {},
+      );
+      await tester.pump();
+      expect(find.textContaining('作者未允许嵌入播放'), findsOneWidget);
+      expect(external, isEmpty);
+      await tester.tap(find.byKey(const ValueKey('youtube_external')));
+      expect(
+        external.single,
+        'https://www.youtube.com/watch?v=abc01234_-X&t=62',
+      );
+      await tester.tap(find.byKey(const ValueKey('youtube_close')));
+      await tester.pumpAndSettle();
+      expect(coordinator.activeSession, isNull);
+      expect(coordinator.hasFullscreen, isFalse);
+      expect(requests, 1);
+      expect(ContentCodec.encode(content), original);
+      expect(stage, findsOneWidget);
+    },
+    skip: !Platform.isLinux,
+  );
+
+  testWidgets(
+    'mixed YouTube plate reopens after Escape and ignores stale native events',
+    (tester) async {
+      const channel = MethodChannel('dejavu/youtube');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final opened = <int>[];
+      final closed = <int>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final args = call.arguments as Map<Object?, Object?>;
+        if (call.method == 'show') opened.add(args['id']! as int);
+        if (call.method == 'close') closed.add(args['id']! as int);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final coordinator = ReaderVideoPlaybackCoordinator();
+      addTearDown(coordinator.dispose);
+      final resolver = VideoMediaResolver();
+      addTearDown(resolver.dispose);
+      final content = Content(const [
+        EmbedBlock(
+          kind: EmbedKind.video,
+          platform: VideoPlatform.youtube,
+          url: 'https://www.youtube.com/watch?v=abc01234_-X',
+        ),
+        EmbedBlock(
+          kind: EmbedKind.video,
+          platform: VideoPlatform.bilibili,
+          url: 'https://www.bilibili.com/video/BV1xx411c7mD',
+        ),
+      ]);
+      await tester.pumpWidget(
+        _wrapReader(
+          PostContentView(
+            content: content,
+            postId: 'plate',
+            onLocatePost: (_) {},
+            onOpenImage: (_, _) {},
+            videoEnvironment: ReaderVideoEnvironment(
+              coordinator: coordinator,
+              resolver: resolver,
+              autoResolveMetadata: false,
+              onOpenExternalUrl: (_) => fail('Unexpected external navigation'),
+            ),
+          ),
+        ),
+      );
+      Future<void> event(int id, String value) async {
+        await messenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(MethodCall('event', '$id:$value')),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+      }
+
+      final tile = find.byKey(const ValueKey('video_tile_video_plate_0_0'));
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(coordinator.hasFullscreen, isTrue);
+        expect(opened, hasLength(i + 1));
+        if (i == 1) {
+          await event(opened.first, 'error:153');
+          expect(coordinator.activeSession!.state.value.hasError, isFalse);
+          await event(opened.last, 'error:153');
+          expect(find.textContaining('验证应用来源'), findsOneWidget);
+          await tester.tap(find.byKey(const ValueKey('youtube_close')));
+          await tester.pumpAndSettle();
+        } else {
+          await event(opened.single, 'escape');
+        }
+        expect(coordinator.activeSession, isNull);
+        expect(closed, opened);
+        expect(tile.hitTestable(), findsOneWidget);
+      }
+    },
+    skip: !Platform.isLinux,
+  );
+
   testWidgets(
     'B1-B single Douyin share visually denoises boilerplate, places play pill at bottom-right, toggles in-card raw drawer, and plays inline + fullscreen',
     (tester) async {
