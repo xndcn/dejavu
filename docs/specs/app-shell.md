@@ -32,6 +32,8 @@
 
 [双影折页](../../apps/dejavu/lib/core/wordmark.dart)用于[桌面两种标题栏](../../apps/dejavu/lib/core/window_chrome.dart)、[登录和恢复页](../../apps/dejavu/lib/features/auth/login_page.dart)与[待机扉页](../../apps/dejavu/lib/core/idle_editorial_cover.dart)。[GTK 窗口](../../apps/dejavu/linux/runner/my_application.cc)从打包目录加载 SVG。Android 使用[自适应图标](../../apps/dejavu/android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml)、[主题单色层](../../apps/dejavu/android/app/src/main/res/mipmap-anydpi-v33/ic_launcher.xml)与五档 PNG，前台服务通知使用无底色的[折页图形](../../apps/dejavu/android/app/src/main/res/drawable/ic_fold.xml)。
 
+[YouTube 播放会话](../../apps/dejavu/lib/features/reader/youtube_video_session.dart) 的本地页面以 `https://io.dejavu.reader` 为基址和 origin。应用改名时须同步两端标识，遵守[嵌入播放器来源要求](https://developers.google.com/youtube/terms/required-minimum-functionality)。[GTK 窗口](../../apps/dejavu/linux/runner/my_application.cc) 的 GtkOverlay 只在暗房播放期间挂载 [WebKitGTK](../../apps/dejavu/linux/runner/youtube_player.cc)，保留顶部退出和原站按钮。[Linux 入口](../../apps/dejavu/linux/runner/main.cc)默认禁用 WebKit 的 GStreamer GL 输出，避免虚拟显示器上创建 EGL 上下文失败。已有环境设置优先，Flutter 和 libmdk 的渲染配置不变。
+
 ## Linux 桌面交互性能契约
 
 - 登录页和工作台的标题栏空白区在鼠标主键按下时即把移动交给窗口管理器，保留双击最大化/还原。命令面板按钮独立命中，点击打开面板。

@@ -1,7 +1,10 @@
 import 'package:forum_core/forum_core.dart';
 
+import 'video_link_recognizer.dart';
+
 /// Offline classification. A short URL or a note may lead to non-video content.
 enum VideoShareKind {
+  youtubeVideo,
   bilibiliVideo,
   bilibiliShort,
   bilibiliLive,
@@ -43,6 +46,7 @@ final class ProjectedVideoShare {
   VideoPlatform get effectivePlatform =>
       platformHint ??
       switch (share.kind) {
+        VideoShareKind.youtubeVideo => VideoPlatform.youtube,
         VideoShareKind.bilibiliVideo ||
         VideoShareKind.bilibiliShort ||
         VideoShareKind.bilibiliLive => VideoPlatform.bilibili,
@@ -159,7 +163,21 @@ abstract final class VideoShareRecognizer {
     caseSensitive: false,
   );
 
-  /// Recognizes Bilibili, Douyin, or Xiaohongshu share URLs.
+  // Only carry the video and playback offset across the embed boundary.
+  static int _startSeconds(Uri uri) {
+    final value =
+        uri.queryParameters['t'] ??
+        uri.queryParameters['start'] ??
+        (uri.fragment.startsWith('t=') ? uri.fragment.substring(2) : '');
+    final match = RegExp(
+      r'^(?:(\d{1,5})h)?(?:(\d{1,5})m)?(?:(\d{1,9})s?)?$',
+    ).firstMatch(value);
+    if (match == null) return 0;
+    int part(int i) => int.tryParse(match[i] ?? '') ?? 0;
+    return part(1) * 3600 + part(2) * 60 + part(3);
+  }
+
+  /// Recognizes YouTube, Bilibili, Douyin, or Xiaohongshu share URLs.
   ///
   /// Accepts `https://` and upgrades known legacy `http://` Bilibili/Douyin
   /// links to `https://` when safe. Strips broken BBCode `]title` suffixes
@@ -194,6 +212,38 @@ abstract final class VideoShareRecognizer {
         (kind: kind, uri: canonicalUri, videoId: id);
 
     switch (host) {
+      case 'youtu.be' ||
+          'youtube.com' ||
+          'www.youtube.com' ||
+          'm.youtube.com' ||
+          'music.youtube.com' ||
+          'youtube-nocookie.com' ||
+          'www.youtube-nocookie.com':
+        if (host.endsWith('youtube-nocookie.com') &&
+            !path.startsWith('/embed/')) {
+          return null;
+        }
+        final id = VideoLinkRecognizer.youtubeId(canonicalUri);
+        if (id == null) return null;
+        final expectedDepth = host == 'youtu.be' || path == '/watch' ? 1 : 2;
+        if (path.split('/').where((part) => part.isNotEmpty).length !=
+            expectedDepth) {
+          return null;
+        }
+        final int start;
+        try {
+          start = _startSeconds(canonicalUri);
+        } on FormatException {
+          return null;
+        }
+        return (
+          kind: VideoShareKind.youtubeVideo,
+          uri: Uri.https('www.youtube.com', '/watch', {
+            'v': id,
+            if (start > 0) 't': '$start',
+          }),
+          videoId: id,
+        );
       case 'b23.tv':
         if (isHttps && _short.hasMatch(path)) {
           return share(VideoShareKind.bilibiliShort);
@@ -375,7 +425,7 @@ abstract final class VideoShareRecognizer {
   }
 
   /// Projects a standalone [EmbedBlock] into a [ProjectedVideoShare] when it
-  /// represents a Bilibili, Douyin, or Xiaohongshu share (or direct video).
+  /// represents a supported video share or direct video.
   static ProjectedVideoShare? projectEmbedBlock(
     EmbedBlock block, {
     required int blockIndex,
@@ -610,8 +660,8 @@ abstract final class VideoShareRecognizer {
       );
     }
     // 2. Bilibili app share copywriting: `【标题-哔哩哔哩】 https://b23.tv/...`
-    if (isBili) {
-      final biliMatch = _biliShareBracket.firstMatch(before);
+    if (isBili || m.share.kind == VideoShareKind.youtubeVideo) {
+      final biliMatch = isBili ? _biliShareBracket.firstMatch(before) : null;
       if (biliMatch != null) {
         final title = biliMatch.group(1)?.trim();
         final prefixComment = before.substring(0, biliMatch.start).trim();

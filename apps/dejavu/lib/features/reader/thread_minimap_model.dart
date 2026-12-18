@@ -7,6 +7,8 @@ import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'video_platform_labels.dart';
+
 /// Visual kind of one miniature content segment extracted from a post's IR.
 enum MinimapContentBlockKind { text, quote, image, video, code }
 
@@ -584,7 +586,7 @@ final class ThreadMinimapSnapshot {
           : share.fallbackTitle?.trim();
       badges.add(
         MinimapVideoBadge(
-          platformLabel: _shortPlatformLabel(share, resolved),
+          platformLabel: videoPlatformFor(share, resolved).shortLabel,
           isLive: isLive,
           isLiveOffline: isLiveOffline,
           title: (title != null && title.isNotEmpty) ? title : null,
@@ -638,29 +640,6 @@ final class ThreadMinimapSnapshot {
     content,
     peekResolvedVideo: peekResolvedVideo,
   ).isNotEmpty;
-
-  static String _shortPlatformLabel(
-    ProjectedVideoShare share,
-    ResolvedVideoMedia? resolved,
-  ) {
-    if (resolved != null) {
-      return switch (resolved.platform) {
-        ResolvedVideoPlatform.bilibili => 'B站',
-        ResolvedVideoPlatform.douyin => '抖音',
-        ResolvedVideoPlatform.xiaohongshu => '小红书',
-        ResolvedVideoPlatform.directVideo => '视频',
-      };
-    }
-    return switch (share.share.kind) {
-      VideoShareKind.bilibiliVideo ||
-      VideoShareKind.bilibiliShort ||
-      VideoShareKind.bilibiliLive => 'B站',
-      VideoShareKind.douyinVideo ||
-      VideoShareKind.douyinShort ||
-      VideoShareKind.douyinLive => '抖音',
-      VideoShareKind.xiaohongshuNote || VideoShareKind.xiaohongshuLive => '小红书',
-    };
-  }
 
   static String _embedPlatformLabel(VideoPlatform? platform) =>
       switch (platform) {

@@ -42,7 +42,13 @@ final class VideoCancellationToken implements ForumCancellation {
   }
 }
 
-enum ResolvedVideoPlatform { bilibili, douyin, xiaohongshu, directVideo }
+enum ResolvedVideoPlatform {
+  youtube,
+  bilibili,
+  douyin,
+  xiaohongshu,
+  directVideo,
+}
 
 /// Classification of the resolved destination so non-video shares (e.g.
 /// Xiaohongshu normal photo notes, Douyin image albums, or live rooms) degrade
@@ -732,6 +738,8 @@ class VideoMediaResolver {
       return direct;
     }
 
+    // An official embed has no second stream resolution phase.
+    if (share.share.kind == VideoShareKind.youtubeVideo) resolveStream = false;
     final cached = forceRefresh ? null : _cache[key];
     if (cached != null && cached.kind != ResolvedMediaKind.unavailable) {
       final now = _clock();
@@ -786,6 +794,8 @@ class VideoMediaResolver {
     required ForumCancellation? cancellation,
   }) async {
     switch (share.share.kind) {
+      case VideoShareKind.youtubeVideo:
+        return _resolveYouTube(share, cancellation);
       case VideoShareKind.bilibiliVideo || VideoShareKind.bilibiliShort:
         return _resolveBilibili(
           share,
@@ -819,6 +829,42 @@ class VideoMediaResolver {
           cancellation: cancellation,
         );
     }
+  }
+
+  // oEmbed is metadata only. Never execute returned HTML or pass a watch
+  // page to the native decoder. Playback works even if this request fails.
+  Future<ResolvedVideoMedia> _resolveYouTube(
+    ProjectedVideoShare share,
+    ForumCancellation? cancellation,
+  ) async {
+    final id = share.share.videoId!;
+    final response = await _transport.get(
+      Uri.https('www.youtube.com', '/oembed', {
+        'url': 'https://www.youtube.com/watch?v=$id',
+        'format': 'json',
+      }),
+      headers: const {
+        'Accept': 'application/json',
+        'User-Agent': desktopUserAgent,
+      },
+      followRedirects: false,
+      cancellation: cancellation,
+    );
+    final data = response.statusCode == 200
+        ? _tryDecodeJsonMap(response.body)
+        : null;
+    if (data?['type'] != 'video') throw const FormatException('YouTube oEmbed');
+    return ResolvedVideoMedia(
+      sourceUrl: share.cacheKey,
+      canonicalUrl: share.cacheKey,
+      platform: ResolvedVideoPlatform.youtube,
+      kind: ResolvedMediaKind.video,
+      resolvedAt: _clock(),
+      mediaId: id,
+      title: data?['title'] as String?,
+      author: data?['author_name'] as String?,
+      coverUrl: 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
+    );
   }
 
   Future<ResolvedVideoMedia> _resolveBilibili(
