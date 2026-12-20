@@ -595,7 +595,8 @@ class AgentSqlExecutor {
         board_scope AS board_scope,
         datetime(updated_at_ms / 1000, 'unixepoch', 'localtime') AS updated_at,
         updated_at_ms AS updated_ms,
-        substr(payload_json, 1, 600) AS body_excerpt
+        CASE WHEN id = '${ReaderMemoryProfile.artifactId}' THEN brief
+             ELSE substr(payload_json, 1, 600) END AS body_excerpt
       FROM ai_living_artifact
       WHERE site_id = $s$artifactBoard
       ''',
@@ -670,6 +671,10 @@ class AgentSqlExecutor {
           plainText: r.plainText,
           noteText: r.noteText,
           explicitBookmark: r.explicitBookmark,
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(
+            r.updatedAtMs,
+            isUtc: true,
+          ),
           savedAt: DateTime.fromMillisecondsSinceEpoch(
             r.savedAtMs,
             isUtc: true,

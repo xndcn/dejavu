@@ -1037,6 +1037,69 @@ abstract interface class MemoryTransaction {
 }
 
 extension ReaderMemoryEdits on LivingArtifactStore {
+  /// Commit the choice and the matching journal status together. Reload
+  /// both records so a concurrent automatic pass or regenerated issue wins.
+  Future<({LivingArtifact? dailyArtifact, ReaderMemoryProfile profile})>
+  resolveRecapProposal({
+    required String siteId,
+    required String artifactId,
+    required int nowMs,
+    required String proposalId,
+    required bool accept,
+    int? expectedGeneratedAtMs,
+  }) {
+    Future<({LivingArtifact? dailyArtifact, ReaderMemoryProfile profile})>
+    apply() async {
+      final base = await load(siteId, artifactId);
+      final catchup = base?.payload.catchup;
+      final recap = catchup?.recap;
+      final target = recap?.dreamProposals
+          .where((p) => p.id == proposalId && p.isPending)
+          .firstOrNull;
+      if (base == null ||
+          catchup == null ||
+          recap == null ||
+          target == null ||
+          (expectedGeneratedAtMs != null &&
+              recap.generatedAtMs != expectedGeneratedAtMs)) {
+        final memory = await load(siteId, ReaderMemoryProfile.artifactId);
+        return (
+          dailyArtifact: base,
+          profile: (memory?.payload.readerMemory ?? const ReaderMemoryProfile())
+              .pruneExpired(nowMs),
+        );
+      }
+      final profile = await editMemory(
+        siteId,
+        nowMs,
+        (latest) => latest.resolveReadProposal(target, accept, nowMs),
+      );
+      final updated = base.copyWith(
+        payload: base.payload.copyWith(
+          catchup: catchup.copyWith(
+            recap: recap.copyWith(
+              dreamProposals: [
+                for (final p in recap.dreamProposals)
+                  if (identical(p, target))
+                    p.copyWith(status: accept ? 'accepted' : 'dismissed')
+                  else
+                    p,
+              ],
+            ),
+          ),
+        ),
+        updatedAtMs: nowMs,
+      );
+      await save(updated);
+      return (dailyArtifact: updated, profile: profile);
+    }
+
+    final store = this;
+    return store is MemoryTransaction
+        ? (store as MemoryTransaction).inMemoryTransaction(apply)
+        : apply();
+  }
+
   Future<ReaderMemoryProfile> editMemory(
     String siteId,
     int nowMs,

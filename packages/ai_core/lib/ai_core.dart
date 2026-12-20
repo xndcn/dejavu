@@ -30,6 +30,7 @@ export 'src/llm_trace.dart'
         LlmTraceToolCall,
         generateAiRunId;
 export 'src/daily_catchup.dart';
+export 'src/daily_catchup_pipeline.dart' show AutoDreamPlan;
 export 'src/daily_catchup_validator.dart';
 export 'src/reader_memory.dart';
 export 'src/intelligence_source.dart';

@@ -462,6 +462,12 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         navContext != null &&
         DejavuLayoutProfile.of(navContext).usesMasterDetail;
     ref.read(aiTaskOrchestratorProvider.notifier).markTaskRead(task.id);
+    if (task.kind == AiTaskKind.memoryDream) {
+      _dismissTopModals();
+      final ctx = _rootNavKey.currentContext;
+      if (ctx != null && mounted) unawaited(showReaderMemorySheet(ctx));
+      return;
+    }
     if (task.kind.isMemberProfileTask) {
       final uid = task.targetRoute.userId;
       if (uid == null || uid.isEmpty || navContext == null) return;

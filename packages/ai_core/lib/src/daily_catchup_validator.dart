@@ -730,6 +730,25 @@ ValidatedRecapResult validateDayRecapOutput({
   return result;
 }
 
+// Only suppress titles made entirely of navigation actions. The same
+// construction with concrete subjects can express a real comparison.
+const _readingAction = r'(?:阅读|浏览|切换|翻帖|停留|跳转|深读|收藏|回看)';
+final _navigationTitle = RegExp(
+  '^在?$_readingAction[与和]$_readingAction之间'
+  r'$',
+);
+
+String _journalSubtitle(String validated) {
+  // The heading is plain text. Inline links belong in the essay below.
+  final title = validated.replaceAll(_recapRefRegex, '').trim();
+  if (title.runes.length > 16 ||
+      title == '昨日手账' ||
+      _navigationTitle.hasMatch(title)) {
+    return '';
+  }
+  return title;
+}
+
 ValidatedRecapResult _mapRecap(
   Map<String, dynamic> map,
   Map<String, RecapReadRefInput> readRefs,
@@ -757,15 +776,17 @@ ValidatedRecapResult _mapRecap(
           ?.toString()
           .trim() ??
       '';
-  final journalTitle = _stripIllegalRecapRefs(
-    rawJournalTitle,
-    validRefs: allValidRefs,
-    validFloorsByRef: validFloorsByRef,
-    forbidAllFloors: false,
-    onDropped: (r) {
-      dropped++;
-      reasons.add('journal_title $r');
-    },
+  final journalTitle = _journalSubtitle(
+    _stripIllegalRecapRefs(
+      rawJournalTitle,
+      validRefs: allValidRefs,
+      validFloorsByRef: validFloorsByRef,
+      forbidAllFloors: false,
+      onDropped: (r) {
+        dropped++;
+        reasons.add('journal_title $r');
+      },
+    ),
   );
   final journalProse = _stripIllegalRecapRefs(
     rawJournalProse,
@@ -1871,142 +1892,143 @@ final class ValidatedDreamMemoryResult {
   final String? error;
 }
 
+/// Identifiers are request-local. Only the client supplies the date, thread
+/// and gesture used to substantiate a model suggestion.
+typedef DreamEvidence = ({String tid, String day, String detail, bool bounce});
+
 ValidatedDreamMemoryResult validateDreamMemoryOutput({
   required String rawText,
   required int nowMs,
+  required Map<String, DreamEvidence> sources,
+  Set<String>? freshRefs,
   String? dateKey,
   List<String> preservedPinnedInterests = const <String>[],
 }) {
   final parsed = parseStrictJsonObject(rawText);
-  if (parsed.map == null) {
+  final map = parsed.map;
+  if (map == null ||
+      ![
+        'stable_interests',
+        'active_quests',
+        'exploration_edges',
+        'mute_signals',
+      ].any((k) => map[k] is List)) {
     return ValidatedDreamMemoryResult(
       ok: false,
-      error: DiagnosticText.redact(parsed.error ?? '记忆整理 JSON 解析失败'),
+      error: DiagnosticText.redact(parsed.error ?? '记忆整理未返回有效列表，已保留原档案'),
     );
   }
-  final map = parsed.map!;
-  final summaryLine = map['summary_line']?.toString().trim() ?? '';
 
-  String normDedup(String s) => s.toLowerCase().replaceAll(RegExp(r'\s+'), '');
+  String text(Object? value) =>
+      value is String ? value.replaceAll(RegExp(r'\s+'), ' ').trim() : '';
+  final seen = <String>{};
+  Iterable<({String label, List<String> proof, Map<String, dynamic> row})> rows(
+    String field,
+    String key,
+  ) sync* {
+    final raw = map[field];
+    if (raw is! List) return;
+    final negative = field == 'mute_signals';
+    final repeated = negative || field == 'stable_interests';
+    for (final row in raw.whereType<Map<String, dynamic>>()) {
+      // Status is calculated locally, never part of the memory identity.
+      final label = text(
+        row[key],
+      ).replaceFirst(RegExp(r'^(?:新增|更新)\s*[:：]\s*'), '');
+      final refs = row['evidence'];
+      if (label.isEmpty ||
+          label.runes.length > 40 ||
+          refs is! List ||
+          refs.isEmpty ||
+          refs.length > 6) {
+        continue;
+      }
+      // Expired or rolled-back preferences must not reappear on the same
+      // old evidence simply because a different topic triggered a new run.
+      if (freshRefs != null && !refs.any(freshRefs.contains)) continue;
+      final entries = <DreamEvidence>[];
+      for (final id in refs.toSet()) {
+        final entry = sources[id];
+        if (entry == null || entry.bounce != negative || entry.tid.isEmpty) {
+          entries.clear();
+          break;
+        }
+        entries.add(entry);
+      }
+      if (entries.isEmpty) continue;
+      if (repeated) {
+        final dated = entries.where((e) => e.day.isNotEmpty);
+        if (dated.map((e) => e.day).toSet().length < 2 ||
+            dated.map((e) => e.tid).toSet().length < 2) {
+          continue;
+        }
+      }
+      if (!seen.add(label.toLowerCase().replaceAll(RegExp(r'\s+'), ''))) {
+        continue;
+      }
+      final proof =
+          entries.map((e) => '${e.day} ${e.detail}'.trim()).toSet().toList()
+            ..sort();
+      yield (label: label, proof: proof, row: row);
+    }
+  }
 
+  final expiry =
+      nowMs + const Duration(days: kDefaultQuestTtlDays).inMilliseconds;
   final stable = <MemoryStableInterest>[];
-  final seenStable = <String>{};
-  if (map['stable_interests'] is List) {
-    var i = 1;
-    for (final raw in map['stable_interests'] as List) {
-      if (raw is! Map) continue;
-      final topic = raw['topic']?.toString().trim() ?? '';
-      if (topic.isEmpty || !seenStable.add(normDedup(topic))) continue;
-      final conf = raw['confidence']?.toString().trim() == 'high'
-          ? 'high'
-          : 'medium';
-      stable.add(
-        MemoryStableInterest(
-          id: 'si_${nowMs}_$i',
-          topic: topic,
-          why: raw['why']?.toString().trim() ?? '',
-          confidence: conf,
-          evidence:
-              (raw['evidence'] as List?)
-                  ?.map((e) => e?.toString().trim() ?? '')
-                  .where((s) => s.isNotEmpty)
-                  .take(4)
-                  .toList() ??
-              const <String>[],
-          updatedAtMs: nowMs,
-        ),
-      );
-      i++;
-      if (stable.length >= 6) break;
-    }
+  for (final r in rows('stable_interests', 'topic').take(6)) {
+    stable.add(
+      MemoryStableInterest(
+        id: 'si_${nowMs}_${stable.length}',
+        topic: r.label,
+        why: text(r.row['why']),
+        confidence: r.row['confidence'] == 'high' ? 'high' : 'medium',
+        evidence: r.proof,
+        updatedAtMs: nowMs,
+      ),
+    );
   }
-
   final quests = <MemoryActiveQuest>[];
-  final seenQuests = <String>{};
-  if (map['active_quests'] is List) {
-    var i = 1;
-    for (final raw in map['active_quests'] as List) {
-      if (raw is! Map) continue;
-      final quest = raw['quest']?.toString().trim() ?? '';
-      if (quest.isEmpty || !seenQuests.add(normDedup(quest))) continue;
-      final ttl = ((raw['ttl_days'] as num?)?.toInt() ?? kDefaultQuestTtlDays)
-          .clamp(1, 30);
-      quests.add(
-        MemoryActiveQuest(
-          id: 'aq_${nowMs}_$i',
-          quest: quest,
-          evidence:
-              (raw['evidence'] as List?)
-                  ?.map((e) => e?.toString().trim() ?? '')
-                  .where((s) => s.isNotEmpty)
-                  .take(4)
-                  .toList() ??
-              const <String>[],
-          createdAtMs: nowMs,
-          expiresAtMs: nowMs + ttl * Duration.millisecondsPerDay,
-        ),
-      );
-      i++;
-      if (quests.length >= 5) break;
-    }
+  for (final r in rows('active_quests', 'quest').take(5)) {
+    quests.add(
+      MemoryActiveQuest(
+        id: 'aq_${nowMs}_${quests.length}',
+        quest: r.label,
+        evidence: r.proof,
+        createdAtMs: nowMs,
+        expiresAtMs: expiry,
+      ),
+    );
   }
-
   final edges = <MemoryExplorationEdge>[];
-  final seenEdges = <String>{};
-  if (map['exploration_edges'] is List) {
-    var i = 1;
-    for (final raw in map['exploration_edges'] as List) {
-      if (raw is! Map) continue;
-      final dir = raw['direction']?.toString().trim() ?? '';
-      if (dir.isEmpty || !seenEdges.add(normDedup(dir))) continue;
-      edges.add(
-        MemoryExplorationEdge(
-          id: 'ex_${nowMs}_$i',
-          direction: dir,
-          bridge: raw['bridge']?.toString().trim() ?? '',
-        ),
-      );
-      i++;
-      if (edges.length >= 4) break;
-    }
+  for (final r in rows('exploration_edges', 'direction').take(4)) {
+    edges.add(
+      MemoryExplorationEdge(
+        id: 'ex_${nowMs}_${edges.length}',
+        direction: r.label,
+        bridge: text(r.row['bridge']),
+        evidence: r.proof,
+      ),
+    );
   }
-
   final mutes = <MemoryMuteSignal>[];
-  final seenMutes = <String>{};
-  if (map['mute_signals'] is List) {
-    var i = 1;
-    for (final raw in map['mute_signals'] as List) {
-      if (raw is! Map) continue;
-      final pat = raw['pattern']?.toString().trim() ?? '';
-      if (pat.isEmpty || !seenMutes.add(normDedup(pat))) continue;
-      mutes.add(
-        MemoryMuteSignal(
-          id: 'mt_${nowMs}_$i',
-          pattern: pat,
-          reason: raw['reason']?.toString().trim() ?? '',
-        ),
-      );
-      i++;
-      if (mutes.length >= 5) break;
-    }
-  }
-
-  if (summaryLine.isEmpty &&
-      stable.isEmpty &&
-      quests.isEmpty &&
-      edges.isEmpty &&
-      mutes.isEmpty) {
-    return const ValidatedDreamMemoryResult(
-      ok: false,
-      error: '记忆整理未产出任何有效字段，已保留原记忆档案',
+  for (final r in rows('mute_signals', 'pattern').take(5)) {
+    mutes.add(
+      MemoryMuteSignal(
+        id: 'mt_${nowMs}_${mutes.length}',
+        pattern: r.label,
+        reason: r.proof.join(' · '),
+        expiresAtMs: expiry,
+      ),
     );
   }
 
+  // A valid empty change set is allowed. Never project unvalidated free-form
+  // summaries, which can restate rejected inferences.
   return ValidatedDreamMemoryResult(
     ok: true,
     profile: ReaderMemoryProfile(
-      summaryLine: summaryLine,
-      pinnedInterests: List<String>.unmodifiable(preservedPinnedInterests),
+      pinnedInterests: List.unmodifiable(preservedPinnedInterests),
       stableInterests: stable,
       activeQuests: quests,
       explorationEdges: edges,

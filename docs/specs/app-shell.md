@@ -183,6 +183,10 @@
 
 [完整应用走查](../../apps/dejavu/integration_test/reply_navigation_test.dart) 在模拟论坛和独立内存库中从“我的”打开 1 未读及 100 已读的主题，校验中文搜索、历史第 2 页、Android 横竖切换、Linux Esc、真实阅读器定位、未读清除和返回时的所在页。全程只访问一次提醒列表。[控件回归](../../apps/dejavu/test/reply_notices_test.dart)另测已读列表在插入最新一行后跨页的目标定位。
 
+## 昨日回顾的后续任务
+
+[编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 先发布已保存的日终回顾并排队清理恢复草稿，再检查自动整理条件。今日追平、往期补生成、仅破茧速览的零 Token 回顾、取消或失败均不发起整理。符合条件时使用独立 `memory_dream` 键、并发槽位、Provider、取消令牌及进度。已有整理或无空闲槽位时跳过。整理异常和停止不修改回顾状态。[任务队列](../../apps/dejavu/lib/features/ai_studio/ai_task_companion_widgets.dart)与[通知导航](../../apps/dejavu/lib/core/app.dart)打开阅读记忆档案。自动整理完成后展示新增、更新条数，手账内可选的记忆提议与此任务独立。中断后可从档案手动整理，队列不重放自动任务。[生命周期回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
+
 ## 应用更新
 
 [生产入口](../../apps/dejavu/lib/main.dart) 为[工作台路由](../../apps/dejavu/lib/core/app.dart) 启用 [UpdateStartup 和 AppUpdate](../../apps/dejavu/lib/core/app_update/app_update.dart)。进入工作台并完成首帧光栅化后才经 runWhenIdle 执行一次，退出工作台取消尚未执行的空闲任务。先回收 Android 私有 cacheDir/updates/ 中上次留下的 .apk 与 .part，再按默认开启的 appUpdateAutoCheck 与 12 小时冷却静默检查。手动检查立即执行。自动检查失败不打断阅读，不在版块、情报或正文追加提示。

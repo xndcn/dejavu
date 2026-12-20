@@ -624,7 +624,242 @@ ImageReadingService _vision(
   loader: fixture,
 );
 
+class _DreamForum extends _FakeForum {
+  _DreamForum(this.day);
+  final String day;
+  final notes = <AgentLocalPostNote>[];
+  final highlights = <AgentLocalPostHighlight>[];
+  final favorites = <AgentFavoriteThread>[];
+
+  @override
+  Future<List<AgentDailyFootprintDetail>> loadDailyFootprintDetails(
+    String dateKey,
+  ) async => dateKey == day ? footprints : [];
+
+  @override
+  Future<List<AgentLocalPostNote>> loadLocalPostNotes({
+    String? threadId,
+    int limit = 200,
+  }) async => notes;
+  @override
+  Future<List<AgentLocalPostHighlight>> loadLocalPostHighlights({
+    String? threadId,
+    int limit = 300,
+  }) async => highlights;
+  @override
+  Future<List<AgentFavoriteThread>> loadFavoriteThreads({
+    int limit = 200,
+  }) async => favorites;
+}
+
 void main() {
+  group('automatic dream', () {
+    const yesterday = '2026-12-11';
+    final now = DateTime(2026, 12, 12, 16);
+    final ms = now.millisecondsSinceEpoch;
+    final readAt = ms - const Duration(days: 1).inMilliseconds;
+    final cutoff = ms - const Duration(days: 3).inMilliseconds;
+    late _MemStore store;
+    late _MemLedger ledger;
+    late _FakeProvider provider;
+    late _DreamForum forum;
+    late ForumResearchAgent agent;
+    AgentDailyFootprintDetail read(int i, {int seconds = 120, int? at}) =>
+        AgentDailyFootprintDetail(
+          threadId: 'tid$i',
+          boardId: '2',
+          title: '摄影$i',
+          activeSeconds: seconds,
+          firstOpenedAtMs: at ?? readAt,
+          lastOpenedAtMs: at ?? readAt,
+        );
+    Future<AutoDreamPlan?> plan([String day = yesterday]) =>
+        agent.prepareAutomaticDream(day, LlmCancelToken());
+    setUp(() {
+      store = _MemStore();
+      ledger = _MemLedger();
+      forum = _DreamForum(yesterday)
+        ..footprints = [for (var i = 0; i < 5; i++) read(i)];
+      provider = _FakeProvider(
+        (_, _) async => const LlmChunk(
+          text:
+              '{"summary_line":"尚未确认","stable_interests":[{"topic":"摄影","evidence":["E1","E2"]},{"topic":"置顶","why":"已有"}],'
+              '"active_quests":[{"quest":"试用镜头","ttl_days":5,"evidence":["E1"]}],'
+              '"exploration_edges":[{"direction":"暗房","bridge":"胶片","evidence":["E2"]}],"mute_signals":[{"pattern":"禁写"}]}',
+        ),
+      );
+      agent = ForumResearchAgent(
+        store: store,
+        forum: forum,
+        clock: () => now,
+        request: EditorialRequest(
+          provider: provider,
+          usageLedger: ledger,
+          model: 'test',
+          clock: () => now,
+        ),
+      );
+    });
+    test(
+      'only yesterday, 72 hours and five distinct fresh full reads qualify',
+      () async {
+        expect(await plan('2026-12-12'), isNull);
+        expect(await plan('2026-12-10'), isNull);
+        await agent.saveReaderMemoryProfile(
+          ReaderMemoryProfile(
+            lastDreamedAtMs: cutoff + 1,
+            lastDreamedDateKey: '2026-12-09',
+          ),
+        );
+        expect(await plan(), isNull);
+        await agent.saveReaderMemoryProfile(
+          ReaderMemoryProfile(
+            lastDreamedAtMs: cutoff,
+            lastDreamedDateKey: '2026-12-09',
+          ),
+        );
+        forum.footprints = [
+          for (var i = 0; i < 4; i++) read(i),
+          read(3),
+          read(4, seconds: 119),
+          read(5, at: cutoff),
+        ];
+        expect(await plan(), isNull);
+        forum.footprints.add(read(6));
+        expect((await plan())!.deepThreads, 5);
+        expect(provider.callCount, 0);
+        expect(forum.networkPostFetchCalls, 0);
+      },
+    );
+    test(
+      'counts distinct actions, not synced favorites, auto snapshots or AI highlights',
+      () async {
+        forum.footprints = [];
+        final date = DateTime.fromMillisecondsSinceEpoch(readAt);
+        forum.favorites.add(
+          AgentFavoriteThread(
+            threadId: 'f',
+            boardId: '2',
+            boardName: 'b',
+            title: '收藏',
+            replyCount: 1,
+            syncedAt: date,
+          ),
+        );
+        for (final explicit in [false, true]) {
+          forum.notes.add(
+            AgentLocalPostNote(
+              postId: '$explicit',
+              threadId: 't',
+              boardId: '2',
+              boardName: 'b',
+              threadTitle: '相机',
+              authorId: 'u',
+              authorName: 'a',
+              plainText: '',
+              noteText: '',
+              explicitBookmark: explicit,
+              savedAt: date,
+            ),
+          );
+        }
+        for (final origin in ['ai', 'user', 'user']) {
+          forum.highlights.add(
+            AgentLocalPostHighlight(
+              id: origin,
+              threadId: 't',
+              postId: 'p',
+              color: 'red',
+              exactText: '胶片',
+              origin: origin,
+              createdAt: date,
+            ),
+          );
+        }
+        expect(await plan(), isNull);
+        await agent.saveReaderMemoryProfile(
+          const ReaderMemoryProfile().recordFavorite('f', readAt),
+        );
+        expect((await plan())!.actions, 3);
+      },
+    );
+    test(
+      'reserves once per site, applies only grounded rows and persists undo',
+      () async {
+        await agent.saveReaderMemoryProfile(
+          const ReaderMemoryProfile(
+            summaryLine: '旧档案',
+            pinnedInterests: ['置顶'],
+          ),
+        );
+        final a = (await plan())!, b = (await plan())!;
+        final result = await agent.runMemoryDreamConsolidation(automatic: a);
+        expect(result.summaryLine, isEmpty);
+        expect(
+          result.stableInterests,
+          isEmpty,
+          reason: 'multiple posts on just one day',
+        );
+        expect(result.activeQuests.single.quest, '试用镜头');
+        expect(result.activeQuests.single.remainingDaysAt(ms), 7);
+        expect(result.explorationEdges.single.direction, '暗房');
+        expect(result.pinnedInterests, ['置顶']);
+        expect(result.muteSignals, isEmpty);
+        expect(result.revision!.detail, '新增 2 条 · 更新 0 条');
+        expect(
+          result.toSystemMemoryEnvelope(
+            slice: ReaderMemorySlice.full,
+            nowMs: ms,
+          ),
+          contains('试用镜头'),
+        );
+        expect(result.toMarkdownDocument(nowMs: ms), isNot(contains('旧档案')));
+        final saved = ReaderMemoryProfile.tryParseJsonString(
+          jsonEncode(result.toJson()),
+        )!;
+        expect(saved.lastAutoAttemptDay, '2026-12-12');
+        final restored = saved
+            .addPinnedInterest('新偏好')
+            .setFeedback('42', '星空', '夜间', true)
+            .undoDream(ms, ms + 100);
+        expect(restored.activeQuests, isEmpty);
+        expect(restored.feedback('42'), isTrue);
+        expect(restored.pinnedInterests, contains('新偏好'));
+        expect(restored.summaryLine, '旧档案');
+        expect(restored.revision, isNull);
+        expect(await plan(), isNull);
+        await expectLater(
+          agent.runMemoryDreamConsolidation(automatic: b),
+          throwsA(isA<LlmCancelledException>()),
+        );
+        expect(provider.callCount, 1);
+        expect(ledger.records, hasLength(1));
+      },
+    );
+    test(
+      'budget failure keeps prior profile and holds daily reservation, manual run still available',
+      () async {
+        final a = (await plan())!;
+        ledger.totalTokensToday = 400000;
+        await expectLater(
+          agent.runMemoryDreamConsolidation(automatic: a),
+          throwsA(isA<LlmBudgetExceededException>()),
+        );
+        expect(provider.callCount, 0);
+        expect(
+          (await agent.loadReaderMemoryProfile()).lastDreamedDateKey,
+          isNull,
+        );
+        expect(await plan(), isNull);
+        ledger.totalTokensToday = 0;
+        final manual = await agent.runMemoryDreamConsolidation();
+        expect(manual.activeQuests.single.quest, '试用镜头');
+        expect(manual.lastAutoAttemptDay, '2026-12-12');
+        expect(provider.callCount, 1);
+      },
+    );
+  });
+
   test(
     'long discovery alone yields a local scoped recap without synthesis or a fabricated read',
     () async {
@@ -657,16 +892,36 @@ void main() {
       expect(recap.totalReadCount, 0);
       expect(recap.steps.single.status, AiStepStatus.done);
       expect(recap.auditSummary, contains('已整理 1 条破茧阅读'));
-      expect(recap.dreamProposals.single.label, '街拍');
-      await agent.resolveDreamProposal(
+      final proposal = recap.dreamProposals.single;
+      expect(proposal.label, '街拍');
+      expect(proposal.isPending, isTrue);
+      expect(recap.dayLine, contains('街拍'));
+      expect(recap.dayLine, isNot(contains('镜头')));
+      expect((await agent.loadReaderMemoryProfile()).explorationEdges, isEmpty);
+      final ignored = await agent.resolveDreamProposal(
         dateKey: day,
         boardId: '2',
-        proposalId: recap.dreamProposals.single.id,
+        proposalId: proposal.id,
         accept: false,
       );
-      expect((await agent.loadReaderMemoryProfile()).explorationEdges, isEmpty);
+      expect(ignored.profile.explorationEdges, isEmpty);
+      expect(
+        ignored
+            .dailyArtifact!
+            .payload
+            .catchup!
+            .recap!
+            .dreamProposals
+            .single
+            .isDismissed,
+        isTrue,
+      );
       await expectLater(
         agent.runDayRecap(dateKey: day, boardIds: ['2']),
+        throwsStateError,
+      );
+      await expectLater(
+        agent.runDayRecap(dateKey: day, boardIds: ['9']),
         throwsStateError,
       );
       expect(forum.networkPostFetchCalls, 0);
@@ -1566,7 +1821,7 @@ void main() {
       },
     );
     test(
-      'dreaming consolidation, semi-auto recap proposals, and memory injection work end-to-end',
+      'dreaming consolidation, archived recap isolation, and memory injection work end-to-end',
       () async {
         final store = _MemStore();
         final ledger = _MemLedger();
@@ -1629,24 +1884,29 @@ void main() {
                     'topic': '本地软件工具',
                     'why': '多次深读客户端与阅读器帖子',
                     'confidence': 'high',
-                    'evidence': <String>['深读 4分20秒：Rust 离线阅读器实测'],
+                    'evidence': <String>['E1'],
                   },
                 ],
                 'active_quests': <Object?>[
                   <String, Object?>{
                     'quest': 'EPUB 阅读器选型',
                     'ttl_days': 7,
-                    'evidence': <String>['深读 Rust 离线阅读器实测'],
+                    'evidence': <String>['E1'],
                   },
                 ],
                 'exploration_edges': <Object?>[
                   <String, Object?>{
                     'direction': '数字隐私与设备边界',
                     'bridge': '从工具使用延伸到个人设备权责',
+                    'evidence': ['E1'],
                   },
                 ],
                 'mute_signals': <Object?>[
-                  <String, Object?>{'pattern': '标题党水帖', 'reason': '停留 9 秒即退出'},
+                  <String, Object?>{
+                    'pattern': '标题党水帖',
+                    'reason': '停留 9 秒即退出',
+                    'evidence': ['E2'],
+                  },
                 ],
               }),
             );
@@ -1683,7 +1943,13 @@ void main() {
                 <String, Object?>{
                   'action': 'add_quest',
                   'label': 'Rust 桌面阅读器',
-                  'because': '昨天深读超过 4 分钟',
+                  'because': '昨天深读超过 4 分钟 [R1]',
+                  'ttl_days': 7,
+                },
+                <String, Object?>{
+                  'action': 'add_quest',
+                  'label': '不应从秒关中提取',
+                  'because': '浏览了 [R2]',
                   'ttl_days': 7,
                 },
               ],
@@ -1718,20 +1984,46 @@ void main() {
         expect(recap.bouncedReadCount, 1);
         expect(recap.quietReads.map((q) => q.threadId), contains('fp_bounce'));
         expect(recap.missed.single.isSerendipity, isTrue);
-        expect(recap.dreamProposals.single.label, 'Rust 桌面阅读器');
+        final proposal = recap.dreamProposals.single;
+        expect(proposal.label, 'Rust 桌面阅读器');
+        expect(proposal.isPending, isTrue);
+        final stale = await store.resolveRecapProposal(
+          siteId: recapArt.siteId,
+          artifactId: recapArt.id,
+          proposalId: proposal.id,
+          expectedGeneratedAtMs: recap.generatedAtMs - 1,
+          nowMs: now.millisecondsSinceEpoch,
+          accept: true,
+        );
+        expect(
+          stale
+              .dailyArtifact!
+              .payload
+              .catchup!
+              .recap!
+              .dreamProposals
+              .single
+              .isPending,
+          isTrue,
+        );
         expect(seenSystems.first, endsWith('</reader_memory>'));
         expect(seenSystems.first, contains('置顶偏好（最高优先级）：NAS 与离线工具'));
 
-        // Accept semi-auto proposal -> mutates ReaderMemoryProfile
-        final resolved = await agent.resolveDreamProposal(
+        expect((await agent.loadReaderMemoryProfile()).activeQuests, isEmpty);
+        // Full Dream consolidation pass preserves pinnedInterests & avoids double injection
+        final dreamed = await agent.runMemoryDreamConsolidation();
+        expect(dreamed.pinnedInterests, const <String>['NAS 与离线工具']);
+        expect(dreamed.stableInterests, isEmpty);
+        expect(dreamed.activeQuests.single.quest, 'EPUB 阅读器选型');
+        expect(dreamed.explorationEdges.single.direction, '数字隐私与设备边界');
+        expect(dreamed.muteSignals, isEmpty);
+        final accepted = await agent.resolveDreamProposal(
           dateKey: pastDate,
-          proposalId: recap.dreamProposals.single.id,
+          proposalId: proposal.id,
           accept: true,
         );
-        expect(resolved.profile.activeQuests.single.quest, 'Rust 桌面阅读器');
-        expect(resolved.profile.pinnedInterests, const <String>['NAS 与离线工具']);
         expect(
-          resolved
+          accepted
               .dailyArtifact!
               .payload
               .catchup!
@@ -1741,13 +2033,16 @@ void main() {
               .isAccepted,
           isTrue,
         );
-
-        // Full Dream consolidation pass preserves pinnedInterests & avoids double injection
-        final dreamed = await agent.runMemoryDreamConsolidation();
-        expect(dreamed.pinnedInterests, const <String>['NAS 与离线工具']);
-        expect(dreamed.stableInterests.single.topic, '本地软件工具');
-        expect(dreamed.explorationEdges.single.direction, '数字隐私与设备边界');
-        expect(dreamed.muteSignals.single.pattern, '标题党水帖');
+        expect(accepted.profile.lastDreamedAtMs, dreamed.lastDreamedAtMs);
+        expect(
+          accepted.profile.activeQuests.map((q) => q.quest),
+          containsAll(['EPUB 阅读器选型', 'Rust 桌面阅读器']),
+        );
+        final restored = accepted.profile.undoDream(
+          dreamed.revision!.atMs,
+          dreamed.lastDreamedAtMs,
+        );
+        expect(restored.activeQuests.single.quest, 'Rust 桌面阅读器');
         expect(seenSystems.last, isNot(contains('NAS 与离线工具')));
         expect(RegExp(r'NAS 与离线工具').allMatches(seenUsers.last).length, 1);
       },
@@ -3502,6 +3797,74 @@ void main() {
           ledgerSnapshots.last.steps.any((s) => s.toolName == 'sh'),
           isTrue,
         );
+      },
+    );
+
+    test(
+      'runDayRecap offers tools but can finish with just the three pipeline steps',
+      () async {
+        final now = DateTime(2026, 12, 11, 10);
+        final base = DateTime(2026, 12, 10, 10);
+        final forum = _FakeForum(
+          footprints: [
+            AgentDailyFootprintDetail(
+              threadId: 'fp_1',
+              boardId: '2',
+              title: '原片该放在哪里',
+              firstOpenedAtMs: base.millisecondsSinceEpoch,
+              lastOpenedAtMs: base
+                  .add(const Duration(minutes: 4))
+                  .millisecondsSinceEpoch,
+              activeSeconds: 240,
+              lastReplyCountSeen: 1,
+              currentReplyCount: 6,
+            ),
+          ],
+          postsByTid: {'fp_1': _makePosts('fp_1', count: 6, baseTime: base)},
+        );
+        final provider = _ScriptedGenkitProvider(
+          (turn, req) => gk.ModelResponse(
+            finishReason: gk.FinishReason.stop,
+            usage: gk.GenerationUsage(inputTokens: 100, outputTokens: 30),
+            message: gk.Message(
+              role: gk.Role.model,
+              content: [
+                gk.TextPart(
+                  text:
+                      '{"journal_title":"原片该放在哪里","journal_prose":"读了《原片该放在哪里》[R1]。","day_line":"原片存储"}',
+                ),
+              ],
+            ),
+          ),
+        );
+        final agent = ForumResearchAgent(
+          request: EditorialRequest(
+            provider: provider,
+            usageLedger: _MemLedger(),
+            model: provider.defaultModel,
+            clock: () => now,
+          ),
+          store: _MemStore(),
+          forum: forum,
+          clock: () => now,
+        );
+        final art = await agent.runDayRecap(dateKey: '2026-12-10');
+        expect(
+          provider.seenToolNames.single,
+          containsAll(['sql', 'sh', 'forum_sync']),
+        );
+        final messages = provider.requests.single.messages;
+        expect(messages.first.text, contains('把对象或问题写进标题'));
+        expect(messages.last.text, contains('=== [R1] 原片该放在哪里 ==='));
+        expect(forum.networkPostFetchCalls, 1);
+        final recap = art.payload.catchup!.recap!;
+        expect(recap.journalTitle, '原片该放在哪里');
+        expect(recap.steps.map((s) => s.title), [
+          '整理当日阅读足迹',
+          '整理同版块讨论',
+          '生成日终回顾',
+        ]);
+        expect(recap.steps.every((s) => s.toolName == null), isTrue);
       },
     );
 

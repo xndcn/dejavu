@@ -250,3 +250,9 @@
 
 
 [收藏](../../packages/forum_store/lib/src/collections_store.dart)和[回帖草稿](../../packages/forum_store/lib/src/compose_draft_store.dart)的列表标记只投影主题 ID。草稿总数及分版数量在 SQL 中聚合，不读取正文、引用和附件 JSON。[收藏测试](../../packages/forum_store/test/collections_store_test.dart) · [草稿测试](../../packages/forum_store/test/compose_draft_store_test.dart)
+
+## 自动整理的本地状态
+
+复用 [阅读记忆档案](../../packages/ai_core/lib/src/reader_memory.dart) 的 JSON 与 `editMemory` 事务，持久化 `revision`、`excludedTopics`、`recentFavoriteAtMs` 和 `lastAutoAttemptDay`，无需迁表。读取旧档案时忽略未确认的 `pendingDreams`。最近一次[整理快照](../../packages/ai_core/lib/src/memory_revision.dart)只保存整理前的概括和四类记忆，不嵌套旧快照或覆盖显式反馈。[收藏存储](../../packages/forum_store/lib/src/collections_store.dart) 只在本机首次主动收藏主题成功后登记时间，最多保留最近 40 个主题。取消收藏成功或清理远端镜像时清除相应登记。同步和失败的乐观写入不计数。[楼层笔记投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 提供更新时间供本地资格检查，保留原始保存时间。[收藏回归](../../packages/forum_store/test/collections_store_test.dart)
+
+[手账提议事务](../../packages/ai_core/lib/src/living_artifact.dart)将提议状态保存在对应的 `DayRecap.dreamProposals` 中。按站点、归档 ID、生成时间和待处理提议 ID 核实后，在同一 [Drift 事务](../../packages/forum_store/lib/src/ai_stores.dart)中从最新记忆执行选择并保存回顾状态。旧页面和重复点击不覆盖新结果。手动记住不改整理时间和撤销快照，档案没有提议队列。[管线回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [交互回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)

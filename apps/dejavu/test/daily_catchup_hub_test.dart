@@ -2134,7 +2134,7 @@ void main() {
   );
 
   testWidgets(
-    'v6 Hybrid Daily Brief, older edition auto-collapse, Journal Recap + Semi-Auto Dream Proposal & ReaderMemorySheet',
+    'v6 Hybrid Daily Brief, older edition auto-collapse, Journal proposals + automatic memory correction and undo',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 900));
       final env = await _setupEnv();
@@ -2425,6 +2425,12 @@ void main() {
                     because: '昨天深读超过 4 分钟',
                     ttlDays: 7,
                   ),
+                  MemoryDreamProposal(
+                    id: 'dream_2',
+                    action: 'add_exploration',
+                    label: '电子墨水',
+                    because: '划线',
+                  ),
                 ],
                 generatedAtMs: yestOpenMs + 7200000,
                 totalReadCount: 2,
@@ -2598,7 +2604,7 @@ void main() {
         greaterThanOrEqualTo(40),
       );
 
-      // Switch to yesterday -> verify journal + closure + serendipity + recap peek sourceLabel with #floor + accept semi-auto dream proposal
+      // Switch to yesterday -> verify journal + closure + serendipity + recap peek sourceLabel with #floor
       await tester.tap(find.byKey(Key('date_ruler_$yestKey')));
       await _settle(tester);
       expect(find.text('从自动化到离线阅读'), findsOneWidget);
@@ -2616,17 +2622,75 @@ void main() {
         tester.element(find.byKey(const Key('thread_peek_desktop_drawer'))),
       ).pop();
       await _settle(tester);
-      final acceptBtn = find.byKey(const Key('dream_proposal_accept_dream_1'));
-      await tester.ensureVisible(acceptBtn);
-      await tester.tap(acceptBtn);
-      await _settle(tester);
-      expect(find.text('✓ 已记入'), findsOneWidget);
+      Future<void> press(String key) async {
+        final button = find.byKey(Key(key));
+        await tester.ensureVisible(button);
+        await _settle(tester);
+        await tester.tap(button);
+        await _settle(tester);
+      }
 
-      // Open Reader Memory sheet and verify persisted active quest
+      expect(
+        find.byKey(const Key('daily_recap_dream_proposals')),
+        findsOneWidget,
+      );
+      await press('dream_proposal_dismiss_dream_2');
+      expect(find.text('已忽略'), findsOneWidget);
+      await press('dream_proposal_accept_dream_1');
+      expect(find.text('✓ 已记入'), findsOneWidget);
+      final frozen = await livingStore.loadDaily('4d4y', yestKey, boardId: '2');
+      expect(
+        frozen!.payload.catchup!.recap!.dreamProposals.map((p) => p.status),
+        ['accepted', 'dismissed'],
+      );
       await tester.tap(find.byKey(const Key('hub_reader_memory_btn')));
       await _settle(tester);
       expect(find.text('✦ 阅读记忆档案'), findsOneWidget);
       expect(find.text('轻量 EPUB 阅读器设计'), findsOneWidget);
+      expect(find.textContaining('待确认'), findsNothing);
+      final ms = today.millisecondsSinceEpoch;
+      await livingStore.editMemory(
+        '4d4y',
+        ms,
+        (p) => p.consolidate(
+          ReaderMemoryProfile(
+            lastDreamedAtMs: ms,
+            lastDreamedDateKey: todayKey,
+            stableInterests: const [
+              MemoryStableInterest(
+                id: 'a1',
+                topic: '底片扫描',
+                evidence: ['昨天和前天深读'],
+              ),
+            ],
+            activeQuests: const [
+              MemoryActiveQuest(id: 'a2', quest: '清理书库', evidence: ['收藏']),
+            ],
+          ),
+        ),
+      );
+      container.read(readerMemoryRevisionProvider.notifier).bump();
+      await _settle(tester);
+      expect(find.textContaining('新增 2 条 · 更新 0 条'), findsOneWidget);
+      expect(find.textContaining('昨天和前天深读'), findsOneWidget);
+      await press('memory_edit_a1');
+      await tester.enterText(
+        find.byKey(const Key('memory_edit_input')),
+        '胶片冲洗',
+      );
+      await _settle(tester);
+      await press('memory_edit_save');
+      await tester.drag(find.text('胶片冲洗'), const Offset(0, 480));
+      await _settle(tester);
+      await press('memory_undo_dream');
+      final profile = (await livingStore.load(
+        '4d4y',
+        ReaderMemoryProfile.artifactId,
+      ))!.payload.readerMemory!;
+      expect(profile.stableInterests.single.topic, '胶片冲洗');
+      expect(profile.activeQuests.single.quest, '轻量 EPUB 阅读器设计');
+      expect(profile.explorationEdges, isEmpty);
+      expect(profile.revision, isNull);
       Navigator.of(tester.element(find.text('✦ 阅读记忆档案'))).pop();
       await _settle(tester);
 

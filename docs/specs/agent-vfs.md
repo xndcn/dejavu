@@ -282,3 +282,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 ### 媒体与 AI 运行数据隔离
 
 [AgentSqlExecutor](../../packages/forum_store/lib/src/agent_sql_executor.dart)禁止直接查询图片尺寸、视频元数据和 AI 中断草稿三张内部表。不增加语义视图，不向助手暴露恢复参数。[SQL 隔离回归](../../packages/forum_store/test/runtime_storage_test.dart)
+
+## 整理历史隔离
+
+[SQL 投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 的 `v_artifacts.body_excerpt` 对阅读记忆只返回生效的 brief，避免暴露撤销快照、排除记录和调度字段。其余档案仍取前 600 字符。文件投影继续用 [ReaderMemoryProfile.toMarkdownDocument](../../packages/ai_core/lib/src/reader_memory.dart) 输出当前生效的记忆和证据。[SQL 与文件回归](../../packages/forum_store/test/agent_sql_executor_test.dart)

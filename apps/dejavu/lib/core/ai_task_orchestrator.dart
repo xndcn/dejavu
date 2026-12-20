@@ -18,10 +18,11 @@ import 'ai_image_loader_bridge.dart';
 import 'providers.dart';
 import 'settings_state.dart';
 
-/// All 9 supported Dejavu AI workflows managed by [AiTaskOrchestrator].
+/// Supported Dejavu AI workflows managed by [AiTaskOrchestrator].
 enum AiTaskKind {
   dailyDelta,
   dailyHistorical,
+  memoryDream,
   artifactQa,
   globalQa,
   threadSummary,
@@ -321,6 +322,7 @@ final class AiManagedTask {
       AiTaskKind.imageReading => '正在读图…',
       AiTaskKind.dailyDelta => '正在追平社区新讨论…',
       AiTaskKind.dailyHistorical => '正在生成日终回顾…',
+      AiTaskKind.memoryDream => '正在整理阅读记忆…',
       AiTaskKind.artifactQa || AiTaskKind.globalQa => '正在检索核验回答…',
       AiTaskKind.threadSummary => '正在整理全帖脉络…',
       AiTaskKind.threadQa => '正在整理追问回答…',
@@ -815,13 +817,14 @@ final class _ActiveTaskRuntime {
 }
 
 /// Application-wide Riverpod `keepAlive` orchestrator owning the lifecycle of
-/// all 9 AI workflows, 3-slot concurrency enforcement, stream buffers, Android
+/// AI workflows, 3-slot concurrency enforcement, stream buffers, Android
 /// background FGS coordination, and interrupted-draft recovery.
 class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   static const int defaultMaxConcurrency = 3;
   static const String _kNotifPermRequestedKey =
       'dejavu.ai.notif_permission_requested';
 
+  static const memoryDreamKey = 'memory_dream';
   static String dailyKey(String dateKey, {String? boardId}) =>
       LivingArtifact.dailyId(dateKey, boardId: boardId);
   static String artifactQaKey(String artifactId) => 'artifact_qa:$artifactId';
@@ -936,7 +939,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
   }
 
   bool _isUserViewingTask(AiManagedTask task) {
-    if (_isBackgrounded) return false;
+    if (_isBackgrounded || task.kind == AiTaskKind.memoryDream) return false;
     final v = _viewContext;
     if (task.kind.isAiSearchTask) {
       if (!_aiSearchSheetOpen) return false;
@@ -1184,6 +1187,18 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final trimmed = taskId.trim();
     if (trimmed.isEmpty) return null;
     final now = _nowMs;
+    if (trimmed == memoryDreamKey) {
+      return AiManagedTask(
+        id: trimmed,
+        kind: AiTaskKind.memoryDream,
+        title: '阅读记忆自动整理',
+        shortTitle: '整理记忆',
+        targetRoute: const AiTaskTargetRoute(),
+        status: AiTaskStatus.completed,
+        startedAtMs: now,
+        updatedAtMs: now,
+      );
+    }
     if (trimmed.startsWith('daily:')) {
       final parsed = LivingArtifact.parseDailyId(trimmed);
       final dateKey = parsed?.dateKey ?? '';
@@ -1616,7 +1631,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
         text.contains('broken pipe');
   }
 
-  // ── Public Launchers for All 9 Workflows ──────────────────────────────────
+  // ── Public Launchers ──────────────────────────────────
 
   AiTaskStartResult startDailyRun({
     required String dateKey,
@@ -1706,9 +1721,78 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
                 onToolSkipRequested: runtime.skippedTools.contains,
               );
         _completeTask(runtime, resultArtifact: result);
+        // A local discovery-only recap must remain zero-token.
+        if (!isToday &&
+            result.payload.catchup?.recap?.runId != null &&
+            _isCurrent(runtime)) {
+          // Queue removal of the completed draft before yielding to the
+          // local eligibility scan. Recovery must not replay a sealed recap.
+          unawaited(_persistActiveDrafts(force: true));
+          await _afterRecap(runtime, agent, dateKey, providerBuilder);
+        }
       },
     );
     return slot;
+  }
+
+  Future<void> _afterRecap(
+    _ActiveTaskRuntime parent,
+    ForumResearchAgent agent,
+    String dateKey,
+    LlmProviderBuilder? builder,
+  ) async {
+    // The recap has already been published. A failure preparing a separate
+    // task must never change that result or its status.
+    try {
+      if (state.tasks[memoryDreamKey]?.isRunning == true) return;
+      final plan = await agent.prepareAutomaticDream(
+        dateKey,
+        parent.cancelToken,
+      );
+      if (plan == null ||
+          !_isCurrent(parent) ||
+          state.tasks[memoryDreamKey]?.isRunning == true ||
+          state.activeCount >= state.maxConcurrency ||
+          !identical(agent.store, ref.read(livingArtifactStoreProvider))) {
+        return;
+      }
+      final settings = ref.read(appSettingsProvider);
+      final effort = settings.llmReasoningEffort;
+      final provider = _createProvider(
+        settings,
+        featureTag: 'readerMemoryDream',
+        effort: effort,
+        providerBuilder: builder,
+      );
+      if (provider == null) return;
+      _launchTask(
+        task: _createInitialTask(
+          id: memoryDreamKey,
+          kind: AiTaskKind.memoryDream,
+          title: '阅读记忆自动整理',
+          shortTitle: '整理记忆',
+          targetRoute: const AiTaskTargetRoute(),
+          effort: effort,
+          initialHeadline: '整理近 14 天阅读记忆',
+        ),
+        provider: provider,
+        runner: (runtime) async {
+          final dream = _buildResearchAgent(settings, provider: provider);
+          await dream.runMemoryDreamConsolidation(
+            automatic: plan,
+            cancelToken: runtime.cancelToken,
+            onProgress: (p) => _onStageProgress(runtime, p),
+          );
+          if (!_isCurrent(runtime)) return;
+          ref.read(readerMemoryRevisionProvider.notifier).bump();
+          _completeTask(runtime);
+        },
+      );
+    } on LlmCancelledException {
+      return;
+    } catch (error) {
+      debugPrint('自动整理准备失败（${error.runtimeType}），已保留昨日回顾');
+    }
   }
 
   /// Regenerates a single catchup card inside [editionId].
@@ -2728,6 +2812,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     final siteId = ref.read(forumRepositoryProvider).siteId;
     final artifactStore = ref.read(livingArtifactStoreProvider);
     switch (task.kind) {
+      case AiTaskKind.memoryDream:
       case AiTaskKind.imageReading:
         return const AiTaskStartResult(status: AiTaskStartStatus.unconfigured);
       case AiTaskKind.dailyDelta:
@@ -3152,8 +3237,12 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
           bridge.notifyCompleted(
             AiBackgroundCompletionPayload(
               taskId: taskId,
-              title: '${finalized.shortTitle}已成稿',
-              summary: '研究已成稿 · 点击查看「${finalized.title}」',
+              title: finalized.kind == AiTaskKind.memoryDream
+                  ? '阅读记忆已整理'
+                  : '${finalized.shortTitle}已成稿',
+              summary: finalized.kind == AiTaskKind.memoryDream
+                  ? '${finalized.stageProgress?.detail ?? '阅读记忆档案'} · 点击查看'
+                  : '研究已成稿 · 点击查看「${finalized.title}」',
             ),
           ),
         );

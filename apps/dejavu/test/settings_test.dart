@@ -4718,6 +4718,7 @@ void main() {
             payload: LivingArtifactPayload(
               readerMemory: ReaderMemoryProfile(
                 summaryLine: '聚焦 NAS 与离线工具',
+                revision: MemoryRevision(1, ['s1'], [], ReaderMemoryProfile()),
                 pinnedInterests: <String>['静音 NAS'],
                 stableInterests: <MemoryStableInterest>[
                   MemoryStableInterest(id: 's1', topic: '离线阅读', why: '多次深读'),
@@ -4748,7 +4749,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          '置顶 1 条 · 稳定关注 1 条 · 破茧 1 条 · 降权 1 条 · 上次整理 2026-12-14',
+          '新增 1 条 · 更新 0 条 · 置顶 1 条 · 稳定关注 1 条 · 破茧 1 条 · 降权 1 条 · 上次整理 2026-12-14',
         ),
         findsOneWidget,
       );

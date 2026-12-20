@@ -1315,10 +1315,9 @@ class _AiEngineSettingsPanelState extends ConsumerState<AiEngineSettingsPanel> {
                 ),
                 child: Text(
                   () {
-                    if (_memoryProfile.isEmpty) {
-                      return '尚未添加置顶偏好或执行做梦整理';
-                    }
                     final parts = <String>[
+                      if (_memoryProfile.revision case final batch?)
+                        batch.detail,
                       if (_memoryProfile.pinnedInterests.isNotEmpty)
                         '置顶 ${_memoryProfile.pinnedInterests.length} 条',
                       if (_memoryProfile.stableInterests.isNotEmpty)
