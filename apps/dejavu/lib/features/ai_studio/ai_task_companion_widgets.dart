@@ -215,8 +215,14 @@ class _AiCompanionPillState extends ConsumerState<AiCompanionPill> {
     } else {
       labelText = unread.length > 1
           ? '${unread.length} 项研究已成稿'
+          : primary.kind == AiTaskKind.memoryDream
+          ? _memoryCompletion(primary)
           : '${primary.shortTitle}已成稿';
-      actionText = unread.length > 1 ? '队列 ▾' : '阅读 ↗';
+      actionText = unread.length > 1
+          ? '队列 ▾'
+          : primary.kind == AiTaskKind.memoryDream
+          ? '查看 ›'
+          : '阅读 ↗';
     }
 
     final borderColor = isRunningMode
@@ -533,6 +539,8 @@ class _DesktopTitleBarAiPillState extends ConsumerState<DesktopTitleBarAiPill> {
     } else if (isUnread) {
       label = unread.length > 1
           ? '${unread.length} 项已成稿'
+          : primary.kind == AiTaskKind.memoryDream
+          ? _memoryCompletion(primary)
           : '${primary.shortTitle}已成稿';
     } else {
       label = interrupted.length > 1
@@ -908,9 +916,11 @@ class _AiTaskQueuePanelState extends ConsumerState<AiTaskQueuePanel> {
                       task: task,
                       nowMs: nowMs,
                       onOpen: () => widget.onNavigateTask(task),
-                      onReplay: () => unawaited(
-                        orchestrator.replayInterruptedTask(task.id),
-                      ),
+                      onReplay: task.kind == AiTaskKind.memoryDream
+                          ? null
+                          : () => unawaited(
+                              orchestrator.replayInterruptedTask(task.id),
+                            ),
                       onDismiss: () => orchestrator.dismissTask(task.id),
                     ),
                 ],
@@ -996,6 +1006,7 @@ class _QueueTaskRow extends StatelessWidget {
     AiTaskKind.memberProfile => '人物画像',
     AiTaskKind.imageReading => 'AI 读图',
     AiTaskKind.memberProfileQa => '画像追问',
+    AiTaskKind.memoryDream => '阅读记忆',
   };
 
   @override
@@ -1015,7 +1026,10 @@ class _QueueTaskRow extends StatelessWidget {
     final subtitle = switch (task.status) {
       AiTaskStatus.running =>
         '${task.currentStepHeadline}${ratio.isNotEmpty ? ' · $ratio' : ''} · ${sec}s',
-      AiTaskStatus.completed => '已成稿 · 用时 ${sec}s',
+      AiTaskStatus.completed =>
+        task.kind == AiTaskKind.memoryDream
+            ? _memoryCompletion(task)
+            : '已成稿 · 用时 ${sec}s',
       AiTaskStatus.interrupted => task.currentStepHeadline,
       AiTaskStatus.failed =>
         task.errorText.isNotEmpty ? task.errorText : '执行失败',
@@ -1191,3 +1205,6 @@ class AiConcurrencyLimitBanner extends StatelessWidget {
     );
   }
 }
+
+String _memoryCompletion(AiManagedTask task) =>
+    ['阅读记忆已整理', ?task.stageProgress?.detail].join(' · ');

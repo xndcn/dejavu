@@ -462,6 +462,12 @@ void main() {
                     const LivingArtifactPayload(
                       readerMemory: ReaderMemoryProfile(
                         summaryLine: '关注本地软件与硬件',
+                        revision: MemoryRevision(
+                          1,
+                          ['s1'],
+                          [],
+                          ReaderMemoryProfile(summaryLine: '历史撤销数据'),
+                        ),
                         pinnedInterests: <String>['静音 4 盘位 NAS'],
                         stableInterests: <MemoryStableInterest>[
                           MemoryStableInterest(
@@ -514,6 +520,11 @@ void main() {
           limit: 1,
         );
         expect(memories, hasLength(1));
+        expect(memories.single.markdownBody, isNot(contains('历史撤销数据')));
+        final projection = await executor.execute(
+          "SELECT body_excerpt FROM v_artifacts WHERE kind = 'readerMemory'",
+        );
+        expect(projection.rows.single.single, '关注本地软件与硬件');
         expect(memories.single.markdownBody, contains('## 置顶偏好'));
         expect(memories.single.markdownBody, contains('静音 4 盘位 NAS'));
         expect(memories.single.markdownBody, contains('## 长期稳定关注'));

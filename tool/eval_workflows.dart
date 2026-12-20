@@ -340,9 +340,49 @@ extension _Workflows on _Trial {
         }
       case 'memory':
         final before = await agent.loadReaderMemoryProfile();
+        final auto = args['afterRecap'] == true;
+        final plan = auto
+            ? await agent.prepareAutomaticDream(args['date'] as String, token)
+            : null;
+        if (auto &&
+            (plan == null || last?.payload.catchup?.recap?.runId == null)) {
+          throw StateError('未满足自动整理条件');
+        }
         final profile = await agent.runMemoryDreamConsolidation(
           cancelToken: token,
+          automatic: plan,
         );
+        if (auto) {
+          final nowMs = w.clock().millisecondsSinceEpoch;
+          final revision = profile.revision!;
+          final undo = profile.undoDream(revision.atMs, nowMs);
+          String envelope(ReaderMemoryProfile p) => p.toSystemMemoryEnvelope(
+            slice: ReaderMemorySlice.full,
+            nowMs: nowMs,
+          );
+          check(
+            'directlyApplied',
+            revision.changed && envelope(profile) != envelope(before),
+          );
+          check('undo', envelope(undo) == envelope(before));
+          check(
+            'singleDay',
+            profile.stableInterests.isEmpty && profile.muteSignals.isEmpty,
+          );
+          check(
+            'sevenDays',
+            profile.activeQuests.every(
+              (q) =>
+                  q.expiresAtMs - q.createdAtMs ==
+                  const Duration(days: 7).inMilliseconds,
+            ),
+          );
+          check(
+            'dedup',
+            await agent.prepareAutomaticDream(args['date'] as String, token) ==
+                null,
+          );
+        }
         check(
           'pinsPreserved',
           jsonEncode(before.pinnedInterests) ==
@@ -366,7 +406,9 @@ extension _Workflows on _Trial {
             );
           }
         }
-        result['structured'] = profile.toJson();
+        result['structured'] = profile.toJson()
+          ..remove('revision')
+          ..remove('excludedTopics');
       default:
         throw const FormatException('Unknown workflow');
     }

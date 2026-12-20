@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+part 'memory_revision.dart';
+
 /// Threshold (in seconds) below which an opened thread is treated as a
 /// drive-by / bounce ("秒关") and excluded from positive interest signals.
 const int kBounceReadSecondsThreshold = 15;
@@ -104,7 +106,7 @@ final class MemoryActiveQuest {
   final int createdAtMs;
   final int expiresAtMs;
 
-  bool isExpiredAt(int nowMs) => expiresAtMs > 0 && nowMs > expiresAtMs;
+  bool isExpiredAt(int nowMs) => expiresAtMs > 0 && nowMs >= expiresAtMs;
 
   int remainingDaysAt(int nowMs) {
     if (expiresAtMs <= 0) return kDefaultQuestTtlDays;
@@ -151,6 +153,7 @@ final class MemoryExplorationEdge {
     required this.id,
     required this.direction,
     this.bridge = '',
+    this.evidence = const [],
     this.sourceThreadId,
     this.sourceKind,
   });
@@ -158,6 +161,7 @@ final class MemoryExplorationEdge {
   final String id;
   final String direction;
   final String bridge;
+  final List<String> evidence;
   final String? sourceThreadId, sourceKind;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -165,6 +169,7 @@ final class MemoryExplorationEdge {
     'direction': direction,
     if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
     if (sourceKind != null) 'sourceKind': sourceKind,
+    if (evidence.isNotEmpty) 'evidence': evidence,
     if (bridge.isNotEmpty) 'bridge': bridge,
   };
 
@@ -174,6 +179,7 @@ final class MemoryExplorationEdge {
         direction: json['direction']?.toString() ?? '',
         sourceKind: json['sourceKind']?.toString(),
         sourceThreadId: json['sourceThreadId']?.toString(),
+        evidence: _decodeStringList(json['evidence']),
         bridge: json['bridge']?.toString() ?? '',
       );
 }
@@ -183,6 +189,7 @@ final class MemoryMuteSignal {
   const MemoryMuteSignal({
     required this.id,
     required this.pattern,
+    this.expiresAtMs = 0,
     this.reason = '',
     this.sourceThreadId,
     this.sourceKind,
@@ -191,11 +198,13 @@ final class MemoryMuteSignal {
   final String id;
   final String pattern;
   final String reason;
+  final int expiresAtMs;
   final String? sourceThreadId, sourceKind;
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'pattern': pattern,
+    if (expiresAtMs > 0) 'expiresAtMs': expiresAtMs,
     if (sourceThreadId != null) 'sourceThreadId': sourceThreadId,
     if (sourceKind != null) 'sourceKind': sourceKind,
     if (reason.isNotEmpty) 'reason': reason,
@@ -204,6 +213,7 @@ final class MemoryMuteSignal {
   factory MemoryMuteSignal.fromJson(Map<String, dynamic> json) =>
       MemoryMuteSignal(
         id: json['id']?.toString() ?? '',
+        expiresAtMs: (json['expiresAtMs'] as num?)?.toInt() ?? 0,
         pattern: json['pattern']?.toString() ?? '',
         sourceKind: json['sourceKind']?.toString(),
         sourceThreadId: json['sourceThreadId']?.toString(),
@@ -211,8 +221,7 @@ final class MemoryMuteSignal {
       );
 }
 
-/// Semi-automatic memory proposal surfaced at the end of a past-day recap.
-/// The user explicitly clicks "记住" or "忽略" before it mutates [ReaderMemoryProfile].
+/// Optional local action attached to a completed journal, independent of consolidation.
 final class MemoryDreamProposal {
   const MemoryDreamProposal({
     required this.id,
@@ -350,6 +359,10 @@ final class ReaderMemoryProfile {
     this.muteSignals = const <MemoryMuteSignal>[],
     this.mutedFollows = const [],
     this.discoveries = const [],
+    this.revision,
+    this.excludedTopics = const [],
+    this.recentFavoriteAtMs = const {},
+    this.lastAutoAttemptDay,
     this.lastDreamedAtMs = 0,
     this.lastDreamedDateKey,
   });
@@ -368,6 +381,11 @@ final class ReaderMemoryProfile {
   final List<MemoryMuteSignal> muteSignals;
   final List<MutedFollow> mutedFollows;
   final List<SerendipityRead> discoveries;
+  // Local editing metadata never enters model context or VFS projections.
+  final MemoryRevision? revision;
+  final List<String> excludedTopics;
+  final Map<String, int> recentFavoriteAtMs;
+  final String? lastAutoAttemptDay;
   final int lastDreamedAtMs;
   final String? lastDreamedDateKey;
 
@@ -394,11 +412,19 @@ final class ReaderMemoryProfile {
         .where((q) => !q.isExpiredAt(nowMs))
         .toList(growable: false);
     final follows = mutedFollows.where((e) => e.expiresAtMs > nowMs).toList();
-    if (kept.length == activeQuests.length &&
+    final mutes = muteSignals
+        .where((m) => m.expiresAtMs <= 0 || m.expiresAtMs > nowMs)
+        .toList();
+    if (mutes.length == muteSignals.length &&
+        kept.length == activeQuests.length &&
         follows.length == mutedFollows.length) {
       return this;
     }
-    return copyWith(activeQuests: kept, mutedFollows: follows);
+    return copyWith(
+      activeQuests: kept,
+      mutedFollows: follows,
+      muteSignals: mutes,
+    );
   }
 
   List<MemoryDreamProposal> recapProposals(
@@ -445,6 +471,77 @@ final class ReaderMemoryProfile {
               for (final e in discoveries) e.id == hit.id ? e.resolve() : e,
             ],
           );
+  }
+
+  /// A journal acceptance is an explicit edit, not a consolidation pass.
+  /// Use the same edit IDs as corrections so a later undo preserves it.
+  ReaderMemoryProfile applyProposal(
+    MemoryDreamProposal proposal, {
+    required int nowMs,
+  }) {
+    final current = pruneExpired(nowMs);
+    final label = proposal.label.trim();
+    if (label.isEmpty) return current;
+    final key = _normKey(label);
+    final evidence = proposal.because.trim();
+    final id = 'edit:${proposal.id}:$nowMs';
+    List<String> proof(List<String>? old) =>
+        {if (evidence.isNotEmpty) evidence, ...?old}.take(4).toList();
+    switch (proposal.action) {
+      case 'reinforce_interest':
+        final old = current.stableInterests
+            .where((e) => _normKey(e.topic) == key)
+            .firstOrNull;
+        return current.copyWith(
+          stableInterests: [
+            MemoryStableInterest(
+              id: id,
+              topic: label,
+              why: evidence,
+              confidence: old == null ? 'medium' : 'high',
+              evidence: proof(old?.evidence),
+              updatedAtMs: nowMs,
+            ),
+            ...current.stableInterests.where((e) => e != old).take(7),
+          ],
+        );
+      case 'add_exploration':
+        final existing = current.explorationEdges
+            .where((e) => _normKey(e.direction) == key)
+            .firstOrNull;
+        if (existing?.sourceKind == explicitSerendipity) return current;
+        return current.copyWith(
+          explorationEdges: [
+            MemoryExplorationEdge(
+              id: id,
+              direction: label,
+              bridge: evidence,
+              evidence: existing?.evidence ?? const [],
+            ),
+            ...current.explorationEdges.where((e) => e != existing),
+          ],
+        );
+      case 'add_quest':
+        final old = current.activeQuests
+            .where((e) => _normKey(e.quest) == key)
+            .firstOrNull;
+        return current.copyWith(
+          activeQuests: [
+            MemoryActiveQuest(
+              id: id,
+              quest: label,
+              evidence: proof(old?.evidence),
+              createdAtMs: old?.createdAtMs ?? nowMs,
+              expiresAtMs:
+                  nowMs +
+                  proposal.ttlDays.clamp(1, 30) * Duration.millisecondsPerDay,
+            ),
+            ...current.activeQuests.where((e) => e != old).take(5),
+          ],
+        );
+      default:
+        return current;
+    }
   }
 
   bool muted(String tid, int nowMs) =>
@@ -526,23 +623,17 @@ final class ReaderMemoryProfile {
     return copyWith(discoveries: [read, ...discoveries.take(127)]);
   }
 
-  ReaderMemoryProfile preserveChoices(ReaderMemoryProfile current) {
+  ReaderMemoryProfile recordFavorite(String tid, int nowMs) {
+    final cutoff = nowMs - const Duration(days: 14).inMilliseconds;
     return copyWith(
-      pinnedInterests: current.pinnedInterests,
-      mutedFollows: current.mutedFollows,
-      discoveries: current.discoveries,
-      explorationEdges: [
-        ...current.explorationEdges.where(
-          (e) => e.sourceKind == explicitSerendipity,
-        ),
-        ...explorationEdges.where((e) => e.sourceKind != explicitSerendipity),
-      ],
-      muteSignals: [
-        ...current.muteSignals.where(
-          (e) => e.sourceKind == explicitSerendipity,
-        ),
-        ...muteSignals.where((e) => e.sourceKind != explicitSerendipity),
-      ],
+      recentFavoriteAtMs: {
+        tid: nowMs,
+        for (final e
+            in recentFavoriteAtMs.entries
+                .where((e) => e.key != tid && e.value >= cutoff)
+                .take(39))
+          e.key: e.value,
+      },
     );
   }
 
@@ -584,108 +675,6 @@ final class ReaderMemoryProfile {
       }
     }
     return changed ? copyWith(pinnedInterests: merged) : this;
-  }
-
-  /// Applies a user-accepted [MemoryDreamProposal] into this profile cleanly
-  /// with deduplication and bounded list lengths.
-  ReaderMemoryProfile applyProposal(
-    MemoryDreamProposal proposal, {
-    required int nowMs,
-  }) {
-    final pruned = pruneExpired(nowMs);
-    final label = proposal.label.trim();
-    if (label.isEmpty) return pruned;
-    final norm = _normKey(label);
-
-    switch (proposal.action) {
-      case 'reinforce_interest':
-        final existingIdx = pruned.stableInterests.indexWhere(
-          (e) => _normKey(e.topic) == norm,
-        );
-        final list = List<MemoryStableInterest>.of(pruned.stableInterests);
-        if (existingIdx >= 0) {
-          final prev = list[existingIdx];
-          final mergedEvidence = <String>{
-            ...prev.evidence,
-            if (proposal.because.isNotEmpty) proposal.because,
-          }.take(4).toList();
-          list[existingIdx] = prev.copyWith(
-            confidence: 'high',
-            evidence: mergedEvidence,
-            updatedAtMs: nowMs,
-          );
-        } else {
-          list.insert(
-            0,
-            MemoryStableInterest(
-              id: 'si_$nowMs',
-              topic: label,
-              why: proposal.because,
-              confidence: 'medium',
-              evidence: <String>[
-                if (proposal.because.isNotEmpty) proposal.because,
-              ],
-              updatedAtMs: nowMs,
-            ),
-          );
-        }
-        return pruned.copyWith(
-          stableInterests: list.take(8).toList(),
-          lastDreamedAtMs: nowMs,
-        );
-      case 'add_exploration':
-        final exists = pruned.explorationEdges.any(
-          (e) => _normKey(e.direction) == norm,
-        );
-        if (exists) return pruned;
-        final edges = <MemoryExplorationEdge>[
-          MemoryExplorationEdge(
-            id: 'ex_$nowMs',
-            direction: label,
-            bridge: proposal.because,
-          ),
-          ...pruned.explorationEdges.where(
-            (e) => e.sourceKind == explicitSerendipity,
-          ),
-          ...pruned.explorationEdges
-              .where((e) => e.sourceKind != explicitSerendipity)
-              .take(4),
-        ];
-        return pruned.copyWith(explorationEdges: edges, lastDreamedAtMs: nowMs);
-      case 'add_quest':
-      default:
-        final ttl = proposal.ttlDays.clamp(1, 30);
-        final expiresAtMs = nowMs + ttl * Duration.millisecondsPerDay;
-        final list = List<MemoryActiveQuest>.of(pruned.activeQuests);
-        final idx = list.indexWhere((q) => _normKey(q.quest) == norm);
-        if (idx >= 0) {
-          final prev = list[idx];
-          list[idx] = prev.copyWith(
-            evidence: <String>{
-              ...prev.evidence,
-              if (proposal.because.isNotEmpty) proposal.because,
-            }.take(4).toList(),
-            expiresAtMs: expiresAtMs,
-          );
-        } else {
-          list.insert(
-            0,
-            MemoryActiveQuest(
-              id: 'aq_$nowMs',
-              quest: label,
-              evidence: <String>[
-                if (proposal.because.isNotEmpty) proposal.because,
-              ],
-              createdAtMs: nowMs,
-              expiresAtMs: expiresAtMs,
-            ),
-          );
-        }
-        return pruned.copyWith(
-          activeQuests: list.take(6).toList(),
-          lastDreamedAtMs: nowMs,
-        );
-    }
   }
 
   /// Formats a compact, XML-bounded `<reader_memory>` envelope for tail-mounting
@@ -858,7 +847,10 @@ final class ReaderMemoryProfile {
         ..writeln('## 破茧邻接地带');
       for (final edge in active.explorationEdges) {
         final bridge = edge.bridge.isNotEmpty ? ' — ${edge.bridge}' : '';
-        buf.writeln('- **${edge.direction}**$bridge');
+        final proof = edge.evidence.isEmpty
+            ? ''
+            : '（依据：${edge.evidence.join('；')}）';
+        buf.writeln('- **${edge.direction}**$bridge$proof');
       }
     }
     if (active.muteSignals.isNotEmpty) {
@@ -889,6 +881,11 @@ final class ReaderMemoryProfile {
     List<MemoryMuteSignal>? muteSignals,
     List<MutedFollow>? mutedFollows,
     List<SerendipityRead>? discoveries,
+    MemoryRevision? revision,
+    bool clearRevision = false,
+    List<String>? excludedTopics,
+    Map<String, int>? recentFavoriteAtMs,
+    String? lastAutoAttemptDay,
     int? lastDreamedAtMs,
     String? lastDreamedDateKey,
   }) => ReaderMemoryProfile(
@@ -901,6 +898,10 @@ final class ReaderMemoryProfile {
     muteSignals: muteSignals ?? this.muteSignals,
     mutedFollows: mutedFollows ?? this.mutedFollows,
     discoveries: discoveries ?? this.discoveries,
+    revision: clearRevision ? null : revision ?? this.revision,
+    excludedTopics: excludedTopics ?? this.excludedTopics,
+    recentFavoriteAtMs: recentFavoriteAtMs ?? this.recentFavoriteAtMs,
+    lastAutoAttemptDay: lastAutoAttemptDay ?? this.lastAutoAttemptDay,
     lastDreamedAtMs: lastDreamedAtMs ?? this.lastDreamedAtMs,
     lastDreamedDateKey: lastDreamedDateKey ?? this.lastDreamedDateKey,
   );
@@ -921,6 +922,10 @@ final class ReaderMemoryProfile {
       'mutedFollows': mutedFollows.map((e) => e.toJson()).toList(),
     if (discoveries.isNotEmpty)
       'discoveries': discoveries.map((e) => e.toJson()).toList(),
+    if (revision != null) 'revision': revision!.toJson(),
+    if (excludedTopics.isNotEmpty) 'excludedTopics': excludedTopics,
+    if (recentFavoriteAtMs.isNotEmpty) 'recentFavoriteAtMs': recentFavoriteAtMs,
+    if (lastAutoAttemptDay != null) 'lastAutoAttemptDay': lastAutoAttemptDay,
     if (lastDreamedAtMs > 0) 'lastDreamedAtMs': lastDreamedAtMs,
     if (lastDreamedDateKey != null && lastDreamedDateKey!.isNotEmpty)
       'lastDreamedDateKey': lastDreamedDateKey,
@@ -972,6 +977,17 @@ final class ReaderMemoryProfile {
             .map(SerendipityRead.fromJson)
             .toList() ??
         const [],
+    // Old pendingDreams were never approved. Never promote them on load.
+    revision: json['revision'] is Map<String, dynamic>
+        ? MemoryRevision.fromJson(json['revision'] as Map<String, dynamic>)
+        : null,
+    excludedTopics: _decodeStringList(json['excludedTopics']),
+    recentFavoriteAtMs: {
+      if (json['recentFavoriteAtMs'] case final Map<String, dynamic> times)
+        for (final e in times.entries)
+          if (e.value is int) e.key: e.value as int,
+    },
+    lastAutoAttemptDay: json['lastAutoAttemptDay'] as String?,
     lastDreamedAtMs: (json['lastDreamedAtMs'] as num?)?.toInt() ?? 0,
     lastDreamedDateKey: json['lastDreamedDateKey']?.toString(),
   );

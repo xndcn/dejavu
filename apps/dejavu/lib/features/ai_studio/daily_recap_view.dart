@@ -595,10 +595,10 @@ class DailyRecapView extends StatelessWidget {
           ),
         ],
 
-        // 5.5 Semi-automatic Dreaming memory proposals (Plan 1)
+        // Only a saved recap can accept or dismiss a suggestion.
         if (!running && recap.dreamProposals.isNotEmpty) ...<Widget>[
           const SizedBox(height: 18),
-          DailySectionRule(label: '✦ 做梦记忆提议 (${recap.dreamProposals.length})'),
+          DailySectionRule(label: '✦ 记忆提议 (${recap.dreamProposals.length})'),
           const SizedBox(height: 8),
           Container(
             key: const Key('daily_recap_dream_proposals'),
@@ -996,7 +996,7 @@ class DailyRecapView extends StatelessWidget {
     final actionTitle = switch (proposal.action) {
       'reinforce_interest' => '强化长期关注',
       'add_exploration' => '加入破茧方向',
-      _ => '记入近期课题（${proposal.ttlDays}天TTL）',
+      _ => '记入近期课题（${proposal.ttlDays} 天）',
     };
     return Padding(
       key: Key('dream_proposal_${proposal.id}'),

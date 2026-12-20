@@ -517,6 +517,52 @@ void main() {
     },
   );
 
+  test(
+    'recap subtitles keep topics, omit navigation filler and leave prose intact',
+    () {
+      const reads = {
+        'R1': RecapReadRefInput(
+          ref: 'R1',
+          threadId: 'a',
+          boardId: '2',
+          title: '原片存储',
+          afterReplies: 3,
+          validFloors: {4},
+        ),
+      };
+      const prose = '原片存储帖里又有人问起了噪音[R1#4]。';
+      for (final (title, expected) in [
+        ('在阅读与切换之间', ''),
+        ('在浏览和停留之间', ''),
+        ('昨日手账', ''),
+        ('在本地与云端之间', '在本地与云端之间'),
+        ('原片放哪儿 [R1#4]', '原片放哪儿'),
+        ('原片存储：四盘位和双盘位究竟应该选哪一个', ''),
+        ('', ''),
+      ]) {
+        final raw = jsonEncode({
+          'journal_title': title,
+          'journal_prose': prose,
+        });
+        final preview = previewDayRecapPartial(
+          partial: parsePartialJsonObject(raw),
+          readRefs: reads,
+          missedRefs: const {},
+        )!;
+        final result = validateDayRecapOutput(
+          rawText: raw,
+          readRefs: reads,
+          missedRefs: const {},
+        );
+        expect(result.ok, isTrue);
+        expect(preview.journalTitle, expected, reason: title);
+        expect(result.journalTitle, expected, reason: title);
+        expect(result.journalProse, prose);
+        expect(result.dayLine, expected);
+      }
+    },
+  );
+
   test('recap preview contains grounded rows and never actionable memory', () {
     const reads = {
       'R1': RecapReadRefInput(
@@ -561,7 +607,6 @@ void main() {
     final partial = preview(raw)!;
     expect(partial.readUpdates.single.after, '结果');
     expect(partial.missed.single.angle, isNot(contains('#7')));
-    expect(partial.dreamProposals, isEmpty);
     expect(
       validateDayRecapOutput(
         rawText: raw,
@@ -569,6 +614,15 @@ void main() {
         missedRefs: missed,
       ).dreamProposals.single.label,
       '提议',
+    );
+    expect(partial.dreamProposals, isEmpty);
+    expect(
+      validateDayRecapOutput(
+        rawText: raw,
+        readRefs: reads,
+        missedRefs: missed,
+      ).journalProse,
+      '内容[R1#1]',
     );
   });
 
@@ -1138,8 +1192,15 @@ void main() {
       },
     );
 
+    const sources = <String, DreamEvidence>{
+      'E1': (tid: 'a', day: '2026-12-11', detail: '深读', bounce: false),
+      'E2': (tid: 'b', day: '2026-12-12', detail: '收藏', bounce: false),
+      'E3': (tid: 'c', day: '2026-12-11', detail: '秒关', bounce: true),
+      'E4': (tid: 'd', day: '2026-12-12', detail: '秒关', bounce: true),
+    };
     test('validates dreaming memory consolidation JSON cleanly', () {
       final res = validateDreamMemoryOutput(
+        sources: sources,
         rawText: jsonEncode(<String, Object?>{
           'summary_line': '聚焦工程工具',
           'stable_interests': <Object?>[
@@ -1147,17 +1208,29 @@ void main() {
               'topic': '本地工具',
               'why': '深读多篇',
               'confidence': 'high',
-              'evidence': <String>['划线笔记'],
+              'evidence': <String>['E1', 'E2'],
             },
           ],
           'active_quests': <Object?>[
-            <String, Object?>{'quest': 'Rust 阅读器', 'ttl_days': 7},
+            <String, Object?>{
+              'quest': 'Rust 阅读器',
+              'ttl_days': 7,
+              'evidence': ['E1'],
+            },
           ],
           'exploration_edges': <Object?>[
-            <String, Object?>{'direction': '法律边界', 'bridge': '延伸思考'},
+            <String, Object?>{
+              'direction': '法律边界',
+              'bridge': '延伸思考',
+              'evidence': ['E2'],
+            },
           ],
           'mute_signals': <Object?>[
-            <String, Object?>{'pattern': '水帖', 'reason': '停留 6 秒'},
+            <String, Object?>{
+              'pattern': '水帖',
+              'reason': '停留 6 秒',
+              'evidence': ['E3', 'E4'],
+            },
           ],
         }),
         nowMs: 1700000000000,
@@ -1202,17 +1275,27 @@ void main() {
       'rejects empty JSON object in validateDreamMemoryOutput and deduplicates topics',
       () {
         final empty = validateDreamMemoryOutput(
+          sources: sources,
           rawText: '{}',
           nowMs: 1700000000000,
         );
         expect(empty.ok, isFalse);
 
         final dedup = validateDreamMemoryOutput(
+          sources: sources,
           rawText: jsonEncode(<String, Object?>{
             'summary_line': '聚焦工具',
             'stable_interests': <Object?>[
-              <String, Object?>{'topic': 'Rust 工具', 'why': '深读'},
-              <String, Object?>{'topic': 'rust工具', 'why': '重复'},
+              <String, Object?>{
+                'topic': 'Rust 工具',
+                'why': '深读',
+                'evidence': ['E1', 'E2'],
+              },
+              <String, Object?>{
+                'topic': 'rust工具',
+                'why': '重复',
+                'evidence': ['E1', 'E2'],
+              },
             ],
           }),
           nowMs: 1700000000000,

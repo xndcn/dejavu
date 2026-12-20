@@ -99,8 +99,6 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
   final Map<String, int> _currentMaxFloorByTid = <String, int>{};
   final Set<String> _invalidatedCardIds = <String>{};
   final Set<String> _regeneratingCardIds = <String>{};
-  final Set<String> _resolvingDreamProposalIds = <String>{};
-  Future<void> _dreamMutationQueue = Future<void>.value();
 
   // Keyboard navigation state.
   String? _focusedCardId;
@@ -1067,70 +1065,32 @@ class _IntelligenceHubPageState extends ConsumerState<IntelligenceHubPage> {
     );
   }
 
-  Future<void> _resolveDreamProposal(String proposalId, bool accept) {
-    if (_resolvingDreamProposalIds.contains(proposalId)) {
-      return Future<void>.value();
-    }
-    _resolvingDreamProposalIds.add(proposalId);
-    final op = _dreamMutationQueue.then((_) async {
-      try {
-        if (!mounted) return;
-        final currentArtifact = _dailyArtifact;
-        if (currentArtifact == null) return;
-        final store = ref.read(livingArtifactStoreProvider);
-        final rawArtifact = await store.load(_siteId, currentArtifact.id);
-        final base = rawArtifact ?? currentArtifact;
-        final catchup = base.payload.catchup;
-        final recap = catchup?.recap;
-        if (catchup == null || recap == null) return;
-        final nowMs = widget.clock().toUtc().millisecondsSinceEpoch;
-
-        MemoryDreamProposal? target;
-        final updatedProposals = <MemoryDreamProposal>[
-          for (final p in recap.dreamProposals)
-            if (p.id == proposalId && p.isPending)
-              () {
-                target = p;
-                return p.copyWith(status: accept ? 'accepted' : 'dismissed');
-              }()
-            else
-              p,
-        ];
-        if (target == null) return;
-
-        await store.editMemory(
-          _siteId,
-          nowMs,
-          (p) => p.resolveReadProposal(target!, accept, nowMs),
+  Future<void> _resolveDreamProposal(String proposalId, bool accept) async {
+    final current = _dailyArtifact;
+    final recap = current?.payload.catchup?.recap;
+    if (current == null || recap == null) return;
+    final result = await ref
+        .read(livingArtifactStoreProvider)
+        .resolveRecapProposal(
+          siteId: _siteId,
+          artifactId: current.id,
+          nowMs: widget.clock().millisecondsSinceEpoch,
+          proposalId: proposalId,
+          accept: accept,
+          expectedGeneratedAtMs: recap.generatedAtMs,
         );
-        if (!mounted) return;
-        ref.read(readerMemoryRevisionProvider.notifier).bump();
-        final updatedRaw = base.copyWith(
-          payload: base.payload.copyWith(
-            catchup: catchup.copyWith(
-              recap: recap.copyWith(dreamProposals: updatedProposals),
-            ),
-          ),
-          updatedAtMs: nowMs,
-        );
-        await store.save(updatedRaw);
-        if (!mounted) return;
-        if (_dailyArtifact?.id != base.id) return;
-        final displayArtifact =
-            _showingLegacyCompat && _selectedBoardId.isNotEmpty
-            ? (updatedRaw.filterLegacyDailyForBoard(
-                    _selectedBoardId,
-                    ref.read(boardCatalogProvider),
-                  ) ??
-                  updatedRaw)
-            : updatedRaw;
-        setState(() => _dailyArtifact = displayArtifact);
-      } finally {
-        _resolvingDreamProposalIds.remove(proposalId);
-      }
-    });
-    _dreamMutationQueue = op.catchError((_) {});
-    return op;
+    if (!mounted) return;
+    ref.read(readerMemoryRevisionProvider.notifier).bump();
+    final updated = result.dailyArtifact;
+    if (updated == null || _dailyArtifact?.id != updated.id) return;
+    final display = _showingLegacyCompat && _selectedBoardId.isNotEmpty
+        ? updated.filterLegacyDailyForBoard(
+                _selectedBoardId,
+                ref.read(boardCatalogProvider),
+              ) ??
+              updated
+        : updated;
+    setState(() => _dailyArtifact = display);
   }
 
   void _openRailSheet(

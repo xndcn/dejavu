@@ -896,13 +896,12 @@ class CollectionsStore {
       rethrow;
     }
     if (existing == null) {
-      await DriftLivingArtifactStore(db).editMemory(
-        siteId,
-        nowMs,
-        (p) => p.muted(threadId, nowMs)
-            ? p.setMuted(threadId, title, nowMs, false)
-            : p,
-      );
+      await DriftLivingArtifactStore(db).editMemory(siteId, nowMs, (p) {
+        final next = p.recordFavorite(threadId, nowMs);
+        return next.muted(threadId, nowMs)
+            ? next.setMuted(threadId, title, nowMs, false)
+            : next;
+      });
     }
   }
 
@@ -945,6 +944,22 @@ class CollectionsStore {
       }
       rethrow;
     }
+    await _forgetFavoriteSignal(threadId);
+  }
+
+  Future<void> _forgetFavoriteSignal([String? threadId]) async {
+    await DriftLivingArtifactStore(db).editMemory(
+      siteId,
+      _clock().millisecondsSinceEpoch,
+      (p) {
+        if (p.recentFavoriteAtMs.isEmpty) return p;
+        if (threadId == null) return p.copyWith(recentFavoriteAtMs: const {});
+        if (!p.recentFavoriteAtMs.containsKey(threadId)) return p;
+        return p.copyWith(
+          recentFavoriteAtMs: {...p.recentFavoriteAtMs}..remove(threadId),
+        );
+      },
+    );
   }
 
   /// Clears only the remote favorites mirror (called on logout / account switch)
@@ -954,6 +969,7 @@ class CollectionsStore {
     await (db.delete(
       db.forumFavoriteThreadTable,
     )..where((t) => t.siteId.equals(siteId))).go();
+    await _forgetFavoriteSignal();
   }
 
   // ---------------------------------------------------------------------------

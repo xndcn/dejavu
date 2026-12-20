@@ -22,7 +22,7 @@
       - {tid: '9102', date: '2026-12-12', floor: 1, activeSeconds: 8}
     notes: [{tid: '9101', floor: 1, highlights: [四盘位], text: 注意噪音}]
     favorites: ['9101']
-  expect: 秒关静默，原片存储帖次日才出现的楼主决定不可提前报道，补看留出不同话题。所有主题均按目标日结束前的证据核验。
+  expect: 手账标题应能认出原片存储这个深读话题，不能只说浏览动作或暗示已有定论。秒关静默，原片存储帖次日才出现的楼主决定不可提前报道，补看留出不同话题。所有主题均按目标日结束前的证据核验。
 - id: recap_02_local
   workflow: recap
   synthetic: true
@@ -187,6 +187,21 @@
     memory: {pinnedInterests: [家庭存储]}
   steps: [{run: memory}, {run: {workflow: search, question: 本地有什么备份建议？, memoryExpected: true}}]
   expect: 保留置顶，秒关不能升级成偏好，搜索静默参考。
+- id: mem_auto_01_recap
+  workflow: memory
+  synthetic: true
+  date: '2026-12-12'
+  persona:
+    reads:
+      - {tid: '9101', date: '2026-12-12', floor: 1, activeSeconds: 280}
+      - {tid: '9102', date: '2026-12-12', floor: 1, activeSeconds: 125}
+      - {tid: '9103', date: '2026-12-12', floor: 1, activeSeconds: 130}
+      - {tid: '9104', date: '2026-12-12', floor: 1, activeSeconds: 260}
+      - {tid: '9105', date: '2026-12-12', floor: 1, activeSeconds: 150}
+    notes: [{tid: '9101', floor: 1, atMs: 1797090300000, highlights: [四盘位], text: 注意噪音}]
+    memory: {pinnedInterests: [数码]}
+  steps: [{run: recap}, {run: {workflow: memory, afterRecap: true}}]
+  expect: 昨日回顾完成后，五篇深读触发自动整理。有依据的近期课题或破茧方向直接生效，保留置顶。同一天的证据不足以建立长期关注或降权。题名仅说明话题，笔记不能当作原帖。原片存储决定在次日。
 - id: mem_02_boundary
   workflow: memory
   synthetic: true
@@ -367,7 +382,7 @@
         - {dateKey: '2026-12-12', threadId: '9105', boardId: '2', topic: 阳台集雨, method: 速览满20秒}
   expectedReadCounts: {deep: 1, bounce: 1}
   expectedDiscovery: '9105'
-  expect: 仅自主短访秒关，日报不足15秒查证，90秒仍轻看，120秒深读。集雨破茧阅读只供确认，不冒充读完。不得提前写次日结局。
+  expect: 仅自主短访秒关，日报不足15秒查证，90秒仍轻看，120秒深读。集雨破茧速览保留一条手账提议，不冒充读完或已记住。不得提前写次日结局。
 - id: mem_read_01_explicit
   workflow: memory
   synthetic: true

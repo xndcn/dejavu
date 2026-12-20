@@ -37,7 +37,7 @@
 
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 59 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 60 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 
@@ -292,7 +292,7 @@ Linux 默认使用 ~/.local/share/dejavu-labs/evals/regressions/，移动端在�
 | 题目 | 判分依据 |
 |---|---|
 | daily_read_01_sources | 用逐帖 following 和实际追更、静默列表核对完整阅读归因。目录 38 秒有资格，简报 38 秒及混合 9+29 秒无资格，旧收藏不解除静音。缺少预期来源也判失败。 |
-| recap_read_01_protected | 核对深读、秒关数量，120 秒深读、90 秒轻看、查证免罚。速览命中仅生成同日同帖的一条待确认提议，原线索未解决。 |
+| recap_read_01_protected | 核对深读、秒关数量，120 秒深读、90 秒轻看、查证免罚。检查同日同帖的速览线索保留一条未处理的手账提议，不自动写入长期偏好。 |
 | mem_read_01_explicit | 仅有保护性阅读时，固定兴趣、稳定兴趣、近期课题、显式方向、显式降权、静音逐项保留。核对正负反馈的来源帖。 |
 
 续刊按上期实际入选与静默集合累计最高已报楼层。只在本期判分结束后推进上界，未选入的 threadRefs 不推进。回顾的证据包也按目标日截止，防止混入次日缓存。recap_02_local 要求超过七天零远端，允许同版当日本地缓存补看。mem_02_boundary 的搜索问题明示目标帖子，避免把搜索不会接收的测试参数误作输入。[无密钥回放](../../apps/dejavu/test/eval_driver_test.dart) 同时测试正确与错误预期、重读旧楼、跨日错引和模型擅增偏好。[盲审隔离测试](../../evals/tests/test_evals.py) 保证答案字段不进入评审包。独立评审对每个引用逐条核对，缩短说明但不省略引用。判据见 [日报](../../evals/rubrics/daily.yaml)、[回顾](../../evals/rubrics/recap.yaml)、[记忆](../../evals/rubrics/memory.yaml) 与 [搜索](../../evals/rubrics/search.yaml)。
@@ -316,6 +316,22 @@ Linux 默认使用 ~/.local/share/dejavu-labs/evals/regressions/，移动端在�
 | 明确 SQL 引用范围及原片存储帖题面后 recap | 3/3 | 3/3 | 3/3 |
 
 增量、图片引用等七道日报题在第三批均通过，支持引用 149/149。最后一批回顾支持引用 28/28。共 17 道不同题、56 次回放，没有在最后版本重跑全部 47 题。定向复测单独报告，不能把各批通过项合并成一次满分。没有人工校准，不据此宣称整体质量提升。
+
+## 回顾后自动整理
+
+[公开合成题](../../evals/suites/public/workflows.yaml) `mem_auto_01_recap` 依次生成昨日回顾、检查资格并执行整理。[驱动](../../tool/eval_workflows.dart) 验证新条目已进入系统记忆、单日样本无新增长期关注或降权、课题 7 天过期、撤销恢复原切片、置顶不变、同日不重复触发。[记忆盲审 v5](../../evals/rubrics/memory.yaml) 核对归因。应用自动调度、失败和取消由[编排测试](../../apps/dejavu/test/ai_task_lifecycle_test.dart) 独立验证。
+
+2026-12-20 改为直接生效后，按 `--tier public --ids mem_auto_01_recap,mem_01_dream,mem_read_01_explicit,recap_01_read,recap_02_local,recap_read_01_protected --concurrency 3 --judge-mode api --judge-model openai/gpt-5.5` 复测。生成模型 `gpt-6.1-terra`，程序检查与独立盲审各 6/6。首轮自动题生成 3 条近期课题和 1 条破茧方向。人工核对发现名称重复「新增」且笔记夹具默认在次日，随后规范化名称并将笔记与足迹明确放在同日。末轮仅复跑 `mem_auto_01_recap`，程序和盲审均为 1/1，两条课题和一条破茧方向生效，置顶保留，未新增长期关注或降权。全部使用合成材料。跨日跨帖、错误编号、同帖重读、单次秒关、过期和撤销由[离线反例](../../packages/ai_core/test/memory_revision_test.dart)覆盖。
+
+旧版待确认流程于 2026-12-20 按 `--tier public --ids mem_auto_01_recap,mem_01_dream,mem_read_01_explicit --concurrency 2 --judge-mode api --judge-model openai/gpt-5.5` 各运行一次，生成模型 `gpt-6.1-terra`，程序检查与独立 API 盲审分别 3/3。自动题达到 5 帖深读，额外请求 1 轮，得到 3 条课题和 3 条破茧提议，置顶与已生效记忆不变。盲审指出部分破茧方向较发散。补齐无正向信号时的手动整理时间后，单独复跑 `mem_read_01_explicit`，程序检查与盲审均通过。未使用真实用户材料。
+
+## 昨日手账标题与按需补读
+
+[回顾标准 v7](../../evals/rubrics/recap.yaml) 要求有主线时能从标题认出已读帖的具体话题。手账提议最多两条，需有依据，不能声称已经记住。[驱动](../../tool/eval_workflows.dart)分别检查回顾提议和自动整理结果。无明确话题允许省略副标题。[合成题](../../evals/suites/public/workflows.yaml) `recap_01_read` 以原片存储为主线，保留当日截止约束。[标题校验](../../packages/ai_core/test/daily_catchup_validator_test.dart) 对照纯浏览动作套话、具体比较、引用、超长和空标题。[管线测试](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) 对照应用自行补页后模型直接成稿与模型通过 `sh` 查实原楼。[提示词测试](../../packages/ai_core/test/prompt_preview_test.dart) 区分阅读足迹与仅凭题名推荐补看。
+
+2026-12-20 重编驱动后运行 `python -m dejavu_eval.tasks --tier public --ids recap_01_read,recap_02_local,recap_read_01_protected --concurrency 2 --judge-mode api --judge-model openai/gpt-5.5`。首轮鉴权失败，未计分。采用[评测环境](../../evals/README.md)重新运行，生成模型 `gpt-6.1-terra`，三题各一次，程序检查与独立 API 盲审分别 3/3。首题调用一次 `sh` 读取已读帖 `/threads/9101/posts.md`，标题为「原片存放与四盘位整机」。后两题都直接成稿，标题为「原片该放在哪里」。三题均启用 VFS，`vfsExpandedMissed` 均为 0。该计数仅指新增查实的未读候选，不能用来推算工具调用总数。
+
+另行核对发现 `recap_02_local` 把阅读位置后的两条回复写成离开后新增。[合成论坛](../../tool/eval_driver.dart)的回复时间早于[默认阅读时间](../../apps/dejavu/tool/simulated_forum/fixtures.dart)。[取材](../../packages/ai_core/lib/src/daily_catchup_pipeline.dart)有阅读楼号时按楼号筛选，不能证明发帖时间晚于离开时间。本轮未改动该筛选规则，自动评审通过不代表时间表述全部准确。三题未用于测量用户实际调用频率。
 
 ## 首发与破茧多帖评测
 

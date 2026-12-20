@@ -975,34 +975,38 @@ void main() {
             .removePinnedInterest('高性价比苹果二手');
         expect(updated.pinnedInterests.length, 2);
 
-        updated = updated.applyProposal(
-          const MemoryDreamProposal(
-            id: 'p1',
-            action: 'add_quest',
-            label: 'EPUB 阅读器',
-            because: '划线并停留 5 分钟',
-            ttlDays: 7,
-          ),
-          nowMs: t0,
-        );
-        updated = updated.applyProposal(
-          const MemoryDreamProposal(
-            id: 'p2',
-            action: 'reinforce_interest',
-            label: '本地软件工具',
-            because: '再次深读相关帖',
-          ),
-          nowMs: t0,
-        );
-        updated = updated.applyProposal(
-          const MemoryDreamProposal(
-            id: 'p3',
-            action: 'add_exploration',
-            label: '工业设计拆解',
-            because: '硬件延伸',
-          ),
-          nowMs: t0,
-        );
+        updated = updated
+            .pruneExpired(t0)
+            .consolidate(
+              const ReaderMemoryProfile(
+                lastDreamedAtMs: t0,
+                lastDreamedDateKey: '2026-12-12',
+                activeQuests: [
+                  MemoryActiveQuest(
+                    id: 'q',
+                    quest: 'EPUB 阅读器',
+                    evidence: ['划线并停留 5 分钟'],
+                    createdAtMs: t0,
+                    expiresAtMs: t0 + 7 * dayMs,
+                  ),
+                ],
+                stableInterests: [
+                  MemoryStableInterest(
+                    id: 's',
+                    topic: '本地软件工具',
+                    confidence: 'high',
+                    evidence: ['再次深读相关帖'],
+                  ),
+                ],
+                explorationEdges: [
+                  MemoryExplorationEdge(
+                    id: 'e',
+                    direction: '工业设计拆解',
+                    bridge: '硬件延伸',
+                  ),
+                ],
+              ),
+            );
         expect(updated.activeQuests.single.quest, 'EPUB 阅读器');
         expect(updated.activeQuests.single.remainingDaysAt(t0), 7);
         expect(updated.stableInterests.first.confidence, 'high');

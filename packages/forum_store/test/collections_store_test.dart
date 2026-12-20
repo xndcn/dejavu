@@ -422,6 +422,7 @@ void main() {
       final syncResult = await store.syncRemoteFavorites();
       expect((await profile()).muted('100', ms), isTrue);
       expect((await profile()).feedback('100'), isTrue);
+      expect((await profile()).recentFavoriteAtMs, isEmpty);
       expect(syncResult.totalSynced, 2);
       expect(syncResult.pagesFetched, 2);
       expect(syncResult.addedCount, 2);
@@ -466,9 +467,11 @@ void main() {
       );
 
       expect((await profile()).muted('300', ms), isTrue);
+      expect((await profile()).recentFavoriteAtMs, isEmpty);
       // Optimistic add succeeds
       adapter.failAdd = false;
       await store.addFavoriteThread(threadId: '300', title: '新帖', boardId: '2');
+      expect((await profile()).recentFavoriteAtMs, {'300': ms});
       expect(await store.watchFavoriteThreadIds().first, contains('300'));
       expect((await profile()).muted('300', ms), isFalse);
       expect((await profile()).muted('100', ms), isTrue);
@@ -481,8 +484,14 @@ void main() {
       );
       expect(await store.watchFavoriteThreadIds().first, contains('300'));
 
+      expect((await profile()).recentFavoriteAtMs, {'300': ms});
+      adapter.failRemove = false;
+      await store.removeFavoriteThread('300');
+      expect((await profile()).recentFavoriteAtMs, isEmpty);
+      await memory.editMemory('4d4y', ms, (p) => p.recordFavorite('100', ms));
       // Logout clears remote favorites mirror
       await store.clearRemoteFavoritesMirror();
+      expect((await profile()).recentFavoriteAtMs, isEmpty);
       expect(await store.watchFavoriteThreadIds().first, isEmpty);
     },
   );

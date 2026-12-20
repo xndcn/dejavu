@@ -191,6 +191,14 @@ final kReaderMemoryDreamJsonSchema = _object({
     'ttl_days': _int,
     'evidence': _strings,
   }),
-  'exploration_edges': _rows({'direction': _string, 'bridge': _string}),
-  'mute_signals': _rows({'pattern': _string, 'reason': _string}),
+  'exploration_edges': _rows({
+    'direction': _string,
+    'bridge': _string,
+    'evidence': _strings,
+  }),
+  'mute_signals': _rows({
+    'pattern': _string,
+    'reason': _string,
+    'evidence': _strings,
+  }),
 });

@@ -184,26 +184,35 @@ class ForumResearchAgent {
     ReaderMemoryProfile profile,
   ) => _catchupPipeline.saveReaderMemoryProfile(profile);
 
-  /// Accepts or dismisses a semi-automatic dreaming proposal on a past-day recap.
+  /// Accept or ignore an optional proposal in a frozen journal.
   Future<({LivingArtifact? dailyArtifact, ReaderMemoryProfile profile})>
   resolveDreamProposal({
     required String dateKey,
     String? boardId,
     required String proposalId,
     required bool accept,
-  }) => _catchupPipeline.resolveDreamProposal(
-    dateKey: dateKey,
-    boardId: boardId,
+  }) => store.resolveRecapProposal(
+    siteId: forum.siteId,
+    artifactId: LivingArtifact.dailyId(dateKey, boardId: boardId),
+    nowMs: clock().millisecondsSinceEpoch,
     proposalId: proposalId,
     accept: accept,
   );
 
-  /// Runs an explicit Dreaming / Memory Consolidation pass over recent user signals.
+  /// Checks the completed recap date and local evidence without calling a model.
+  Future<AutoDreamPlan?> prepareAutomaticDream(
+    String dateKey,
+    LlmCancelToken cancelToken,
+  ) => _catchupPipeline.prepareAutomaticDream(dateKey, cancelToken);
+
+  /// Manual and automatic runs both apply validated memory changes directly.
   Future<ReaderMemoryProfile> runMemoryDreamConsolidation({
+    AutoDreamPlan? automatic,
     int lookbackDays = 14,
     LlmCancelToken? cancelToken,
     ProgressCallback? onProgress,
   }) => _catchupPipeline.runMemoryDreamConsolidation(
+    automatic: automatic,
     lookbackDays: lookbackDays,
     cancelToken: cancelToken,
     onProgress: onProgress,

@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/ai_task_orchestrator.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
 import 'ai_trajectory.dart';
@@ -76,7 +77,7 @@ Future<void> showReaderMemorySheet(
       final container = EditorialSheetContainer(
         isDialog: isDialog,
         title: '✦ 阅读记忆档案',
-        subtitle: '置顶偏好永不覆写 · 纯本地沉淀 · 随时可审阅删改',
+        subtitle: '置顶偏好不会被覆盖 · 档案保存在本机',
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: maxH),
           child: ReaderMemorySheetBody(providerBuilder: providerBuilder),
@@ -110,6 +111,9 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   AiStageLedger _dreamLedger = AiStageLedger();
   int _dreamStartedAtMs = 0;
   String? _pinNotice;
+  String? _editingId;
+  String? _editError;
+  final _editCtrl = TextEditingController();
   String? _error;
   LlmCancelToken? _cancelToken;
   @override
@@ -122,6 +126,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
   void dispose() {
     _cancelToken?.cancel();
     _pinCtrl.dispose();
+    _editCtrl.dispose();
     super.dispose();
   }
 
@@ -170,6 +175,94 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
     if (!mounted) return;
     ref.read(readerMemoryRevisionProvider.notifier).bump();
     setState(() => _profile = updated);
+  }
+
+  Widget _memoryRow({
+    required String id,
+    required String title,
+    required String subtitle,
+    required String evidence,
+    required String badge,
+    bool explicit = false,
+  }) {
+    final revision = _profile.revision;
+    final change = revision?.added.contains(id) == true
+        ? '新增'
+        : revision?.updated.contains(id) == true
+        ? '更新'
+        : null;
+    return _MemoryItemRow(
+      title: title,
+      subtitle: subtitle,
+      evidence: evidence,
+      badge: change == null ? badge : '$change · $badge',
+      onRemove: () =>
+          unawaited(_saveProfile((latest) => latest.reviseMemory(id, null))),
+      editControl: explicit
+          ? null
+          : _editingId == id
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: const Key('memory_edit_input'),
+                  controller: _editCtrl,
+                  autofocus: true,
+                  maxLength: 40,
+                  decoration: InputDecoration(
+                    labelText: '纠正记忆',
+                    errorText: _editError,
+                  ),
+                  onChanged: (_) => setState(() => _editError = null),
+                ),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    EditorialButton(
+                      label: '取消',
+                      compact: true,
+                      variant: EditorialButtonVariant.ghost,
+                      onPressed: () => setState(() => _editingId = null),
+                    ),
+                    EditorialButton(
+                      label: '保存',
+                      key: const Key('memory_edit_save'),
+                      compact: true,
+                      variant: EditorialButtonVariant.ai,
+                      onPressed: _editCtrl.text.trim().isEmpty
+                          ? null
+                          : () async {
+                              final value = _editCtrl.text.trim();
+                              if (value != title &&
+                                  identical(
+                                    _profile.reviseMemory(id, value),
+                                    _profile,
+                                  )) {
+                                setState(() => _editError = '名称重复或过长，请换一个名称');
+                                return;
+                              }
+                              await _saveProfile(
+                                (latest) => latest.reviseMemory(id, value),
+                              );
+                              if (mounted) setState(() => _editingId = null);
+                            },
+                    ),
+                  ],
+                ),
+              ],
+            )
+          : EditorialButton(
+              key: Key('memory_edit_$id'),
+              label: '纠正',
+              compact: true,
+              variant: EditorialButtonVariant.ghost,
+              onPressed: () => setState(() {
+                _editingId = id;
+                _editError = null;
+                _editCtrl.text = title;
+              }),
+            ),
+    );
   }
 
   Future<void> _runDreamConsolidation() async {
@@ -290,6 +383,24 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
     final type = DejavuTypography.of(context);
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
 
+    final automatic = ref.watch(
+      aiTaskOrchestratorProvider.select(
+        (s) => s.tasks[AiTaskOrchestrator.memoryDreamKey],
+      ),
+    );
+    if (automatic != null && automatic.unreadCompleted) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final current = ref
+            .read(aiTaskOrchestratorProvider)
+            .tasks[automatic.id];
+        if (identical(current, automatic)) {
+          ref
+              .read(aiTaskOrchestratorProvider.notifier)
+              .markTaskRead(automatic.id);
+        }
+      });
+    }
     if (_loading) {
       return const Padding(
         padding: EdgeInsets.all(24),
@@ -307,7 +418,21 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
             shrinkWrap: true,
             padding: const EdgeInsets.only(top: 8, bottom: 12),
             children: <Widget>[
-              if (_dreaming) ...<Widget>[
+              if (automatic != null && automatic.isRunning) ...[
+                aiStageCard(
+                  automatic.stageProgress ??
+                      const AiStageProgress(
+                        stepIndex: 1,
+                        totalSteps: 2,
+                        fraction: 0,
+                        title: '整理近 14 天阅读记忆',
+                      ),
+                  onStop: () => ref
+                      .read(aiTaskOrchestratorProvider.notifier)
+                      .cancel(automatic.id),
+                ),
+                const SizedBox(height: 12),
+              ] else if (_dreaming) ...<Widget>[
                 liveAiTrajectory(
                   key: const Key('reader_memory_dream_ledger'),
                   ledger: _dreamLedger.snapshot,
@@ -339,6 +464,46 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                       compact: true,
                       onPressed: _runDreamConsolidation,
                     ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+              Text(
+                '昨日回顾完成后，新增深读 5 帖或收藏、划线和笔记共 3 条时，自动调用 AI 整理。两次整理至少间隔 3 天，手动整理不限。整理后直接生效，置顶偏好不变。',
+                style: type.uiLabel.copyWith(
+                  fontSize: 12,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_profile.revision case final revision?) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '上次整理 · ${revision.detail}',
+                      style: type.uiLabel.copyWith(color: tokens.accentAi),
+                    ),
+                    if (revision.changed)
+                      EditorialButton(
+                        key: const Key('memory_undo_dream'),
+                        label: '撤销本次整理',
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () {
+                          final now = ref.read(forumRepositoryProvider).now;
+                          unawaited(
+                            _saveProfile(
+                              (latest) => latest.undoDream(
+                                revision.atMs,
+                                now.millisecondsSinceEpoch,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -487,8 +652,7 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                 const EditorialEmptyState(
                   icon: FLucideIcons.sparkles,
                   title: '还没有沉淀的做梦记忆',
-                  subtitle:
-                      '生成「昨日回顾」时会自动给出轻提议供你确认记住，你也可以点击上方按钮直接基于收藏、回帖、划线笔记与单帖有效阅读时长（自动过滤 <15 秒秒关）整理一次。',
+                  subtitle: '长期关注需要跨日、跨帖的依据。近期课题和自动降权保留 7 天。你也可以随时手动整理。',
                 ),
               ] else ...<Widget>[
                 if (_profile.summaryLine.isNotEmpty) ...<Widget>[
@@ -518,20 +682,12 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                   _MemoryCardList(
                     children: <Widget>[
                       for (final item in _profile.stableInterests)
-                        _MemoryItemRow(
+                        _memoryRow(
+                          id: item.id,
                           title: item.topic,
                           subtitle: item.why,
                           evidence: item.evidence.join(' · '),
                           badge: item.confidence == 'high' ? '高置信' : '中置信',
-                          onRemove: () => unawaited(
-                            _saveProfile(
-                              (latest) => latest.copyWith(
-                                stableInterests: latest.stableInterests
-                                    .where((e) => e.id != item.id)
-                                    .toList(),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -546,20 +702,12 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                   _MemoryCardList(
                     children: <Widget>[
                       for (final q in _profile.activeQuests)
-                        _MemoryItemRow(
+                        _memoryRow(
+                          id: q.id,
                           title: q.quest,
                           subtitle: '',
                           evidence: q.evidence.join(' · '),
                           badge: '余 ${q.remainingDaysAt(nowMs)} 天',
-                          onRemove: () => unawaited(
-                            _saveProfile(
-                              (latest) => latest.copyWith(
-                                activeQuests: latest.activeQuests
-                                    .where((e) => e.id != q.id)
-                                    .toList(),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -574,22 +722,15 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                   _MemoryCardList(
                     children: <Widget>[
                       for (final edge in _profile.explorationEdges)
-                        _MemoryItemRow(
+                        _memoryRow(
+                          id: edge.id,
+                          explicit: edge.sourceKind == explicitSerendipity,
                           title: edge.direction,
                           subtitle: edge.bridge,
-                          evidence: '',
+                          evidence: edge.evidence.join(' · '),
                           badge: edge.sourceKind == explicitSerendipity
                               ? '多看这类'
                               : '破茧',
-                          onRemove: () => unawaited(
-                            _saveProfile(
-                              (latest) => latest.copyWith(
-                                explorationEdges: latest.explorationEdges
-                                    .where((e) => e.id != edge.id)
-                                    .toList(),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -604,22 +745,15 @@ class _ReaderMemorySheetBodyState extends ConsumerState<ReaderMemorySheetBody> {
                   _MemoryCardList(
                     children: <Widget>[
                       for (final m in _profile.muteSignals)
-                        _MemoryItemRow(
+                        _memoryRow(
+                          id: m.id,
+                          explicit: m.sourceKind == explicitSerendipity,
                           title: m.pattern,
                           subtitle: m.reason,
                           evidence: '',
                           badge: m.sourceKind == explicitSerendipity
                               ? '少推这类'
                               : '已隔离',
-                          onRemove: () => unawaited(
-                            _saveProfile(
-                              (latest) => latest.copyWith(
-                                muteSignals: latest.muteSignals
-                                    .where((e) => e.id != m.id)
-                                    .toList(),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -687,6 +821,7 @@ class _MemoryItemRow extends StatelessWidget {
     required this.evidence,
     required this.badge,
     required this.onRemove,
+    this.editControl,
   });
 
   final String title;
@@ -694,6 +829,7 @@ class _MemoryItemRow extends StatelessWidget {
   final String evidence;
   final String badge;
   final VoidCallback onRemove;
+  final Widget? editControl;
 
   @override
   Widget build(BuildContext context) {
@@ -762,6 +898,10 @@ class _MemoryItemRow extends StatelessWidget {
                       color: tokens.inkMuted,
                     ),
                   ),
+                ],
+                if (editControl != null) ...[
+                  const SizedBox(height: 4),
+                  editControl!,
                 ],
               ],
             ),

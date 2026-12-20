@@ -277,7 +277,7 @@ void main() {
             );
             await finishJournal.future;
             await send(
-              '4]","day_line":"从夜色里找回清晰的行人","closures":[{"ref":"R1","badge":"关键方案","verdict":"substantive","conclusion":"快门提至 1/250 秒后，行人更清晰。[R1#4]","jump_floor":4}],"worth_picking_up":[],"tomorrow":[],"dream_proposals":[{"action":"add_quest","label":"夜间街拍","because":"深读了夜拍实测","ttl_days":7}]}',
+              '4]","day_line":"从夜色里找回清晰的行人","closures":[{"ref":"R1","badge":"关键方案","verdict":"substantive","conclusion":"快门提至 1/250 秒后，行人更清晰。[R1#4]","jump_floor":4}],"worth_picking_up":[],"tomorrow":[],"dream_proposals":[{"action":"add_quest","label":"夜间街拍","because":"深读了夜拍实测 [R1]","ttl_days":7}]}',
             );
           } else {
             await send('{"journal_title":"尚未封卷","journal_prose":"只在内存中预览');

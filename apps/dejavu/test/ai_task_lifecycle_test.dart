@@ -377,7 +377,7 @@ class _GatedVision extends _ControlledLlmProvider implements LlmVisionProvider {
   }
 }
 
-Future<String> _seedRecap(DejavuDatabase db) async {
+Future<String> _seedRecap(DejavuDatabase db, {String tid = '90'}) async {
   final yesterday = DateTime.now().subtract(const Duration(days: 1));
   final ms = yesterday.millisecondsSinceEpoch;
   final day = localDateKey(yesterday);
@@ -386,7 +386,7 @@ Future<String> _seedRecap(DejavuDatabase db) async {
       .insert(
         ThreadMetaTableCompanion.insert(
           siteId: '4d4y',
-          threadId: '90',
+          threadId: tid,
           boardId: '2',
           title: '测试',
           authorName: '甲',
@@ -404,7 +404,7 @@ Future<String> _seedRecap(DejavuDatabase db) async {
         DailyReadLogTableCompanion.insert(
           siteId: '4d4y',
           dateKey: day,
-          threadId: '90',
+          threadId: tid,
           firstOpenedAtMs: ms,
           lastOpenedAtMs: ms,
           activeSeconds: const Value(120),
@@ -484,6 +484,97 @@ void main() {
       throwsFormatException,
     );
   });
+  for (final outcome in [
+    AiTaskStatus.completed,
+    AiTaskStatus.cancelled,
+    AiTaskStatus.failed,
+  ]) {
+    test('yesterday persists before automatic dream: $outcome', () async {
+      final env = await _createDeps();
+      final container = await _createContainer(env.deps, env.prefs);
+      final db = env.deps.database;
+      addTearDown(() async {
+        container.dispose();
+        await db.close();
+        env.deps.scheduler.close();
+        await env.tmp.delete(recursive: true);
+      });
+      final day = await _seedRecap(db);
+      for (var i = 1; i < 5; i++) {
+        await _seedRecap(db, tid: '9$i');
+      }
+      final store = container.read(livingArtifactStoreProvider);
+      final orch = container.read(aiTaskOrchestratorProvider.notifier);
+      final id = AiTaskOrchestrator.dailyKey(day, boardId: '2');
+      const dream = AiTaskOrchestrator.memoryDreamKey;
+      final gate = Completer<void>();
+      final started = Completer<void>();
+      final finished = Completer<AiTaskStatus>();
+      var builds = 0;
+      container.listen(aiTaskOrchestratorProvider, (_, state) {
+        final task = state.tasks[dream];
+        if (task == null) return;
+        if (task.stageProgress?.stepIndex == 2 && !started.isCompleted) {
+          started.complete();
+        }
+        if (task.status.isTerminal && !finished.isCompleted) {
+          finished.complete(task.status);
+        }
+      });
+      orch.startDailyRun(
+        dateKey: day,
+        isToday: false,
+        boardId: '2',
+        providerBuilder: (_) {
+          builds++;
+          return builds == 1
+              ? _ControlledLlmProvider(chunks: ['{"day_line":"已封卷"}'])
+              : _ControlledLlmProvider(
+                  gate: gate,
+                  chunks: [
+                    outcome == AiTaskStatus.failed
+                        ? '{}'
+                        : '{"stable_interests":[{"topic":"摄影","evidence":["E1","E2"]}],"active_quests":[{"quest":"夜拍","evidence":["E1"]}]}',
+                  ],
+                );
+        },
+      );
+      await started.future.timeout(const Duration(seconds: 8));
+      AiManagedTask task(String key) =>
+          container.read(aiTaskOrchestratorProvider).tasks[key]!;
+      expect(task(id).status, AiTaskStatus.completed);
+      expect(task(dream).currentStepDetail, contains('深读 5 帖'));
+      final saved = await store.loadDaily('4d4y', day, boardId: '2');
+      expect(saved!.payload.catchup!.recap!.dayLine, '已封卷');
+      if (outcome == AiTaskStatus.cancelled) orch.cancel(dream);
+      gate.complete();
+      expect(
+        await finished.future.timeout(const Duration(seconds: 5)),
+        outcome,
+      );
+      await env.deps.aiRuntimeStore.flushed;
+      expect(builds, 2);
+      expect(task(id).status, AiTaskStatus.completed);
+      expect(
+        (await store.loadDaily('4d4y', day, boardId: '2'))!.payload.toJson(),
+        saved.payload.toJson(),
+      );
+      final profile = (await store.load(
+        '4d4y',
+        ReaderMemoryProfile.artifactId,
+      ))!.payload.readerMemory!;
+      expect(profile.stableInterests, isEmpty);
+      if (outcome == AiTaskStatus.completed) {
+        expect(profile.activeQuests.single.quest, '夜拍');
+        expect(profile.revision!.detail, '新增 1 条 · 更新 0 条');
+        expect(task(dream).stageProgress!.detail, profile.revision!.detail);
+      } else {
+        expect(profile.revision, isNull);
+        expect(profile.activeQuests, isEmpty);
+        expect(profile.lastDreamedDateKey, isNull);
+      }
+    });
+  }
   for (final stop in [false, true]) {
     test(
       'daily stream waits in background then ${stop ? "stops" : "resumes"}',

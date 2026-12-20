@@ -43,6 +43,12 @@ void main() {
       expect(search, contains('缺页属于查询状态'));
       final recap = (await registry.resolve(AiPromptKey.dailyDayRecap)).text;
       expect(recap, contains('不从题名推断正文'));
+      expect(recap, contains('仅凭题名推荐补看仍须写「据标题」'));
+      expect(recap, isNot(contains('只能说「据标题')));
+      expect(
+        (await registry.resolve(AiPromptKey.dailyCatchupBrief)).text,
+        contains('只能说「据标题'),
+      );
       expect(recap, contains('不得用作当日结局'));
       expect(recap, contains('仅有 SQL 结果、标题或同步回执时不得标楼号'));
       expect(guide, contains('单帖'));

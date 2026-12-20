@@ -332,6 +332,7 @@ final class AgentLocalPostNote {
     required this.noteText,
     required this.explicitBookmark,
     required this.savedAt,
+    this.updatedAt,
     this.floor,
     this.isOp = false,
   });
@@ -347,6 +348,7 @@ final class AgentLocalPostNote {
   final String noteText;
   final bool explicitBookmark;
   final DateTime savedAt;
+  final DateTime? updatedAt;
   final int? floor;
   final bool isOp;
 }

@@ -4,41 +4,37 @@ import 'package:forum_core/forum_core.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('discovery proposals are scoped, durable and never auto-applied', () {
-    const day = '2026-12-12';
-    const read = SerendipityRead(day, '42', '2', '胶片', '速览满 20 秒');
-    final raw = ReaderMemoryProfile.fromJson(
-      {},
-    ).recordDiscovery(read).recordDiscovery(read);
-    final p = ReaderMemoryProfile.fromJson(
-      jsonDecode(jsonEncode(raw.toJson())) as Map<String, dynamic>,
-    );
-    expect(p.discoveries, hasLength(1));
-    expect(p.explorationEdges, isEmpty);
-    expect(p.recapProposals(day, (b) => b == '6', []), isEmpty);
-    expect(p.recapProposals('2026-12-13', null, []), isEmpty);
-    final suggestion = p.recapProposals(day, (b) => b == '2', []).single;
-    expect(suggestion.action, 'add_exploration');
-    expect(
-      p
-          .resolveReadProposal(suggestion, false, 3)
-          .recordDiscovery(read)
-          .recapProposals(day, null, []),
-      isEmpty,
-    );
-    expect(
-      p
-          .resolveReadProposal(suggestion, true, 3)
-          .explorationEdges
-          .single
-          .direction,
-      '胶片',
-    );
-    expect(
-      p.setFeedback('42', '胶片', '标题', false).recapProposals(day, null, []),
-      isEmpty,
-    );
-  });
+  test(
+    'discovery observations remain durable without creating preferences',
+    () {
+      const day = '2026-12-12';
+      const read = SerendipityRead(day, '42', '2', '胶片', '速览满 20 秒');
+      final raw = ReaderMemoryProfile.fromJson(
+        {},
+      ).recordDiscovery(read).recordDiscovery(read);
+      final p = ReaderMemoryProfile.fromJson(
+        jsonDecode(jsonEncode(raw.toJson())) as Map<String, dynamic>,
+      );
+      expect(p.discoveries, hasLength(1));
+      expect(p.explorationEdges, isEmpty);
+      expect(p.discoveries.single.dateKey, day);
+      expect(p.discoveries.single.boardId, '2');
+      expect(p.feedback('42'), isNull);
+      expect(p.recapProposals(day, (b) => b == '6', []), isEmpty);
+      expect(p.recapProposals('2026-12-13', null, []), isEmpty);
+      final proposal = p.recapProposals(day, (b) => b == '2', []).single;
+      expect(
+        p.resolveReadProposal(proposal, false, 3).recapProposals(day, null, []),
+        isEmpty,
+      );
+      final accepted = p.resolveReadProposal(proposal, true, 3);
+      expect(accepted.explorationEdges.single.direction, '胶片');
+      expect(accepted.lastDreamedAtMs, 0);
+      expect(accepted.recapProposals(day, null, []), isEmpty);
+      expect(p.toSystemMemoryEnvelope(nowMs: 3), isEmpty);
+      expect(p.setFeedback('42', '胶片', '标题', false).feedback('42'), isFalse);
+    },
+  );
   test(
     'explicit choice, muted follow and pins survive consolidation and exact removal',
     () {
@@ -53,11 +49,9 @@ void main() {
           .setFeedback('b', '摄影', '风景', true)
           .setFeedback('b', '摄影', '风景', false)
           .setMuted('b', '不追这篇', start, true);
-      final next = generated.preserveChoices(
-        ReaderMemoryProfile.fromJson(
-          jsonDecode(jsonEncode(profile.toJson())) as Map<String, dynamic>,
-        ),
-      );
+      final next = ReaderMemoryProfile.fromJson(
+        jsonDecode(jsonEncode(profile.toJson())) as Map<String, dynamic>,
+      ).consolidate(generated);
       expect(next.pinnedInterests, ['手动']);
       expect(next.feedback('a'), true);
       expect(next.feedback('b'), false);
