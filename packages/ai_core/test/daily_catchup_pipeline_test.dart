@@ -1050,6 +1050,35 @@ void main() {
       },
     );
 
+    test(
+      'an explicit high-detail retry upgrades a cached auto inspection',
+      () async {
+        final tools = DejavuVfsToolset(
+          forum: forum,
+          citations: AiCitationCollector(),
+          cancelToken: LlmCancelToken(),
+          imageService: service,
+          focus: const ForumVfsFocus(currentThreadId: '101'),
+          maxImageCalls: 2,
+        );
+        await tools.vfs.readFile('/current/thread/images.tsv');
+        Future<Map<String, dynamic>> inspect(String detail) =>
+            tools.viewImages({
+              'images': ['#1·1'],
+              'question': '核对型号',
+              'detail': detail,
+            });
+        expect((await inspect('auto'))['ok'], true);
+        final high = await inspect('high');
+        expect(high['ok'], true);
+        expect(await inspect('high'), high);
+        expect(await inspect('auto'), high);
+        expect(provider.details, [LlmImageDetail.auto, LlmImageDetail.high]);
+        expect(fixture.rows.values.single.detailLevel, 'high');
+        expect(ledger.records, hasLength(2));
+      },
+    );
+
     test('quoted image order matches the gallery and VFS', () async {
       final post = Post(
         id: 'nested',

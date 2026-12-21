@@ -72,7 +72,7 @@ class DejavuVfsToolset {
   int _imageCalls = 0;
   int _imagesInFlight = 0;
   int _failedImageCalls = 0;
-  final _imageCache = <String, Future<Map<String, dynamic>>>{};
+  final _imageCache = <(String, bool), Future<Map<String, dynamic>>>{};
 
   gk.Tool<Map<String, dynamic>, Map<String, dynamic>> viewImageTool() {
     final spec = _resolveToolSpec(
@@ -126,9 +126,13 @@ class DejavuVfsToolset {
       }
       images[t.key] = t;
     }
-    final key =
+    final questionKey =
         '${(images.keys.toList()..sort()).join(',')}:${q.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ')}';
-    if (_imageCache[key] case final cached?) return cached;
+    final high = detail == 'high' && !dailyImages;
+    // A high-resolution check can satisfy auto, but never the reverse.
+    final key = (questionKey, high);
+    final cached = _imageCache[(questionKey, true)] ?? _imageCache[key];
+    if (cached != null) return cached;
     if (_failedImageCalls >= maxFailedImageCalls) {
       return {'ok': false, 'error': '本轮多次配图加载失败，已暂停继续读图，请直接依据已有文字证据作答。'};
     }
@@ -137,11 +141,7 @@ class DejavuVfsToolset {
     }
     _imagesInFlight++;
     try {
-      final pending = _inspect(
-        images.values.toList(),
-        q,
-        detail == 'high' && !dailyImages,
-      );
+      final pending = _inspect(images.values.toList(), q, high);
       _imageCache[key] = pending;
       final result = await pending;
       if (result['ok'] == true && result['skipped'] != true) {

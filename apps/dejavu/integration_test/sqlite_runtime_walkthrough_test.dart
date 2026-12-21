@@ -371,7 +371,7 @@ void main() {
             6,
       );
       await snap('updated');
-      await show('存储与账号', StorageAccountSettingsPanel(onLoggedOut: () {}));
+      await show('应用与账号', StorageAccountSettingsPanel(onLoggedOut: () {}));
       await waitFor(() => find.textContaining('· 1 张').evaluate().isNotEmpty);
       await snap('storage');
       final clear = find.byKey(const Key('clear_image_cache'));

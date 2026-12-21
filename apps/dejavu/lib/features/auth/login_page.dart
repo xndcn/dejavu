@@ -113,8 +113,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       preferredRoot,
       allowedRootIds: visibleIds.isNotEmpty ? visibleIds.toSet() : null,
     );
-    // A broken local cache must not prevent authentication.
-    final cachedBoard = entry.cachedBoard.onError((_, _) => null);
+    final cachedBoard = entry.cachedBoard;
     unawaited(
       cachedBoard.then((id) {
         Timeline.instantSync(

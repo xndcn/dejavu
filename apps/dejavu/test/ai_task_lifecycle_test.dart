@@ -1063,30 +1063,56 @@ void main() {
     test(
       'retries transient SocketException during standalone thread post fetch and restores interrupted drafts on cold restart',
       () async {
+        Future<void> expectCompleted(ProviderContainer scope, String id) async {
+          final finished = Completer<AiManagedTask>();
+          final subscription = scope.listen(aiTaskOrchestratorProvider, (
+            _,
+            state,
+          ) {
+            final task = state.taskById(id);
+            if (task != null &&
+                task.status.isTerminal &&
+                !finished.isCompleted) {
+              finished.complete(task);
+            }
+          }, fireImmediately: true);
+          try {
+            final task = await finished.future.timeout(
+              const Duration(seconds: 8),
+            );
+            expect(task.status, AiTaskStatus.completed, reason: task.errorText);
+          } finally {
+            subscription.close();
+          }
+          // The runner queues draft removal in its finally block.
+          await Future<void>.delayed(Duration.zero);
+          final deps = scope.read(appDependenciesProvider);
+          await deps.aiRuntimeStore.flushed;
+          final db = deps.database;
+          expect(await db.select(db.aiTaskDraftTable).get(), isEmpty);
+        }
+
         final adapter = _StubAdapter(failFirstFetchCount: 1);
         final env = await _createDeps(adapter: adapter);
         final container = await _createContainer(env.deps, env.prefs);
 
-        final orch = container.read(aiTaskOrchestratorProvider.notifier);
-        final res = orch.startThreadSummary(
-          threadId: '2001',
-          threadTitle: '网络抖动重试测试',
-          boardId: '2',
-          providerBuilder: (_) => _ControlledLlmProvider(),
-        );
-        expect(res.status, AiTaskStartStatus.started);
-        await Future<void>.delayed(const Duration(milliseconds: 450));
-        expect(adapter.fetchThreadPageCalls, greaterThanOrEqualTo(2));
-        expect(
-          container
-              .read(aiTaskOrchestratorProvider)
-              .taskById(res.taskId!)
-              ?.isCompleted,
-          isTrue,
-        );
-        container.dispose();
-        await env.deps.database.close();
-        if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        try {
+          final orch = container.read(aiTaskOrchestratorProvider.notifier);
+          final res = orch.startThreadSummary(
+            threadId: '2001',
+            threadTitle: '网络抖动重试测试',
+            boardId: '2',
+            providerBuilder: (_) => _ControlledLlmProvider(),
+          );
+          expect(res.status, AiTaskStartStatus.started);
+          await expectCompleted(container, res.taskId!);
+          expect(adapter.fetchThreadPageCalls, greaterThanOrEqualTo(2));
+        } finally {
+          container.dispose();
+          await env.deps.database.close();
+          env.deps.scheduler.close();
+          if (env.tmp.existsSync()) env.tmp.deleteSync(recursive: true);
+        }
 
         // Cold restart with persisted active-task draft -> hydrated as interrupted
         final draftPayload = jsonEncode(<String, Object?>{
@@ -1123,6 +1149,7 @@ void main() {
         addTearDown(() async {
           container2.dispose();
           await env2.deps.database.close();
+          env2.deps.scheduler.close();
           if (env2.tmp.existsSync()) env2.tmp.deleteSync(recursive: true);
         });
         final restored = container2
@@ -1153,14 +1180,7 @@ void main() {
               providerBuilder: (_) => _ControlledLlmProvider(),
             );
         expect(replayed.status, AiTaskStartStatus.started);
-        await Future<void>.delayed(const Duration(milliseconds: 120));
-        expect(
-          container2
-              .read(aiTaskOrchestratorProvider)
-              .taskById('global_qa')
-              ?.isCompleted,
-          isTrue,
-        );
+        await expectCompleted(container2, 'global_qa');
       },
     );
 

@@ -242,7 +242,7 @@
 | `video_metadata` | 站点、视频缓存键 | 按缓存顺序恢复，逐视频存放稳定元数据。只写变化项，移除过期出列的键。直播、不可用结果和临时播放字段不入库。 |
 | `ai_task_draft` | 站点、任务 ID | 每条只存轻量恢复描述。按调用顺序对比最近成功提交的快照，变更与删除在同一批事务执行。完成、取消和丢弃后移除。 |
 
-[迁移和故障测试](../../packages/forum_store/test/runtime_storage_test.dart)覆盖 v29 升级、原有阅读记录、跨站隔离、冷重开、写入顺序、失败回滚和重试。[双端走查](../../apps/dejavu/integration_test/sqlite_runtime_walkthrough_test.dart)使用独立文件库和离线样本，在 Linux、Android 上验证重开后的中断队列、视频封面命中、目录更新、清理失败与重试，最后重新打开三张 SQLite 表并独立核对 JSON 目录与已保存的单价。
+[迁移和故障测试](../../packages/forum_store/test/runtime_storage_test.dart)覆盖 v29 升级、原有阅读记录、跨站隔离、冷重开、写入顺序、失败回滚和重试。[双端走查](../../apps/dejavu/integration_test/sqlite_runtime_walkthrough_test.dart)使用独立文件库和离线样本，在 Linux、Android 上验证重开后的中断队列、视频封面命中、目录更新、「应用与账号」图片清理失败与重试，最后重新打开三张 SQLite 表并独立核对 JSON 目录与已保存的单价。
 
 ## 库打开与列表批量写入
 
