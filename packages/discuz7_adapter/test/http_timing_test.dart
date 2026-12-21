@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:discuz7_adapter/src/timed_connection.dart';
+import 'package:discuz7_adapter/src/http_evidence.dart' show peerAlias;
 import 'package:test/test.dart';
 
 class _Clock extends Stopwatch {
@@ -284,6 +285,251 @@ void main() {
     },
   );
 
+  test(
+    'a slow TLS handshake keeps a second family eligible and the first verified socket wins',
+    () async {
+      final secureUri = Uri.parse('https://example.test/photo');
+      final timing = HttpTiming();
+      final first = _Socket(), second = _Socket();
+      final slow = Completer<Socket>();
+      final dialed = <InternetAddress>[];
+      final handshake = <String>[];
+      final task = TimedConnection(
+        secureUri,
+        timing.beginOpen(),
+        tlsDelay: const Duration(milliseconds: 45),
+        lookup: (host, {required type}) async =>
+            type == InternetAddressType.IPv4
+            ? [ipv4, InternetAddress('192.0.2.10')]
+            : [ipv6],
+        dial: (address, port) async {
+          dialed.add(address);
+          return ConnectionTask.fromSocket(
+            Future<Socket>.value(address == ipv4 ? first : second),
+            () {},
+          );
+        },
+        secure: (socket, host) async {
+          handshake.add(host);
+          return socket == first ? slow.future : socket;
+        },
+      ).start();
+      expect(await task.socket, same(second));
+      expect(first.destroyed, isTrue);
+      expect(second.destroyed, isFalse);
+      expect(dialed, [ipv4, ipv6]);
+      expect(handshake, ['example.test', 'example.test']);
+      final lateSocket = _Socket();
+      slow.complete(lateSocket);
+      await Future<void>.delayed(Duration.zero);
+      expect(lateSocket.destroyed, isTrue);
+      final map = timing.toJson();
+      expect(map['ipFamily'], 'IPv6');
+      final dials = map['tcpDials']! as List<Map<String, Object?>>;
+      expect(dials.first['result'], 'superseded');
+      expect(dials.first['tlsMs'], isA<int>());
+      expect(dials.last['result'], 'selected');
+      expect(dials.last['startOffsetMs'] as int, greaterThanOrEqualTo(35));
+    },
+  );
+
+  test(
+    'one backup covers a stalled TCP socket without waiting for TLS',
+    () async {
+      final timing = HttpTiming();
+      final waiting = Completer<Socket>();
+      final winner = _Socket();
+      var count = 0;
+      final task = TimedConnection(
+        Uri.parse('https://example.test/'),
+        timing.beginOpen(),
+        lookup: (_, {required type}) async =>
+            type == InternetAddressType.IPv4 ? [ipv4] : [],
+        dial: (_, _) async {
+          if (++count == 1) {
+            return ConnectionTask.fromSocket(waiting.future, () {
+              waiting.completeError(const SocketException('stopped'));
+            });
+          }
+          return ConnectionTask.fromSocket(Future<Socket>.value(winner), () {});
+        },
+        secure: (socket, _) async => socket,
+        singleAddressBackup: true,
+        tcpDelay: const Duration(milliseconds: 10),
+        tlsDelay: const Duration(milliseconds: 30),
+      ).start();
+      expect(
+        await task.socket.timeout(const Duration(seconds: 2)),
+        same(winner),
+      );
+      expect(waiting.isCompleted, true);
+      expect(count, 2);
+      expect(
+        timing.connections.single.routeSelection!['singleAddressBackupPhase'],
+        'tcp',
+      );
+    },
+  );
+  test(
+    'a lone DNS answer permits one backup when read-only TLS stalls',
+    () async {
+      final timing = HttpTiming();
+      final routes = TransportRoutes();
+      final url = Uri.parse('https://example.test/photo');
+      final first = _Socket(), backup = _Socket();
+      final slow = Completer<Socket>();
+      var count = 0;
+      final task = TimedConnection(
+        url,
+        timing.beginOpen(),
+        routes: routes,
+        singleAddressBackup: true,
+        tlsDelay: const Duration(milliseconds: 20),
+        lookup: (_, {required type}) async =>
+            type == InternetAddressType.IPv4 ? [ipv4] : [],
+        dial: (address, port) async => ConnectionTask.fromSocket(
+          Future<Socket>.value(++count == 1 ? first : backup),
+          () {},
+        ),
+        secure: (socket, host) =>
+            socket == first ? slow.future : Future.value(socket),
+      ).start();
+      expect(await task.socket, same(backup));
+      expect(count, 2);
+      expect(first.destroyed, isTrue);
+      expect(routes.penalty(url.origin, timing.peerId!), 0);
+      slow.complete(_Socket());
+    },
+  );
+
+  test(
+    'fast TLS completes without extra dial even if both DNS answers are available',
+    () async {
+      final seen = <InternetAddress>[];
+      final task = TimedConnection(
+        Uri.parse('https://example.test/'),
+        HttpTiming().beginOpen(),
+        singleAddressBackup: true,
+        lookup: (host, {required type}) async =>
+            type == InternetAddressType.IPv4
+            ? [ipv4, InternetAddress('192.0.2.19')]
+            : [ipv6],
+        dial: (address, port) async {
+          seen.add(address);
+          return ConnectionTask.fromSocket(
+            Future<Socket>.value(_Socket()),
+            () {},
+          );
+        },
+        secure: (socket, _) async {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+          return socket;
+        },
+      ).start();
+      await task.socket;
+      expect(seen, [ipv4]);
+    },
+  );
+
+  test(
+    'failed peer is deferred on retry and a network switch clears the preference',
+    () async {
+      var now = DateTime.utc(2026);
+      final routes = TransportRoutes(now: () => now);
+      final seen = <InternetAddress>[];
+      Future<Socket> one() => TimedConnection(
+        uri,
+        HttpTiming().beginOpen(),
+        routes: routes,
+        lookup: (host, {required type}) async =>
+            type == InternetAddressType.IPv4
+            ? [ipv4, InternetAddress('192.0.2.10')]
+            : [],
+        dial: (address, port) async {
+          seen.add(address);
+          if (seen.length == 1) throw const SocketException('offline test');
+          return ConnectionTask.fromSocket(
+            Future<Socket>.value(_Socket()),
+            () {},
+          );
+        },
+      ).start().socket;
+      await one();
+      expect(seen, [ipv4, InternetAddress('192.0.2.10')]);
+      await one();
+      expect(seen.last, InternetAddress('192.0.2.10'));
+      now = now.add(const Duration(minutes: 6));
+      await one();
+      expect(seen.last, ipv4);
+      routes.report(uri.origin, 'test', 0, stallsMs: 2600);
+      expect(routes.penalty(uri.origin, 'test'), greaterThan(0));
+      routes.reset();
+      routes.report(uri.origin, 'test', 0, failed: true);
+      expect(routes.penalty(uri.origin, 'test'), 0);
+    },
+  );
+
+  test(
+    'historical ranking can wait for the faster family and exports only anonymous evidence',
+    () async {
+      final routes = TransportRoutes();
+      final origin = uri.origin;
+      routes.report(origin, peerAlias(ipv4), 0, tlsMs: 300, tcpMs: 250);
+      for (var i = 0; i < 2; i++) {
+        routes.report(origin, peerAlias(ipv6), 0, tlsMs: 70, tcpMs: 60);
+      }
+      Future<ConnectionTiming> race() async {
+        final hop = HttpTiming().beginOpen();
+        final task = TimedConnection(
+          uri,
+          hop,
+          routes: routes,
+          lookup: (_, {required type}) async =>
+              type == InternetAddressType.IPv4 ? [ipv4] : [ipv6],
+          dial: (address, _) async =>
+              ConnectionTask.fromSocket(Future<Socket>.value(_Socket()), () {}),
+        ).start();
+        await task.socket;
+        return hop;
+      }
+
+      final selected = await race();
+      expect(selected.peerId, peerAlias(ipv6));
+      expect(selected.routeSelection!['tcpDelayMs'], 100);
+      expect(selected.routeSelection!['reason'], 'bestHistoricalQuality');
+      expect(selected.routeSummary, contains('历史质量优先'));
+      routes.report(origin, peerAlias(ipv6), 0, failed: true);
+      routes.report(origin, peerAlias(ipv4), 0, tlsMs: 1200);
+      final fallback = await race();
+      expect(fallback.peerId, peerAlias(ipv4));
+      expect(fallback.routeSelection!['reason'], 'avoidDeferred');
+      expect(fallback.routeSelection!['deferredCandidates'], hasLength(1));
+      final json = jsonEncode(fallback.toJson());
+      expect(json, isNot(contains(ipv4.address)));
+      expect(json, isNot(contains(ipv6.address)));
+    },
+  );
+
+  test('handshake budget is shared by origin, not by other hosts', () async {
+    final routes = TransportRoutes();
+    final leases = [
+      for (var i = 0; i < 4; i++) await routes.acquire(uri.origin),
+    ];
+    var acquired = false;
+    final next = routes.acquire(uri.origin).then((release) {
+      acquired = true;
+      release();
+    });
+    final other = await routes.acquire('https://other.test');
+    expect(acquired, isFalse);
+    other();
+    leases.first();
+    await next;
+    expect(acquired, isTrue);
+    for (final release in leases.skip(1)) {
+      release();
+    }
+  });
   test(
     'A/AAAA supply the actual dial candidates and the losing task is cancelled',
     () async {

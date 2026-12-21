@@ -151,7 +151,9 @@ class _Network extends ConsumerState<DebugNetworkProbeTab> {
   Widget _buildProbeVerdict(BuildContext c, DiscuzProbeResult r) {
     final tokens = DejavuThemeTokens.of(c);
     final type = DejavuTypography.of(c);
-    final tone = _statusTone(r.statusCode, null);
+    final tone = r.pageGuardSummary == 'authRequired' && r.statusCode == 200
+        ? DebugTone.warn
+        : _statusTone(r.statusCode, null);
     final savedPct = r.decodedBytes > 0 && r.compressedBytes < r.decodedBytes
         ? ((1 - r.compressedBytes / r.decodedBytes) * 100).toStringAsFixed(0)
         : null;
@@ -243,7 +245,28 @@ class _Capture {
       image!.result == ImageResult.ready ||
       image!.result == ImageResult.failed;
 
+  Iterable<HttpTiming> get timings sync* {
+    if (forum?.timing case final t?) yield t;
+    for (final attempt in image?.attempts ?? const <ImageAttempt>[]) {
+      yield attempt.timing;
+    }
+  }
+
+  Iterable<ConnectionTiming> get hops => timings.expand((t) => t.connections);
+  Set<String> get ids => hops.map((h) => h.connectionId).nonNulls.toSet();
+  String? get protocolBadge {
+    final p = timings
+        .expand((t) => t.protocols)
+        .map((v) => v == '2' || v == '2.0' ? 'H2' : 'HTTP/$v')
+        .toSet();
+    return p.isEmpty ? null : p.join(' / ');
+  }
+
   bool matches(String filter) => switch (filter) {
+    'HTTP/2' => timings.any(
+      (t) => t.protocols.any((v) => v == '2' || v == '2.0'),
+    ),
+    'HTTP/1.1' => timings.any((t) => t.protocols.contains('1.1')),
     '论坛' => forum != null,
     '图片' => image != null,
     '缩略图' => image?.thumbnail == true,
@@ -269,6 +292,22 @@ class _HttpCaptureState extends State<_HttpCapture> {
   static const _filters = ['全部', '论坛', '图片', 'SWR', '异常', '探针'];
   static const _imageFilters = ['全部图片', '缩略图', '原图', '失败或重试', '耗时 ≥ 1 秒'];
   String filter = '全部';
+  String protocol = '全部协议';
+  String? connection;
+  void _focus(String? id) {
+    setState(() {
+      connection = id;
+      filter = '全部';
+      imageFilter = '全部图片';
+      protocol = '全部协议';
+      limit = 20;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || connection != id) return;
+      unawaited(Scrollable.ensureVisible(context));
+    });
+  }
+
   String imageFilter = '全部图片';
   int limit = 20;
   Timer? _tick;
@@ -333,10 +372,14 @@ class _HttpCaptureState extends State<_HttpCapture> {
       for (final t in widget.hub.http) _Capture.forum(t),
       for (final t in images) _Capture.image(t),
     ]..sort((a, b) => b.timestamp.compareTo(a.timestamp));
-    final selected = all.where((t) => t.matches(filter)).toList();
-    final filtered = filter == '图片'
+    final linked = connection == null
+        ? all
+        : all.where((t) => t.ids.contains(connection)).toList();
+    final selected = linked.where((t) => t.matches(filter)).toList();
+    final byKind = filter == '图片'
         ? selected.where((t) => t.matches(imageFilter)).toList()
         : selected;
+    final filtered = byKind.where((t) => t.matches(protocol)).toList();
     final photos = filtered.map((t) => t.image).nonNulls;
     final copyPhotos = filter == '图片' && photos.isNotEmpty;
     final samples = filtered
@@ -350,7 +393,17 @@ class _HttpCaptureState extends State<_HttpCapture> {
       icon: FLucideIcons.activity,
       tone: DebugTone.editorial,
       children: [
-        _filterRow(all, _filters, filter, (value) {
+        if (connection case final id?) ...[
+          group([
+            DebugBadge(
+              label: '同连接 $id · ${linked.length} 条',
+              tone: DebugTone.editorial,
+            ),
+            action('清除连接筛选', () => _focus(null)),
+          ]),
+          const SizedBox(height: 6),
+        ],
+        _filterRow(linked, _filters, filter, (value) {
           filter = value;
           imageFilter = '全部图片';
         }),
@@ -363,6 +416,13 @@ class _HttpCaptureState extends State<_HttpCapture> {
             (value) => imageFilter = value,
           ),
         ],
+        const SizedBox(height: 6),
+        _filterRow(
+          byKind,
+          const ['全部协议', 'HTTP/2', 'HTTP/1.1'],
+          protocol,
+          (value) => protocol = value,
+        ),
         if (samples.isNotEmpty) ...[
           const SizedBox(height: 10),
           DebugLatencyWaterfallChart(
@@ -382,7 +442,11 @@ class _HttpCaptureState extends State<_HttpCapture> {
           )
         else ...[
           for (final t in filtered.take(limit))
-            _HttpTraceTile(key: ObjectKey(t.forum ?? t.image), trace: t),
+            _HttpTraceTile(
+              key: ValueKey((connection, t.forum ?? t.image)),
+              trace: t,
+              onConnection: _focus,
+            ),
           if (filtered.length > limit || copyPhotos) ...[
             const SizedBox(height: 10),
             group([
@@ -403,7 +467,12 @@ class _HttpCaptureState extends State<_HttpCapture> {
 }
 
 class _HttpTraceTile extends StatefulWidget {
-  const _HttpTraceTile({required this.trace, super.key});
+  const _HttpTraceTile({
+    required this.trace,
+    required this.onConnection,
+    super.key,
+  });
+  final ValueChanged<String> onConnection;
 
   final _Capture trace;
 
@@ -424,6 +493,7 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
     final status = t?.statusCode ?? image?.status;
     final tone = switch (status) {
       _ when row.sample.isError => DebugTone.danger,
+      _ when t?.pageGuardSummary == 'authRequired' => DebugTone.warn,
       _ when image?.result == ImageResult.cancelled => DebugTone.neutral,
       null => DebugTone.neutral,
       >= 300 => DebugTone.warn,
@@ -450,9 +520,15 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
       key: ObjectKey(t ?? image),
       accentTone: tone,
       leading: DebugBadge(
-        label: status == null
-            ? image!.outcome
-            : '${t?.method ?? 'GET'} $status',
+        label: switch (status) {
+          null => image?.outcome ?? '无响应',
+          0 => switch (t?.timing?.errorType) {
+            'connectionTimeout' || 'receiveTimeout' || 'sendTimeout' => '超时',
+            'cancel' => '已取消',
+            _ => '无响应',
+          },
+          _ => '${t?.method ?? 'GET'} $status',
+        },
         tone: tone,
         pill: false,
       ),
@@ -468,6 +544,8 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
               color: tokens.inkPrimary,
             ),
           ),
+          if (row.protocolBadge case final protocol?)
+            DebugBadge(label: protocol, tone: DebugTone.neutral),
           if (image != null) ...[
             DebugBadge(label: image.kind, tone: DebugTone.editorial),
             if (status != null &&
@@ -490,6 +568,7 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
       subtitle: Text(
         [
           ?(image?.currentAttempt?.timing ?? t?.timing)?.cdnPop,
+          ?row.hops.lastOrNull?.streamLabel,
           if (subtitle.isNotEmpty) subtitle,
           formatDebugClockMs(row.timestamp),
         ].join(' · '),
@@ -595,6 +674,14 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
         if ((t?.errorMessage ?? image?.failure) case final error?) ...[
           const SizedBox(height: 8),
           DebugNoticeStrip(message: error, tone: DebugTone.danger),
+        ] else if (t?.isDebugProbe == true &&
+            t?.statusCode == 200 &&
+            t?.pageGuardSummary == 'authRequired') ...[
+          const SizedBox(height: 8),
+          const DebugNoticeStrip(
+            message: '未识别登录状态，请登录后再检查页面内容。',
+            tone: DebugTone.warn,
+          ),
         ],
         if (image?.retryReason case final reason?) ...[
           const SizedBox(height: 8),
@@ -627,6 +714,29 @@ class _HttpTraceTileState extends State<_HttpTraceTile> {
           ],
         ),
         const SizedBox(height: 8),
+        if (detailTab == 'headers' && row.hops.isNotEmpty) ...[
+          DebugKvLedger(
+            entries: [
+              for (final hop in row.hops) ...[
+                if (hop.healthSummary case final health?)
+                  (
+                    label: hop.negotiated == '2' ? 'HTTP/2' : '握手',
+                    value: health,
+                    tone: null,
+                  ),
+                if (hop.routeSummary case final quality?)
+                  (label: '选路', value: quality, tone: null),
+              ],
+            ],
+          ),
+          if (row.ids.isNotEmpty) ...[
+            group([
+              for (final id in row.ids)
+                action('查看同连接请求 $id', () => widget.onConnection(id)),
+            ]),
+            const SizedBox(height: 6),
+          ],
+        ],
         if (detailTab == 'headers' && image != null)
           DebugKvLedger(
             entries: [

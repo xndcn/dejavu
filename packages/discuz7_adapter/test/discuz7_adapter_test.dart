@@ -563,6 +563,54 @@ void main() {
     }
 
     test(
+      'a logged-out probe keeps the HTTP result without parsing a login form as a thread',
+      () async {
+        final adapter = makeAdapter(
+          (options) async => ResponseBody.fromString(
+            '<div id="umenu"><a href="logging.php?action=login">Login</a></div>'
+            '<form action="logging.php?action=login"></form>',
+            200,
+          ),
+        );
+        addTearDown(adapter.close);
+        for (final path in [
+          'viewthread.php?tid=1',
+          'forumdisplay.php?fid=2',
+          'space.php?uid=1',
+        ]) {
+          final result = await adapter.debugProbe(path);
+          expect(result.statusCode, 200);
+          expect(result.pageGuardSummary, 'authRequired');
+          expect(result.summary, contains('登录'));
+          expect(result.postCount, isNull);
+          expect(result.threadCount, isNull);
+          expect(sink.events.last.errorMessage, isNull);
+        }
+      },
+    );
+
+    test('a probe never populates the business formhash cache', () async {
+      final requests = <String>[];
+      final adapter = makeAdapter((options) async {
+        requests.add(options.method);
+        if (requests.length == 1) {
+          return ResponseBody.fromString(
+            '<input name="formhash" value="1234abcd">',
+            200,
+          );
+        }
+        return ResponseBody.fromString('rate limited', 429);
+      });
+      addTearDown(adapter.close);
+      await adapter.debugProbe('search.php');
+      await expectLater(
+        adapter.searchThreads(const ForumSearchQuery(keyword: 'read')),
+        throwsA(isA<RateLimitedException>()),
+      );
+      expect(requests, ['GET', 'GET']);
+    });
+
+    test(
       'forum failures retain safe timeout details without a second request',
       () async {
         var calls = 0;

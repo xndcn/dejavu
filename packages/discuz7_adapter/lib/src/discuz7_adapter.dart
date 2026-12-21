@@ -1516,7 +1516,9 @@ class Discuz7Adapter
         _latest = current;
         _hints.add(current);
       }
-      if (parsed.formhash != null && parsed.formhash!.isNotEmpty) {
+      if (!response.probe &&
+          parsed.formhash != null &&
+          parsed.formhash!.isNotEmpty) {
         _cachedFormhash = parsed.formhash;
       }
       _report(
@@ -1582,7 +1584,15 @@ class Discuz7Adapter
       final q = uri.queryParameters;
       final endpoint = uri.pathSegments.lastOrNull;
       var summary = 'HTML · ${doc.querySelector('title')?.text ?? ''}';
-      if (endpoint == 'viewthread.php') {
+      if (guard == 'authRequired' &&
+          status == 200 &&
+          const {
+            'viewthread.php',
+            'forumdisplay.php',
+            'space.php',
+          }.contains(endpoint)) {
+        summary = '未识别登录状态，已跳过页面内容解析';
+      } else if (endpoint == 'viewthread.php') {
         final page = DiscuzThreadPageParser.parse(
           doc,
           threadId: q['tid'] ?? '',
@@ -1703,11 +1713,17 @@ class Discuz7Adapter
     );
     final abort = CancelToken();
     final detach = cancellation?.addListener(abort.cancel);
-    final timing = raw.timing =
-        !_privateUri(raw.uri) && captureDiagnostics(networkObserver)
+    final track = !_privateUri(raw.uri) && captureDiagnostics(networkObserver);
+    // Feed the same aggregate quality measurements with recording disabled.
+    final timing = track
         ? (HttpTiming(network: networkType?.call() ?? HttpNetwork.unknown)
             ..configure(_dio.options))
+        : method == 'GET' &&
+              !_privateUri(raw.uri) &&
+              _dio.httpClientAdapter is TimedHttpAdapter
+        ? HttpTiming()
         : null;
+    if (track) raw.timing = timing;
     try {
       final response = await TimedHttpAdapter.observe(
         timing,

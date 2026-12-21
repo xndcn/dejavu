@@ -4,6 +4,7 @@ library;
 export 'src/network_observer.dart';
 export 'src/http_timing.dart';
 export 'src/timed_http_adapter.dart';
+export 'src/transport_routes.dart';
 export 'src/content_hash.dart';
 export 'src/content_parser.dart';
 export 'src/dates.dart';

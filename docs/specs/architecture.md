@@ -11,12 +11,13 @@
 | 开源许可 | [MIT License](../../LICENSE) | 项目代码采用 MIT，随附字体和第三方组件遵循各自许可证。 |
 | Workspace 根配置 | [`pubspec.yaml`](../../pubspec.yaml)、[`analysis_options.yaml`](../../analysis_options.yaml) | 统一 Dart 3.10+ Workspace 与严格 Lint |
 | 质量门禁脚本 | [`tool/check.sh`](../../tool/check.sh)、[`tool/check_coverage.dart`](../../tool/check_coverage.dart) | 格式、分析、脱敏校验、全包单测与 80% 覆盖率门槛 |
+| [离线弱网回放](forum.md#离线弱网回放) | [应用场景](../../apps/dejavu/test/weak_network_replay_test.dart)、[内存 CDN](../../packages/discuz7_adapter/test/support/replay_cdn.dart)、[HTTP/2 套接字](../../packages/discuz7_adapter/test/support/memory_h2_socket.dart) | 仅测试代码引入模拟环境，使用合成数据与独立临时目录，不访问外网。随应用测试运行，支持按场景输出 JSON。 |
 | VFS 回归基准 | [Benchmark CLI](../../tool/bench_vfs_agent.dart)、[题库](../../packages/ai_core/lib/src/vfs/vfs_benchmark.dart) | 独立内存数据库与基准专用合成数据，仅由基准命令加载。[离线验证与模型模式](agent-vfs.md#63-独立的-vfs-benchmark) |
 | 真实论坛快照与离线回放 | [显式采集](../../apps/dejavu/tool/capture_forum.dart)、[离线回放](../../tool/replay_forum.dart)、[工具侧组合根](../../apps/dejavu/tool/simulated_forum/simulated_forum.dart)、[App 开发依赖](../../apps/dejavu/pubspec.yaml) | cookie_jar 仅供采集工具读取现有会话，sqlite3 提供独立时钟。私有快照存于仓库外并忽略 `*.snapshot.json.gz`。[随仓库数据](../../tool/fixtures/README.md)由[离线导出程序](../../tool/scrub_forum.py)制作，使用开发依赖 crypto 校验 SHA-256。详见[快照契约](agent-vfs.md#6-真实论坛快照与离线回放) |
 | Android 发布打包与符号反混淆 | [`tool/build_android_release.sh`](../../tool/build_android_release.sh)、[`tool/symbolize_report.sh`](../../tool/symbolize_report.sh)、[`build_info.dart`](../../apps/dejavu/lib/core/build_info.dart)、[`apps/dejavu/android/app/build.gradle.kts`](../../apps/dejavu/android/app/build.gradle.kts)、[`proguard-rules.pro`](../../apps/dejavu/android/app/proguard-rules.pro) | 按 ABI 拆分发布 APK（默认 `arm64-v8a` / `armeabi-v7a`）、注入构建指纹（`DEJAVU_APP_VERSION`/`DEJAVU_GIT_SHA`/`DEJAVU_BUILD_TIME`）、Dart 混淆与按 `symbols/v<ver>-<sha>/` 归档符号、一键 `symbolize_report.sh` 反混淆、R8 代码/资源裁剪及 `zh`/`en` 资源限定 |
 | Fixture 脱敏校验 | [`tool/scrub_fixture.dart`](../../tool/scrub_fixture.dart)、[`packages/discuz7_adapter/test/fixtures/`](../../packages/discuz7_adapter/test/fixtures/README.md) | 逐项核验已登记的 GBK 脱敏样本、禁止文件及[论坛快照摘要](../../tool/forum_fixture.dart)，拒绝未审核的压缩包 |
 | `forum_core` | [`packages/forum_core/lib/forum_core.dart`](../../packages/forum_core/lib/forum_core.dart) | 纯 Dart，零外部依赖 |
-| `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core` |
+| `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core`，以纯 Dart `http2` 实现双端共用的[只读多路复用](forum.md#http-连接计时) |
 | `ai_core` | [`packages/ai_core/lib/ai_core.dart`](../../packages/ai_core/lib/ai_core.dart) | 依赖 `forum_core`（不依赖 Drift 或 Flutter） |
 | `forum_store` | [`packages/forum_store/lib/forum_store.dart`](../../packages/forum_store/lib/forum_store.dart) | 依赖 `forum_core`、`ai_core`、`drift` |
 | `dejavu_ui` | [`packages/dejavu_ui/lib/dejavu_ui.dart`](../../packages/dejavu_ui/lib/dejavu_ui.dart) | 依赖 `flutter`、`forui`、`flutter_animate` |
@@ -32,7 +33,7 @@ YouTube 播放由应用层 [YouTubeVideoSession](../../apps/dejavu/lib/features/
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。
 - 仓库 [`.gitignore`](../../.gitignore) 严格忽略签名密钥、口令文件、age 私钥、Dart 符号、 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。
 
-调试传输层和存储检查器继续使用纯 Dart。论坛与应用配图复用 [discuz7_adapter 的连接计时](forum.md#http-连接计时)，独立管理 Dio 和凭据，连接统计仅在内存聚合。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
+调试传输层和存储检查器继续使用纯 Dart。论坛与应用配图复用 [discuz7_adapter 的连接计时](forum.md#http-连接计时)，独立管理 Dio 和凭据，连接统计仅在内存聚合。系统默认网络变更由应用层监听，Android 通过原生回调，Linux 通过已有纯 Dart dbus 包订阅 NetworkManager 信号，适配器不依赖平台插件。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
 
 
 AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_avif.dart) 和 [AiImageLoaderBridge](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 共享首帧解码实现。[工作区配置](../../pubspec.yaml)选择 libavif/dav1d 的仅解码原生资产。纯 Dart 领域包继续仅处理图片 IR。

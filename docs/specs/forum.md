@@ -57,7 +57,7 @@
 
 ## 网络调试观测
 
-[DiscuzNetworkObserver 与 Cookie 元数据](../../packages/discuz7_adapter/lib/src/network_observer.dart) 接收每次请求的独立计时、线长、解压后字节、DOM 登录判定与限长预览。登录报文正文完全屏蔽，Cookie 头仅保留名称。生产解析和调试探针共用 GBK/DOM Isolate。[debugProbe 与 inspectCookies](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 支持同源 GET、列表/楼层/成员解析和只读 Cookie 体检。探针禁止自动跟随重定向，忽略响应 Cookie，避免写入会话或业务库。[协议与脱敏测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
+[DiscuzNetworkObserver 与 Cookie 元数据](../../packages/discuz7_adapter/lib/src/network_observer.dart) 接收每次请求的独立计时、线长、解压后字节、DOM 登录判定与限长预览。登录报文正文完全屏蔽，Cookie 头仅保留名称。生产解析和调试探针共用 GBK/DOM Isolate。[debugProbe 与 inspectCookies](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 支持同源 GET、列表/楼层/成员解析和只读 Cookie 体检。探针禁止自动跟随重定向，忽略响应 Cookie、收件箱提示和表单 formhash，避免写入会话或业务库。版块、帖子与成员页返回 HTTP 200 且 PageGuard 未识别登录状态时，保留传输结果与 authRequired 标记，跳过业务解析并在抓包中提示登录。[协议与脱敏测试](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
 
 [站点配置](../../packages/forum_core/lib/src/site_boards.dart)以 `defaultVisibleRootIds` 声明初始订阅，4D4Y 仅选 Discovery（2），其他未设默认值的站点显示全部根版。目录、交易扩展绑定与允许的 AI 取材 ID 保持独立。[目录回归](../../packages/forum_core/test/forum_core_test.dart) · [订阅与扩展回归](../../apps/dejavu/test/board_decoupling_test.dart)
 
@@ -134,13 +134,70 @@
 
 ## HTTP 连接计时
 
-[TimedHttpAdapter](../../packages/discuz7_adapter/lib/src/timed_http_adapter.dart) 沿用 Dio 的 IO 适配器与 SDK 连接池。按请求隔离计时，论坛与图片各自创建客户端，保持原 Cookie、压缩、超时、重试与私信排除规则。[论坛适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 仅在允许录制时为可跟踪的请求采集 [HttpTiming](../../packages/discuz7_adapter/lib/src/http_timing.dart)。`DiscuzHttpTrace.toJson` 的 `transport` 不包含地址、端口、证书、异常原文或报文。HTTP 业务状态、PageGuard 和解析耗时仍看顶层字段。传输完成并不保证业务成功。
+[TimedHttpAdapter](../../packages/discuz7_adapter/lib/src/timed_http_adapter.dart) 在 Dio 下按请求选择 HTTP/2 或 SDK 的 HTTP/1.1 连接池。按请求隔离计时，论坛与图片各自创建客户端，保持原 Cookie、压缩、超时、重试与私信排除规则。[论坛适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 关闭录制时仍为非私密 GET 计算短期选路反馈，仅在允许录制时为可跟踪请求保留 [HttpTiming](../../packages/discuz7_adapter/lib/src/http_timing.dart)。`DiscuzHttpTrace.toJson` 的 `transport` 不包含地址、端口、证书、异常原文或报文。HTTP 业务状态、PageGuard 和解析耗时仍看顶层字段。传输完成并不保证业务成功。
 
-[TimedConnection](../../packages/discuz7_adapter/lib/src/timed_connection.dart) 仅对录制中的新直连分段，使用实际连接的解析结果。按当前 SDK 的节奏错开发起 IPv4 和 IPv6 查询（10 ms），按到达顺序尝试地址，遇失败、查找结束或等待 250 ms（回环 25 ms）推进后续地址，首个连接成功后取消其他尝试。HTTPS 以原始主机名完成 TLS 握手和系统证书验证。代理由 SDK 处理隧道，不向本机 DNS 另查目标。
+[TimedConnection](../../packages/discuz7_adapter/lib/src/timed_connection.dart) 对直连错开 10 ms 查询 A 与 AAAA。质量相近时优先交替地址族。已知首地址受罚或可能有更优候选时，最多再等 25 ms 接收另一地址族解析结果。只拨本轮 DNS 返回的地址。TCP 与 TLS 的备选等待默认分别为 250 和 650 ms，失败立即推进。两次成功握手后按地址的 TCP 均值 × 1.5（100–400 ms）、TLS 均值 × 1.6（350–1000 ms）调整。只读 ALPN 请求仅有一个解析地址时，TCP 或 TLS 单阶段停顿达到 TLS 备选等待的两倍（默认 1300 ms），允许一次同地址备用连接。两个阶段共用一次额度，`routeSelection.singleAddressBackupPhase` 记录触发阶段，不因同地址竞速落败降权。每次连接最多同时两个候选，同源跨客户端最多四个握手。HTTPS 按原始主机名完成系统证书验证后才胜出，取消其他候选，竞速不重复发送业务请求。代理仍经 SDK 隧道，不另查目标 DNS。
 
-- `dnsMs` 计至首个可用地址，`tcpMs` 从首次拨号计至胜出，可能与后续解析重叠，`tlsMs` 为直连 TLS 到请求可用的时间。失败中止时保留已耗时间和 `connectionPhase`。`tcpAttempts` 分地址族计数，`ipFamily` 仅报告已选连接的 IPv4 或 IPv6。
-- 从连接池取得连接时 `connectionReused` 为 true，不生成 DNS、TCP、TLS 耗时。数字地址跳过 DNS，代理、自定义传输层按可观测范围提供字段。显式多跳开连接的明细按顺序保存在 `connections`，SDK 内部自动跟随的跳转计入等待响应。
+[TransportRoutes](../../packages/discuz7_adapter/lib/src/transport_routes.dart) 按来源与匿名地址在内存保留最多 128 条记录，另保留最多 32 条同源机房统计，5 分钟未更新即过期。网络类型或系统默认连接变化后清空记录并切换连接池，忽略旧网络迟到的反馈。[质量记忆与恢复回归](../../packages/discuz7_adapter/test/transport_routes_test.dart)
+
+- 连续独立失败依次降权 15、30、60、120、300 秒，满 300 秒封顶。同一握手超时的相同地址只记一次。慢握手落败降权 30 秒，连接累计长停顿达 2 秒降权 45 秒。可回退到受罚地址。完整非空的 2xx 传输无长停顿且响应头等待小于 1500 ms 时清除连续失败与降权，保留衰减历史。单纯 TLS 成功不解除惩罚。
+- 历史观测使用指数加权平均，新样本占 30%。失败率、TLS 耗时、停顿比例、响应头等待、有效吞吐量分别占 35%、20%、20%、15%、10%，空闲时评分以 90 秒半衰期回归中性值。吞吐量仅采用至少 64 KiB 且正文耗时至少 200 ms 的完整样本。机房有至少 3 个样本时，按匿名地址上次观测的机房以 10% 权重辅助评分。TLS 失败不推断所属机房，机房代码不能用于固定路由。
+
+[MultiplexPool](../../packages/discuz7_adapter/lib/src/multiplex_pool.dart) 只为直连 HTTPS 默认端口、无请求体的持久 GET 协商 ALPN，覆盖 `img数字.4d4y.com` 的逐跳图片请求和 `www.4d4y.com/forum/` 下的 `viewthread.php`、`forumdisplay.php`。每源共享一次握手和一条可用 HTTP/2 连接，独立取消流。对端单流重置、其他流仍有进展时的孤立超时不淘汰健康连接。整条连接失败或持续停顿时停止接新请求，同一连接的故障只计一次，其他在途流可完成。未协商到 h2 时将已验证的连接交给 SDK，5 分钟内优先 HTTP/1.1。代理、自定义 HttpOverrides、写操作、私信与其余请求沿用 SDK。论坛首跳自动重定向限定同源 HTTPS 后交给 SDK，图片仍由调用方逐跳校验。[内存帧、取消与回退回归](../../packages/discuz7_adapter/test/multiplex_pool_test.dart)
+
+- `dnsMs` 计至首次取得拨号名额，含短暂选路与排队。成功时 `tcpMs`、`tlsMs` 为胜出候选各阶段耗时，`tcpDials` 另列各候选分段，墙钟总耗时见 `connectionOpenMs`。失败中止时保留已耗时间和 `connectionPhase`。`tcpAttempts` 分地址族计数，`ipFamily` 仅报告已选连接的 IPv4 或 IPv6。
+- 等待同一握手时标记 `joinedHandshake`，共享失败保留握手中止阶段且不重复统计拨号次数，从连接池取得已建立的连接时 `connectionReused` 为 true，不生成 DNS、TCP、TLS 耗时。数字地址跳过 DNS，代理、自定义传输层按可观测范围提供字段。显式多跳开连接的明细按顺序保存在 `connections`，SDK 内部自动跟随的跳转计入等待响应。
 - [连接失败、双栈回退、取消和复用回归](../../packages/discuz7_adapter/test/http_timing_test.dart) · [论坛抓包与探针](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart) · [私信排除](../../packages/discuz7_adapter/test/inbox_test.dart)
+
+### HTTP/2 连接健康与诊断
+
+- 活跃连接有 3 秒无进展且没有本地暂停时，最多预建一条同源备用连接，不发送额外业务请求。若仅剩一条流停顿且在它最后一次进展后有同连接的其他流正常完成，优先保留原连接，不做额外握手。当多条流同时停顿时，较早完成的单条流不能证明连接仍健康。确认原连接异常后让后续请求使用备用连接。原连接恢复并空闲、网络切换或关闭时回收未用的备用连接。连接失败不改变业务层重试预算。
+- 每跳 `routeSelection` 表示拨号决策时的匿名地址、候选数、选择原因、历史质量、竞速等待和至多 8 条降权候选。复用连接时注明复用。HTTP/1.1 回退以 `fallbackReason` 区分 ALPN 协商结果与短期记忆。
+- `http2.connectionId` 为进程内关联号，从握手期开始共享。只有实际协商到 h2 才作为 HTTP/2 筛选依据。发出请求后附协议流 ID、连接年龄、空闲时长、并发峰值、数据消息数、END_STREAM、同连接其他流的进展及终止原因。未协商成功的握手显示中止阶段和失败或取消结果。单流重置码来自库回调，`suspectedConnection` 属于客户端观测推断。原始帧、明文地址和网络标识不导出。[内存 HTTP/2 帧回归](../../packages/discuz7_adapter/test/multiplex_pool_test.dart)
+
+- 对声明 Content-Length 的 HTTP/2 GET 响应，正文长度不足、超长或长度声明无效都以单流失败结束，标出 `lengthMismatch`，禁止把残缺页面交给论坛解析器。304 的长度可表示原资源大小。图片短收仍由既有重试预算和验证器决定是否续传。底层库可能省略空 DATA 消息，`streamCompleted` 记录流是否正常完成。正常关闭但未直接观测到结束标志时省略 `endStreamReceived`，避免将成功请求误判为断流。
+
+### 离线弱网回放
+
+[弱网回放测试](../../apps/dejavu/test/weak_network_replay_test.dart)用合成 PNG 和脚本化的网络事件复现缩略图加载故障。八个场景在同一个 Flutter 测试中并行运行，各自使用独立的连接池、选路记录、抓包日志和临时目录。测试无需账号、设备或网络，也不会修改系统网络设置。
+
+#### 运行与读数
+
+工作区依赖就绪后，从仓库根目录运行以下命令。日常 `./tool/check.sh` 已包含全部断言，单独复跑时可打开报告。
+
+```bash
+(
+  cd apps/dejavu
+  flutter test --no-pub --dart-define=DEJAVU_REPLAY_REPORT=true \
+    -r expanded test/weak_network_replay_test.dart
+)
+```
+
+每个场景输出一行带 `REPLAY ` 标记的 JSON，按 `case` 区分，输出顺序随完成时间变化。报告开关只控制标准输出，验收以测试退出状态为准。
+
+- `elapsedMs` 从图片缓存就绪后发起整批加载开始，计至所有任务结束。`ready` 是成功图片数。`dialsMs` 和 `getStartsMs` 分别记录各次拨号和模拟服务端收到 GET 的相对时刻。握手竞速和预建备用连接本身不发送图片 GET。
+- `gets` 包含所有实际发出的 GET，`rangeGets` 是其中携带 Range 的次数，包含服务端忽略 Range 的请求。`receivedBytes` 累加所有图片、所有尝试收到的正文，不含 HTTP 头和握手开销。逐图证据见 `images[].attempts[]`，可对照[连接健康与诊断](#http2-连接健康与诊断)和[配图重试对照](app-shell.md#开发者观测与-hud)。
+
+#### 场景与验收
+
+| `case` | 故障条件 | GET 总数 / 其中 Range | 预期行为 |
+|---|---|---:|---|
+| `tls` | 首地址 TCP 成功后 TLS 停住，另有快速地址 | 4 / 0 | 两次拨号，四张图共享胜出的连接，均一次下载成功 |
+| `lateAlternate` | 首轮只能解析到握手停滞的地址，重试才出现第二地址 | 4 / 0 | 首轮未收到正文，不推断协议或机房。重试避开降权地址，四张图全部成功 |
+| `resume` | 86,897 B 图片在 80,622 B 处停传，服务端返回 206 | 2 / 1 | 核验强 ETag 和区间，仅补齐 6,275 B，累计接收 86,897 B |
+| `ignored` | 同一断点，服务端忽略 Range 并返回 200 | 2 / 1 | 截断重写，累计接收 167,519 B |
+| `isolated` | 一条流停顿后，同连接另外三张图正常完成 | 5 / 1 | 只拨号一次，原连接上仅续传失败的图片 |
+| `mixed` | 一张完成，其余三条流同时停顿 | 7 / 3 | 三张均切换到预建的备用连接续传，已完成的图片不重下 |
+| `shared` | 四条流同时停顿 | 8 / 4 | 四张图在同一条备用连接上续传 |
+| `exhausted` | 首次中断后，续传再收 128 B 又停住 | 2 / 1 | 重试预算耗尽，安全失败，无第三次请求、缓存成品或残留临时文件 |
+
+所有成功场景逐字节比较缓存成品与原始合成 PNG。所有场景结束时检查 `.part` 已清理。断流由服务端保持流打开、停止发数据触发，保留 10 秒连接超时、6 秒缩略图接收超时、3 秒备用握手等待和一次重试预算。
+
+#### 模拟边界
+
+[ReplayCdn](../../packages/discuz7_adapter/test/support/replay_cdn.dart) 只接受 `cdn.invalid` 的无请求体 GET，向 [TimedConnection](../../packages/discuz7_adapter/lib/src/timed_connection.dart) 注入保留地址、拨号及 TLS 完成时机。[MemoryH2Socket](../../packages/discuz7_adapter/test/support/memory_h2_socket.dart) 在进程内连接 HTTP/2 客户端与服务端。实际执行选路、连接竞速、HTTP/2 帧处理、Dio 接收计时、[图片队列与落盘](../../apps/dejavu/lib/core/forum_image_store.dart)、[续传验证](../../apps/dejavu/lib/core/image_resume.dart)和首帧解码。
+
+机房代码和网络类型均为测试输入。该环境不复现真实 DNS、无线丢包、TCP 拥塞控制、TLS 加密与证书验证或 CDN 调度。批次耗时受运行机器影响，只作观察，门禁不以毫秒数或实网提速比例判定通过。
 
 ### HTTP 抓包的重试与停顿证据
 

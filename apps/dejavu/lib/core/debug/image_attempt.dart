@@ -55,11 +55,12 @@ final class ImageAttempt {
   int? _bodyStart;
   final timing = HttpTiming();
   int? status, expectedBytes;
-  int writtenBytes = 0;
+  int writtenBytes = 0, resumedFromBytes = 0;
   int get bytes => timing.receivedBytes;
-  int? get remainingBytes => expectedBytes == null || expectedBytes! < bytes
+  int? get remainingBytes =>
+      expectedBytes == null || expectedBytes! < bytes + resumedFromBytes
       ? null
-      : expectedBytes! - bytes;
+      : expectedBytes! - bytes - resumedFromBytes;
   int get elapsedMs => timing.elapsedMs;
 
   void response(int? code) {
@@ -127,6 +128,7 @@ final class ImageAttempt {
       if (_errorType case final error?)
         error == 'timeout' || error.endsWith('Timeout') ? '$label超时' : label,
       if (status != null) 'HTTP $status',
+      if (resumedFromBytes > 0) '从 $resumedFromBytes B 续传',
       ?timing.cdnSummary,
       if (timing.summary.isNotEmpty) timing.summary,
       if (timing.bodyMs case final duration?) '接收与写盘 $duration ms',
@@ -156,6 +158,7 @@ final class ImageAttempt {
       ...timing.bodyJson(),
       'fileIoMs': fileIo.elapsedMilliseconds,
       'writtenBytes': writtenBytes,
+      if (resumedFromBytes > 0) 'resumedFromBytes': resumedFromBytes,
       'remainingBytes': ?remainingBytes,
     } else
       'receivedBytes': 0,

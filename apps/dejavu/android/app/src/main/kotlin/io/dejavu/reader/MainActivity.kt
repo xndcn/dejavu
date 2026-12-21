@@ -5,6 +5,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var defaultNetwork: DefaultNetworkChannel? = null
     private var appUpdate: AppUpdateChannel? = null
     private var attachments: AttachmentChannel? = null
     private var externalAiHandoff: ExternalAiHandoffChannel? = null
@@ -14,6 +15,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         registerImageAlbumChannel(applicationContext, messenger)
+        defaultNetwork = DefaultNetworkChannel(applicationContext, messenger)
         appUpdate = AppUpdateChannel(this, messenger)
         attachments = AttachmentChannel(this, messenger)
         externalAiHandoff = ExternalAiHandoffChannel(this, messenger)
@@ -47,6 +49,8 @@ class MainActivity : FlutterActivity() {
         aiBackground = null
         externalAiHandoff?.dispose()
         externalAiHandoff = null
+        defaultNetwork?.dispose()
+        defaultNetwork = null
         appUpdate?.dispose()
         appUpdate = null
         attachments?.dispose()
