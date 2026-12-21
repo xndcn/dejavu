@@ -28,7 +28,7 @@
 
 ## 启动恢复的所有权
 
-[根组件](../../apps/dejavu/lib/core/app.dart) 在登录路由把恢复交给 [LoginPage](../../apps/dejavu/lib/features/auth/login_page.dart)，直接进入工作台且缺身份时才自行启动。没有待迁移的旧兴趣时跳过阅读记忆查询。[CurrentSessionController](../../apps/dejavu/lib/core/providers.dart) 在登录页销毁后仍处理本次恢复，和[设置页](../../apps/dejavu/lib/features/settings/settings_page.dart)共享在途结果，只写变更的身份字段。过期、退出或新登录使旧恢复失效。离线仍可进入可见版块的缓存。[回归](../../apps/dejavu/test/login_page_test.dart)
+[根组件](../../apps/dejavu/lib/core/app.dart) 在登录路由把恢复交给 [LoginPage](../../apps/dejavu/lib/features/auth/login_page.dart)，直接进入工作台且缺身份时才自行启动。没有待迁移的旧兴趣时跳过阅读记忆查询。[CurrentSessionController](../../apps/dejavu/lib/core/providers.dart) 在登录页销毁后仍处理本次恢复，和[设置页](../../apps/dejavu/lib/features/settings/settings_page.dart)共享在途结果，只写变更的身份字段。过期、退出或新登录使旧恢复失效。离线仍可进入可见版块的缓存。登录页与列表页共同使用 [ForumEntry](../../packages/forum_store/lib/src/forum_repository.dart) 的缓存判定，读盘失败不阻断远端首屏。[回归](../../apps/dejavu/test/login_page_test.dart)
 
 ## 应用标识与品牌
 

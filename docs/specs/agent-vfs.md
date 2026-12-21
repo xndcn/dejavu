@@ -245,7 +245,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 | AI 搜索 | 4 张 | 6 次 | auto 或 high，先查 v_image_readings |
 | 今日追平 Stage 2 | 4 张 | 6 次 | auto 或 high |
 
-[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合和规范化问题合并重复调用，先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
+[DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 按图键集合、规范化问题和实际清晰度合并重复调用。高清结果可供普通请求复用，普通结果不能替代显式高清复查。[同题升级与记账回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)覆盖两档调用和命中额度上限后的复用。工具先验证所有图号，按批次委托一次。在途请求共享同一 Future，仅成功返回才计次、重置连续失败计数并保留缓存。失败、跳过或抛错立即移除缓存，允许同参重试；连续加载/视觉失败达上限（默认 `maxFailedImageCalls = 3`，不计参数错误和用户跳过）后熔断本会话剩余未缓存读图，避免离线或图床失效时反复空转，已缓存的成功读图仍可直接复用。返回带反注入前缀的限长文本。[AiCitationCollector](../../packages/ai_core/lib/src/citations.dart) 以 I 序号关联图片键、图序和楼层。[步骤轨](../../packages/ai_core/lib/src/step_ledger.dart) 保存 `img:键|图号|长边像素`，按图键去重统计。跳过只取消视觉子请求，整轮取消会同时断开子请求。
 
 [查验配图](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 在部分取图失败时返回 `partial: true`，步骤显示成功张数、请求张数及失败图号与原因。成功图按实际长边记录，缺图不生成新图证。该批计入读图次数但不保留完成缓存，允许同参重试。全部取图失败时不调用视觉模型，仍按连续失败规则处理。[部分失败、重试与熔断回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart)
 

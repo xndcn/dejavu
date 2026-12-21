@@ -147,6 +147,7 @@ class _EntryAdapter extends _GatedAdapter implements EntryForumAdapter {
 
 class _Reads extends QueryInterceptor {
   final statements = <String>[];
+  bool failNextSnapshot = false;
 
   @override
   Future<List<Map<String, Object?>>> runSelect(
@@ -155,6 +156,10 @@ class _Reads extends QueryInterceptor {
     List<Object?> args,
   ) {
     statements.add(statement);
+    if (failNextSnapshot && statement.contains('board_list_page_cache')) {
+      failNextSnapshot = false;
+      throw const FormatException('Unreadable snapshot');
+    }
     return executor.runSelect(statement, args);
   }
 }
@@ -317,6 +322,30 @@ void main() {
         expect(adapter.listCalls, ['list:2:1']);
       },
     );
+
+    test('a failed disk read does not discard a valid landing page', () async {
+      await repo.commitThreadListPage(page('old'));
+      reads.failNextSnapshot = true;
+      final entry = repo.openEntry('2');
+      adapter.gate.complete((session: session, page: page('new')));
+      expect(await entry.cachedBoard, isNull);
+      final rows = await repo.watchThreadList('2', entry: entry).toList();
+      expect(rows.single.threads.single.id, 'new');
+      expect(adapter.restores, ['2']);
+      expect(adapter.listCalls, isEmpty);
+    });
+
+    test('a misplaced snapshot cannot select a hidden board', () async {
+      await repo.commitThreadListPage(page('visible'));
+      await repo.db.customStatement(
+        '''UPDATE board_list_page_cache SET result_json =
+           replace(result_json, '"boardId":"2"', '"boardId":"6"')''',
+      );
+      final entry = repo.openEntry('2', allowedRootIds: {'2'});
+      adapter.gate.complete((session: session, page: page('new')));
+      expect(await entry.cachedBoard, '2');
+      expect(entry.readyPage('2')!.threads.single.boardId, '2');
+    });
 
     test('manual login hands the landing page to the selected board', () async {
       adapter.gate.complete((

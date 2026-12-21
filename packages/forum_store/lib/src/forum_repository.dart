@@ -254,9 +254,9 @@ final class ForumEntry {
     Future<_CachedList?> local,
     this._remote,
   ) {
-    _local = local.then((value) => _ready = value);
-    // Either side of the race can finish before a route subscribes to it.
-    _local.ignore();
+    // Both the login route and the feed consume this future. A failed cache
+    // read must not prevent the feed from taking the authenticated response.
+    _local = local.onError((_, _) => null).then((value) => _ready = value);
     _remote.ignore();
   }
 
@@ -3276,7 +3276,10 @@ class ForumRepository {
             .getSingleOrNull();
     if (snapshot != null) {
       final decoded = _decodeBoardListPage(snapshot.resultJson);
-      if (decoded != null) {
+      if (decoded != null &&
+          decoded.boardId == boardId &&
+          decoded.page == page &&
+          decoded.mode == ThreadListMode.latest) {
         final trade = TradeExtension(
           catalog,
           enabled: tradeEnabled?.call() ?? true,
