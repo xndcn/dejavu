@@ -1,7 +1,7 @@
 name: dejavu
 description: Editorial-grade, AI-native cross-platform client for 4D4Y (Android & Linux).
 publish_to: none
-version: 1.0.0+1
+version: 1.1.0+10100
 resolution: workspace
 
 environment:
@@ -12,6 +12,7 @@ dependencies:
   ai_core:
     path: ../../packages/ai_core
   connectivity_plus: ^7.3.2
+  crypto: ^3.0.7
   dejavu_ui:
     path: ../../packages/dejavu_ui
   dio: ^5.11.0

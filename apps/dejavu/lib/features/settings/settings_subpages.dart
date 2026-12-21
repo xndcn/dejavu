@@ -8,7 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/build_info.dart';
+import '../../core/app_update/app_update.dart';
+import 'update_panel.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/providers.dart';
 import '../../core/settings_state.dart';
@@ -1453,14 +1454,14 @@ class _StorageAccountSettingsPanelState
   bool _clearingImages = false;
   var _statsGeneration = 0;
   late final ForumImageStore _images;
-  int _taps = 0;
-  DateTime _lastTap = DateTime.fromMillisecondsSinceEpoch(0);
   bool _clearingCache = false;
   String? _notice;
+  bool _noticeFailed = false;
 
   @override
   void initState() {
     super.initState();
+    unawaited(ref.read(appUpdateProvider).refreshCacheSize());
     _images = ref.read(appDependenciesProvider).imageStore;
     _images.revision.addListener(_refreshImages);
     _refreshImages();
@@ -1486,17 +1487,18 @@ class _StorageAccountSettingsPanelState
   Future<void> _clearImageCache() async {
     if (!await confirmDebug(context, '清空图片缓存') || !mounted) return;
     setState(() => _clearingImages = true);
-    var notice = '已清空图片缓存';
+    var failed = false;
     try {
       await _images.clearAll();
       await _readImageStats();
     } on FileSystemException {
-      notice = '图片缓存清理失败';
+      failed = true;
     } finally {
       if (mounted) {
         setState(() {
           _clearingImages = false;
-          _notice = notice;
+          _noticeFailed = failed;
+          _notice = failed ? '图片缓存清理失败' : '已清空图片缓存';
         });
       }
     }
@@ -1522,6 +1524,7 @@ class _StorageAccountSettingsPanelState
     if (mounted) {
       setState(() {
         _clearingCache = false;
+        _noticeFailed = false;
         _notice = '已清空帖子正文缓存（阅读进度、足迹统计与 AI 摘要已完整保留）';
       });
     }
@@ -1547,255 +1550,258 @@ class _StorageAccountSettingsPanelState
       1.0,
     );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Text('本地存储与账号', style: type.microCaps),
-        const SizedBox(height: 8),
-        DejavuSurface(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _StorageActionRow(
-                description: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Text('帖子缓存占用（200 MiB 自动淘汰上限）', style: type.uiLabel),
-                    const SizedBox(height: 3),
-                    Text(
-                      _logicalCacheBytes == null
-                          ? '计算中…'
-                          : formatStorageBytes(_logicalCacheBytes!),
-                      style: type.metaMono,
-                    ),
-                    const SizedBox(height: 7),
-                    ColoredBox(
-                      color: tokens.borderSubtle,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: postRatio,
-                          child: SizedBox(
-                            height: 2,
-                            child: ColoredBox(color: tokens.accentPrimary),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
-                      style: type.metaMono.copyWith(
-                        fontSize: 10.5,
-                        color: tokens.inkMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                action: EditorialButton(
-                  key: const Key('settings_clear_cache'),
-                  label: _clearingCache ? '清理中…' : '清空帖子缓存',
-                  icon: FLucideIcons.trash2,
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: _clearingCache ? null : _clearPostCache,
-                ),
-              ),
-              if (_notice != null) ...<Widget>[
-                const SizedBox(height: 10),
-                Text(
-                  _notice!,
-                  style: type.metaMono.copyWith(color: tokens.semanticPositive),
-                ),
-              ],
-              const SizedBox(height: 14),
-              Divider(height: 1, color: tokens.borderSubtle),
-              const SizedBox(height: 14),
-              _StorageActionRow(
-                description: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Text('图片缓存占用', style: type.uiLabel),
-                    Text(
-                      '300 MiB 自动淘汰上限',
-                      style: type.metaMono.copyWith(color: tokens.inkSecondary),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      _imageStats == null
-                          ? '正在统计…'
-                          : '${formatStorageBytes(_imageStats!.totalBytes)} · ${_imageStats!.fileCount} 张',
-                      style: type.metaMono,
-                    ),
-                    const SizedBox(height: 7),
-                    ColoredBox(
-                      color: tokens.borderSubtle,
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor:
-                              ((_imageStats?.totalBytes ?? 0) /
-                                      ForumImageStore.defaultMaxBytes)
-                                  .clamp(0.0, 1.0),
-                          child: SizedBox(
-                            height: 2,
-                            child: ColoredBox(color: tokens.accentPrimary),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                action: EditorialButton(
-                  key: const Key('clear_image_cache'),
-                  label: _clearingImages ? '清理中…' : '清空图片缓存',
-                  icon: FLucideIcons.trash2,
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: _clearingImages ? null : _clearImageCache,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Divider(height: 1, color: tokens.borderSubtle),
-              const SizedBox(height: 14),
-              _StorageActionRow(
-                description: Text(
-                  '退出当前 4D4Y 账号并清除本地 Cookie',
-                  style: type.uiLabel.copyWith(color: tokens.semanticDanger),
-                ),
-                action: EditorialButton(
-                  key: const Key('settings_logout'),
-                  label: '退出登录',
-                  icon: FLucideIcons.logOut,
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: _logout,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        DejavuSurface(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Wrap(
-            spacing: 10,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              TactilePress(
-                child: InkWell(
-                  key: const Key('developer_version'),
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  onTap: () {
-                    final now = DateTime.now();
-                    if (now.difference(_lastTap) > const Duration(seconds: 2)) {
-                      _taps = 0;
-                    }
-                    _lastTap = now;
-                    unawaited(HapticFeedback.selectionClick());
-                    setState(() => _taps++);
-                    if (_taps >= 5) {
-                      _taps = 0;
-                      unawaited(HapticFeedback.mediumImpact());
-                      ref
-                          .read(appSettingsProvider.notifier)
-                          .setDeveloperDebug(true);
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 4,
-                    ),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+    final update = ref.watch(appUpdateProvider);
+    final divider = Divider(
+      height: 25,
+      thickness: 1,
+      color: tokens.borderSubtle,
+    );
+    return Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 680),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text('版本与更新', style: type.microCaps),
+            const SizedBox(height: 8),
+            const UpdatePanel(),
+            const SizedBox(height: 20),
+            Text('本地存储', style: type.microCaps),
+            const SizedBox(height: 8),
+            DejavuSurface(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _StorageActionRow(
+                    description: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
+                        Text('帖子缓存占用', style: type.uiLabel),
                         Text(
-                          'Dejavu  ${AppBuildInfo.version}',
+                          '200 MiB 自动淘汰上限',
                           style: type.metaMono.copyWith(
-                            fontWeight: FontWeight.w600,
                             color: tokens.inkSecondary,
                           ),
                         ),
-                        if (ref
-                            .watch(appSettingsProvider)
-                            .developerDebugEnabled)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tokens.accentAiSoft,
-                              borderRadius: BorderRadius.circular(
-                                DejavuThemeTokens.rPill,
+                        const SizedBox(height: 3),
+                        Text(
+                          _logicalCacheBytes == null
+                              ? '计算中…'
+                              : formatStorageBytes(_logicalCacheBytes!),
+                          style: type.metaMono,
+                        ),
+                        const SizedBox(height: 7),
+                        ColoredBox(
+                          color: tokens.borderSubtle,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: postRatio,
+                              child: SizedBox(
+                                height: 2,
+                                child: ColoredBox(color: tokens.accentPrimary),
                               ),
-                            ),
-                            child: Text(
-                              '开发者模式',
-                              style: type.metaMono.copyWith(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: tokens.accentAi,
-                              ),
-                            ),
-                          )
-                        else if (_taps > 0)
-                          Text(
-                            '再点击 ${5 - _taps} 次解锁开发者调试',
-                            style: type.metaMono.copyWith(
-                              fontSize: 11,
-                              color: tokens.accentAi,
                             ),
                           ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '永不淘汰：阅读进度、足迹与时长统计、AI 摘要、每日简报、Token 账本',
+                          style: type.metaMono.copyWith(
+                            fontSize: 10.5,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                ),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: <Widget>[
-                  Builder(
-                    builder: (btnCtx) => EditorialButton(
-                      key: const Key('settings_quick_feedback_btn'),
-                      label: '反馈问题',
-                      icon: FLucideIcons.flag,
+                    action: EditorialButton(
+                      key: const Key('settings_clear_cache'),
+                      label: _clearingCache ? '清理中…' : '清空帖子缓存',
+                      icon: FLucideIcons.trash2,
                       compact: true,
                       variant: EditorialButtonVariant.subtle,
-                      onPressed: () => unawaited(
-                        showEditorialQuickFeedback(
-                          btnCtx,
-                          anchorRect: editorialAnchorRectFromContext(btnCtx),
+                      onPressed: _clearingCache ? null : _clearPostCache,
+                    ),
+                  ),
+                  if (_notice != null) ...<Widget>[
+                    const SizedBox(height: 10),
+                    Text(
+                      _notice!,
+                      style: type.metaMono.copyWith(
+                        color: _noticeFailed
+                            ? tokens.semanticDanger
+                            : tokens.semanticPositive,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  Divider(height: 1, color: tokens.borderSubtle),
+                  const SizedBox(height: 14),
+                  _StorageActionRow(
+                    description: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Text('图片缓存占用', style: type.uiLabel),
+                        Text(
+                          '300 MiB 自动淘汰上限',
+                          style: type.metaMono.copyWith(
+                            color: tokens.inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          _imageStats == null
+                              ? '正在统计…'
+                              : '${formatStorageBytes(_imageStats!.totalBytes)} · ${_imageStats!.fileCount} 张',
+                          style: type.metaMono,
+                        ),
+                        const SizedBox(height: 7),
+                        ColoredBox(
+                          color: tokens.borderSubtle,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor:
+                                  ((_imageStats?.totalBytes ?? 0) /
+                                          ForumImageStore.defaultMaxBytes)
+                                      .clamp(0.0, 1.0),
+                              child: SizedBox(
+                                height: 2,
+                                child: ColoredBox(color: tokens.accentPrimary),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    action: EditorialButton(
+                      key: const Key('clear_image_cache'),
+                      label: _clearingImages ? '清理中…' : '清空图片缓存',
+                      icon: FLucideIcons.trash2,
+                      compact: true,
+                      variant: EditorialButtonVariant.subtle,
+                      onPressed: _clearingImages ? null : _clearImageCache,
+                    ),
+                  ),
+                  if (update.android) ...[
+                    divider,
+                    _StorageActionRow(
+                      description: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('临时安装包缓存', style: type.uiLabel),
+                          Text(
+                            formatUpdateBytes(update.cacheBytes),
+                            style: type.metaMono,
+                          ),
+                          if (update.cacheBytes == 0)
+                            Text(
+                              '启动后自动回收旧包',
+                              style: type.metaMono.copyWith(
+                                color: tokens.inkMuted,
+                              ),
+                            ),
+                        ],
+                      ),
+                      action: EditorialButton(
+                        label: '清理',
+                        icon: FLucideIcons.trash2,
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: update.busy || update.cacheBytes == 0
+                            ? null
+                            : () async {
+                                try {
+                                  await update.clearUpdateCache();
+                                  if (mounted) {
+                                    setState(() {
+                                      _noticeFailed = false;
+                                      _notice = '已清空临时安装包';
+                                    });
+                                  }
+                                } on Exception {
+                                  if (mounted) {
+                                    setState(() {
+                                      _noticeFailed = true;
+                                      _notice = '安装包清理失败，请重试';
+                                    });
+                                  }
+                                }
+                              },
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text('账号与诊断', style: type.microCaps),
+            const SizedBox(height: 8),
+            DejavuSurface(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _StorageActionRow(
+                    description: Text('问题反馈与诊断包', style: type.uiLabel),
+                    action: Builder(
+                      builder: (btnCtx) => EditorialButton(
+                        key: const Key('settings_quick_feedback_btn'),
+                        label: '反馈问题',
+                        icon: FLucideIcons.flag,
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () => unawaited(
+                          showEditorialQuickFeedback(
+                            btnCtx,
+                            anchorRect: editorialAnchorRectFromContext(btnCtx),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                  if (ref.watch(appSettingsProvider).developerDebugEnabled)
-                    EditorialButton(
-                      label: '关闭开发者模式',
+                  if (ref.watch(appSettingsProvider).developerDebugEnabled) ...[
+                    divider,
+                    _StorageActionRow(
+                      description: Text('开发者调试模式已开启', style: type.uiLabel),
+                      action: EditorialButton(
+                        label: '关闭',
+                        compact: true,
+                        variant: EditorialButtonVariant.subtle,
+                        onPressed: () {
+                          ref.read(hudExpandedProvider.notifier).set(false);
+                          ref
+                              .read(appSettingsProvider.notifier)
+                              .setDeveloperDebug(false);
+                        },
+                      ),
+                    ),
+                  ],
+                  divider,
+                  _StorageActionRow(
+                    description: Text(
+                      '退出当前 4D4Y 账号',
+                      style: type.uiLabel.copyWith(
+                        color: tokens.semanticDanger,
+                      ),
+                    ),
+                    action: EditorialButton(
+                      key: const Key('settings_logout'),
+                      label: '退出登录',
                       icon: FLucideIcons.logOut,
                       compact: true,
                       variant: EditorialButtonVariant.subtle,
-                      onPressed: () {
-                        ref.read(hudExpandedProvider.notifier).set(false);
-                        ref
-                            .read(appSettingsProvider.notifier)
-                            .setDeveloperDebug(false);
-                      },
+                      onPressed: _logout,
                     ),
+                  ),
                 ],
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
@@ -1806,18 +1812,22 @@ class _StorageActionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
+      final button = ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 40, minWidth: 40),
+        child: action,
+      );
       if (box.maxWidth <
           340 * MediaQuery.textScalerOf(context).scale(14) / 14) {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[description, const SizedBox(height: 8), action],
+          children: <Widget>[description, const SizedBox(height: 8), button],
         );
       }
       return Row(
         children: <Widget>[
           Expanded(child: description),
           const SizedBox(width: 10),
-          action,
+          button,
         ],
       );
     },

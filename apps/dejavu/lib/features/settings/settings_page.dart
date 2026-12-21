@@ -12,6 +12,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
+import '../../core/app_update/app_update.dart';
+import 'update_widgets.dart';
 import '../../core/settings_state.dart';
 import '../collections/collections_page.dart';
 import '../debug/debug_workbench_page.dart';
@@ -221,7 +223,7 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.storage,
-    subTabLabel: '本地缓存与账号',
+    subTabLabel: '应用与账号',
     keywords: <String>[
       '缓存',
       '清理',
@@ -229,6 +231,11 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '存储',
       '图片缓存',
       '帖子缓存',
+      '应用',
+      '更新',
+      '升级',
+      'release',
+      'github',
       '账号',
       '退出',
       '登录',
@@ -525,8 +532,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         onBudgetChanged: () => unawaited(_loadLocalTelemetry()),
       ),
       MeWorkspaceSection.storage => EditorialSettingsSubpageScaffold(
-        kicker: 'STORAGE & SESSION',
-        title: '本地缓存与账号',
+        kicker: 'APP & ACCOUNT',
+        title: '应用与账号',
         child: StorageAccountSettingsPanel(
           onLoggedOut: widget.onLoggedOut,
           onCacheCleared: () => unawaited(_loadLocalTelemetry()),
@@ -690,6 +697,60 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
+  Widget _dossierHeader(double fontSize, List<Widget> actions) => Consumer(
+    builder: (context, ref, _) {
+      final label = ref.watch(appUpdateProvider.select((u) => u.capsule));
+      final type = DejavuTypography.of(context);
+      final kicker = Text(
+        'PERSONAL DOSSIER',
+        style: type.microCaps.copyWith(
+          color: DejavuThemeTokens.of(context).accentPrimary,
+        ),
+      );
+      final title = Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('我的档案', style: type.masthead.copyWith(fontSize: fontSize)),
+          if (label != null)
+            UpdateButton(
+              key: const Key('update_capsule'),
+              label: label,
+              icon: FLucideIcons.arrowUp,
+              pill: true,
+              onTap: () => _selectSection(MeWorkspaceSection.storage),
+            ),
+        ],
+      );
+      if (label != null) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(child: kicker),
+                ...actions,
+              ],
+            ),
+            title,
+          ],
+        );
+      }
+      return Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [kicker, const SizedBox(height: 4), title],
+            ),
+          ),
+          ...actions,
+        ],
+      );
+    },
+  );
+
   Widget _buildDesktopWorkbench(
     BuildContext context, {
     required Session? session,
@@ -718,51 +779,31 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(20, 22, 14, 32),
                 children: <Widget>[
-                  Row(
-                    children: <Widget>[
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              'PERSONAL DOSSIER',
-                              style: type.microCaps.copyWith(
-                                color: tokens.accentPrimary,
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            Text(
-                              '我的档案',
-                              style: type.masthead.copyWith(fontSize: 24),
-                            ),
-                          ],
+                  _dossierHeader(24, [
+                    if (session != null)
+                      IconButton(
+                        tooltip: '刷新 ${adapter.displayName} 空间资料',
+                        icon: Icon(
+                          FLucideIcons.refreshCw,
+                          size: 16,
+                          color: tokens.inkSecondary,
                         ),
+                        onPressed: () => unawaited(_refreshProfile()),
                       ),
-                      if (session != null)
-                        IconButton(
-                          tooltip: '刷新 ${adapter.displayName} 空间资料',
-                          icon: Icon(
-                            FLucideIcons.refreshCw,
-                            size: 16,
-                            color: tokens.inkSecondary,
-                          ),
-                          onPressed: () => unawaited(_refreshProfile()),
+                    if (session != null && adapter is UserProfileAdapter)
+                      IconButton(
+                        tooltip: '在浏览器打开 space.php',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(
+                          FLucideIcons.externalLink,
+                          size: 16,
+                          color: tokens.inkSecondary,
                         ),
-                      if (session != null && adapter is UserProfileAdapter)
-                        IconButton(
-                          tooltip: '在浏览器打开 space.php',
-                          visualDensity: VisualDensity.compact,
-                          icon: Icon(
-                            FLucideIcons.externalLink,
-                            size: 16,
-                            color: tokens.inkSecondary,
-                          ),
-                          onPressed: () => _openSelfSpaceInBrowser(session),
-                        ),
-                      if (session != null && ref.read(inboxProvider).available)
-                        _reminderShortcut(),
-                    ],
-                  ),
+                        onPressed: () => _openSelfSpaceInBrowser(session),
+                      ),
+                    if (session != null && ref.read(inboxProvider).available)
+                      _reminderShortcut(),
+                  ]),
                   const SizedBox(height: 12),
                   UserProfileIdentityCard(
                     userId: session?.userId ?? '0',
@@ -934,61 +975,39 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             key: const PageStorageKey('mobile-dossier'),
             padding: const EdgeInsets.fromLTRB(18, 18, 18, 100),
             children: <Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          'PERSONAL DOSSIER',
-                          style: type.microCaps.copyWith(
-                            color: tokens.accentPrimary,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '我的档案',
-                          style: type.masthead.copyWith(fontSize: 26),
-                        ),
-                      ],
-                    ),
+              _dossierHeader(26, [
+                IconButton(
+                  tooltip: '快速切换主题',
+                  onPressed: () => ref
+                      .read(appSettingsProvider.notifier)
+                      .toggleThemeQuick(currentlyDark: tokens.isDark),
+                  icon: Icon(
+                    tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
+                    size: 18,
+                    color: tokens.inkSecondary,
                   ),
+                ),
+                if (session != null && adapter is UserProfileAdapter)
                   IconButton(
-                    tooltip: '快速切换主题',
-                    onPressed: () => ref
-                        .read(appSettingsProvider.notifier)
-                        .toggleThemeQuick(currentlyDark: tokens.isDark),
+                    tooltip: '在浏览器打开 space.php',
+                    visualDensity: VisualDensity.compact,
                     icon: Icon(
-                      tokens.isDark ? FLucideIcons.sun : FLucideIcons.moon,
-                      size: 18,
+                      FLucideIcons.externalLink,
+                      size: 16,
                       color: tokens.inkSecondary,
                     ),
+                    onPressed: () => _openSelfSpaceInBrowser(session),
                   ),
-                  if (session != null && adapter is UserProfileAdapter)
-                    IconButton(
-                      tooltip: '在浏览器打开 space.php',
-                      visualDensity: VisualDensity.compact,
-                      icon: Icon(
-                        FLucideIcons.externalLink,
-                        size: 16,
-                        color: tokens.inkSecondary,
-                      ),
-                      onPressed: () => _openSelfSpaceInBrowser(session),
-                    ),
-                  if (session != null && ref.read(inboxProvider).available)
-                    _reminderShortcut(),
-                  const SizedBox(width: 4),
-                  EditorialSearchAnchorButton(
-                    buttonKey: const Key('me_search_anchor_btn'),
-                    tooltip: '统一搜索',
-                    onPressed: () => ref
-                        .read(globalSearchLauncherProvider)
-                        .openSearch
-                        ?.call(),
-                  ),
-                ],
-              ),
+                if (session != null && ref.read(inboxProvider).available)
+                  _reminderShortcut(),
+                const SizedBox(width: 4),
+                EditorialSearchAnchorButton(
+                  buttonKey: const Key('me_search_anchor_btn'),
+                  tooltip: '统一搜索',
+                  onPressed: () =>
+                      ref.read(globalSearchLauncherProvider).openSearch?.call(),
+                ),
+              ]),
               const SizedBox(height: 10),
               EditorialDatelineRule(
                 leading: adapter.displayName,
@@ -1678,6 +1697,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         : settings.isLlmConfigured
         ? '${settings.llmModel}$usageTag'
         : '未配置模型端点';
+    final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
     final cacheSubtitle = _logicalCacheBytes == null
         ? '200 MiB 上限 · 账号与退出'
         : '缓存 ${formatStorageBytes(_logicalCacheBytes!)} / 200 MiB · 退出登录';
@@ -1731,6 +1751,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           iconBg: iconBg,
           title: title,
           subtitle: subtitle,
+          updateTag: section == MeWorkspaceSection.storage ? updateTag : null,
           matchedTag: matched?.subTabLabel,
           inbox: section == MeWorkspaceSection.alerts
               ? ref.read(inboxProvider)
@@ -1830,10 +1851,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       key: const Key('me_menu_storage'),
       section: MeWorkspaceSection.storage,
       icon: FLucideIcons.hardDrive,
-      iconColor: tokens.inkSecondary,
-      iconBg: tokens.bgSubtle,
-      title: '本地缓存与账号',
-      subtitle: cacheSubtitle,
+      iconColor: updateTag == null
+          ? tokens.inkSecondary
+          : tokens.semanticPositive,
+      iconBg: updateTag == null ? tokens.bgSubtle : tokens.semanticPositiveSoft,
+      title: '应用与账号',
+      subtitle: updateTag == null
+          ? cacheSubtitle
+          : '新版 $updateTag 待更新 · ${_logicalCacheBytes == null ? '缓存统计中…' : cacheSubtitle}',
     );
     if (debugVisible) {
       addEntry(
@@ -1990,6 +2015,7 @@ class _MeMenuRow extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.matchedTag,
+    this.updateTag,
     super.key,
     this.inbox,
   });
@@ -2000,7 +2026,7 @@ class _MeMenuRow extends StatelessWidget {
   final String title;
   final InboxState? inbox;
   final String subtitle;
-  final String? matchedTag;
+  final String? matchedTag, updateTag;
   final bool selected;
   final VoidCallback onTap;
 
@@ -2008,7 +2034,7 @@ class _MeMenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    return ReminderEntry(
+    final row = ReminderEntry(
       onTap: onTap,
       inbox: inbox,
       inset: 0,
@@ -2055,6 +2081,7 @@ class _MeMenuRow extends StatelessWidget {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                        if (updateTag != null) UpdateStamp('$updateTag 可用'),
                         if (matchedTag != null)
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -2085,7 +2112,7 @@ class _MeMenuRow extends StatelessWidget {
                         fontSize: 11,
                         color: tokens.inkMuted,
                       ),
-                      maxLines: 1,
+                      maxLines: updateTag == null ? 1 : 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ],
@@ -2101,6 +2128,28 @@ class _MeMenuRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+    if (updateTag == null) return row;
+    return Stack(
+      fit: StackFit.passthrough,
+      children: [
+        row,
+        Positioned(
+          left: 0,
+          top: 0,
+          bottom: 0,
+          child: IgnorePointer(
+            child: Center(
+              child: Container(
+                key: const Key('update_spine'),
+                width: 3,
+                height: 24,
+                color: tokens.semanticPositive,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

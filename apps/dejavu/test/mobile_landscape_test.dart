@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/app.dart';
+import 'package:dejavu/core/app_update/app_update.dart';
+import 'package:dejavu/features/profile/inbox_controller.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
@@ -26,6 +29,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/update_fixture.dart';
 
 class _LandscapeFixtureAdapter implements EditableForumAdapter {
   @override
@@ -380,6 +385,24 @@ void main() {
       expect(find.byType(DejavuDesktopTitleBar), findsNothing);
       expect(find.byType(KeyCapBadge), findsNothing);
       expect(find.byKey(const Key('touch_side_rail')), findsOneWidget);
+
+      final update = h.container.read(appUpdateProvider);
+      await update.prefs.setString(
+        'appUpdateCachedReleaseJson',
+        jsonEncode(updateJson(tag: newerTag)),
+      );
+      await update.initialize();
+      final inbox = h.container.read(inboxProvider);
+      inbox.unread.add('1');
+      inbox.touch();
+      await _settle(tester);
+      final badge = find.byKey(const Key('touch_rail_update_badge'));
+      final dot = find.byKey(const Key('touch_rail_me_dot'));
+      expect(tester.getRect(dot).right, lessThan(tester.getRect(badge).left));
+      await update.skip();
+      await _settle(tester);
+      expect(badge, findsNothing);
+      expect(dot, findsOneWidget);
 
       // Touch side rail buttons clear the 36dp left camera cutout.
       final railSearchRect = tester.getRect(

@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dejavu/core/adaptive_shell.dart';
 import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/app_update/app_update.dart';
+import 'package:dejavu/features/profile/inbox_controller.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -15,6 +18,8 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/update_fixture.dart';
 
 class _StubAdapter implements ForumAdapter {
   @override
@@ -210,6 +215,54 @@ void main() {
       final container = ProviderScope.containerOf(
         tester.element(find.text('FEED_MOBILE')),
       );
+      final inbox = container.read(inboxProvider);
+      inbox.unread.add('1');
+      inbox.touch();
+      final updates = container.read(appUpdateProvider);
+      await deps.prefs.setString(
+        'appUpdateCachedReleaseJson',
+        jsonEncode(updateJson(tag: newerTag)),
+      );
+      final mobileBadge = find.byKey(const Key('mobile_nav_update_badge'));
+      expect(mobileBadge, findsNothing);
+      await updates.initialize();
+      await tester.pumpAndSettle();
+      void expectBadges(String placement) {
+        final arrow = find.byKey(Key('${placement}_update_badge'));
+        final dot = find.byKey(Key('${placement}_me_dot'));
+        expect(tester.getSize(arrow), const Size.square(13));
+        expect(
+          tester
+              .widget<Icon>(
+                find.descendant(
+                  of: arrow,
+                  matching: find.byIcon(FLucideIcons.arrowUp),
+                ),
+              )
+              .size,
+          8.5,
+        );
+        expect(tester.getRect(dot).right, lessThan(tester.getRect(arrow).left));
+        expect(find.bySemanticsLabel(RegExp('发现新版本 $newerTag')), findsWidgets);
+        expect(find.bySemanticsLabel(RegExp('有未读提醒')), findsWidgets);
+      }
+
+      expectBadges('mobile_nav');
+      final label = find.text('我的');
+      final avatar = find.byIcon(FLucideIcons.user);
+      final bounds = tester.getRect(mobileBadge);
+      expect(bounds.topRight, tester.getTopRight(avatar) + const Offset(5, -5));
+      expect(bounds.right, lessThan(tester.getTopLeft(label).dx));
+      final navTarget = find
+          .ancestor(of: label, matching: find.byType(InkWell))
+          .first;
+      expect(tester.getRect(navTarget).contains(bounds.topRight), isTrue);
+      await updates.skip();
+      await tester.pumpAndSettle();
+      expect(mobileBadge, findsNothing);
+      expect(find.byKey(const Key('mobile_nav_me_dot')), findsOneWidget);
+      await updates.reveal();
+      await tester.pumpAndSettle();
       final buildsBeforeScroll = feedBuilds;
       for (final hidden in [true, false]) {
         container.read(mobileChromeHiddenProvider.notifier).set(hidden);
@@ -235,6 +288,11 @@ void main() {
       expect(find.text('DÉJÀ VU'), findsWidgets);
       expect(find.text('进入情报中心'), findsOneWidget);
 
+      expectBadges('desktop_rail');
+      expect(find.byTooltip('我的档案与偏好设置 · 发现新版本 $newerTag'), findsOneWidget);
+      await updates.skip();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('desktop_rail_update_badge')), findsNothing);
       final initialBuilds = feedBuilds;
       for (var step = 1; step <= 20; step++) {
         await tester.binding.setSurfaceSize(Size(1440 - step * 4, 900));

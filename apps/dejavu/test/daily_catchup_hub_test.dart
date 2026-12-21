@@ -2148,23 +2148,14 @@ void main() {
       addTearDown(container.dispose);
 
       final livingStore = DriftLivingArtifactStore(env.db);
-      final now = DateTime(2026, 12, 12, 16, 0);
+      // The memory sheet prunes seven-day quests against the device clock.
+      final today = DateTime.now();
+      final now = DateTime(today.year, today.month, today.day, 18);
+      final yesterday = DateTime(today.year, today.month, today.day - 1, 20);
       final todayKey = localDateKey(now);
-      final yestKey = localDateKey(DateTime(2026, 12, 11));
-      final ed1ToMs = DateTime(
-        2026,
-        12,
-        12,
-        10,
-        0,
-      ).toUtc().millisecondsSinceEpoch;
-      final ed2ToMs = DateTime(
-        2026,
-        12,
-        12,
-        15,
-        0,
-      ).toUtc().millisecondsSinceEpoch;
+      final yestKey = localDateKey(yesterday);
+      final ed1ToMs = now.copyWith(hour: 10).millisecondsSinceEpoch;
+      final ed2ToMs = now.millisecondsSinceEpoch;
 
       await livingStore.save(
         LivingArtifact(
@@ -2201,13 +2192,9 @@ void main() {
                       threadId: '103',
                       title: '刚发表的遗珠',
                       boardId: '2',
-                      lastPostAtMs: DateTime(
-                        2026,
-                        12,
-                        16,
-                        17,
-                        48,
-                      ).millisecondsSinceEpoch,
+                      lastPostAtMs: now
+                          .copyWith(hour: 17, minute: 48)
+                          .millisecondsSinceEpoch,
                       authorName: '晚风',
                       isNewInWindow: true,
                       totalReplies: 0,
@@ -2348,13 +2335,7 @@ void main() {
       );
 
       // Seed yesterday's footprint + v6 journal recap with semi-auto dream proposal
-      final yestOpenMs = DateTime(
-        2026,
-        12,
-        11,
-        20,
-        0,
-      ).toUtc().millisecondsSinceEpoch;
+      final yestOpenMs = yesterday.millisecondsSinceEpoch;
       await env.db
           .into(env.db.threadMetaTable)
           .insertOnConflictUpdate(
