@@ -9,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:talker/talker.dart';
 
 import '../build_info.dart';
+import 'image_trace.dart';
 
 /// Lightweight ambient location snapshot captured whenever the user navigates
 /// or scrolls between threads/floors, automatically attached to errors.
@@ -209,6 +210,7 @@ class DebugHub
     settings: TalkerSettings(maxHistoryItems: 200, useConsoleLogs: false),
   );
   final _http = ListQueue<DiscuzHttpTrace>(100);
+  final images = ImageTraceLog();
   final _ai = ListQueue<LlmTraceEvent>(100);
   final _aiRuns = ListQueue<AiRunTrace>(30);
   final _errors = ListQueue<DiagnosticErrorRecord>(100);
@@ -236,6 +238,7 @@ class DebugHub
   bool get recording => _recording;
   set recording(bool value) {
     _recording = value;
+    images.recording = value;
     _updates.add(null);
   }
 
@@ -591,7 +594,10 @@ class DebugHub
   }
 
   void clearAll({String? tag}) {
-    if (tag == null || tag == 'HTTP') _http.clear();
+    if (tag == null || tag == 'HTTP') {
+      _http.clear();
+      images.clear();
+    }
     if (tag == null || tag == 'LLM') {
       _ai.clear();
       _aiRuns.clear();
@@ -662,6 +668,21 @@ class DebugHub
       buf.writeln('界面: ${uiParts.join(' · ')}');
     }
     buf.writeln('现场: ${_scrub(ctx.summaryLabel)}');
+    if (symptom == '图片/视频异常') {
+      final rows = images.recent
+          .where(
+            (t) =>
+                ctx.threadId == null || t.threadId?.toString() == ctx.threadId,
+          )
+          .toList();
+      if (rows.isNotEmpty) {
+        final issues = rows.where((t) => t.abnormal || t.slow);
+        buf.writeln('配图 ${rows.length} 次 · 异常或慢请求 ${issues.length}');
+        for (final t in (issues.isEmpty ? rows : issues).take(3)) {
+          buf.writeln(t.summary);
+        }
+      }
+    }
     final cleanNote = _scrub(note.trim());
     if (cleanNote.isNotEmpty) {
       buf.writeln('说明: $cleanNote');
@@ -704,6 +725,7 @@ class DebugHub
       'tables': tables,
       'scheduler': scheduler,
       'http': [for (final t in http) t.toJson(details: false)],
+      'images': [for (final t in images.recent) t.toJson()],
       'aiRuns': [for (final r in aiRuns) r.toJson(details: false)],
       'ai': [for (final t in ai) t.toJson(details: false)],
       'errors': [for (final e in _errors) e.toJson()],

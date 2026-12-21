@@ -1252,14 +1252,16 @@ class _LatencyWaterfallPainter extends CustomPainter {
 /// Tactile copy button showing brief inline confirmation (`已复制`).
 class DebugCopyButton extends StatefulWidget {
   const DebugCopyButton({
-    required this.value,
+    this.value,
+    this.valueBuilder,
     super.key,
     this.label = '复制',
     this.copiedLabel = '已复制',
     this.variant = EditorialButtonVariant.subtle,
-  });
+  }) : assert((value == null) != (valueBuilder == null));
 
-  final String value;
+  final String? value;
+  final String Function()? valueBuilder;
   final String label;
   final String copiedLabel;
   final EditorialButtonVariant variant;
@@ -1279,7 +1281,7 @@ class _DebugCopyButtonState extends State<DebugCopyButton> {
   }
 
   Future<void> _handleTap() async {
-    await copySafe(widget.value);
+    await copySafe(widget.value ?? widget.valueBuilder!());
     if (!mounted) return;
     setState(() => _copied = true);
     _timer?.cancel();

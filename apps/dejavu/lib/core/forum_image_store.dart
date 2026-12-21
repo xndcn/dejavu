@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' as ui;
 
 import 'package:discuz7_adapter/discuz7_adapter.dart';
@@ -14,6 +15,7 @@ import 'package:forum_store/forum_store.dart'
     show DejavuDatabase, MediaCacheStore, ImageIndexRow;
 import 'package:path/path.dart' as p;
 
+import 'debug/image_trace.dart';
 import 'deferred_work.dart';
 import 'forum_avif.dart';
 
@@ -69,6 +71,8 @@ final class _ImageFailure implements Exception {
     ) ||
     TimeoutException() => const _ImageFailure('原图下载超时', transient: true),
     DioException(type: DioExceptionType.connectionError) ||
+    DioException(error: HttpException() || SocketException()) ||
+    HttpException() ||
     SocketException() => const _ImageFailure('原图连接中断', transient: true),
     DioException(response: Response(statusCode: final status?)) =>
       _ImageFailure(
@@ -135,6 +139,9 @@ final class _InFlightImageTask {
   final ForumImageSource source;
   final String url;
   final bool thumbnail;
+  late final host = Uri.parse(url).host;
+  Timer? previewGrace;
+  ImageTrace? trace;
   final token = CancelToken();
   final result = Completer<CachedForumImage?>();
   ImagePriority priority;
@@ -165,22 +172,38 @@ final class ForumImageStore {
     this.maxBytes = defaultMaxBytes,
     this.fullConcurrency = 2,
     this.thumbnailConcurrency = 4,
+    this.traces,
     this.adoptAfter,
     this.indexStore,
   }) : assert(fullConcurrency > 0 && thumbnailConcurrency > 0),
        _dio =
            dio ??
-           Dio(
-             BaseOptions(
-               connectTimeout: const Duration(seconds: 10),
-               receiveTimeout: const Duration(seconds: 20),
-             ),
-           ),
+           (Dio(
+               BaseOptions(
+                 connectTimeout: const Duration(seconds: 10),
+                 receiveTimeout: const Duration(seconds: 20),
+               ),
+             )
+             ..httpClientAdapter = TimedHttpAdapter(
+               client: () =>
+                   HttpClient()..idleTimeout = const Duration(seconds: 3),
+             )),
        _ownsDio = dio == null;
 
+  static const _thumbnailTimeout = Duration(seconds: 6);
   static const defaultMaxBytes = 300 * 1024 * 1024;
   static const _dimensionLimit = 2048;
   final MediaCacheStore? indexStore;
+  final ImageTraceLog? traces;
+  final _frames = Expando<WeakReference<ImageTrace>>();
+
+  void readerFrame(CachedForumImage image, {required bool decoded}) {
+    final trace = _frames[image]?.target;
+    if (trace == null) return;
+    _frames[image] = null;
+    traces?.readerFrame(trace, decoded: decoded);
+  }
+
   var _dirty = <String>{};
   var _layoutOrders = <String, int>{};
   var _layoutClock = 0;
@@ -206,6 +229,7 @@ final class ForumImageStore {
   final _thumbs = <String, Set<String>>{};
   var _originalKeys = <String>{};
   final _visible = <String, Set<Object>>{};
+  final _previews = <String, Set<Object>>{};
   final _gallery = <String, Set<Object>>{};
   final _providers = <String, Set<ImageProvider<Object>>>{};
   final _lastTouch = <String, DateTime>{};
@@ -482,6 +506,19 @@ final class ForumImageStore {
   void setVisible(ForumImageSource source, Object owner, bool visible) =>
       _setDemand(source, owner, visible, _visible, ImagePriority.visible);
 
+  void setThumbnailVisible(
+    ForumImageSource source,
+    Object owner,
+    bool visible,
+  ) => _setDemand(
+    source,
+    owner,
+    visible,
+    _previews,
+    ImagePriority.visible,
+    thumbnail: true,
+  );
+
   void setGalleryCurrent(ForumImageSource source, Object owner, bool current) =>
       _setDemand(source, owner, current, _gallery, ImagePriority.urgent);
 
@@ -490,14 +527,17 @@ final class ForumImageStore {
     Object owner,
     bool active,
     Map<String, Set<Object>> demand,
-    ImagePriority priority,
-  ) {
-    final url = normalize(source.fullUrl);
+    ImagePriority priority, {
+    bool thumbnail = false,
+  }) {
+    final url = thumbnail ? thumbnailUrl(source) : normalize(source.fullUrl);
+    if (url == null) return;
     if (active) {
       final added = demand.putIfAbsent(url, () => {}).add(owner);
       if (!added) return;
       final phase = watch(url).value.phase;
-      if (phase == ImageTransferPhase.failed &&
+      if (!thumbnail &&
+          phase == ImageTransferPhase.failed &&
           priority != ImagePriority.urgent) {
         return;
       }
@@ -506,7 +546,7 @@ final class ForumImageStore {
         _request(
           source,
           url,
-          false,
+          thumbnail,
           priority,
           explicit: false,
           stillWanted: () => demand[url]?.contains(owner) ?? false,
@@ -522,7 +562,7 @@ final class ForumImageStore {
     if (task == null || task.started) return;
     if (_gallery.containsKey(url) || _visionWaiters.containsKey(url)) return;
     final explicit = task.explicitPriority;
-    if (_visible.containsKey(url) &&
+    if ((_visible.containsKey(url) || _previews.containsKey(url)) &&
         (explicit == null || explicit == ImagePriority.background)) {
       task.priority = ImagePriority.visible;
     } else if (explicit != null) {
@@ -563,6 +603,7 @@ final class ForumImageStore {
         if (token.isCancelled &&
             task != null &&
             task.explicitPriority == null &&
+            !_previews.containsKey(url) &&
             !_visible.containsKey(url) &&
             !_gallery.containsKey(url)) {
           _cancel(task);
@@ -589,19 +630,14 @@ final class ForumImageStore {
       return ready.then((_) => ensureThumbnail(source, priority: priority));
     }
     register(source);
-    final fullKey = fileKey(source.fullUrl);
-    if (_unindexed.containsKey(fullKey)) {
-      // The original may already be on disk; check it before a preview.
-      return _adopt(
-        fullKey,
-      ).then((_) => ensureThumbnail(source, priority: priority));
-    }
-    final full = cached(source.fullUrl);
-    if (full != null) return Future.value(full);
     final thumb = thumbnailUrl(source);
-    return thumb == null
-        ? Future.value()
-        : _request(source, thumb, true, priority);
+    if (thumb != null) return _request(source, thumb, true, priority);
+    // With no separate preview, only reuse an existing file. Downloading the
+    // original is still subject to the reader's network policy.
+    final key = fileKey(source.fullUrl);
+    return _unindexed.containsKey(key)
+        ? _adopt(key)
+        : Future.value(_images[key]);
   }
 
   Future<CachedForumImage?> _request(
@@ -612,16 +648,32 @@ final class ForumImageStore {
     bool explicit = true,
     bool Function()? stillWanted,
   }) {
-    if (_closed || _clearing || directory == null) return Future.value();
-    if (!_isReady) {
-      return ready.then(
-        (_) => stillWanted?.call() ?? true
-            ? _request(source, url, thumbnail, priority, explicit: explicit)
-            : null,
-      );
+    if (_closed ||
+        _clearing ||
+        directory == null ||
+        stillWanted?.call() == false) {
+      return Future.value();
+    }
+    Future<CachedForumImage?> resume() => _request(
+      source,
+      url,
+      thumbnail,
+      priority,
+      explicit: explicit,
+      stillWanted: stillWanted,
+    );
+    if (!_isReady) return ready.then((_) => resume());
+    if (thumbnail) {
+      final fullKey = fileKey(source.fullUrl);
+      if (_unindexed.containsKey(fullKey)) {
+        return _adopt(fullKey).then((_) => resume());
+      }
+      final full = _images[fullKey];
+      if (full != null) return Future.value(full);
     }
     final existing = _tasks[url];
     if (existing != null) {
+      existing.trace?.joined++;
       if (priority.index > existing.priority.index) {
         existing.priority = priority;
       }
@@ -630,22 +682,25 @@ final class ForumImageStore {
               priority.index > existing.explicitPriority!.index)) {
         existing.explicitPriority = priority;
       }
+      if (!existing.started && existing.previewGrace != null) _pump();
       return existing.result.future;
     }
     final image = cached(url);
     if (image != null) {
-      return _reuseOrRequest(source, url, thumbnail, priority, explicit, image);
+      return _reuseOrRequest(source, url, image, thumbnail, resume);
     }
     final key = fileKey(url);
     if (_unindexed.containsKey(key)) {
       // On disk but not checked yet: check it now instead of downloading.
-      return _adopt(key).then(
-        (_) => stillWanted?.call() ?? true
-            ? _request(source, url, thumbnail, priority, explicit: explicit)
-            : null,
-      );
+      return _adopt(key).then((_) => resume());
     }
     final task = _InFlightImageTask(source, url, thumbnail, priority);
+    task.trace = traces?.begin(
+      fullUrl: source.fullUrl,
+      host: task.host,
+      thumbnail: thumbnail,
+      referer: source.referer,
+    );
     if (explicit) task.explicitPriority = priority;
     _tasks[url] = task;
     _publish(url, const ImageTransfer(ImageTransferPhase.queued));
@@ -656,10 +711,9 @@ final class ForumImageStore {
   Future<CachedForumImage?> _reuseOrRequest(
     ForumImageSource source,
     String url,
-    bool thumbnail,
-    ImagePriority priority,
-    bool explicit,
     CachedForumImage image,
+    bool thumbnail,
+    Future<CachedForumImage?> Function() resume,
   ) async {
     // Full reads can follow promotion of a file previously indexed as preview.
     if (!thumbnail) await _disk;
@@ -668,10 +722,21 @@ final class ForumImageStore {
         stat.size == image.bytes &&
         identical(cached(url), image)) {
       touch(image);
+      final trace = traces?.begin(
+        fullUrl: source.fullUrl,
+        host: Uri.parse(url).host,
+        thumbnail: thumbnail,
+        referer: source.referer,
+      );
+      if (trace != null) {
+        trace.bytes = image.bytes;
+        trace.finish(ImageResult.cached);
+        _frames[image] = WeakReference(trace);
+      }
       return image;
     }
     await invalidate(image);
-    return _request(source, url, thumbnail, priority, explicit: explicit);
+    return resume();
   }
 
   void cancel(String url) {
@@ -686,6 +751,13 @@ final class ForumImageStore {
 
   void _pump() {
     if (_closed || _clearing) return;
+    // Do not let automatic originals compete with the first visible previews.
+    // A stalled CDN must not hold the original queue indefinitely.
+    final previewHosts = {
+      for (final task in _tasks.values)
+        if (task.thumbnail && task.priority != ImagePriority.background)
+          task.host,
+    };
     while (true) {
       _InFlightImageTask? next;
       for (final task in _tasks.values) {
@@ -695,11 +767,23 @@ final class ForumImageStore {
             : _fullRunning >= fullConcurrency) {
           continue;
         }
+        if (!task.thumbnail &&
+            task.source.thumbUrl != null &&
+            task.priority == ImagePriority.visible &&
+            task.explicitPriority == null &&
+            previewHosts.contains(task.host)) {
+          task.previewGrace ??= Timer(
+            const Duration(milliseconds: 1200),
+            _pump,
+          );
+          if (task.previewGrace!.isActive) continue;
+        }
         if (next == null || task.priority.index > next.priority.index) {
           next = task;
         }
       }
       if (next == null) return;
+      next.previewGrace?.cancel();
       next.started = true;
       if (next.thumbnail) {
         _thumbRunning++;
@@ -716,23 +800,44 @@ final class ForumImageStore {
     final part = File(p.join(dir.path, '$key.part'));
     CachedForumImage? saved;
     String? failure;
+    final trace = task.trace;
     try {
+      trace?.enter(ImageStage.prepare);
       _publish(task.url, const ImageTransfer(ImageTransferPhase.loading));
       await dir.create(recursive: true);
+      trace?.enter(ImageStage.headers);
       try {
-        saved = await _downloadOnce(task, part, key);
+        saved = await _attempt(task, part, key);
       } catch (error) {
         // Keep the same queue slot, cancellation and single flight on retry.
-        if (!_visionWaiters.containsKey(task.url) ||
-            task.source.validate == null ||
+        final preview =
+            task.thumbnail &&
+            (_previews.containsKey(task.url) ||
+                task.explicitPriority == ImagePriority.visible ||
+                task.explicitPriority == ImagePriority.urgent);
+        final vision =
+            _visionWaiters.containsKey(task.url) &&
+            task.source.validate != null;
+        final problem = _ImageFailure.classify(error);
+        if ((!preview && !vision) ||
             task.token.isCancelled ||
-            !_ImageFailure.classify(error).transient) {
+            !problem.transient) {
           rethrow;
         }
-        saved = await _downloadOnce(task, part, key);
+        trace?.retryReason = problem.message.replaceFirst('原图', '');
+        trace?.status = null;
+        trace?.bytes = 0;
+        trace?.expectedBytes = null;
+        trace?.enter(ImageStage.headers);
+        _publish(task.url, const ImageTransfer(ImageTransferPhase.loading));
+        saved = await _attempt(task, part, key);
       }
     } catch (error) {
-      failure = _ImageFailure.classify(error).message;
+      if (error is DioException && error.response != null) {
+        trace?.status = error.response!.statusCode;
+      }
+      final message = _ImageFailure.classify(error).message;
+      failure = task.thumbnail ? message.replaceFirst('原图', '缩略图') : message;
     } finally {
       await _delete(part);
       _finish(task, saved, failure: failure);
@@ -743,6 +848,35 @@ final class ForumImageStore {
         _fullRunning--;
       }
       _pump();
+    }
+  }
+
+  Future<CachedForumImage?> _attempt(
+    _InFlightImageTask task,
+    File part,
+    String key,
+  ) async {
+    final trace = task.trace;
+    if (trace == null) return _downloadOnce(task, part, key);
+    ImageNetwork network() => traces?.network?.call() ?? trace.network;
+    final attempt = ImageAttempt(
+      startOffsetMs: trace.elapsedMs,
+      network: network(),
+      connectTimeout: _dio.options.connectTimeout,
+      receiveTimeout: task.thumbnail
+          ? _thumbnailTimeout
+          : _dio.options.receiveTimeout,
+      activeThumbnails: _thumbRunning,
+      activeOriginals: _fullRunning,
+    );
+    trace.attempts.add(attempt);
+    try {
+      final saved = await _downloadOnce(task, part, key);
+      attempt.finish(network(), null, cancelled: saved == null);
+      return saved;
+    } catch (error) {
+      attempt.finish(network(), error, cancelled: task.token.isCancelled);
+      rethrow;
     }
   }
 
@@ -757,6 +891,8 @@ final class ForumImageStore {
     String? ext;
     var animated = false;
     final response = await _stream(task);
+    final trace = task.trace;
+    trace?.enter(ImageStage.body);
     final rawLength = int.tryParse(
       response.headers.value(HttpHeaders.contentLengthHeader) ?? '',
     );
@@ -767,12 +903,38 @@ final class ForumImageStore {
             (encoding == null || encoding == 'identity')
         ? rawLength
         : null;
+    trace?.expectedBytes = total;
+    final attempt = trace?.currentAttempt;
+    attempt?.expectedBytes = total;
+    final fileIo = attempt?.fileIo;
+    fileIo?.start();
     final sink = await part.open(mode: FileMode.write);
+    fileIo?.stop();
+    Future<void> write(List<int> data) async {
+      fileIo?.start();
+      await sink.writeFrom(data);
+      fileIo?.stop();
+      attempt?.writtenBytes += data.length;
+    }
+
+    final progressClock = Stopwatch();
+    final buffer = BytesBuilder();
     try {
       await for (final chunk in response.data!.stream) {
         _checkCancelled(task);
-        await sink.writeFrom(chunk);
+        attempt?.chunk(chunk.length);
+        // Small CDN packets should not each cost a file write and a rebuild.
+        if (chunk.length >= 64 * 1024) {
+          if (buffer.isNotEmpty) await write(buffer.takeBytes());
+          await write(chunk);
+        } else {
+          buffer.add(chunk);
+          if (buffer.length >= 64 * 1024) {
+            await write(buffer.takeBytes());
+          }
+        }
         received += chunk.length;
+        trace?.bytes = received;
         if (header.length < 32) {
           header.addAll(chunk.take(32 - header.length));
           if (header.length == 32) {
@@ -780,6 +942,12 @@ final class ForumImageStore {
             animated = _animatedHeader(header, ext);
           }
         }
+        if (progressClock.isRunning && progressClock.elapsedMilliseconds < 50) {
+          continue;
+        }
+        progressClock
+          ..reset()
+          ..start();
         _publish(
           task.url,
           ImageTransfer(
@@ -791,14 +959,22 @@ final class ForumImageStore {
           ),
         );
       }
+      if (total != null && received < total) {
+        throw const _ImageFailure('原图下载不完整', transient: true);
+      }
       if (received == 0 || (total != null && total != received)) {
         throw const FormatException('Incomplete image');
       }
+      if (buffer.isNotEmpty) await write(buffer.takeBytes());
+      fileIo?.start();
       await sink.flush();
     } finally {
+      fileIo?.start();
       await sink.close();
+      fileIo?.stop();
     }
     _checkCancelled(task);
+    trace?.enter(ImageStage.verify);
     final ForumImageInfo info;
     try {
       info = await _describe(part, task.url);
@@ -807,6 +983,7 @@ final class ForumImageStore {
     } catch (_) {
       throw const _ImageFailure('原图格式无效或数据不完整');
     }
+    trace?.enter(ImageStage.publish);
     return _onDisk(() async {
       _checkCancelled(task);
       final thumbnailOnly = task.thumbnail && !_originalKeys.contains(key);
@@ -851,36 +1028,45 @@ final class ForumImageStore {
           (uri.host == '4d4y.com' || uri.host.endsWith('.4d4y.com'));
       final referer = task.source.referer;
       final cookie = sameOrigin ? await cookieHeader?.call(uri) : null;
-      final response = await _dio.getUri<ResponseBody>(
-        uri,
-        cancelToken: task.token,
-        options: Options(
-          responseType: ResponseType.stream,
-          followRedirects: false,
-          validateStatus: (status) =>
-              status != null && status >= 200 && status < 400,
-          headers: {
-            HttpHeaders.userAgentHeader: kDiscuzDesktopUserAgent,
-            HttpHeaders.acceptHeader: 'image/*',
-            HttpHeaders.acceptEncodingHeader: 'identity',
-            if (sameOrigin)
-              HttpHeaders.refererHeader:
-                  referer != null && referer.origin == uri.origin
-                  ? referer.toString()
-                  : base.toString()
-            else if (forumCdn)
-              HttpHeaders.refererHeader: '${uri.origin}/forum/'
-            else if (referer != null)
-              HttpHeaders.refererHeader: referer.toString(),
-            if (cookie != null && cookie.isNotEmpty)
-              HttpHeaders.cookieHeader: cookie,
-          },
+      final attempt = task.trace?.currentAttempt;
+      final response = await TimedHttpAdapter.observe(
+        attempt?.timing,
+        () => _dio.getUri<ResponseBody>(
+          uri,
+          cancelToken: task.token,
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: task.thumbnail ? _thumbnailTimeout : null,
+            followRedirects: false,
+            validateStatus: (status) =>
+                status != null && status >= 200 && status < 400,
+            headers: {
+              HttpHeaders.userAgentHeader: kDiscuzDesktopUserAgent,
+              HttpHeaders.acceptHeader: 'image/*',
+              HttpHeaders.acceptEncodingHeader: 'identity',
+              if (sameOrigin)
+                HttpHeaders.refererHeader:
+                    referer != null && referer.origin == uri.origin
+                    ? referer.toString()
+                    : base.toString()
+              else if (forumCdn)
+                HttpHeaders.refererHeader: '${uri.origin}/forum/'
+              else if (referer != null)
+                HttpHeaders.refererHeader: referer.toString(),
+              if (cookie != null && cookie.isNotEmpty)
+                HttpHeaders.cookieHeader: cookie,
+            },
+          ),
         ),
       );
+      attempt?.timing.recordResponseIfMissing(response);
+      attempt?.response(response.statusCode);
+      task.trace?.status = response.statusCode;
       if (response.statusCode == HttpStatus.ok) return response;
       final location = response.headers.value(HttpHeaders.locationHeader);
       await response.data?.stream.listen(null).cancel();
       if (response.statusCode! < 300 || location == null) break;
+      task.trace?.redirects++;
       uri = uri.resolve(location);
     }
     throw const FormatException('Image response unavailable');
@@ -895,7 +1081,19 @@ final class ForumImageStore {
     CachedForumImage? image, {
     String? failure,
   }) {
+    task.previewGrace?.cancel();
     _tasks.remove(task.url);
+    final trace = task.trace;
+    if (trace != null) {
+      if (image != null) {
+        trace.finish(ImageResult.ready);
+        _frames[image] = WeakReference(trace);
+      } else if (task.token.isCancelled || failure == null) {
+        trace.finish(ImageResult.cancelled);
+      } else {
+        trace.finish(ImageResult.failed, reason: failure);
+      }
+    }
     _publish(
       task.url,
       image != null

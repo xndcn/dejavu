@@ -131,3 +131,28 @@
 帖子提醒只根据 `notice.php?filter=threads` 中有明确数字 tid 或 ptid 的主题链接提供跳转，有 pid 才定位楼层。[首次响应](../../packages/discuz7_adapter/test/fixtures/d-notice-threads-new.html) 的 `.feed .f_thread` 含作者名、主题标题、`em` 时间、NEW 和指向同一 pid 的标题与“查看”链接。只保留一条，排除“查看”和“取消提醒”。没有回复正文、数字作者 UID 或楼层号。按站点时区解析时间，保留原时间标签。缺 pid 时按主题打开。无法识别的非空页抛出解析异常，保留计数并显示重试。
 
 首次 GET 仍显示旧计数，未跟随回帖链接时下一次首页即归零，[再次打开](../../packages/discuz7_adapter/test/fixtures/d-notice-threads-read.html) 仍返回同一条，NEW 已消失。[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 只在成功校验身份和解析后将该页的回复提示归零，避免异步旧提示重新点亮入口。保留时长、多页及其他通知类型尚无实测结论。[离线顺序回放](../../packages/discuz7_adapter/test/inbox_test.dart) · [历史保存](storage.md#schema-v28--回复提醒历史)
+
+## HTTP 连接计时
+
+[TimedHttpAdapter](../../packages/discuz7_adapter/lib/src/timed_http_adapter.dart) 沿用 Dio 的 IO 适配器与 SDK 连接池。按请求隔离计时，论坛与图片各自创建客户端，保持原 Cookie、压缩、超时、重试与私信排除规则。[论坛适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 仅在允许录制时为可跟踪的请求采集 [HttpTiming](../../packages/discuz7_adapter/lib/src/http_timing.dart)。`DiscuzHttpTrace.toJson` 的 `transport` 不包含地址、端口、证书、异常原文或报文。HTTP 业务状态、PageGuard 和解析耗时仍看顶层字段。传输完成并不保证业务成功。
+
+[TimedConnection](../../packages/discuz7_adapter/lib/src/timed_connection.dart) 仅对录制中的新直连分段，使用实际连接的解析结果。按当前 SDK 的节奏错开发起 IPv4 和 IPv6 查询（10 ms），按到达顺序尝试地址，遇失败、查找结束或等待 250 ms（回环 25 ms）推进后续地址，首个连接成功后取消其他尝试。HTTPS 以原始主机名完成 TLS 握手和系统证书验证。代理由 SDK 处理隧道，不向本机 DNS 另查目标。
+
+- `dnsMs` 计至首个可用地址，`tcpMs` 从首次拨号计至胜出，可能与后续解析重叠，`tlsMs` 为直连 TLS 到请求可用的时间。失败中止时保留已耗时间和 `connectionPhase`。`tcpAttempts` 分地址族计数，`ipFamily` 仅报告已选连接的 IPv4 或 IPv6。
+- 从连接池取得连接时 `connectionReused` 为 true，不生成 DNS、TCP、TLS 耗时。数字地址跳过 DNS，代理、自定义传输层按可观测范围提供字段。显式多跳开连接的明细按顺序保存在 `connections`，SDK 内部自动跟随的跳转计入等待响应。
+- [连接失败、双栈回退、取消和复用回归](../../packages/discuz7_adapter/test/http_timing_test.dart) · [论坛抓包与探针](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart) · [私信排除](../../packages/discuz7_adapter/test/inbox_test.dart)
+
+### HTTP 抓包的重试与停顿证据
+
+- [HttpTiming](../../packages/discuz7_adapter/lib/src/http_timing.dart) 给论坛与配图记录相同的连接字段。`peerId` 是本次运行中用随机密钥对对端地址生成的短代号，明文地址、端口、密钥不写入记录。相同代号仅说明地址匹配，不能据此认定是同一物理服务器。`poolIdleTimeoutMs` 是连接池配置，不代表已经空闲的时长。
+- `tcpDials` 按尝试发起时间至多保留前 8 项，记录地址族、对端代号、相对本次开连接的起点、耗时与结果。区分选中、失败、被其他候选抢先和中断，未结束时标为 pending。各项可能并行，不相加。全部尝试次数仍见 `tcpAttempts`，超出部分计入 `omittedDials`。
+- [响应特征与停顿](../../packages/discuz7_adapter/lib/src/http_evidence.dart) 的 `response` 记录白名单协议版本、是否发出 Range、服务端分段声明、ETag 强弱、是否有 Last-Modified 以及可识别的 CDN 特征。没有额外探测。Accept-Ranges 仅为声明，不能保证请求一定返回 206。
+- `stalls` 聚合等待首块、相邻数据块之间及最终接收超时前达到 1 秒的停顿，总次数和合计时长覆盖全部长停顿。仅保存最长 4 段，含相对本次请求起点、当时累计字节、时长及收到数据或超时的结局。计时可能含本地调度与写入等待，不直接等于网络丢包。收尾校验及缓存入库不计入停顿。[离线回放与隐私回归](../../packages/discuz7_adapter/test/http_timing_test.dart)
+
+### Cloudflare 响应头
+
+[CloudflareEvidence](../../packages/discuz7_adapter/lib/src/http_evidence.dart) 从论坛和配图的已有响应中提取 `response.cdn`。2026-12-21 实测 `img02.4d4y.com` 的两张缩略图在 200 和 206 响应中均携带 `Server: cloudflare`、`CF-Ray`、`CF-Cache-Status` 与 `Age`。帖子页还返回了带 `cfEdge` 和 `cfOrigin` 的 `Server-Timing`。记录按实际字段生成，不预设机房或命中状态。
+
+- 仅识别 Cloudflare 的 Server 值或格式有效的 CF-Ray。仅保留 [CF-Ray 的三字母数据中心代码](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-ray) 为 `pop`，同一代码不能证明相同物理服务器。缺失、重复或格式异常时不推断。完整 Ray ID、任意描述及未知响应头值都不进入 CDN 诊断。
+- `cacheStatus` 只接受白名单状态，`ageSeconds` 取非负整数秒。[缓存状态与 Age](https://developers.cloudflare.com/cache/concepts/cache-responses/) 描述响应缓存，不能据此确定具体机器。服务端计时 `cfEdgeMs` 和 `cfOriginMs` 只采集数值，不累加到客户端总耗时。
+- [混合大小写、两种计时头格式、冲突字段与脱敏回归](../../packages/discuz7_adapter/test/http_timing_test.dart)

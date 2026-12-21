@@ -255,7 +255,9 @@ final class AppDependencies {
     ).wait;
     bool tradeEnabled() => tradeExtensionPreference(prefs);
     late final Future<String?> Function(Uri) forumCookieHeader;
+    final network = NetworkPolicyMonitor();
     final adapter = Discuz7Adapter(
+      networkType: () => network.transport,
       tradeEnabled: tradeEnabled,
       cookieDirectory: cookieDir,
       networkObserver: hub,
@@ -294,8 +296,11 @@ final class AppDependencies {
     }
 
     final media = MediaCacheStore(db, adapter.siteId);
+    network.start();
+    hub.images.network = () => network.transport;
     final images = ForumImageStore(
       imageDir,
+      traces: hub.images,
       indexStore: media,
       forumBase: adapter.baseUri,
       cookieHeader: forumCookieHeader,
@@ -324,7 +329,7 @@ final class AppDependencies {
         cookieHeader: forumCookieHeader,
         onSessionExpired: adapter.notifySessionExpired,
       ),
-      networkPolicy: NetworkPolicyMonitor()..start(),
+      networkPolicy: network,
       videoMediaResolver: videoResolver,
       prefs: prefs,
       secretStore: PlatformSecretStore(),

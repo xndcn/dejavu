@@ -2819,6 +2819,63 @@ void main() {
   });
 
   testWidgets(
+    'retrying a failed thumbnail does not start an original on metered data',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+      final fixture = await createImageFixture(tester);
+      final network = NetworkPolicyMonitor(changes: const Stream.empty());
+      addTearDown(network.dispose);
+      const preview = 'https://forum.test/photo.jpg.thumb.jpg';
+      const full = 'https://forum.test/photo.jpg';
+      await tester.runAsync(() async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: PostImage(
+                key: const Key('preview_retry'),
+                block: const ImageBlock(url: full, thumbUrl: preview),
+                heroTag: 'preview',
+                postId: '1',
+                onTap: () {},
+                dimImagesInDarkMode: false,
+                environment: testImageEnvironment(fixture, network),
+              ),
+            ),
+          ),
+        );
+        await waitImageState(
+          fixture.store,
+          preview,
+          (s) => s.phase == ImageTransferPhase.failed,
+        );
+      });
+      await settleImageFrames(tester);
+      expect(find.text('重试'), findsOneWidget);
+      await tester.runAsync(() async {
+        fixture.http.reply(preview, await photoBytes(80, 50));
+        await tester.tap(find.text('重试'));
+        final transfer = await waitImageState(
+          fixture.store,
+          preview,
+          (s) => s.image != null,
+        );
+        // Match the reader's 64px decode bucket before returning to fake time.
+        await warmPhoto(fixture.store.provider(transfer.image!, width: 320));
+      });
+      await settleImageFrames(tester);
+      await tester.pumpAndSettle();
+      expect(fixture.http.requests.map((r) => r.uri.toString()), [
+        preview,
+        preview,
+      ]);
+      expect(find.text('重试'), findsNothing);
+      expect(find.text('加载原图'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'a ready original clears the reader retry from a missing preview',
     (tester) async {
       tester.view.devicePixelRatio = 1;

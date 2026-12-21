@@ -89,7 +89,14 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
     return StreamBuilder<void>(
       stream: hub.changes,
       builder: (c, _) {
-        final httpCount = hub.http.length;
+        final forumCount = hub.http.length;
+        Widget withCaptureCount(Widget Function(int) build) =>
+            StreamBuilder<int>(
+              stream: hub.images.changes
+                  .map((_) => hub.images.length)
+                  .distinct(),
+              builder: (_, _) => build(forumCount + hub.images.length),
+            );
         final aiCount = hub.aiRuns.isNotEmpty
             ? hub.aiRuns.length
             : hub.ai.length;
@@ -98,6 +105,21 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
           c,
           hub.recording ? DebugTone.trade : DebugTone.neutral,
         );
+
+        Widget tabItem(int index, int? count) {
+          final item = _tabs[index];
+          return _EditorialDebugTabItem(
+            label: item.label,
+            icon: item.icon,
+            tone: item.tone,
+            selected: index == tab,
+            count: count,
+            onTap: () {
+              unawaited(HapticFeedback.selectionClick());
+              setState(() => tab = index);
+            },
+          );
+        }
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -173,9 +195,11 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
               ],
             ),
             const SizedBox(height: 10),
-            EditorialDatelineRule(
-              leading: 'HTTP $httpCount · AI $aiCount · EVT $eventCount',
-              trailing: 'REDACTED',
+            withCaptureCount(
+              (count) => EditorialDatelineRule(
+                leading: 'HTTP $count · AI $aiCount · EVT $eventCount',
+                trailing: 'REDACTED',
+              ),
             ),
             const SizedBox(height: 11),
 
@@ -203,7 +227,8 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                       3 => 'LLM',
                       _ => null,
                     };
-                    if (await confirmDebug(c, '清空${tag ?? '全部'}调试记录')) {
+                    final scope = tag == 'HTTP' ? 'HTTP 抓包（含图片）' : tag ?? '全部';
+                    if (await confirmDebug(c, '清空$scope调试记录')) {
                       hub.clearAll(tag: tag);
                     }
                   },
@@ -284,24 +309,19 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                 scrollDirection: Axis.horizontal,
                 child: Row(
                   children: <Widget>[
-                    for (final (i, item) in _tabs.indexed) ...<Widget>[
+                    for (var i = 0; i < _tabs.length; i++) ...<Widget>[
                       if (i > 0) const SizedBox(width: 4),
-                      _EditorialDebugTabItem(
-                        label: item.label,
-                        icon: item.icon,
-                        tone: item.tone,
-                        selected: i == tab,
-                        count: switch (i) {
-                          2 => httpCount,
-                          3 => aiCount,
-                          4 => eventCount,
-                          _ => null,
-                        },
-                        onTap: () {
-                          unawaited(HapticFeedback.selectionClick());
-                          setState(() => tab = i);
-                        },
-                      ),
+                      if (i == 2)
+                        withCaptureCount((count) => tabItem(i, count))
+                      else
+                        tabItem(
+                          i,
+                          i == 3
+                              ? aiCount
+                              : i == 4
+                              ? eventCount
+                              : null,
+                        ),
                     ],
                   ],
                 ),

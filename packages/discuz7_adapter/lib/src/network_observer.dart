@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'package:forum_core/forum_core.dart';
 
+import 'http_timing.dart';
+
 abstract interface class DiscuzNetworkObserver {
   void onTrace(DiscuzHttpTrace trace);
 }
@@ -85,6 +87,7 @@ final class DiscuzHttpTrace {
     required String htmlSnippet,
     String? errorMessage,
     String Function(String) scrub = _identity,
+    this.timing,
     this.isSwr = false,
     required this.isDebugProbe,
   }) : uri = redactTraceUri(uri, scrub: scrub),
@@ -117,6 +120,7 @@ final class DiscuzHttpTrace {
   final String? contentEncoding, errorMessage;
   final Map<String, String> redactedRequestHeaders, redactedResponseHeaders;
   final bool isDebugProbe, isSwr;
+  final HttpTiming? timing;
   String get redactedCurl {
     String quote(String word) => "'${word.replaceAll("'", "'\\''")}'";
     return [
@@ -141,6 +145,7 @@ final class DiscuzHttpTrace {
     'priority': priority,
     'swr': isSwr,
     'networkMs': networkDurationMs,
+    'transport': ?timing?.toJson(),
     'parseMs': parseDurationMs,
     'wireBytes': compressedBytes,
     'decodedBytes': decodedBytes,

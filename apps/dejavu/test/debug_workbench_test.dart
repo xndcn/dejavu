@@ -4,6 +4,7 @@ import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/debug/riverpod_debug_observer.dart';
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/debug/debug_hub.dart';
+import 'package:dejavu/core/debug/image_trace.dart';
 import 'package:dejavu/core/debug/debug_hud_overlay.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
@@ -13,8 +14,10 @@ import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu/features/settings/settings_page.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
+import 'package:dio/dio.dart' show RequestOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart' show SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -298,7 +301,72 @@ void main() {
           ))!.contentHash,
           isNot('old'),
         );
+        final imageAttempt =
+            ImageAttempt(
+                startOffsetMs: 0,
+                network: ImageNetwork.mobile,
+                connectTimeout: const Duration(seconds: 10),
+                receiveTimeout: const Duration(seconds: 6),
+                activeThumbnails: 1,
+                activeOriginals: 0,
+              )
+              ..timing.recordHeaders(
+                {
+                  'cf-ray': ['0123456789abcdef-HKG'],
+                  'cf-cache-status': ['MISS'],
+                },
+                RequestOptions(path: '/'),
+                null,
+              )
+              ..response(503)
+              ..finish(ImageNetwork.mobile, const HttpException('private.jpg'));
+        d.debugHub.images.begin(
+            fullUrl: 'https://img02.4d4y.com/private.jpg',
+            host: 'img02.4d4y.com',
+            thumbnail: true,
+          )!
+          ..enter(ImageStage.headers)
+          ..attempts.add(imageAttempt)
+          ..status = 503
+          ..finish(ImageResult.failed, reason: '缩略图请求失败');
         await tap(find.text('4D4Y 网络与探针'));
+        expect(find.text('HTTP 抓包'), findsOneWidget);
+        expect(find.text('配图加载'), findsNothing);
+        await tap(find.text('异常'));
+        expect(find.text('GET 503'), findsOneWidget);
+        await tap(find.text('图片'));
+        await tap(find.text('失败或重试'));
+        await tap(find.text('GET 503'));
+        expect(find.text('图片摘要'), findsOneWidget);
+        expect(find.text('第 1 次'), findsOneWidget);
+        expect(find.textContaining('Cloudflare · HKG · MISS'), findsOneWidget);
+        expect(find.text('解码 HTML'), findsNothing);
+        expect(find.textContaining('等待响应'), findsWidgets);
+        String? copied;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.setData') {
+            copied =
+                (call.arguments as Map<Object?, Object?>)['text'] as String;
+          }
+          return null;
+        });
+        try {
+          await tap(find.text('复制配图诊断'));
+        } finally {
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        }
+        final records = jsonDecode(copied!) as List<dynamic>;
+        expect(records.single, containsPair('status', 503));
+        expect(records.single, containsPair('attempts', hasLength(1)));
+        expect(copied, contains('HKG'));
+        expect(copied, isNot(contains('0123456789abcdef')));
+        expect(copied, isNot(contains('private.jpg')));
+        expect(find.textContaining('private.jpg'), findsNothing);
+        await tap(find.text('原图'));
+        expect(find.text('暂无匹配的 HTTP 请求'), findsOneWidget);
         expect(find.text('发送探针'), findsOneWidget);
         await tap(find.text('AI 追踪与沙盒'));
         await tap(find.text('123 · 123'));
@@ -357,29 +425,47 @@ void main() {
         prefs: prefs,
         secretStore: MemorySecretStore(),
       );
-      final now = DateTime.utc(2026, 11, 28, 0, 30);
-      d.debugHub.onTrace(
-        DiscuzHttpTrace(
-          id: 'http-1',
-          timestamp: now,
-          method: 'GET',
-          uri: Uri.parse('https://www.4d4y.com/forum/viewthread.php?tid=123'),
-          statusCode: 200,
-          priority: 'user',
-          networkDurationMs: 182,
-          parseDurationMs: 24,
-          compressedBytes: 12000,
-          decodedBytes: 54000,
-          contentEncoding: 'gzip',
-          redirectCount: 0,
-          pageGuardSummary: 'authenticated(uid=204819)',
-          redactedRequestHeaders: const {'User-Agent': 'Dejavu'},
-          redactedResponseHeaders: const {'content-encoding': 'gzip'},
-          htmlSnippet: '<div class="t_msgfont">测试解码片段</div>',
-          isSwr: true,
-          isDebugProbe: false,
-        ),
+      final now = DateTime.now().toUtc().subtract(const Duration(minutes: 1));
+      final timing = HttpTiming(network: HttpNetwork.mobile);
+      timing.beginOpen()
+        ..fresh(proxy: false, lookup: true)
+        ..startTcp(InternetAddressType.IPv4)
+        ..connected(InternetAddressType.IPv4, secure: true)
+        ..opened(null, canDetectReuse: true);
+      timing
+        ..recordHeaders(
+          {
+            'cf-ray': ['abcdef1234567890-HKG'],
+            'cf-cache-status': ['DYNAMIC'],
+            'server-timing': ['cfEdge;dur=5,cfOrigin;dur=224'],
+          },
+          RequestOptions(path: '/'),
+          null,
+        )
+        ..response()
+        ..finish();
+      DiscuzHttpTrace request(String path, DateTime at) => DiscuzHttpTrace(
+        timing: timing,
+        id: path,
+        timestamp: at,
+        method: 'GET',
+        uri: Uri.parse('https://www.4d4y.com/forum/$path?tid=123'),
+        statusCode: 200,
+        priority: 'user',
+        networkDurationMs: 182,
+        parseDurationMs: 24,
+        compressedBytes: 12000,
+        decodedBytes: 54000,
+        contentEncoding: 'gzip',
+        redirectCount: 0,
+        pageGuardSummary: 'authenticated(uid=204819)',
+        redactedRequestHeaders: const {'User-Agent': 'Dejavu'},
+        redactedResponseHeaders: const {'content-encoding': 'gzip'},
+        htmlSnippet: '<div class="t_msgfont">测试解码片段</div>',
+        isSwr: true,
+        isDebugProbe: false,
       );
+      d.debugHub.onTrace(request('viewthread.php', now));
       d.debugHub.onTrace(
         LlmTraceEvent(
           id: 'ai-1',
@@ -489,14 +575,74 @@ void main() {
       }
       expect(find.text('post_id · 11'), findsOneWidget);
 
-      // HTTP structured trace sub-views
+      // A new image joins the same list without resetting an open HTTP row.
       await tap(find.text('4D4Y 网络与探针'));
       await tap(find.text('viewthread.php'));
+      d.debugHub.images.begin(
+          fullUrl: 'https://img02.4d4y.com/private-photo.jpg',
+          host: 'img02.4d4y.com',
+          thumbnail: true,
+        )!
+        ..status = 200
+        ..finish(ImageResult.ready);
+      await tester.pumpAndSettle();
+      expect(find.text('GET 200'), findsNWidgets(2));
+      expect(
+        tester.getTopLeft(find.text('img02.4d4y.com')).dy,
+        lessThan(tester.getTopLeft(find.text('viewthread.php')).dy),
+      );
       expect(find.text('摘要与头'), findsOneWidget);
+      expect(find.textContaining('TLS '), findsWidgets);
+      expect(find.textContaining('cfOrigin 224 ms'), findsOneWidget);
       await tap(find.text('解码 HTML'));
       expect(find.textContaining('测试解码片段'), findsOneWidget);
       await tap(find.text('原始 JSON'));
       expect(find.text('TRACE PAYLOAD · REDACTED JSON'), findsOneWidget);
+
+      await tap(find.text('图片'));
+      expect(find.text('viewthread.php'), findsNothing);
+      expect(find.text('GET 200'), findsOneWidget);
+      await tap(find.text('img02.4d4y.com'));
+      expect(find.text('图片摘要'), findsOneWidget);
+      await tap(find.text('原始 JSON'));
+      expect(find.text('TRACE PAYLOAD · REDACTED JSON'), findsOneWidget);
+      expect(find.text('复制脱敏 cURL'), findsNothing);
+      await tap(find.text('论坛'));
+      expect(find.text('viewthread.php'), findsOneWidget);
+      expect(find.text('img02.4d4y.com'), findsNothing);
+      await tap(find.text('全部'));
+      d.debugHub.images
+          .begin(
+            fullUrl: 'https://img03.4d4y.com/cached.jpg',
+            host: 'img03.4d4y.com',
+            thumbnail: false,
+          )!
+          .finish(ImageResult.cached);
+      await tester.pumpAndSettle();
+      expect(find.text('缓存命中'), findsOneWidget);
+      expect(find.text('GET 200'), findsNWidgets(2));
+      // Deliberately report the older request last, as with a slow page.
+      final imageTime = d.debugHub.images.recent.first.timestamp;
+      d.debugHub.onTrace(
+        request('member.php', imageTime.add(const Duration(seconds: 1))),
+      );
+      d.debugHub.onTrace(
+        request(
+          'forumdisplay.php',
+          imageTime.subtract(const Duration(seconds: 1)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final positions = [
+        'member.php',
+        'img03.4d4y.com',
+        'forumdisplay.php',
+        'viewthread.php',
+      ].map((name) => tester.getTopLeft(find.text(name)).dy);
+      expect(positions, orderedEquals(positions.toList()..sort()));
+      d.debugHub.clearAll(tag: 'HTTP');
+      await tester.pumpAndSettle();
+      expect(find.text('暂无匹配的 HTTP 请求'), findsOneWidget);
 
       // AI structured trace dialogue decoding
       await tap(find.text('AI 追踪与沙盒'));

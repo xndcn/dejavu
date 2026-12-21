@@ -155,14 +155,20 @@ class _PostImageRunState extends State<PostImageRun> {
       final source = _sources[i];
       store.register(source);
       final fullListenable = store.watch(source.fullUrl);
-      void onFullChanged() => _handleTransferChanged(i);
+      void onFullChanged() {
+        if (!fullListenable.value.pending) _handleTransferChanged(i);
+      }
+
       fullListenable.addListener(onFullChanged);
       _listeners.add((listenable: fullListenable, callback: onFullChanged));
 
       final thumbUrl = store.thumbnailUrl(source);
       if (thumbUrl != null) {
         final thumbListenable = store.watch(thumbUrl);
-        void onThumbChanged() => _handleTransferChanged(i);
+        void onThumbChanged() {
+          if (!thumbListenable.value.pending) _handleTransferChanged(i);
+        }
+
         thumbListenable.addListener(onThumbChanged);
         _listeners.add((listenable: thumbListenable, callback: onThumbChanged));
       }
