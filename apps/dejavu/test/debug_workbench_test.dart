@@ -310,13 +310,21 @@ void main() {
                 activeThumbnails: 1,
                 activeOriginals: 0,
               )
+              ..timing.beginOpen().http2 = {
+                'connectionId': 'C17',
+                'streamId': 5,
+                'health': 'isolated',
+                'activeStreamsAtStart': 4,
+                'peakActiveStreams': 4,
+                'endStreamReceived': true,
+              }
               ..timing.recordHeaders(
                 {
                   'cf-ray': ['0123456789abcdef-HKG'],
                   'cf-cache-status': ['MISS'],
                 },
                 RequestOptions(path: '/'),
-                null,
+                '2',
               )
               ..response(503)
               ..finish(ImageNetwork.mobile, const HttpException('private.jpg'));
@@ -336,6 +344,11 @@ void main() {
         expect(find.text('GET 503'), findsOneWidget);
         await tap(find.text('图片'));
         await tap(find.text('失败或重试'));
+        await tap(find.text('HTTP/1.1'));
+        expect(find.text('GET 503'), findsNothing);
+        await tap(find.text('HTTP/2'));
+        expect(find.text('H2'), findsOneWidget);
+        expect(find.textContaining('C17/S5'), findsOneWidget);
         await tap(find.text('GET 503'));
         expect(find.text('图片摘要'), findsOneWidget);
         expect(find.text('第 1 次'), findsOneWidget);
@@ -362,6 +375,14 @@ void main() {
         expect(records.single, containsPair('status', 503));
         expect(records.single, containsPair('attempts', hasLength(1)));
         expect(copied, contains('HKG'));
+        expect(copied, contains('C17'));
+        expect(find.textContaining('单流异常'), findsOneWidget);
+        await tap(find.text('查看同连接请求 C17'));
+        expect(find.text('GET 503'), findsOneWidget);
+        expect(find.text('清除连接筛选').hitTestable(), findsOneWidget);
+        expect(find.text('图片摘要'), findsNothing);
+        await tap(find.text('清除连接筛选'));
+        await tap(find.text('图片'));
         expect(copied, isNot(contains('0123456789abcdef')));
         expect(copied, isNot(contains('private.jpg')));
         expect(find.textContaining('private.jpg'), findsNothing);
@@ -444,27 +465,28 @@ void main() {
         )
         ..response()
         ..finish();
-      DiscuzHttpTrace request(String path, DateTime at) => DiscuzHttpTrace(
-        timing: timing,
-        id: path,
-        timestamp: at,
-        method: 'GET',
-        uri: Uri.parse('https://www.4d4y.com/forum/$path?tid=123'),
-        statusCode: 200,
-        priority: 'user',
-        networkDurationMs: 182,
-        parseDurationMs: 24,
-        compressedBytes: 12000,
-        decodedBytes: 54000,
-        contentEncoding: 'gzip',
-        redirectCount: 0,
-        pageGuardSummary: 'authenticated(uid=204819)',
-        redactedRequestHeaders: const {'User-Agent': 'Dejavu'},
-        redactedResponseHeaders: const {'content-encoding': 'gzip'},
-        htmlSnippet: '<div class="t_msgfont">测试解码片段</div>',
-        isSwr: true,
-        isDebugProbe: false,
-      );
+      DiscuzHttpTrace request(String path, DateTime at, {int status = 200}) =>
+          DiscuzHttpTrace(
+            timing: timing,
+            id: path,
+            timestamp: at,
+            method: 'GET',
+            uri: Uri.parse('https://www.4d4y.com/forum/$path?tid=123'),
+            statusCode: status,
+            priority: 'user',
+            networkDurationMs: 182,
+            parseDurationMs: 24,
+            compressedBytes: 12000,
+            decodedBytes: 54000,
+            contentEncoding: 'gzip',
+            redirectCount: 0,
+            pageGuardSummary: 'authenticated(uid=204819)',
+            redactedRequestHeaders: const {'User-Agent': 'Dejavu'},
+            redactedResponseHeaders: const {'content-encoding': 'gzip'},
+            htmlSnippet: '<div class="t_msgfont">测试解码片段</div>',
+            isSwr: true,
+            isDebugProbe: false,
+          );
       d.debugHub.onTrace(request('viewthread.php', now));
       d.debugHub.onTrace(
         LlmTraceEvent(
@@ -624,7 +646,11 @@ void main() {
       // Deliberately report the older request last, as with a slow page.
       final imageTime = d.debugHub.images.recent.first.timestamp;
       d.debugHub.onTrace(
-        request('member.php', imageTime.add(const Duration(seconds: 1))),
+        request(
+          'member.php',
+          imageTime.add(const Duration(seconds: 1)),
+          status: 0,
+        ),
       );
       d.debugHub.onTrace(
         request(
@@ -633,6 +659,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('GET 0'), findsNothing);
+      expect(find.text('无响应'), findsOneWidget);
       final positions = [
         'member.php',
         'img03.4d4y.com',

@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
 
 import 'timed_http_adapter.dart';
+import 'transport_routes.dart';
 
 /// Fixed desktop browser User-Agent shared across login, lists, threads, and future WebView.
 const String kDiscuzDesktopUserAgent =
@@ -15,7 +16,11 @@ typedef HttpClientFactory = Dio Function(CookieJar cookieJar, Uri baseUri);
 
 /// Default [Dio] factory disabling auto-decompression so `onReceiveProgress`
 /// reports exact compressed network transfer bytes matching `Content-Length`.
-Dio createDefaultDiscuzDio(CookieJar cookieJar, Uri baseUri) {
+Dio createDefaultDiscuzDio(
+  CookieJar cookieJar,
+  Uri baseUri, {
+  TransportRoutes? routes,
+}) {
   final dio = Dio(
     BaseOptions(
       baseUrl: baseUri.toString(),
@@ -33,6 +38,7 @@ Dio createDefaultDiscuzDio(CookieJar cookieJar, Uri baseUri) {
     ),
   );
   dio.httpClientAdapter = TimedHttpAdapter(
+    routes: routes,
     client: () {
       final client = HttpClient();
       client.autoUncompress = false;

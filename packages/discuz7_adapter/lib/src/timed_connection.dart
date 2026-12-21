@@ -1,36 +1,54 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
 
+import 'http_evidence.dart';
 import 'http_timing.dart';
+import 'transport_routes.dart';
 
-/// Only for a new direct socket. DNS results are used for the actual dial.
-/// Mirrors dart:io's staggered A / AAAA lookup and address fallback.
+typedef SecureDial = Future<Socket> Function(Socket socket, String host);
+
+/// Race only sockets. No HTTP request or credentials are sent to a losing candidate.
 final class TimedConnection {
   TimedConnection(
     this.uri,
     this.timing, {
     this.lookup = InternetAddress.lookup,
     this.dial = Socket.startConnect,
-  });
+    this.secure,
+    this.singleAddressBackup = false,
+    TransportRoutes? routes,
+    this.tcpDelay,
+    this.tlsDelay,
+  }) : routes = routes ?? TransportRoutes();
+
   final Future<List<InternetAddress>> Function(
     String, {
     required InternetAddressType type,
   })
   lookup;
   final Future<ConnectionTask<Socket>> Function(InternetAddress, int) dial;
+  final SecureDial? secure;
+  final bool singleAddressBackup;
+  final TransportRoutes routes;
+  final Duration? tcpDelay, tlsDelay;
+  final _decisions = <InternetAddress, RouteEstimate>{};
+  final _failed = <String>{};
   final Uri uri;
   final ConnectionTiming timing;
-  final _pending = Queue<InternetAddress>();
-  final _tasks = <ConnectionTask<Socket>>{};
+  final _pending = <InternetAddress>[];
+  final _seen = <InternetAddress>{};
+  final _active = <_Candidate>{};
   final _result = Completer<Socket>();
-  Timer? _ipv6, _fallback;
-  int _lookups = 0, _connecting = 0;
+  Timer? _ipv6, _fallback, _grace, _single;
+  int _lookups = 0;
+  String? _hedgedAt;
+  late final int _generation;
+  InternetAddressType? _lastFamily;
   Object? _firstError;
-  Socket? _socket;
-  bool get _done => _result.isCompleted || _socket != null;
+  bool get _done => _result.isCompleted;
 
   ConnectionTask<Socket> start() {
+    _generation = routes.generation;
     final literal = InternetAddress.tryParse(uri.host);
     timing.fresh(proxy: false, lookup: literal == null);
     if (literal != null) {
@@ -50,92 +68,239 @@ final class TimedConnection {
   Future<void> _lookup(InternetAddressType type) async {
     try {
       final addresses = await lookup(uri.host, type: type);
-      if (!_done) _pending.addAll(addresses);
+      if (!_done) _pending.addAll(addresses.where(_seen.add));
     } catch (error) {
       _firstError ??= error;
     } finally {
       _lookups--;
-      if (_fallback?.isActive != true) _next();
-      // As in dart:io, advance when the lookup stream closes.
-      if (_lookups == 0) _next();
+      if (!_done && _fallback?.isActive != true) _next();
     }
   }
 
+  RouteEstimate _estimate(InternetAddress ip) => _decisions.putIfAbsent(
+    ip,
+    () => routes.estimate(uri.origin, peerAlias(ip)),
+  );
+
+  void _decision(InternetAddress address, {bool selected = false}) {
+    final value = _estimate(address);
+    final deferred = [
+      for (final e in _decisions.entries.take(8))
+        if (e.value.remainingMs > 0 && e.key != address)
+          {
+            'peerId': peerAlias(e.key),
+            'reason': ?e.value.reason?.name,
+            'remainingMs': e.value.remainingMs,
+          },
+    ];
+    timing.routeSelection = {
+      'candidateCount': _decisions.length,
+      'singleAddressBackupPhase': ?_hedgedAt,
+      if (selected) 'selectedPeerId': peerAlias(address),
+      'reason': value.remainingMs > 0
+          ? 'deferredFallback'
+          : deferred.isNotEmpty
+          ? 'avoidDeferred'
+          : _decisions.length == 1
+          ? 'singleAddress'
+          : (_decisions.values.any((v) => v.rank != value.rank) &&
+                _decisions.values.every((v) => v.rank >= value.rank))
+          ? 'bestHistoricalQuality'
+          : selected
+          ? 'handshakeWinner'
+          : 'dnsOrder',
+      ...value.toJson(),
+      'tcpDelayMs': (tcpDelay ?? value.tcpDelay).inMilliseconds,
+      'tlsDelayMs': (tlsDelay ?? value.tlsDelay).inMilliseconds,
+      if (deferred.isNotEmpty) 'deferredCandidates': deferred,
+    };
+  }
+
   void _next() {
-    if (_done) return;
-    _fallback?.cancel();
+    if (_done || _active.length >= 2) return;
     if (_pending.isEmpty) {
-      if (_lookups == 0 && _connecting == 0) {
+      if (_lookups == 0 && _active.isEmpty) {
         _result.completeError(
           _firstError ?? const SocketException('No usable address'),
         );
       }
       return;
     }
-    final address = _pending.removeFirst();
-    final observation = timing.dialing(address);
-    _fallback = Timer(
-      Duration(milliseconds: address.isLoopback ? 25 : 250),
-      _next,
-    );
-    _connecting++;
-    unawaited(_connect(address, observation));
+    // Prefer a fresh alternative to a recently failed peer. Otherwise alternate
+    // families and preserve DNS order for ties.
+    for (final ip in _pending) {
+      _estimate(ip);
+    }
+    double rank(InternetAddress ip) =>
+        _estimate(ip).rank + (ip.type == _lastFamily ? .5 : 0);
+    final address = _pending.reduce((a, b) => rank(a) <= rank(b) ? a : b);
+    if (_lookups > 0 &&
+        _active.isEmpty &&
+        _lastFamily == null &&
+        routes.waitForAlternative(uri.origin, _estimate(address)) &&
+        _grace == null) {
+      _grace = Timer(const Duration(milliseconds: 25), _next);
+      return;
+    }
+    _grace?.cancel();
+    _pending.remove(address);
+    _decision(address);
+    _lastFamily = address.type;
+    final c = _Candidate();
+    _active.add(c);
+    unawaited(_connect(c, address));
   }
 
-  Future<void> _connect(InternetAddress address, TcpDial observation) async {
-    ConnectionTask<Socket>? task;
-    late final Socket socket;
-    try {
-      task = await dial(address, uri.port);
-      if (_done) task.cancel();
-      _tasks.add(task);
-      socket = await task.socket;
-    } catch (error) {
-      _firstError ??= error;
-      observation.finish(_done ? TcpOutcome.interrupted : TcpOutcome.failed);
-      _connecting--;
-      _next();
-      return;
-    } finally {
-      _tasks.remove(task);
-    }
-    if (_done) {
-      socket.destroy();
+  // A single DNS answer still needs a way out of a stalled SYN or TLS.
+  // TCP and TLS share one backup budget, never one GET per candidate.
+  void _armSingle(_Candidate c, InternetAddress address, String phase) {
+    if (!singleAddressBackup ||
+        _hedgedAt != null ||
+        _seen.length != 1 ||
+        uri.scheme != 'https') {
       return;
     }
-    timing.selected(observation);
-    _socket = socket;
-    _stopOthers();
-    final secure = uri.scheme == 'https';
-    timing.connected(address.type, secure: secure);
-    try {
-      // Pass the original hostname for SNI and normal certificate verification.
-      final ready = secure
-          ? await SecureSocket.secure(socket, host: uri.host)
-          : socket;
-      if (_result.isCompleted) {
-        ready.destroy();
-      } else {
-        _result.complete(ready);
+    _single?.cancel();
+    _single = Timer(c.delay * 2, () {
+      if (_done ||
+          !_active.contains(c) ||
+          _active.length != 1 ||
+          _seen.length != 1 ||
+          _pending.isNotEmpty) {
+        return;
       }
+      _hedgedAt = phase;
+      _pending.add(address);
+      _next();
+    });
+  }
+
+  Future<void> _connect(_Candidate c, InternetAddress address) async {
+    final release = await routes.acquire(uri.origin);
+    if (_done) {
+      release();
+      return;
+    }
+    c.release = release;
+    final d = c.dial = timing.dialing(address);
+    final watch = c.watch..start();
+    final quality = _estimate(address);
+    final handshakeDelay = c.delay = tlsDelay ?? quality.tlsDelay;
+    if (_active.length == 1) {
+      _fallback = Timer(tcpDelay ?? quality.tcpDelay, _next);
+      _armSingle(c, address, 'tcp');
+    }
+    try {
+      final task = c.task = await dial(address, uri.port);
+      if (_done) task.cancel();
+      final socket = c.socket = await task.socket;
+      c.task = null;
+      if (_done) {
+        socket.destroy();
+        return;
+      }
+      final https = uri.scheme == 'https';
+      timing.tcpConnected(d, secure: https);
+      final tcpMs = watch.elapsedMilliseconds;
+      Socket ready = socket;
+      if (https) {
+        // When the first TCP socket is available, give TLS a separate budget
+        // before launching the backup, without cancelling an existing rival.
+        if (_active.length == 1) {
+          _fallback?.cancel();
+          _fallback = Timer(handshakeDelay, _next);
+          _armSingle(c, address, 'tls');
+        }
+        watch.reset();
+        ready =
+            await (secure?.call(socket, uri.host) ??
+                SecureSocket.secure(socket, host: uri.host));
+        if (_done) {
+          ready.destroy();
+          return;
+        }
+      }
+      routes.report(
+        uri.origin,
+        d.peerId,
+        _generation,
+        tcpMs: tcpMs,
+        tlsMs: https ? watch.elapsedMilliseconds : 0,
+      );
+      for (final ip in _pending) {
+        _estimate(ip);
+      }
+      _decision(address, selected: true);
+      timing.selected(d);
+      _result.complete(ready);
+      _active.remove(c);
+      _stopOthers(winner: d.peerId);
     } catch (error, stack) {
-      socket.destroy();
-      if (!_result.isCompleted) _result.completeError(error, stack);
+      if (_done) return;
+      d.finish(TcpOutcome.failed);
+      if (_failed.add(d.peerId)) {
+        routes.report(uri.origin, d.peerId, _generation, failed: true);
+      }
+      _firstError ??= error;
+      _active.remove(c);
+      c.socket?.destroy();
+      _fallback?.cancel();
+      if (error is CertificateException ||
+          error is HandshakeException &&
+              error.osError?.message.contains('CERTIFICATE_VERIFY_FAILED') ==
+                  true) {
+        _result.completeError(error, stack);
+        _stopOthers();
+      } else {
+        _next();
+      }
+    } finally {
+      c.done();
     }
   }
 
-  void _stopOthers() {
+  void _stopOthers({String? winner}) {
+    _single?.cancel();
     _ipv6?.cancel();
     _fallback?.cancel();
-    for (final task in _tasks) {
-      task.cancel();
+    _grace?.cancel();
+    for (final candidate in _active) {
+      // A slower handshake lost the race. Count its delay, not a failure.
+      if (winner != null &&
+          winner != candidate.dial?.peerId &&
+          candidate.dial != null &&
+          candidate.socket != null &&
+          candidate.watch.elapsed >= candidate.delay) {
+        routes.report(
+          uri.origin,
+          candidate.dial!.peerId,
+          _generation,
+          slow: true,
+        );
+      }
+      candidate.task?.cancel();
+      candidate.socket?.destroy();
+      candidate.done();
     }
+    _active.clear();
   }
 
   void _cancel() {
-    if (_result.isCompleted) return;
+    if (_done) return;
     _result.completeError(const SocketException('Connection cancelled'));
     _stopOthers();
-    _socket?.destroy();
+  }
+}
+
+final class _Candidate {
+  late Duration delay;
+  final watch = Stopwatch();
+  TcpDial? dial;
+  ConnectionTask<Socket>? task;
+  Socket? socket;
+  void Function()? release;
+  void done() {
+    release?.call();
+    release = null;
   }
 }

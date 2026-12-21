@@ -257,8 +257,111 @@ void main() {
     );
   }
 
+  for (final mode in [
+    'resume',
+    'weak',
+    'ignored',
+    'mismatch',
+    'badRange',
+    'redirect',
+    'shortTail',
+  ]) {
+    test('verified range retry: $mode', () async {
+      final fixture = await ImageStoreFixture.create();
+      addTearDown(fixture.dispose);
+      final log = ImageTraceLog();
+      final store = ForumImageStore(
+        fixture.directory,
+        dio: fixture.dio,
+        traces: log,
+      );
+      addTearDown(store.dispose);
+      await store.ready;
+      final bytes = await photoBytes(600, 800);
+      final total = bytes.length;
+      final offset = total - 19;
+      const tag = '"sensitive-tag"';
+      const redirected = 'https://img03.4d4y.com/other.jpg';
+      var calls = 0;
+      fixture.dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            calls++;
+            final initial = calls == 1;
+            final ranged = calls == 2 && mode != 'weak';
+            expect(
+              options.headers['range'],
+              ranged ? 'bytes=$offset-' : isNull,
+            );
+            expect(options.headers['if-range'], ranged ? tag : isNull);
+            final redirect = mode == 'redirect' && calls == 2;
+            final append = ranged && !redirect && mode != 'ignored';
+            final code = redirect
+                ? 302
+                : append
+                ? 206
+                : 200;
+            final payload = initial
+                ? bytes.sublist(0, offset)
+                : append
+                ? bytes.sublist(offset, mode == 'shortTail' ? total - 1 : null)
+                : bytes;
+            handler.resolve(
+              Response<ResponseBody>(
+                requestOptions: options,
+                statusCode: code,
+                headers: Headers.fromMap({
+                  if (redirect) 'location': [redirected],
+                  'accept-ranges': ['bytes'],
+                  'etag': [
+                    mode == 'weak'
+                        ? 'W/$tag'
+                        : (mode == 'mismatch' && !initial)
+                        ? '"other"'
+                        : tag,
+                  ],
+                  'content-length': ['${append ? 19 : total}'],
+                  if (append)
+                    'content-range': [
+                      'bytes ${mode == 'badRange' ? offset - 1 : offset}-${total - 1}/$total',
+                    ],
+                }),
+                data: ResponseBody.fromBytes(payload, code),
+              ),
+            );
+          },
+        ),
+      );
+      final a = store.ensureThumbnail(source);
+      final b = store.ensureThumbnail(source);
+      final image = await a;
+      expect(await b, same(image));
+      expect(calls, mode == 'redirect' ? 3 : 2);
+      if (['mismatch', 'badRange', 'shortTail'].contains(mode)) {
+        expect(image, isNull);
+        expect(store.cached(preview), isNull);
+      } else {
+        expect(await image!.file.readAsBytes(), bytes);
+        expect(image.bytes, total);
+      }
+      final row = log.recent.single;
+      expect(row.attempts, hasLength(2));
+      if (mode == 'resume') {
+        expect(row.totalReceivedBytes, total);
+        expect(row.attempts.last.resumedFromBytes, offset);
+        expect(row.attempts.last.remainingBytes, 0);
+        expect(row.attempts.last.bytes, 19);
+        expect(store.watch(preview).value.receivedBytes, total);
+      }
+      expect(jsonEncode(row.toJson()), isNot(contains('sensitive-tag')));
+      expect(
+        fixture.directory.listSync().where((f) => f.path.endsWith('.part')),
+        isEmpty,
+      );
+    });
+  }
   test(
-    'two timed-out downloads preserve cumulative traffic and response hints without changing GETs',
+    'range ignored with 200 restarts cleanly and preserves both attempts',
     () async {
       final fixture = await ImageStoreFixture.create();
       addTearDown(fixture.dispose);
@@ -276,11 +379,15 @@ void main() {
       fixture.dio.interceptors.add(
         InterceptorsWrapper(
           onRequest: (options, handler) {
-            expect(
-              options.headers.keys.map((k) => k.toLowerCase()),
-              isNot(contains('range')),
-            );
             final length = ++calls == 1 ? 80622 : 57943;
+            expect(
+              options.headers['range'],
+              calls == 1 ? isNull : 'bytes=80622-',
+            );
+            expect(
+              options.headers['if-range'],
+              calls == 1 ? isNull : '"sensitive-entity"',
+            );
             Stream<Uint8List> body() async* {
               if (length > 65536) yield Uint8List.sublistView(bytes, 0, 65536);
               yield Uint8List.sublistView(
@@ -327,9 +434,9 @@ void main() {
       expect(log.recent.single.summary, contains('Cloudflare · HKG'));
       expect(data, isNot(contains('samePeerOnRetry')));
       final attempts = data['attempts']! as List<Map<String, Object?>>;
-      expect(attempts.first['writtenBytes'], 65536);
+      expect(attempts.first['writtenBytes'], 80622);
       expect(attempts.first['remainingBytes'], 6275);
-      expect(attempts.last['writtenBytes'], 0);
+      expect(attempts.last['writtenBytes'], 57943);
       expect(attempts.last['remainingBytes'], 28954);
       expect(attempts.first['response'], containsPair('rangeRequested', false));
       expect(attempts.first['response'], containsPair('acceptRanges', 'bytes'));

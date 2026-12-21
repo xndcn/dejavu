@@ -18,6 +18,7 @@ import 'package:path/path.dart' as p;
 import 'debug/image_trace.dart';
 import 'deferred_work.dart';
 import 'forum_avif.dart';
+import 'image_resume.dart';
 
 enum ImageTransferPhase { idle, queued, loading, ready, failed }
 
@@ -142,6 +143,8 @@ final class _InFlightImageTask {
   late final host = Uri.parse(url).host;
   Timer? previewGrace;
   ImageTrace? trace;
+  ImageResume? resume;
+  HttpTiming? transport;
   final token = CancelToken();
   final result = Completer<CachedForumImage?>();
   ImagePriority priority;
@@ -167,6 +170,7 @@ final class ForumImageStore {
   ForumImageStore(
     this.directory, {
     Dio? dio,
+    TransportRoutes? routes,
     this.forumBase,
     this.cookieHeader,
     this.maxBytes = defaultMaxBytes,
@@ -185,8 +189,10 @@ final class ForumImageStore {
                ),
              )
              ..httpClientAdapter = TimedHttpAdapter(
+               routes: routes,
+               idle: const Duration(seconds: 30),
                client: () =>
-                   HttpClient()..idleTimeout = const Duration(seconds: 3),
+                   HttpClient()..idleTimeout = const Duration(seconds: 30),
              )),
        _ownsDio = dio == null;
 
@@ -819,7 +825,13 @@ final class ForumImageStore {
             _visionWaiters.containsKey(task.url) &&
             task.source.validate != null;
         final problem = _ImageFailure.classify(error);
-        if ((!preview && !vision) ||
+        final partialOriginal =
+            !task.thumbnail &&
+            task.resume != null &&
+            (_visible.containsKey(task.url) ||
+                _gallery.containsKey(task.url) ||
+                task.explicitPriority == ImagePriority.urgent);
+        if ((!preview && !vision && !partialOriginal) ||
             task.token.isCancelled ||
             !problem.transient) {
           rethrow;
@@ -828,8 +840,20 @@ final class ForumImageStore {
         trace?.status = null;
         trace?.bytes = 0;
         trace?.expectedBytes = null;
+        final partial = task.resume;
+        if (partial != null && await part.length() != partial.offset) {
+          task.resume = null;
+        }
+        _checkCancelled(task);
         trace?.enter(ImageStage.headers);
-        _publish(task.url, const ImageTransfer(ImageTransferPhase.loading));
+        _publish(
+          task.url,
+          ImageTransfer(
+            ImageTransferPhase.loading,
+            receivedBytes: task.resume?.offset ?? 0,
+            totalBytes: task.resume?.total,
+          ),
+        );
         saved = await _attempt(task, part, key);
       }
     } catch (error) {
@@ -857,7 +881,20 @@ final class ForumImageStore {
     String key,
   ) async {
     final trace = task.trace;
-    if (trace == null) return _downloadOnce(task, part, key);
+    if (trace == null) {
+      // Keep route feedback independent of developer mode. No trace is stored.
+      final transport = task.transport = HttpTiming();
+      try {
+        final saved = await _downloadOnce(task, part, key);
+        transport.finish();
+        return saved;
+      } catch (error) {
+        transport.finish(error: error);
+        rethrow;
+      } finally {
+        task.transport = null;
+      }
+    }
     ImageNetwork network() => traces?.network?.call() ?? trace.network;
     final attempt = ImageAttempt(
       startOffsetMs: trace.elapsedMs,
@@ -891,6 +928,8 @@ final class ForumImageStore {
     String? ext;
     var animated = false;
     final response = await _stream(task);
+    final partial = response.statusCode == 206 ? task.resume : null;
+    task.resume = null;
     final trace = task.trace;
     trace?.enter(ImageStage.body);
     final rawLength = int.tryParse(
@@ -898,17 +937,37 @@ final class ForumImageStore {
     );
     final encoding = response.headers.value(HttpHeaders.contentEncodingHeader);
     final total =
-        rawLength != null &&
-            rawLength > 0 &&
-            (encoding == null || encoding == 'identity')
-        ? rawLength
-        : null;
+        partial?.total ??
+        (rawLength != null &&
+                rawLength > 0 &&
+                (encoding == null || encoding == 'identity')
+            ? rawLength
+            : null);
     trace?.expectedBytes = total;
     final attempt = trace?.currentAttempt;
     attempt?.expectedBytes = total;
     final fileIo = attempt?.fileIo;
     fileIo?.start();
-    final sink = await part.open(mode: FileMode.write);
+    if (partial != null) {
+      received = partial.offset;
+      attempt?.resumedFromBytes = received;
+      final prefix = await part.open();
+      try {
+        if (await prefix.length() != received) {
+          throw const FormatException('Invalid partial file');
+        }
+        header.addAll(await prefix.read(math.min(received, 32)));
+        if (header.length == 32) {
+          ext = imageExtension(header, task.url);
+          animated = _animatedHeader(header, ext);
+        }
+      } finally {
+        await prefix.close();
+      }
+    }
+    final sink = await part.open(
+      mode: partial == null ? FileMode.write : FileMode.append,
+    );
     fileIo?.stop();
     Future<void> write(List<int> data) async {
       fileIo?.start();
@@ -923,6 +982,12 @@ final class ForumImageStore {
       await for (final chunk in response.data!.stream) {
         _checkCancelled(task);
         attempt?.chunk(chunk.length);
+        task.transport?.progress(
+          received - (partial?.offset ?? 0) + chunk.length,
+        );
+        if (total != null && received + chunk.length > total) {
+          throw const FormatException('Oversize image');
+        }
         // Small CDN packets should not each cost a file write and a rebuild.
         if (chunk.length >= 64 * 1024) {
           if (buffer.isNotEmpty) await write(buffer.takeBytes());
@@ -934,7 +999,7 @@ final class ForumImageStore {
           }
         }
         received += chunk.length;
-        trace?.bytes = received;
+        trace?.bytes = received - (partial?.offset ?? 0);
         if (header.length < 32) {
           header.addAll(chunk.take(32 - header.length));
           if (header.length == 32) {
@@ -968,6 +1033,20 @@ final class ForumImageStore {
       if (buffer.isNotEmpty) await write(buffer.takeBytes());
       fileIo?.start();
       await sink.flush();
+    } catch (error) {
+      if (!task.token.isCancelled &&
+          partial == null &&
+          _ImageFailure.classify(error).transient) {
+        final resume = ImageResume.from(response, total, received);
+        if (resume != null) {
+          // Include the buffered tail; the retry starts at the checked file length.
+          if (buffer.isNotEmpty) await write(buffer.takeBytes());
+          fileIo?.start();
+          await sink.flush();
+          task.resume = resume;
+        }
+      }
+      rethrow;
     } finally {
       fileIo?.start();
       await sink.close();
@@ -1029,8 +1108,9 @@ final class ForumImageStore {
       final referer = task.source.referer;
       final cookie = sameOrigin ? await cookieHeader?.call(uri) : null;
       final attempt = task.trace?.currentAttempt;
+      final resume = task.resume?.uri == uri ? task.resume : null;
       final response = await TimedHttpAdapter.observe(
-        attempt?.timing,
+        attempt?.timing ?? task.transport,
         () => _dio.getUri<ResponseBody>(
           uri,
           cancelToken: task.token,
@@ -1044,6 +1124,7 @@ final class ForumImageStore {
               HttpHeaders.userAgentHeader: kDiscuzDesktopUserAgent,
               HttpHeaders.acceptHeader: 'image/*',
               HttpHeaders.acceptEncodingHeader: 'identity',
+              if (resume != null) ...resume.headers,
               if (sameOrigin)
                 HttpHeaders.refererHeader:
                     referer != null && referer.origin == uri.origin
@@ -1062,7 +1143,10 @@ final class ForumImageStore {
       attempt?.timing.recordResponseIfMissing(response);
       attempt?.response(response.statusCode);
       task.trace?.status = response.statusCode;
-      if (response.statusCode == HttpStatus.ok) return response;
+      if (response.statusCode == HttpStatus.ok ||
+          (resume != null && resume.accepts(response))) {
+        return response;
+      }
       final location = response.headers.value(HttpHeaders.locationHeader);
       await response.data?.stream.listen(null).cancel();
       if (response.statusCode! < 300 || location == null) break;

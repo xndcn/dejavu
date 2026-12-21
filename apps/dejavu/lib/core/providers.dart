@@ -255,7 +255,11 @@ final class AppDependencies {
     ).wait;
     bool tradeEnabled() => tradeExtensionPreference(prefs);
     late final Future<String?> Function(Uri) forumCookieHeader;
-    final network = NetworkPolicyMonitor();
+    final routes = TransportRoutes();
+    final network = NetworkPolicyMonitor(
+      onNetworkChanged: routes.reset,
+      defaultChanges: NetworkPolicyMonitor.platformChanges(),
+    );
     final adapter = Discuz7Adapter(
       networkType: () => network.transport,
       tradeEnabled: tradeEnabled,
@@ -268,7 +272,7 @@ final class AppDependencies {
               .map((cookie) => '${cookie.name}=${cookie.value}')
               .join('; ');
         };
-        return createDefaultDiscuzDio(jar, base);
+        return createDefaultDiscuzDio(jar, base, routes: routes);
       },
     );
     final db = DejavuDatabase(driftDatabase(name: 'dejavu'));
@@ -300,6 +304,7 @@ final class AppDependencies {
     hub.images.network = () => network.transport;
     final images = ForumImageStore(
       imageDir,
+      routes: routes,
       traces: hub.images,
       indexStore: media,
       forumBase: adapter.baseUri,

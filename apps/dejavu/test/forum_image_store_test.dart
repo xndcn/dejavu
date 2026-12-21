@@ -1052,11 +1052,49 @@ void main() {
   });
 
   test(
+    'coalesces OS handover callbacks, preserving same-type changes and immediate offline status',
+    () async {
+      final changes = StreamController<List<ConnectivityResult>>();
+      final defaults = StreamController<void>();
+      var resets = 0;
+      final policy = NetworkPolicyMonitor(
+        check: () async => [ConnectivityResult.wifi],
+        onNetworkChanged: () => resets++,
+        defaultChanges: defaults.stream,
+        changes: changes.stream,
+      )..start();
+      await Future<void>.delayed(Duration.zero);
+      changes.add([ConnectivityResult.none]);
+      defaults.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(policy.isOffline, true);
+      changes.add([ConnectivityResult.mobile]);
+      defaults.add(null);
+      await Future<void>.delayed(Duration.zero);
+      expect(policy.isOffline, false);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(resets, 1);
+      defaults.add(null);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(resets, 2);
+      defaults.add(null);
+      await Future<void>.delayed(Duration.zero);
+      policy.dispose();
+      await Future<void>.delayed(const Duration(milliseconds: 160));
+      expect(resets, 2);
+      await defaults.close();
+      await changes.close();
+    },
+  );
+  test(
     'Wi-Fi and wired transports are unmetered and stream wins over stale checks',
     () async {
       final changes = StreamController<List<ConnectivityResult>>();
       final pending = Completer<List<ConnectivityResult>>();
+      var switches = 0;
       final network = NetworkPolicyMonitor(
+        onNetworkChanged: () => switches++,
         check: () => pending.future,
         changes: changes.stream,
       )..start();
@@ -1083,6 +1121,7 @@ void main() {
       changes.add([ConnectivityResult.wifi, ConnectivityResult.vpn]);
       await Future<void>.delayed(Duration.zero);
       expect(network.transport, ImageNetwork.vpn);
+      expect(switches, 4);
       expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
       expect(network.allows(AutoFullImageMode.off), isFalse);
       expect(network.allows(AutoFullImageMode.always), isTrue);

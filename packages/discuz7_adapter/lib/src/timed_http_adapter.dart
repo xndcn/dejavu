@@ -6,13 +6,46 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 
 import 'http_timing.dart';
+import 'multiplex_pool.dart';
+import 'transport_routes.dart';
 import 'timed_connection.dart';
 
 /// Each Dio keeps its own client, cookies, compression and idle timeout.
 /// The zone only associates observations with the initiating request.
-final class TimedHttpAdapter extends IOHttpClientAdapter {
-  TimedHttpAdapter({required HttpClient Function() client})
-    : super(createHttpClient: () => _Client(client()));
+final class TimedHttpAdapter implements HttpClientAdapter {
+  TimedHttpAdapter({
+    required this.client,
+    TransportRoutes? routes,
+    Duration idle = const Duration(seconds: 15),
+  }) : routes = routes ?? TransportRoutes(),
+       _idle = idle;
+
+  final HttpClient Function() client;
+  final TransportRoutes routes;
+  final Duration _idle;
+  late final _h2 = MultiplexPool(routes, idle: _idle);
+  IOHttpClientAdapter? _http1;
+  int? _generation;
+  bool _closed = false;
+
+  IOHttpClientAdapter get _sdk {
+    if (_closed) throw StateError('Closed HTTP adapter');
+    if (_generation != routes.generation) {
+      _http1?.close();
+      _generation = routes.generation;
+      _http1 = IOHttpClientAdapter(
+        createHttpClient: () => _Client(client(), routes),
+      );
+    }
+    return _http1!;
+  }
+
+  @override
+  void close({bool force = false}) {
+    _closed = true;
+    _h2.close(force: force);
+    _http1?.close(force: force);
+  }
 
   static final _key = Object();
 
@@ -30,7 +63,109 @@ final class TimedHttpAdapter extends IOHttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final timing = _current;
-    final body = await super.fetch(options, requestStream, cancelFuture);
+    if (_closed) throw StateError('Closed HTTP adapter');
+    final generation = routes.generation;
+    final origin = options.uri.origin;
+    _Handoff? fallback;
+    final h2 = requestStream == null && MultiplexPool.eligible(options)
+        ? await _h2.fetch(
+            options,
+            cancelFuture,
+            timing,
+            onHttp1: (socket) => fallback = _Handoff(options.uri, socket),
+          )
+        : null;
+    late ResponseBody body;
+    try {
+      if (options.cancelToken?.isCancelled == true) {
+        throw options.cancelToken!.cancelError!;
+      }
+      Future<ResponseBody> legacy() =>
+          _sdk.fetch(options, requestStream, cancelFuture);
+      body =
+          h2 ??
+          await (fallback == null
+              ? legacy()
+              : runZoned(legacy, zoneValues: {_Handoff.key: fallback}));
+    } on DioException catch (error) {
+      if (error.type == DioExceptionType.connectionTimeout) {
+        for (final peer
+            in timing?.current?.pendingPeers.toSet() ?? const <String>{}) {
+          routes.report(
+            origin,
+            peer,
+            generation,
+            failed: true,
+            reason: RouteFailure.connectTimeout,
+          );
+        }
+      } else if (error.type == DioExceptionType.receiveTimeout &&
+          timing?.peerId != null) {
+        routes.report(
+          origin,
+          timing!.peerId!,
+          generation,
+          failed: true,
+          reason: RouteFailure.transport,
+        );
+      }
+      rethrow;
+    } finally {
+      fallback?.socket?.destroy();
+    }
+    if (h2 != null &&
+        options.followRedirects &&
+        const {301, 302, 303, 307, 308}.contains(body.statusCode)) {
+      final location = body.headers[HttpHeaders.locationHeader]?.firstOrNull;
+      if (location != null) {
+        final destination = options.uri.resolve(location);
+        await body.stream.listen(null).cancel();
+        if (destination.userInfo.isNotEmpty ||
+            destination.scheme != 'https' ||
+            destination.origin != origin ||
+            options.maxRedirects < 1) {
+          throw const HttpException('Invalid forum redirect');
+        }
+        final redirected = options.copyWith(
+          path: destination.toString(),
+          queryParameters: {},
+          maxRedirects: options.maxRedirects - 1,
+        );
+        body = await _sdk.fetch(redirected, null, cancelFuture);
+        body.redirects = [
+          RedirectRecord(h2.statusCode, 'GET', destination),
+          ...?body.redirects,
+        ];
+      }
+    }
+    final peer = timing?.peerId;
+    if (peer != null &&
+        h2 == null &&
+        options.method == 'GET' &&
+        body.statusCode >= 200 &&
+        body.statusCode < 300) {
+      final length = int.tryParse(
+        body.headers['content-length']?.firstOrNull ?? '',
+      );
+      timing!.onTransfer = (stalls, failed) {
+        routes.report(
+          origin,
+          peer,
+          generation,
+          failed: failed,
+          stallsMs: stalls,
+          reason: RouteFailure.transport,
+          firstByteMs: timing.responseWaitMs,
+          transferMs: timing.responseWaitMs + (timing.bodyMs ?? 0),
+          bytes: timing.receivedBytes,
+          pop: timing.cdnPop,
+          complete:
+              !failed &&
+              timing.receivedBytes > 0 &&
+              (length == null || length == timing.receivedBytes),
+        );
+      };
+    }
     timing?.response();
     timing?.recordHeaders(
       body.headers,
@@ -41,15 +176,26 @@ final class TimedHttpAdapter extends IOHttpClientAdapter {
   }
 }
 
+/// Hand the negotiated HTTP/1.1 socket to the SDK without another handshake.
+/// Only the matching origin may claim it and only once.
+final class _Handoff {
+  _Handoff(this.uri, this.socket);
+  static final key = Object();
+  static _Handoff? get current => Zone.current[key] as _Handoff?;
+  final Uri uri;
+  Socket? socket;
+}
+
 final class _Client implements HttpClient {
-  _Client(this._inner) : _native = HttpOverrides.current == null {
+  _Client(this._inner, this.routes) : _native = HttpOverrides.current == null {
     // Never replace a custom client's transport (including test doubles).
     if (_native) _inner.connectionFactory = _connect;
   }
   final HttpClient _inner;
+  final TransportRoutes routes;
   final bool _native;
 
-  static Future<ConnectionTask<Socket>> _connect(
+  Future<ConnectionTask<Socket>> _connect(
     Uri uri,
     String? proxyHost,
     int? proxyPort,
@@ -63,17 +209,27 @@ final class _Client implements HttpClient {
       // HttpClient performs CONNECT and TLS on an HTTPS proxy route.
       return Socket.startConnect(proxyHost, proxyPort!);
     }
-    if (timing == null) {
-      return uri.scheme == 'https'
-          ? SecureSocket.startConnect(uri.host, uri.port)
-          : Socket.startConnect(uri.host, uri.port);
+    final handoff = _Handoff.current;
+    if (handoff != null && handoff.uri == uri && handoff.socket != null) {
+      final socket = handoff.socket!;
+      handoff.socket = null;
+      return ConnectionTask.fromSocket(
+        Future<Socket>.value(socket),
+        socket.destroy,
+      );
     }
-    return TimedConnection(uri, timing).start();
+    return TimedConnection(
+      uri,
+      timing ?? HttpTiming().beginOpen(),
+      routes: routes,
+    ).start();
   }
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {
-    final hop = TimedHttpAdapter._current?.beginOpen();
+    final hop = _Handoff.current == null
+        ? TimedHttpAdapter._current?.beginOpen()
+        : null;
     if (hop != null && _native) {
       hop.poolIdleTimeoutMs = _inner.idleTimeout.inMilliseconds;
     }
