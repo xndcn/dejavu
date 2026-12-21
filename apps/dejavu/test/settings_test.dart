@@ -1872,12 +1872,12 @@ void main() {
       expect(capsule, findsNothing);
       await prefs.setString(
         'appUpdateCachedReleaseJson',
-        jsonEncode(updateJson()),
+        jsonEncode(updateJson(tag: newerTag)),
       );
       final updates = container.read(appUpdateProvider);
       await updates.initialize();
       await tester.pumpAndSettle();
-      expect(find.text('升级 v1.1.0'), findsOneWidget);
+      expect(find.text('升级 $newerTag'), findsOneWidget);
       final scroll = Scrollable.of(tester.element(capsule)).position;
       scroll.jumpTo(scroll.maxScrollExtent);
       await tester.pumpAndSettle();

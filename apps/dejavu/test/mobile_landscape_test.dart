@@ -389,7 +389,7 @@ void main() {
       final update = h.container.read(appUpdateProvider);
       await update.prefs.setString(
         'appUpdateCachedReleaseJson',
-        jsonEncode(updateJson()),
+        jsonEncode(updateJson(tag: newerTag)),
       );
       await update.initialize();
       final inbox = h.container.read(inboxProvider);

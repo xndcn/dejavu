@@ -221,7 +221,7 @@ void main() {
       final updates = container.read(appUpdateProvider);
       await deps.prefs.setString(
         'appUpdateCachedReleaseJson',
-        jsonEncode(updateJson()),
+        jsonEncode(updateJson(tag: newerTag)),
       );
       final mobileBadge = find.byKey(const Key('mobile_nav_update_badge'));
       expect(mobileBadge, findsNothing);
@@ -243,7 +243,7 @@ void main() {
           8.5,
         );
         expect(tester.getRect(dot).right, lessThan(tester.getRect(arrow).left));
-        expect(find.bySemanticsLabel(RegExp('发现新版本 v1.1.0')), findsWidgets);
+        expect(find.bySemanticsLabel(RegExp('发现新版本 $newerTag')), findsWidgets);
         expect(find.bySemanticsLabel(RegExp('有未读提醒')), findsWidgets);
       }
 
@@ -289,7 +289,7 @@ void main() {
       expect(find.text('进入情报中心'), findsOneWidget);
 
       expectBadges('desktop_rail');
-      expect(find.byTooltip('我的档案与偏好设置 · 发现新版本 v1.1.0'), findsOneWidget);
+      expect(find.byTooltip('我的档案与偏好设置 · 发现新版本 $newerTag'), findsOneWidget);
       await updates.skip();
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('desktop_rail_update_badge')), findsNothing);

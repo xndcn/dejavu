@@ -5,7 +5,12 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:dejavu/core/app_update/platform.dart';
 import 'package:dejavu/core/app_update/update_service.dart';
+import 'package:dejavu/core/build_info.dart';
 import 'package:dio/dio.dart';
+
+// Shell tests use the installed build version through the real provider.
+final newerTag =
+    'v${int.parse(AppBuildInfo.semanticVersion.split('.').first) + 1}.0.0';
 
 const apkName = 'dejavu-v1.1.0-arm64-v8a.apk';
 final apkBytes = Uint8List.fromList([1, 2, 3, 4]);
