@@ -18,11 +18,13 @@ fi
 MODE="apk"
 TARGET_PLATFORM="android-arm64,android-arm"
 APP_VERSION="$(awk '/^version:/ {print $2; exit}' "$APP_DIR/pubspec.yaml" | tr -d '\r')"
-EXTRA_ARGS=()
-if [[ -n "${DEJAVU_BUILD_NUMBER:-}" ]]; then
-  EXTRA_ARGS+=("--build-number=$DEJAVU_BUILD_NUMBER")
-  APP_VERSION="${APP_VERSION%+*}+$DEJAVU_BUILD_NUMBER"
+code=$("$ROOT/tool/android_version.sh")
+if [[ ${DEJAVU_BUILD_NUMBER:-$code} != "$code" ]]; then
+  echo "Expected DEJAVU_BUILD_NUMBER=$code for $APP_VERSION" >&2
+  exit 1
 fi
+APP_VERSION="${APP_VERSION%+*}+$code"
+EXTRA_ARGS=("--build-number=$code")
 GIT_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo 'nogit')"
 BUILD_TIME="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 SYMBOLS_DIR="$APP_DIR/build/app/outputs/symbols/v${APP_VERSION}-${GIT_SHA}"
@@ -102,7 +104,17 @@ else
     "${EXTRA_ARGS[@]}"
   echo ""
   echo "=== Split Release APKs ==="
-  ls -lh "$APP_DIR"/build/app/outputs/flutter-apk/app-*-release.apk
+  # An incremental build can leave APKs from earlier builds in this directory.
+  IFS=, read -ra platforms <<< "$TARGET_PLATFORM"
+  for platform in "${platforms[@]}"; do
+    case "$platform" in
+      android-arm64) abi=arm64-v8a ;;
+      android-arm) abi=armeabi-v7a ;;
+      android-x64) abi=x86_64 ;;
+      *) abi="${platform#android-}" ;;
+    esac
+    ls -lh "$APP_DIR/build/app/outputs/flutter-apk/app-$abi-release.apk"
+  done
 fi
 
 echo ""

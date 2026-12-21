@@ -90,3 +90,9 @@
 [主题行与时间线](../../apps/dejavu/lib/features/profile/reply_notices.dart) 使用 feedTitle、metaMono、3 × 24 直角书脊和 1px 分隔。未读以 accentPrimary 及文字同时表达，桌面选中项用右侧 2dp 线，正文区上限 680dp，复用 MonogramAvatar 和 EditorialDatelineRule。手机时间线左侧用点和细线，正文预览两行，大字一行。桌面最多三行。仅有提醒时不显示虚构正文。[记录页](../../apps/dejavu/lib/features/profile/reply_history.dart) 复用收藏与足迹的 EditorialArchiveSearchBar 和阅读器跳页标尺。[320dp × 1.5 及三主题回归](../../apps/dejavu/test/reply_notices_test.dart)
 
 [回复记录短屏](../../apps/dejavu/lib/features/profile/reply_history.dart) 的可用高度在 230 至 399dp 时，将返回、三个带计数的筛选项和原帖入口压到一行，保留本机搜索、排序与页脚翻页。高度不足 230dp 的输入场景优先保留返回、搜索、排序与结果，恢复高度后显示完整操作。筛选、翻页和编辑输入不消除 NEW。[横屏、大字号与输入法回归](../../apps/dejavu/test/reply_notices_test.dart)
+
+## 我的 · 升级与未读并存
+
+[手机底栏、触控侧栏与桌面 Rail](../../apps/dejavu/lib/core/adaptive_shell.dart) 在「我的」人像右上角绘制外径 13dp 的 semanticPositive 微章，内含 1.5dp bgSurface 轮廓与居中的 8.5dp inkOnAccent 上箭头。未读的 6dp accentPrimary 圆点平时位于右上，有升级徽章时移至左上。手机微章在 16dp 人像上使用 top = -5、right = -5，保留与「我的」文字的间距，徽章不超出选中胶囊。两者保留独立无障碍文字，桌面 Tooltip 附版本号。[位置与语义回归](../../apps/dejavu/test/shell_test.dart)
+
+[升级胶囊和印章](../../apps/dejavu/lib/features/settings/update_widgets.dart) 使用 semanticPositive 与其派生轻底、细框，权限引导用 semanticWarning，阻断用 semanticDanger。版本、体积、速率和摘要用 metaMono，操作最小 40dp。档案标题旁的升级胶囊单行视觉高度为 28dp，上下各扩展 6dp 点击区域，长标签换行时允许增高。「应用与账号」的 3 × 24dp 书脊叠画在左侧留白中，不改变图标与标题的横坐标，见[档案布局回归](../../apps/dejavu/test/settings_test.dart)。检查与下载用顶部 2dp EditorialAiHairline，显式传入竹青，只有真实字节比例才传 determinateProgress。

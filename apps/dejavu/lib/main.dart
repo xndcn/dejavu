@@ -62,7 +62,7 @@ Future<void> main() async {
       child: _BootstrapSecretLoader(
         onMounted: () => unawaited(settingsController.loadSecret()),
         onDispose: deps.disposeImages,
-        child: const DejavuApp(),
+        child: const DejavuApp(startUpdates: true),
       ),
     ),
   );

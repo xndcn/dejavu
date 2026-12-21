@@ -4,9 +4,19 @@ import 'dart:io';
 /// (with safe local-dev defaults). Used by diagnostic bundles and Variant B
 /// feedback reports so obfuscated release stacks match their archived symbols.
 abstract final class AppBuildInfo {
+  static const _name = String.fromEnvironment(
+    'FLUTTER_BUILD_NAME',
+    defaultValue: '1.0.0',
+  );
+  static const _code = String.fromEnvironment(
+    'FLUTTER_BUILD_NUMBER',
+    defaultValue: '1',
+  );
+  static String get semanticVersion => version.split('+').first;
+
   static const String version = String.fromEnvironment(
     'DEJAVU_APP_VERSION',
-    defaultValue: '1.0.0+1',
+    defaultValue: '$_name+$_code',
   );
 
   static const String gitSha = String.fromEnvironment(

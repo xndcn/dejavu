@@ -5,6 +5,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 
 class MainActivity : FlutterActivity() {
+    private var appUpdate: AppUpdateChannel? = null
     private var attachments: AttachmentChannel? = null
     private var externalAiHandoff: ExternalAiHandoffChannel? = null
     private var aiBackground: AiBackgroundChannel? = null
@@ -13,9 +14,20 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         registerImageAlbumChannel(applicationContext, messenger)
+        appUpdate = AppUpdateChannel(this, messenger)
         attachments = AttachmentChannel(this, messenger)
         externalAiHandoff = ExternalAiHandoffChannel(this, messenger)
         aiBackground = AiBackgroundChannel(this, messenger)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        appUpdate?.setForeground(true)
+    }
+
+    override fun onPause() {
+        appUpdate?.setForeground(false)
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -35,6 +47,8 @@ class MainActivity : FlutterActivity() {
         aiBackground = null
         externalAiHandoff?.dispose()
         externalAiHandoff = null
+        appUpdate?.dispose()
+        appUpdate = null
         attachments?.dispose()
         attachments = null
         super.cleanUpFlutterEngine(flutterEngine)

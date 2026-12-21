@@ -59,7 +59,7 @@
 
 [DebugHub](../../apps/dejavu/lib/core/debug/debug_hub.dart) 用纯 Dart Talker 统一内存事件。HTTP、LLM、结构化错误记录（`DiagnosticErrorRecord`，含完整脱敏堆栈、来源、路由/帖号/楼层上下文及构建指纹 `AppBuildInfo`）和统一时间线分别最多保留 100、30、100、200 条，可暂停与清理；错误记录同步环形持久化至 `supportDir/crash_ring.jsonl`（最多 20 条，单条 ≤16KB），并在下一次冷启动时于[版块列表](../../apps/dejavu/lib/features/feed/feed_page.dart)以非侵入 `ColdStartCrashRecoveryBanner` 提示一键补报或忽略确认。诊断包只包含构建指纹、上下文、环境、计数与脱敏摘要（可选含 `ContentIrSkeleton` 脱敏结构骨架），JSON 序列化后再对字符串做一次清洗。[Riverpod 3 观察者](../../apps/dejavu/lib/core/debug/riverpod_debug_observer.dart) 只记录 Provider 标识，滚动底栏更新按 500 ms 合并。[入口](../../apps/dejavu/lib/main.dart) 与 [DejavuApp](../../apps/dejavu/lib/core/app.dart) 转发框架、平台与 Isolate 错误，并安装出版级全局 [EditorialErrorRecoveryCard](../../apps/dejavu/lib/features/feedback/editorial_error_recovery.dart)（`ErrorWidget.builder`，外层异常兜底，支持一键复制反馈摘要、快捷反馈、返回与浏览器打开原帖）彻底消灭 Release 全灰屏。
 
-**方案 B 极净锚定浮卡反馈（[quick_feedback_popover.dart](../../apps/dejavu/lib/features/feedback/quick_feedback_popover.dart)、[content_ir_skeleton.dart](../../apps/dejavu/lib/core/debug/content_ir_skeleton.dart)）**：不占读帖页顶栏位置，统一收口于崩溃恢复卡、单楼隔离条、楼层右键/长按「反馈本楼问题」、冷启动恢复条、「我的 → 本地缓存与账号 → 反馈问题」及命令面板 `Ctrl+K`；桌面端优先以 `344px` 透明遮罩锚定 Popover 呈现、移动端以低遮罩超轻量底抽屉呈现，提供症状单选胶囊、可选一句话说明、可切换 `IR骨架:开/关`（仅保留节点类型/域名/标点边界特征，零正文与密钥泄露）、可折叠所见即所得脱敏预览以及「一键复制诊断 / JSON」双出口。[回归测试](../../apps/dejavu/test/feedback_recovery_test.dart)
+**方案 B 极净锚定浮卡反馈（[quick_feedback_popover.dart](../../apps/dejavu/lib/features/feedback/quick_feedback_popover.dart)、[content_ir_skeleton.dart](../../apps/dejavu/lib/core/debug/content_ir_skeleton.dart)）**：不占读帖页顶栏位置，统一收口于崩溃恢复卡、单楼隔离条、楼层右键/长按「反馈本楼问题」、冷启动恢复条、「我的 → 应用与账号 → 反馈问题」及命令面板 `Ctrl+K`；桌面端优先以 `344px` 透明遮罩锚定 Popover 呈现、移动端以低遮罩超轻量底抽屉呈现，提供症状单选胶囊、可选一句话说明、可切换 `IR骨架:开/关`（仅保留节点类型/域名/标点边界特征，零正文与密钥泄露）、可折叠所见即所得脱敏预览以及「一键复制诊断 / JSON」双出口。[回归测试](../../apps/dejavu/test/feedback_recovery_test.dart)
 [实时 HUD](../../apps/dejavu/lib/core/debug/debug_hud_overlay.dart) 由应用根层持有同一实例，在可见调试模式和持久化 HUD 开关同时生效时叠于工作台与移动阅读页，胶囊采用磨砂半透明表面、微点拖拽握把、光晕状态灯、HTTP/AI 实时指标、平滑边缘吸附，展开态内嵌紧凑耗时瀑布图与录制快捷开关。紧凑端默认安全区右上，宽屏默认右下，拖动可吸附两侧。列表与帖子往返期间，胶囊保持挂载和拖动后的吸附位置。弹窗与画廊覆盖 HUD，退场完成后恢复显示。Android 系统返回和桌面 Esc 先收起展开的 HUD，再处理底层设置子页、阅读器或 AI 侧栏。[跨路由位置与系统返回回归](../../apps/dejavu/test/settings_test.dart) · [快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)
 
 - [阅读偏好](../../apps/dejavu/lib/core/settings_state.dart)用本机 SharedPreferences 保存 `resumeReadingPosition`，缺少此键的旧配置默认开启。[threadTitleLocator](../../apps/dejavu/lib/core/providers.dart)统一选择版块与足迹标题的落点。[偏好重载回归](../../apps/dejavu/test/settings_test.dart)
@@ -172,3 +172,23 @@
 [设置工作台](../../apps/dejavu/lib/features/settings/settings_page.dart) 以账号对应的 InboxState 标识提醒子树，[提醒页](../../apps/dejavu/lib/features/profile/inbox_page.dart) 以当前记录游标标识历史子树。布局切换保留选中主题、记录筛选、页码、搜索词与滚动位置。桌面从历史打开阅读器后回到“我的”时沿用本机状态。不能因布局切换或阅读器返回而再请求会清除论坛 NEW 的列表。切换账号时沿用不同的状态对象。
 
 [完整应用走查](../../apps/dejavu/integration_test/reply_navigation_test.dart) 在模拟论坛和独立内存库中从“我的”打开 1 未读及 100 已读的主题，校验中文搜索、历史第 2 页、Android 横竖切换、Linux Esc、真实阅读器定位、未读清除和返回时的所在页。全程只访问一次提醒列表。[控件回归](../../apps/dejavu/test/reply_notices_test.dart)另测已读列表在插入最新一行后跨页的目标定位。
+
+## 应用更新
+
+[生产入口](../../apps/dejavu/lib/main.dart) 为[工作台路由](../../apps/dejavu/lib/core/app.dart) 启用 [UpdateStartup 和 AppUpdate](../../apps/dejavu/lib/core/app_update/app_update.dart)。进入工作台并完成首帧光栅化后才经 runWhenIdle 执行一次，退出工作台取消尚未执行的空闲任务。先回收 Android 私有 cacheDir/updates/ 中上次留下的 .apk 与 .part，再按默认开启的 appUpdateAutoCheck 与 12 小时冷却静默检查。手动检查立即执行。自动检查失败不打断阅读，不在版块、情报或正文追加提示。
+
+[UpdateService](../../apps/dejavu/lib/core/app_update/update_service.dart) 使用独立 Dio，以 Dejavu/版本号 和 application/vnd.github+json 匿名访问 https://api.github.com/repos/xndcn/dejavu/releases/latest 。不共享论坛凭据。SharedPreferences 保存 appUpdateEtag、appUpdateCachedReleaseJson 与 appUpdateLastCheckedAtMs。仅缓存有效时发送 If-None-Match，304 复用解析结果并刷新时间。[GitHub 的条件请求说明](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api#use-conditional-requests) 只保证正确认证的 304 免计主限额，匿名客户端依靠冷却减少请求。
+
+[版本和资产](../../apps/dejavu/lib/core/app_update/release.dart) 只接受可选 v 前缀的三段数字，过滤 draft 和 prerelease。远端严格更高才进入 available。appUpdateSkippedTag 隐藏该版及更低版本的提醒，手动查看或更高版本恢复。复查已就绪的包时，304 可沿用上次校验，新的 200 仅当资产地址、大小和有效摘要仍匹配时保留。仅靠 SHA256SUMS 的资产不能因两个 digest 都为空而沿用旧结果。文件已被系统回收时恢复下载入口。Linux 只打开或复制发行页。Android 按系统 ABI 有序选择或回退通用包。下载地址仅从固定仓库、合法标签和安全文件名构造，浏览器可随时直达发行页。
+
+downloading 报告实收字节、资产大小及平均速率。取消传递 CancelToken，关闭文件并删除 .part。优先资产 sha256 摘要，缺失时精确匹配同版 SHA256SUMS 的唯一文件名。流结束后先检查接收长度，字节不足时删除临时文件，进入 verifyFailed 并提示「安装包下载不完整」，不显示校验进度或摘要不匹配。长度符合才进入 verifying，在 Isolate.run 流式读取文件，摘要通过才重命名为 .apk。缺少摘要或校验失败进入 verifyFailed 并阻断安装。inspectUpdateCacheBytes 与 clearUpdateCache 只处理专用目录，清理后撤销就绪资格。仅当前台更新页仍可见时继续用户发起的下载并安装，离页完成后保留 ready。
+
+[平台桥](../../apps/dejavu/lib/core/app_update/platform.dart) 通过 io.dejavu.reader/app_update 调用 [AppUpdateChannel](../../apps/dejavu/android/app/src/main/kotlin/io/dejavu/reader/AppUpdateChannel.kt)，由 [MainActivity](../../apps/dejavu/android/app/src/main/kotlin/io/dejavu/reader/MainActivity.kt) 注册与释放。getSupportedAbis 读取设备偏好。canRequestPackageInstalls 未授权进入 permissionRequired，用户调用 openUnknownSourcesSettings 后由 AppLifecycleListener.onResume 复检并续接一次。installApk 接收 filePath 和已核实的 sha256，仅接受私有更新目录中的 APK。工作线程向 PackageInstaller.Session 写入时再次计算实际字节摘要，匹配后才 fsync 和 commit。不匹配时 abandonSession，Dart 撤销就绪资格、删除变动文件并提示重新下载。显式 PendingIntent 指向[非导出接收器](../../apps/dejavu/android/app/src/main/AndroidManifest.xml)，按 sessionId 核对回调。通道注册时读取 Activity 的 RESUMED 状态，此后随 onResume 和 onPause 同步，仅在前台启动系统确认。成功、取消和失败通过原方法结果返回，取消或安装失败保留就绪包。STATUS_FAILURE_CONFLICT 单独返回 conflict，提示核对签名及调试版与正式版的兼容性。
+
+[离线更新回归](../../apps/dejavu/test/app_update_test.dart) · [三主题状态回归](../../apps/dejavu/test/update_panel_test.dart) · [版本发布契约](architecture.md#github-actions-与-android-正式发布)
+
+### 更新双端走查
+
+在 apps/dejavu 运行 [应用更新集成测试](../../apps/dejavu/integration_test/app_update_walkthrough_test.dart)，命令为 `flutter test -d linux integration_test/app_update_walkthrough_test.dart`，Android 将 linux 换为测试设备 ID。使用模拟论坛、内存库和本地 Release 响应，实际经过首帧空闲检查、双标导航、设置、说明、忽略和 304。默认 Android 流程读取真实 ABI，使用模拟安装回调，验证取消、坏包删除、授权、就绪与清理。设置 UPDATE_CAPTURE 为输出目录时保存截图，Android 保存在应用 files/update-shots，Linux 同时检查系统剪贴板。
+
+原生安装走查只在一次性模拟器上显式启用。先构建同应用 ID 和调试签名的高版本目标 APK。用 `flutter build apk --debug --build-name=1.0.0 --build-number=10000 --dart-define=UPDATE_TEST_APK_SHA256=目标包摘要 -t integration_test/app_update_walkthrough_test.dart` 构建测试入口，安装后在首次启动前用 run-as 将目标包放入应用私有 files/staged.apk。测试入口核对预置摘要后，经模拟 HTTP 字节流、真实私有目录和原生通道安装。系统授权返回后首次取消，验证就绪、请求数没有增加，另用变动字节验证原生拒绝。再次确认更新会替换进程，须在系统侧核对目标版本码、首次安装时间及预置的私有数据标记。此路径不使用线上签名密钥。

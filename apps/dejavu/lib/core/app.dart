@@ -27,6 +27,7 @@ import '../features/search/unified_search_sheet.dart';
 import '../features/settings/settings_page.dart';
 import '../features/settings/settings_subpages.dart';
 import 'adaptive_shell.dart';
+import 'app_update/app_update.dart';
 import 'ai_task_orchestrator.dart';
 import 'debug/debug_hub.dart';
 import 'external_ai_handoff.dart';
@@ -39,6 +40,7 @@ import 'providers.dart';
 class DejavuApp extends ConsumerStatefulWidget {
   const DejavuApp({
     super.key,
+    this.startUpdates = false,
     this.initialLocation = '/login',
     this.enableWindowControls = true,
     this.aiSidePaneBuilder,
@@ -48,6 +50,7 @@ class DejavuApp extends ConsumerStatefulWidget {
     this.wrapRoot,
   });
 
+  final bool startUpdates;
   final String initialLocation;
   final bool enableWindowControls;
   final Widget Function(BuildContext context, ThreadSelection selection)?
@@ -684,8 +687,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         GoRoute(
           path: '/',
           name: 'workspace',
-          builder: (context, state) =>
-              HudRouteBackScope(child: _buildWorkspace(context)),
+          builder: (context, state) => HudRouteBackScope(
+            child: widget.startUpdates
+                ? UpdateStartup(child: _buildWorkspace(context))
+                : _buildWorkspace(context),
+          ),
         ),
         GoRoute(
           path: '/members/:uid/threads',
@@ -743,6 +749,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _lifecycleListener = AppLifecycleListener(
       onResume: () {
         unawaited(network.refresh());
+        unawaited(ref.read(appUpdateProvider).onResume());
         unawaited(ref.read(externalAiHandoffProvider.notifier).onAppResumed());
         unawaited(ref.read(aiTaskOrchestratorProvider.notifier).onAppResumed());
       },

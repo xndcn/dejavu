@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../features/ai_studio/ai_task_companion_widgets.dart';
 import '../features/profile/inbox_controller.dart';
 import 'ai_task_orchestrator.dart';
+import 'app_update/app_update.dart';
 import 'idle_editorial_cover.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
@@ -369,6 +370,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
               ((activeTab == 0 || activeTab == 1) &&
                   ref.watch(mobileChromeHiddenProvider));
           final aiState = ref.watch(aiTaskOrchestratorProvider);
+          final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
           final showMeDot = ref.watch(
             inboxProvider.select((box) => box.total > 0),
           );
@@ -458,6 +460,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                                     _MobileNavItem(
                                       icon: FLucideIcons.user,
                                       showAttentionDot: showMeDot,
+                                      updateTag: updateTag,
                                       label: '我的',
                                       selected: activeTab == 2,
                                       onTap: () => selectTab(2),
@@ -491,6 +494,7 @@ class _DesktopIconRail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -521,7 +525,9 @@ class _DesktopIconRail extends ConsumerWidget {
           _RailButton(
             icon: FLucideIcons.user,
             showAttentionDot: showMeDot,
-            tooltip: '我的档案与偏好设置',
+            updateTag: updateTag,
+            tooltip:
+                '我的档案与偏好设置${updateTag == null ? "" : " · 发现新版本 $updateTag"}',
             selected: activeIndex == 2,
             accentColor: tokens.accentPrimary,
             onTap: () => onSelect(2),
@@ -550,6 +556,7 @@ class _TouchSideRail extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
+    final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -607,6 +614,7 @@ class _TouchSideRail extends ConsumerWidget {
                           _TouchRailButton(
                             icon: FLucideIcons.user,
                             showAttentionDot: showMeDot,
+                            updateTag: updateTag,
                             label: '我的',
                             selected: activeIndex == 2,
                             accentColor: tokens.accentPrimary,
@@ -636,6 +644,7 @@ class _TouchRailButton extends StatelessWidget {
     super.key,
     this.showAttentionDot = false,
     this.attentionDotRunning = false,
+    this.updateTag,
   });
 
   final IconData icon;
@@ -645,6 +654,7 @@ class _TouchRailButton extends StatelessWidget {
   final VoidCallback onTap;
   final bool showAttentionDot;
   final bool attentionDotRunning;
+  final String? updateTag;
 
   @override
   Widget build(BuildContext context) {
@@ -693,10 +703,17 @@ class _TouchRailButton extends StatelessWidget {
                   ],
                 ),
               ),
+              if (updateTag != null)
+                Positioned(
+                  top: 1,
+                  right: 1,
+                  child: _UpdateBadge('touch_rail', updateTag!),
+                ),
               if (showAttentionDot)
                 Positioned(
                   top: 4,
-                  right: 5,
+                  right: updateTag == null ? 5 : null,
+                  left: updateTag == null ? null : 5,
                   child: _NavAttentionDot(
                     community: icon == FLucideIcons.user,
                     running: attentionDotRunning,
@@ -819,6 +836,7 @@ class _RailButton extends StatefulWidget {
     required this.onTap,
     this.showAttentionDot = false,
     this.attentionDotRunning = false,
+    this.updateTag,
   });
 
   final IconData icon;
@@ -828,6 +846,7 @@ class _RailButton extends StatefulWidget {
   final VoidCallback onTap;
   final bool showAttentionDot;
   final bool attentionDotRunning;
+  final String? updateTag;
 
   @override
   State<_RailButton> createState() => _RailButtonState();
@@ -871,10 +890,17 @@ class _RailButtonState extends State<_RailButton> {
                       : tokens.inkSecondary,
                 ),
               ),
+              if (widget.updateTag != null)
+                Positioned(
+                  top: 1,
+                  right: 0,
+                  child: _UpdateBadge('desktop_rail', widget.updateTag!),
+                ),
               if (widget.showAttentionDot)
                 Positioned(
                   top: 4,
-                  right: 4,
+                  right: widget.updateTag == null ? 4 : null,
+                  left: widget.updateTag == null ? null : 4,
                   child: _NavAttentionDot(
                     community: widget.icon == FLucideIcons.user,
                     running: widget.attentionDotRunning,
@@ -898,6 +924,7 @@ class _MobileNavItem extends StatelessWidget {
     this.accentColor,
     this.showAttentionDot = false,
     this.attentionDotRunning = false,
+    this.updateTag,
   });
 
   final IconData icon;
@@ -907,6 +934,7 @@ class _MobileNavItem extends StatelessWidget {
   final Color? accentColor;
   final bool showAttentionDot;
   final bool attentionDotRunning;
+  final String? updateTag;
 
   @override
   Widget build(BuildContext context) {
@@ -922,7 +950,11 @@ class _MobileNavItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
         child: AnimatedContainer(
           duration: DejavuMotion.micro(context),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          constraints: const BoxConstraints(minHeight: 40),
+          padding: EdgeInsets.symmetric(
+            horizontal: MediaQuery.sizeOf(context).width <= 360 ? 8 : 14,
+            vertical: 7,
+          ),
           decoration: BoxDecoration(
             color: selected
                 ? color.withValues(alpha: 0.12)
@@ -936,10 +968,17 @@ class _MobileNavItem extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: <Widget>[
                   Icon(icon, size: 16, color: color),
+                  if (updateTag != null)
+                    Positioned(
+                      top: -5,
+                      right: -5,
+                      child: _UpdateBadge('mobile_nav', updateTag!),
+                    ),
                   if (showAttentionDot)
                     Positioned(
                       top: -2,
-                      right: -3,
+                      right: updateTag == null ? -3 : null,
+                      left: updateTag == null ? null : -3,
                       child: _NavAttentionDot(
                         community: icon == FLucideIcons.user,
                         running: attentionDotRunning,
@@ -1123,5 +1162,29 @@ class _NavAttentionDot extends StatelessWidget {
       color: community ? DejavuThemeTokens.of(context).accentPrimary : null,
     );
     return community ? Semantics(label: '有未读提醒', child: dot) : dot;
+  }
+}
+
+class _UpdateBadge extends StatelessWidget {
+  const _UpdateBadge(this.placement, this.tag);
+  final String placement, tag;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    return Semantics(
+      label: '发现新版本 $tag',
+      child: Container(
+        key: Key('${placement}_update_badge'),
+        width: 13,
+        height: 13,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: tokens.semanticPositive,
+          border: Border.all(color: tokens.bgSurface, width: 1.5),
+        ),
+        child: Icon(FLucideIcons.arrowUp, size: 8.5, color: tokens.inkOnAccent),
+      ),
+    );
   }
 }

@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/core/app_update/app_update.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
@@ -33,6 +34,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/image_fixtures.dart';
+import 'support/update_fixture.dart';
 
 class _FailingSecretStore implements SecretStore {
   @override
@@ -1866,6 +1868,67 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final capsule = find.byKey(const Key('update_capsule'));
+      expect(capsule, findsNothing);
+      await prefs.setString(
+        'appUpdateCachedReleaseJson',
+        jsonEncode(updateJson()),
+      );
+      final updates = container.read(appUpdateProvider);
+      await updates.initialize();
+      await tester.pumpAndSettle();
+      expect(find.text('升级 v1.1.0'), findsOneWidget);
+      final scroll = Scrollable.of(tester.element(capsule)).position;
+      scroll.jumpTo(scroll.maxScrollExtent);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('me_menu_storage')));
+      await tester.pumpAndSettle();
+      final iconXs = <double>{};
+      final titleXs = <double>{};
+      for (final name in ['appearance', 'ai', 'storage']) {
+        final row = find.byKey(Key('me_menu_$name'));
+        iconXs.add(
+          tester
+              .getCenter(
+                find.descendant(of: row, matching: find.byType(Icon)).first,
+              )
+              .dx,
+        );
+        titleXs.add(
+          tester
+              .getTopLeft(
+                find.descendant(of: row, matching: find.byType(Text)).first,
+              )
+              .dx,
+        );
+      }
+      expect(iconXs, hasLength(1));
+      expect(titleXs, hasLength(1));
+      expect(
+        tester.getSize(find.byKey(const Key('update_spine'))),
+        const Size(3, 24),
+      );
+      scroll.jumpTo(0);
+      await tester.pumpAndSettle();
+      final hit = tester.getRect(capsule);
+      final face = tester.getRect(
+        find.descendant(of: capsule, matching: find.byType(Container)).first,
+      );
+      expect(hit.height, 40);
+      expect(face.height, 28);
+      expect(face.center, hit.center);
+      await tester.tapAt(hit.topCenter + const Offset(0, 2));
+      await tester.pumpAndSettle();
+      expect(find.text('应用与账号'), findsOneWidget);
+      for (final title in ['版本与更新', '本地存储', '账号与诊断']) {
+        expect(find.text(title), findsOneWidget);
+      }
+      expect(find.text('临时安装包缓存'), findsNothing);
+      await updates.skip();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(capsule, findsNothing);
+
       // Verify 4D4Y self profile & local telemetry (single footprint entry on top asset card;
       // duplicate bottom recent-footprint section removed)
       expect(find.text('testuser'), findsOneWidget);
@@ -2316,6 +2379,10 @@ void main() {
           container
               .read(meWorkspaceSectionProvider.notifier)
               .set(MeWorkspaceSection.storage);
+          await settle();
+          expect(find.text('应用与账号'), findsOneWidget);
+          // Leave the cache action exposed when expanding the floating HUD.
+          await tester.drag(capsule, const Offset(0, 480));
           await settle();
           await tester.tap(capsule);
           await settle();

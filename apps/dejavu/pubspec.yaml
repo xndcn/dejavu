@@ -12,6 +12,7 @@ dependencies:
   ai_core:
     path: ../../packages/ai_core
   connectivity_plus: ^7.3.2
+  crypto: ^3.0.7
   dejavu_ui:
     path: ../../packages/dejavu_ui
   dio: ^5.11.0
