@@ -304,7 +304,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   ForumImageInfo? _info;
   ImageTransfer? _lastPreviewProgress, _lastFullProgress;
   bool _expanded = false, _saving = false, _visible = false;
-  bool _visibilityScheduled = false, _attemptedPreview = false;
+  bool _visibilityScheduled = false;
   bool _decodeFailed = false, _animateExpansion = false;
   double _expandedHeight = 0;
   double _effectiveMaxInlineHeight = PostImage.maxInlineHeight;
@@ -436,6 +436,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _source != source || _store != store) {
           store.setVisible(source, this, false);
+          store.setThumbnailVisible(source, this, false);
         }
       });
     }
@@ -466,7 +467,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
       _baseImage = _fullImage = _decodedPreview = _decodedFull = null;
       _lastPreviewProgress = _lastFullProgress = null;
       _info = null;
-      _attemptedPreview = _decodeFailed = _expanded = _visible = false;
+      _decodeFailed = _expanded = _visible = false;
       _parallaxOffsetAtExpand = _lastParallaxOffset = 0;
       _scrub.clearManual();
       _expandController.value = 0;
@@ -511,11 +512,10 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final viewport = RenderAbstractViewport.maybeOf(box);
     final visible = viewport == null || _intersectsViewport(box, viewport);
-    if (_visible != visible) setState(() => _visible = visible);
-    if (visible && !_attemptedPreview) {
-      _attemptedPreview = true;
-      if (_thumb != null && _fullImage == null) {
-        unawaited(environment.store.ensureThumbnail(_source));
+    if (_visible != visible) {
+      setState(() => _visible = visible);
+      if (_thumb != null) {
+        environment.store.setThumbnailVisible(_source, this, visible);
       }
     }
     environment.store.setVisible(
@@ -768,8 +768,16 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   }
 
   void _retry() {
-    _loadFull();
-    if (_baseImage == null) unawaited(_store?.ensureThumbnail(_source));
+    if (_baseImage == null &&
+        _thumb != null &&
+        _transfer?.phase != ImageTransferPhase.failed) {
+      setState(() => _decodeFailed = false);
+      unawaited(
+        _store?.ensureThumbnail(_source, priority: ImagePriority.urgent),
+      );
+    } else {
+      _loadFull();
+    }
   }
 
   Future<void> _save() async {
@@ -823,13 +831,18 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (full && _fullImage == image && _decodedFull != image) {
+        _store?.readerFrame(image, decoded: true);
         setState(() {
           _decodedFull = image;
           _decodeFailed = false;
           _lastPreviewProgress = null;
         });
       } else if (!full && _baseImage == image && _decodedPreview != image) {
-        setState(() => _decodedPreview = image);
+        _store?.readerFrame(image, decoded: true);
+        setState(() {
+          _decodedPreview = image;
+          _decodeFailed = false;
+        });
       }
     });
   }
@@ -837,6 +850,7 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
   void _decodeError(CachedForumImage image) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || (_fullImage != image && _baseImage != image)) return;
+      _store?.readerFrame(image, decoded: false);
       setState(() {
         if (_fullImage == image) _fullImage = _decodedFull = null;
         if (_baseImage == image) _baseImage = _decodedPreview = null;
@@ -944,12 +958,15 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
       final showProgress =
           active ||
           (lastProgress != null && (showPreview ? previewDecoded : ready));
+      final missingPreview =
+          _fullImage == null &&
+          _baseImage == null &&
+          thumb?.phase == ImageTransferPhase.failed;
+      final transferFailed =
+          state?.phase == ImageTransferPhase.failed || missingPreview;
       final failed =
-          _decodeFailed ||
-          state?.phase == ImageTransferPhase.failed ||
-          (_fullImage == null &&
-              _baseImage == null &&
-              _thumb?.value.phase == ImageTransferPhase.failed);
+          !originalActive &&
+          (_decodeFailed || (!previewActive && transferFailed));
       final showOriginal =
           widget.showLoadOriginalBadge &&
           !showProgress &&

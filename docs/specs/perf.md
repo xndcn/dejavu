@@ -51,6 +51,7 @@
 | 列表：首页读取先入队，行徽标订阅随后 | [`feed_page.dart`](../../apps/dejavu/lib/features/feed/feed_page.dart) `_watchRowBadges` | `feed_test.dart` |
 | 启动：崩溃环与偏好、视频元数据、版块目录和任务恢复并行读取；配图索引不等待，价格目录不预读 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart) `createProduction` | `shell_test.dart` |
 | [价格目录](../../apps/dejavu/lib/core/model_price_catalog_file.dart) 的 JSON 编解码和别名索引构建放在后台 isolate，按需读取并合并在途请求，模型列表关闭后释放预览 | [设置控制器](../../apps/dejavu/lib/core/settings_state.dart) | [价格回归](../../apps/dejavu/test/model_price_catalog_file_test.dart) |
+| 正文缩略图优先。可见预览尚未完成时，同主机有预览的自动原图在可调度时最多让行 1200ms，首批预览提前完成则立即放行。手动加载、保存与画廊不等待。小数据块按 64 KiB 阈值合并写盘，首块立即报告真实字节，此后传输进度通知至少间隔 50ms，终态即时送达。拼版不因字节进度重算宽高比。 | [ForumImageStore](../../apps/dejavu/lib/core/forum_image_store.dart) 和 [PostImageRun](../../apps/dejavu/lib/features/reader/post_image_group.dart) | [小块传输、八图滚动和原图提权](../../apps/dejavu/test/forum_image_store_test.dart) |
 | 配图缓存就绪门控：同一个后台 isolate 通过 Drift `computeWithDatabase` 读取本站索引、映射行并核对目录，主 isolate 直接接收结果，读完前请求、登记、修剪与清空都等 `ready`；未入索引的文件首帧后逐个空闲校验，被请求时先校验再决定是否下载 | [`forum_image_store.dart`](../../apps/dejavu/lib/core/forum_image_store.dart) `ready` / `_adopt` / `_adoptUnindexed` | [`forum_image_store_test.dart`](../../apps/dejavu/test/forum_image_store_test.dart) `lazy index` 组 |
 | 淘汰先用页计数上界，低于上限时跳过全表字节统计 | [`cache_evictor.dart`](../../packages/forum_store/lib/src/cache_evictor.dart) `estimateCacheBytesUpperBound` | `read_path_test.dart`「CacheEvictor upper bound」 |
 

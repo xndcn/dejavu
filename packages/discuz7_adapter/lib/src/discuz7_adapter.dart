@@ -15,6 +15,8 @@ import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'inbox_parser.dart';
 import 'http_client_factory.dart';
+import 'http_timing.dart';
+import 'timed_http_adapter.dart';
 import 'markdown_compose_compiler.dart';
 import 'my_activity_parser.dart';
 import 'page_guard.dart';
@@ -46,6 +48,7 @@ class Discuz7Adapter
     String? cookieDirectory,
     HttpClientFactory? httpClientFactory,
     this.networkObserver,
+    this.networkType,
     bool useIsolate = true,
   }) : catalog = catalog ?? siteBoardCatalog('4d4y'),
        baseUri = baseUri ?? Uri.parse('https://www.4d4y.com/forum/'),
@@ -62,6 +65,7 @@ class Discuz7Adapter
   }
 
   final DiscuzNetworkObserver? networkObserver;
+  final HttpNetwork Function()? networkType;
   final Uri baseUri;
   final CookieJar _cookieJar;
   final bool _useIsolate;
@@ -1646,6 +1650,7 @@ class Discuz7Adapter
         statusCode: r.statusCode,
         priority: r.probe ? 'debugProbe' : ForumRequestContext.priority,
         networkDurationMs: r.networkMs,
+        timing: r.timing,
         parseDurationMs: parseMs,
         compressedBytes: r.bytes.length,
         decodedBytes: decoded,
@@ -1698,31 +1703,42 @@ class Discuz7Adapter
     );
     final abort = CancelToken();
     final detach = cancellation?.addListener(abort.cancel);
+    final timing = raw.timing =
+        !_privateUri(raw.uri) && captureDiagnostics(networkObserver)
+        ? (HttpTiming(network: networkType?.call() ?? HttpNetwork.unknown)
+            ..configure(_dio.options))
+        : null;
     try {
-      final response = await _dio.request<List<int>>(
-        path,
-        data: data,
-        cancelToken: abort,
-        queryParameters: queryParameters,
-        options: Options(
-          extra: {if (probe) 'debugProbe': true},
-          method: method,
-          contentType: contentType,
-          responseType: ResponseType.bytes,
-          followRedirects: followRedirects,
-          validateStatus: (_) => true,
+      final response = await TimedHttpAdapter.observe(
+        timing,
+        () => _dio.request<List<int>>(
+          path,
+          data: data,
+          cancelToken: abort,
+          queryParameters: queryParameters,
+          options: Options(
+            extra: {if (probe) 'debugProbe': true},
+            method: method,
+            contentType: contentType,
+            responseType: ResponseType.bytes,
+            followRedirects: followRedirects,
+            validateStatus: (_) => true,
+          ),
+          onSendProgress: onSendProgress == null
+              ? null
+              : (sent, total) {
+                  if (total > 0) onSendProgress(sent, total);
+                },
+          onReceiveProgress: onProgress == null && timing == null
+              ? null
+              : (received, total) {
+                  timing?.progress(received);
+                  if (total > 0) onProgress?.call(received, total);
+                },
         ),
-        onSendProgress: onSendProgress == null
-            ? null
-            : (sent, total) {
-                if (total > 0) onSendProgress(sent, total);
-              },
-        onReceiveProgress: onProgress == null
-            ? null
-            : (received, total) {
-                if (total > 0) onProgress(received, total);
-              },
       );
+      timing?.recordResponseIfMissing(response);
+      timing?.finish(network: networkType?.call());
 
       final status = response.statusCode ?? 0;
       final bytes = response.data ?? const <int>[];
@@ -1766,6 +1782,7 @@ class Discuz7Adapter
       );
       rethrow;
     } on DioException catch (error) {
+      timing?.finish(network: networkType?.call(), error: error);
       raw
         ..networkMs = watch.elapsedMilliseconds
         ..uri = error.requestOptions.uri;
@@ -1783,6 +1800,7 @@ class Discuz7Adapter
       };
       throw NetworkException(msg, error);
     } catch (error) {
+      timing?.finish(network: networkType?.call(), error: error);
       _report(raw, error: error);
       throw NetworkException('网络请求异常', error);
     } finally {
@@ -1812,6 +1830,7 @@ final class _RawResponse {
   final String method;
   final bool probe;
   Uri uri;
+  HttpTiming? timing;
   int statusCode = 0, networkMs = 0, redirects = 0;
   int failureParseMs = 0, failureDecoded = 0;
   String failureSnippet = '';

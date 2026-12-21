@@ -32,7 +32,7 @@ YouTube 播放由应用层 [YouTubeVideoSession](../../apps/dejavu/lib/features/
 - 纯 Dart 核心包（`forum_core`、`discuz7_adapter`、`ai_core`、`forum_store`）禁止依赖 `package:flutter`。
 - 仓库 [`.gitignore`](../../.gitignore) 严格忽略签名密钥、口令文件、age 私钥、Dart 符号、 `research/`、`*.secret`、`*.key`、`*.cookies` 与 `.env*`，防止敏感凭据和未脱敏样本入库。
 
-调试传输层和存储检查器继续使用纯 Dart。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
+调试传输层和存储检查器继续使用纯 Dart。论坛与应用配图复用 [discuz7_adapter 的连接计时](forum.md#http-连接计时)，独立管理 Dio 和凭据，连接统计仅在内存聚合。凭证清洗和 UTF-8 预览上限共用 [DiagnosticText](../../packages/forum_core/lib/src/diagnostic_text.dart)。Talker 仅由[应用组合根](../../apps/dejavu/lib/core/debug/debug_hub.dart)使用，记录默认保存在有界内存中。[脱敏回归](../../packages/forum_core/test/diagnostic_text_test.dart)
 
 
 AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_avif.dart) 和 [AiImageLoaderBridge](../../apps/dejavu/lib/core/ai_image_loader_bridge.dart) 共享首帧解码实现。[工作区配置](../../pubspec.yaml)选择 libavif/dav1d 的仅解码原生资产。纯 Dart 领域包继续仅处理图片 IR。

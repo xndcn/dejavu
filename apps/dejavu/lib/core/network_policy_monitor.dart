@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import 'debug/image_trace.dart';
+
 enum AutoFullImageMode { off, wifiOrEthernet, always }
 
 final class NetworkPolicyMonitor {
@@ -22,6 +24,8 @@ final class NetworkPolicyMonitor {
   final _offline = ValueNotifier<bool>(false);
   ValueListenable<bool> get offline => _offline;
   bool get isOffline => _offline.value;
+  ImageNetwork _transport = ImageNetwork.unknown;
+  ImageNetwork get transport => _transport;
 
   StreamSubscription<List<ConnectivityResult>>? _subscription;
   int _generation = 0;
@@ -55,6 +59,18 @@ final class NetworkPolicyMonitor {
 
   void _update(List<ConnectivityResult> results) {
     _generation++;
+    // Snapshot only the transport category, never network identifiers.
+    _transport = switch (results) {
+      [] => ImageNetwork.unknown,
+      _ when results.contains(ConnectivityResult.vpn) => ImageNetwork.vpn,
+      _ when results.contains(ConnectivityResult.wifi) => ImageNetwork.wifi,
+      _ when results.contains(ConnectivityResult.ethernet) =>
+        ImageNetwork.ethernet,
+      _ when results.contains(ConnectivityResult.mobile) => ImageNetwork.mobile,
+      _ when results.every((r) => r == ConnectivityResult.none) =>
+        ImageNetwork.offline,
+      _ => ImageNetwork.other,
+    };
     _unmetered.value =
         results.contains(ConnectivityResult.wifi) ||
         results.contains(ConnectivityResult.ethernet);

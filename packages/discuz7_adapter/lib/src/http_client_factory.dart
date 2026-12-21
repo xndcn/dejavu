@@ -2,8 +2,9 @@ import 'dart:io';
 
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
-import 'package:dio/io.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
+
+import 'timed_http_adapter.dart';
 
 /// Fixed desktop browser User-Agent shared across login, lists, threads, and future WebView.
 const String kDiscuzDesktopUserAgent =
@@ -31,8 +32,8 @@ Dio createDefaultDiscuzDio(CookieJar cookieJar, Uri baseUri) {
       },
     ),
   );
-  dio.httpClientAdapter = IOHttpClientAdapter(
-    createHttpClient: () {
+  dio.httpClientAdapter = TimedHttpAdapter(
+    client: () {
       final client = HttpClient();
       client.autoUncompress = false;
       return client;

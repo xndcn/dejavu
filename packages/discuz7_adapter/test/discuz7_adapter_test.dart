@@ -56,6 +56,7 @@ void main() {
         baseUri: base,
         cookieJar: jar,
         networkObserver: sink,
+        networkType: () => HttpNetwork.mobile,
         httpClientFactory: (jar, uri) {
           final dio = createDefaultDiscuzDio(jar, uri);
           dio.httpClientAdapter = _FakeHttpAdapter((req) async {
@@ -83,6 +84,8 @@ void main() {
               200,
               headers: {
                 'content-encoding': ['gzip'],
+                'accept-ranges': ['bytes'],
+                'etag': ['"never-print"'],
                 'set-cookie': ['session=never-print'],
               },
             );
@@ -115,6 +118,15 @@ void main() {
       expect(metadata.secure, isTrue);
       expect(metadata.maskedPreview, 'a9f2••••81c4');
       expect(metadata.valueLength, 17);
+      final transport =
+          event.toJson(details: false)['transport']! as Map<String, Object?>;
+      expect(transport['network'], 'mobile');
+      expect(transport['response'], containsPair('etagKind', 'strong'));
+      expect(transport['response'], containsPair('acceptRanges', 'bytes'));
+      expect(transport['receivedBytes'], event.compressedBytes);
+      expect(transport['connectTimeoutMs'], 10000);
+      expect(transport['receiveTimeoutMs'], 20000);
+      expect(transport, isNot(contains('tcpMs')));
       final text = jsonEncode(event.toJson());
       for (final secret in ['private', 'never-print', 'formhash=secret']) {
         expect(text, isNot(contains(secret)));
@@ -549,6 +561,29 @@ void main() {
         },
       );
     }
+
+    test(
+      'forum failures retain safe timeout details without a second request',
+      () async {
+        var calls = 0;
+        final adapter = makeAdapter((options) async {
+          calls++;
+          throw DioException.connectionTimeout(
+            requestOptions: options,
+            timeout: const Duration(seconds: 10),
+          );
+        });
+        addTearDown(adapter.close);
+        await expectLater(
+          adapter.debugProbe('forumdisplay.php?fid=2'),
+          throwsA(isA<NetworkException>()),
+        );
+        expect(calls, 1);
+        final trace = sink.events.single;
+        expect(trace.timing?.phase, 'connect');
+        expect(trace.timing?.toJson()['result'], 'connectionTimeout');
+      },
+    );
 
     test(
       'one authenticated board response supplies identity and latest page',

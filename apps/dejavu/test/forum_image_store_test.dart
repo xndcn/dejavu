@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dio/dio.dart';
@@ -8,6 +9,7 @@ import 'package:dejavu/core/ai_image_loader_bridge.dart';
 import 'package:image/image.dart' as im;
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/debug/image_trace.dart';
 import 'package:dejavu/core/image_save_service.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
@@ -271,6 +273,209 @@ void main() {
   const original = 'https://forum.test/forum/full.jpg';
   const preview = 'https://forum.test/forum/preview.jpg';
   const source = ForumImageSource(original, thumbUrl: preview);
+
+  group('reader previews', () {
+    late ImageStoreFixture fixture;
+    late ForumImageStore store;
+    late Uint8List bytes;
+    setUp(() async {
+      fixture = await ImageStoreFixture.create(indexStore: media);
+      addTearDown(fixture.dispose);
+      store = fixture.store;
+      await store.ready;
+      bytes = await photoBytes(407, 600);
+    });
+
+    test(
+      'one shared retry replaces a truncated response from byte zero',
+      () async {
+        var calls = 0;
+        fixture.dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (++calls == 1) {
+                handler.resolve(
+                  Response<ResponseBody>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    headers: Headers.fromMap({
+                      'content-length': ['${bytes.length}'],
+                    }),
+                    data: ResponseBody.fromBytes(bytes.sublist(0, 100), 200),
+                  ),
+                );
+              } else {
+                handler.next(options);
+              }
+            },
+          ),
+        );
+        fixture.http.reply(preview, bytes);
+        final first = store.ensureThumbnail(source);
+        expect(store.ensureThumbnail(source), same(first));
+        final saved = await first;
+        expect(calls, 2);
+        expect(await saved!.file.readAsBytes(), bytes);
+        expect(
+          fixture.directory.listSync().where((f) => f.path.endsWith('.part')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'a preview stops after two timeouts and never retries a 404',
+      () async {
+        var calls = 0;
+        fixture.dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (++calls <= 2) {
+                handler.reject(
+                  DioException.receiveTimeout(
+                    timeout: const Duration(seconds: 6),
+                    requestOptions: options,
+                  ),
+                );
+              } else {
+                handler.next(options);
+              }
+            },
+          ),
+        );
+        expect(await store.ensureThumbnail(source), isNull);
+        expect(calls, 2);
+        expect(store.watch(preview).value.phase, ImageTransferPhase.failed);
+        expect(await store.ensureThumbnail(source), isNull);
+        expect(calls, 3);
+        expect(fixture.directory.listSync(), isEmpty);
+      },
+    );
+
+    test(
+      'many small chunks do not invalidate the reader on every packet',
+      () async {
+        fixture.dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              handler.resolve(
+                Response<ResponseBody>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: ResponseBody(
+                    Stream.fromIterable([
+                      for (var i = 0; i < bytes.length; i += 32)
+                        Uint8List.sublistView(
+                          bytes,
+                          i,
+                          (i + 32).clamp(0, bytes.length),
+                        ),
+                    ]),
+                    200,
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        final state = store.watch(preview);
+        var updates = 0;
+        state.addListener(() => updates++);
+        final saved = await store.ensureThumbnail(source);
+        expect(await saved!.file.readAsBytes(), bytes);
+        expect(state.value.receivedBytes, bytes.length);
+        expect(updates, lessThan(bytes.length ~/ 64));
+      },
+    );
+
+    test(
+      'scrolling an eight-image plate drops only unowned queued previews',
+      () async {
+        final sources = [
+          for (var i = 0; i < 8; i++)
+            ForumImageSource('$original/$i', thumbUrl: '$preview/$i'),
+        ];
+        final reader = Object(), secondReader = Object();
+        final gates = [
+          for (final source in sources)
+            fixture.http.reply(source.thumbUrl!, bytes, pauseAfter: 32),
+        ];
+        for (final source in sources) {
+          store.setThumbnailVisible(source, reader, true);
+        }
+        await Future.wait([
+          for (final source in sources.take(4))
+            waitImageState(store, source.thumbUrl!, (s) => s.receivedBytes > 0),
+        ]);
+        expect(fixture.http.requests, hasLength(4));
+        store.setThumbnailVisible(sources[5], secondReader, true);
+        final gallery = store.ensureThumbnail(
+          sources[6],
+          priority: ImagePriority.urgent,
+        );
+        for (final source in sources.take(7)) {
+          store.setThumbnailVisible(source, reader, false);
+        }
+        expect(
+          store.watch(sources[4].thumbUrl!).value.phase,
+          ImageTransferPhase.idle,
+        );
+        gates.first.release();
+        await waitImageState(
+          store,
+          sources[6].thumbUrl!,
+          (s) => s.receivedBytes > 0,
+        );
+        expect(fixture.http.requests.last.uri.toString(), sources[6].thumbUrl);
+        for (final gate in gates) {
+          gate.release();
+        }
+        expect(await gallery, isNotNull);
+        await Future.wait([
+          for (final source in sources.where((s) => s != sources[4]))
+            waitImageState(store, source.thumbUrl!, (s) => s.image != null),
+        ]);
+        expect(fixture.http.requests, hasLength(7));
+        store.setThumbnailVisible(sources[4], reader, true);
+        await waitImageState(
+          store,
+          sources[4].thumbUrl!,
+          (s) => s.image != null,
+        );
+        expect(fixture.http.requests, hasLength(8));
+      },
+    );
+
+    test('a stalled preview cannot starve an automatic original', () async {
+      final hold = fixture.http.reply(preview, bytes, pauseAfter: 32);
+      fixture.http.reply(original, bytes);
+      final owner = Object();
+      store.setThumbnailVisible(source, owner, true);
+      store.setVisible(source, owner, true);
+      await waitImageState(store, original, (s) => s.image != null);
+      hold.release();
+      expect(fixture.http.requests, hasLength(2));
+      expect(store.cached(preview), isNull);
+    });
+
+    test(
+      'a visible preview gets a head start but a tap bypasses the wait',
+      () async {
+        final pending = fixture.http.reply(preview, bytes, pauseAfter: 32);
+        fixture.http.reply(original, bytes);
+        final owner = Object();
+        final thumb = store.ensureThumbnail(source);
+        store.setVisible(source, owner, true);
+        await waitImageState(store, preview, (s) => s.receivedBytes == 32);
+        expect(store.watch(original).value.phase, ImageTransferPhase.queued);
+        expect(fixture.http.requests, hasLength(1));
+        expect(await store.ensureFullImage(source), isNotNull);
+        pending.release();
+        await thumb;
+        expect(fixture.http.requests, hasLength(2));
+      },
+    );
+  });
 
   test(
     'a missing SQLite-indexed thumbnail retains layout only, then an original supersedes it',
@@ -706,7 +911,12 @@ void main() {
       );
       addTearDown(store.dispose);
       final owner = Object();
-      const missing = ForumImageSource('https://forum.test/forum/gone.jpg');
+      const missing = ForumImageSource(
+        'https://forum.test/forum/gone.jpg',
+        thumbUrl: preview,
+      );
+      store.setThumbnailVisible(missing, owner, true);
+      store.setThumbnailVisible(missing, owner, false);
       store.setVisible(missing, owner, true);
       store.setVisible(missing, owner, false);
       store.setVisible(source, owner, true);
@@ -751,6 +961,10 @@ void main() {
       expect(thumb.file.path, fullFile.path, reason: 'the original wins');
       expect(store.watch(original).value.phase, ImageTransferPhase.ready);
       expect(store.cached(preview), isNull, reason: 'not checked yet');
+      final local = await store.ensureThumbnail(
+        const ForumImageSource(preview),
+      );
+      expect(local?.file.path, other.path);
       expect(fixture.http.requests, isEmpty);
 
       parked.complete();
@@ -850,17 +1064,25 @@ void main() {
         network.dispose();
         await changes.close();
       });
+      expect(network.transport, ImageNetwork.unknown);
       changes.add([ConnectivityResult.ethernet]);
       await Future<void>.delayed(Duration.zero);
       expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
       pending.complete([ConnectivityResult.mobile]);
       await Future<void>.delayed(Duration.zero);
       expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
+      expect(network.transport, ImageNetwork.ethernet);
       changes.add([ConnectivityResult.mobile]);
       await Future<void>.delayed(Duration.zero);
       expect(network.allows(AutoFullImageMode.wifiOrEthernet), isFalse);
+      expect(network.transport, ImageNetwork.mobile);
       changes.add([ConnectivityResult.wifi]);
       await Future<void>.delayed(Duration.zero);
+      expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
+      expect(network.transport, ImageNetwork.wifi);
+      changes.add([ConnectivityResult.wifi, ConnectivityResult.vpn]);
+      await Future<void>.delayed(Duration.zero);
+      expect(network.transport, ImageNetwork.vpn);
       expect(network.allows(AutoFullImageMode.wifiOrEthernet), isTrue);
       expect(network.allows(AutoFullImageMode.off), isFalse);
       expect(network.allows(AutoFullImageMode.always), isTrue);
