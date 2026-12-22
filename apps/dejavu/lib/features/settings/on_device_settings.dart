@@ -11,7 +11,8 @@ import '../../core/ocr_service.dart';
 
 /// Shared by the compact settings route and desktop detail column.
 class OnDeviceSettingsPanel extends ConsumerWidget {
-  const OnDeviceSettingsPanel({super.key});
+  const OnDeviceSettingsPanel({super.key, this.modelsKey});
+  final Key? modelsKey;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -24,14 +25,15 @@ class OnDeviceSettingsPanel extends ConsumerWidget {
             phase: EditorialAiProgressPhase.tooling,
           );
         }
-        return _OcrSettings(service: service);
+        return _OcrSettings(service: service, modelsKey: modelsKey);
       },
     );
   }
 }
 
 class _OcrSettings extends StatefulWidget {
-  const _OcrSettings({required this.service});
+  const _OcrSettings({required this.service, this.modelsKey});
+  final Key? modelsKey;
 
   final OcrService service;
 
@@ -192,32 +194,7 @@ class _OcrSettingsState extends State<_OcrSettings> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(child: Text('本机文字识别', style: type.sectionHeading)),
-                const SizedBox(width: 10),
-                if (selected != null && service.installed(selected))
-                  Semantics(
-                    label: '启用本机文字识别',
-                    child: EditorialSwitch(
-                      key: const Key('ocr_enabled_switch'),
-                      value: enabled,
-                      activeColor: tokens.accentAi,
-                      onChanged: _busy
-                          ? null
-                          : (on) => unawaited(
-                              _change(
-                                on
-                                    ? () => service.activate(selected)
-                                    : service.disable,
-                              ),
-                            ),
-                    ),
-                  )
-                else
-                  Text('未启用', style: type.metaMono),
-              ],
-            ),
+            Text('图片识别', style: type.sectionHeading),
             const SizedBox(height: 8),
             Text('画廊用所选模型识别原图，更新本机搜索结果。长按图片选字，或点「文字」查看全文。', style: secondary),
             const SizedBox(height: 8),
@@ -225,7 +202,7 @@ class _OcrSettingsState extends State<_OcrSettings> {
               '离线识别无需配置 AI。使用 AI 读图时，所选 AI 服务可能收到图中文字和局部原图。',
               style: secondary,
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 24),
             Row(
               children: [
                 Expanded(child: Text('正文自动 OCR', style: type.feedTitle)),
@@ -269,8 +246,12 @@ class _OcrSettingsState extends State<_OcrSettings> {
                 ),
             ] else if (!service.autoOcr)
               Text('保留已识别的文字，画廊仍按本机文字识别设置运行。', style: secondary),
-            const SizedBox(height: 20),
-            Text('画廊与 AI 读图 · PP-OCRv6', style: type.microCaps),
+            const SizedBox(height: 24),
+            Text(
+              '模型管理 · PP-OCRv6',
+              key: widget.modelsKey,
+              style: type.feedTitle,
+            ),
             const SizedBox(height: 8),
             DejavuSurface(
               padding: const EdgeInsets.symmetric(horizontal: 16),

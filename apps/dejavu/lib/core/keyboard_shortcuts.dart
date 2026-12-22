@@ -12,6 +12,7 @@ import '../features/feedback/quick_feedback_popover.dart';
 import '../features/profile/inbox_controller.dart';
 import '../features/reader/highlight_widgets.dart';
 import '../features/reader/thread_reader_pane.dart';
+import '../features/settings/device_intelligence_panel.dart';
 import '../features/settings/model_autocomplete_field.dart';
 import '../features/settings/model_price_panel.dart';
 import 'board_visibility_sheet.dart';
@@ -228,6 +229,14 @@ class _DejavuKeyboardShortcutsLayerState
           return true;
         }
         return true;
+      }
+      if (ref.read(activeNavTabProvider) == 2 &&
+          ref.read(meWorkspaceSectionProvider) == MeWorkspaceSection.onDevice) {
+        final back = ref.read(deviceNavigationProvider).back;
+        if (back != null) {
+          back();
+          return true;
+        }
       }
       if (ref.read(activeNavTabProvider) == 2 &&
           ref.read(meWorkspaceSectionProvider) == MeWorkspaceSection.alerts) {
