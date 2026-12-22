@@ -131,8 +131,11 @@ final class TimedConnection {
     for (final ip in _pending) {
       _estimate(ip);
     }
+    final avoid = timing.avoidPeer;
     double rank(InternetAddress ip) =>
-        _estimate(ip).rank + (ip.type == _lastFamily ? .5 : 0);
+        _estimate(ip).rank +
+        (avoid != null && peerAlias(ip) == avoid ? 100 : 0) +
+        (ip.type == _lastFamily ? .5 : 0);
     final address = _pending.reduce((a, b) => rank(a) <= rank(b) ? a : b);
     if (_lookups > 0 &&
         _active.isEmpty &&

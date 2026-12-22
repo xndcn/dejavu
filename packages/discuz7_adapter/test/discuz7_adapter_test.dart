@@ -39,6 +39,39 @@ class _TraceSink implements DiscuzNetworkObserver, DiagnosticRecording {
 }
 
 void main() {
+  test('forum requests carry RFC 9218 priority by scheduler context', () async {
+    final seen = <String?>[];
+    final adapter = Discuz7Adapter(
+      baseUri: Uri.parse('https://example.test/forum/'),
+      httpClientFactory: (jar, uri) {
+        final dio = createDefaultDiscuzDio(jar, uri);
+        dio.httpClientAdapter = _FakeHttpAdapter((req) async {
+          seen.add(
+            req.headers.entries
+                .firstWhere((e) => e.key.toLowerCase() == 'priority')
+                .value
+                .toString(),
+          );
+          return ResponseBody.fromBytes(
+            gzip.encode(_loadFixture('d-fid2.html')),
+            200,
+            headers: {
+              'content-encoding': ['gzip'],
+            },
+          );
+        });
+        return dio;
+      },
+    );
+    addTearDown(adapter.close);
+    await adapter.restoreSession();
+    await ForumRequestContext.run(
+      () => adapter.restoreSession(),
+      priority: 'prefetch',
+    );
+    expect(seen, ['u=1', 'u=5']);
+  });
+
   test(
     'same-origin GET probes use the isolate, mask credentials and refuse external redirects',
     () async {
@@ -61,6 +94,7 @@ void main() {
           final dio = createDefaultDiscuzDio(jar, uri);
           dio.httpClientAdapter = _FakeHttpAdapter((req) async {
             requests++;
+            expect(req.headers['priority'], 'u=7');
             expect(req.followRedirects, isFalse);
             expect(req.headers['cookie'], contains('private'));
             if (req.uri.path.endsWith('redirect.php')) {
@@ -630,8 +664,123 @@ void main() {
         final trace = sink.events.single;
         expect(trace.timing?.phase, 'connect');
         expect(trace.timing?.toJson()['result'], 'connectionTimeout');
+        expect(trace.errorMessage, 'connectionTimeout');
       },
     );
+
+    for (final kind in [
+      HttpTimeoutKind.bodyStall,
+      HttpTimeoutKind.firstChunk,
+    ]) {
+      test('page GET retries once after a ${kind.name} timeout', () async {
+        var calls = 0;
+        final adapter = makeAdapter((options) async {
+          calls++;
+          if (calls == 1) {
+            throw DioException.receiveTimeout(
+              requestOptions: options,
+              timeout: const Duration(seconds: 2),
+              error: HttpTimeout(kind),
+            );
+          }
+          return ResponseBody.fromBytes(
+            _loadFixture('d-thread-3477894.html'),
+            200,
+          );
+        });
+        addTearDown(adapter.close);
+        final page = await adapter.fetchThreadPage(
+          '3477894',
+          const PageNumber(1),
+        );
+        expect(page.posts, isNotEmpty);
+        expect(calls, 2);
+        expect(sink.events, hasLength(2));
+        expect(sink.events.first.errorMessage, 'timeout.${kind.name}');
+        expect(sink.events.first.timing?.toJson()['timeoutKind'], kind.name);
+        expect(sink.events.last.errorMessage, isNull);
+      });
+    }
+
+    test('a second page body stall fails without a third request', () async {
+      var calls = 0;
+      final adapter = makeAdapter((options) async {
+        calls++;
+        throw DioException.receiveTimeout(
+          requestOptions: options,
+          timeout: const Duration(seconds: 2),
+          error: const HttpTimeout(HttpTimeoutKind.bodyStall),
+        );
+      });
+      addTearDown(adapter.close);
+      await expectLater(
+        adapter.fetchThreadPage('3477894', const PageNumber(1)),
+        throwsA(isA<NetworkException>()),
+      );
+      expect(calls, 2);
+      expect(sink.events, hasLength(2));
+      expect(
+        sink.events.map((event) => event.errorMessage),
+        everyElement('timeout.bodyStall'),
+      );
+    });
+
+    test('non-stall timeouts are not retried for page GET', () async {
+      var calls = 0;
+      final adapter = makeAdapter((options) async {
+        calls++;
+        throw DioException.receiveTimeout(
+          requestOptions: options,
+          timeout: const Duration(seconds: 2),
+          error: const HttpTimeout(HttpTimeoutKind.overall),
+        );
+      });
+      addTearDown(adapter.close);
+      await expectLater(
+        adapter.fetchThreadPage('3477894', const PageNumber(1)),
+        throwsA(isA<NetworkException>()),
+      );
+      expect(calls, 1);
+      expect(sink.events, hasLength(1));
+      expect(sink.events.single.errorMessage, 'timeout.overall');
+    });
+
+    test('failed page responses keep received status and headers', () async {
+      var calls = 0;
+      final adapter = makeAdapter((options) async {
+        calls++;
+        if (calls == 1) {
+          throw DioException(
+            requestOptions: options,
+            type: DioExceptionType.receiveTimeout,
+            error: const HttpTimeout(HttpTimeoutKind.bodyStall),
+            response: Response<Object?>(
+              requestOptions: options,
+              statusCode: 200,
+              headers: Headers.fromMap({
+                'cf-cache-status': ['DYNAMIC'],
+                'set-cookie': ['private=secret'],
+              }),
+            ),
+          );
+        }
+        return ResponseBody.fromBytes(
+          _loadFixture('d-thread-3477894.html'),
+          200,
+        );
+      });
+      addTearDown(adapter.close);
+      final page = await adapter.fetchThreadPage(
+        '3477894',
+        const PageNumber(1),
+      );
+      expect(page.posts, isNotEmpty);
+      expect(calls, 2);
+      final failed = sink.events.first;
+      expect(failed.statusCode, 200);
+      expect(failed.redactedResponseHeaders['cf-cache-status'], isNotEmpty);
+      expect(jsonEncode(failed.toJson()), isNot(contains('private=secret')));
+    });
 
     test(
       'one authenticated board response supplies identity and latest page',

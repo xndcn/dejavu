@@ -66,6 +66,17 @@ final class _ImageFailure implements Exception {
   static _ImageFailure classify(Object error) => switch (error) {
     _ImageFailure() => error,
     DioException(
+      type: DioExceptionType.receiveTimeout,
+      error: final HttpTimeout timeout,
+    ) =>
+      _ImageFailure(switch (timeout.kind) {
+        HttpTimeoutKind.responseHeaders => '原图等待响应头超时',
+        HttpTimeoutKind.firstChunk => '原图首块超时',
+        HttpTimeoutKind.lowSpeed => '原图下载过慢',
+        HttpTimeoutKind.overall => '原图整体超时',
+        _ => '原图下载超时',
+      }, transient: true),
+    DioException(
       type: DioExceptionType.connectionTimeout ||
           DioExceptionType.receiveTimeout ||
           DioExceptionType.sendTimeout,
@@ -179,6 +190,9 @@ final class ForumImageStore {
     this.traces,
     this.adoptAfter,
     this.indexStore,
+    this.thumbnailTimeouts = RequestTimeouts.thumbnail,
+    this.originalTimeouts = RequestTimeouts.original,
+    this.thumbnailTimeout = const Duration(seconds: 6),
   }) : assert(fullConcurrency > 0 && thumbnailConcurrency > 0),
        _dio =
            dio ??
@@ -196,11 +210,13 @@ final class ForumImageStore {
              )),
        _ownsDio = dio == null;
 
-  static const _thumbnailTimeout = Duration(seconds: 6);
   static const defaultMaxBytes = 300 * 1024 * 1024;
   static const _dimensionLimit = 2048;
+
   final MediaCacheStore? indexStore;
   final ImageTraceLog? traces;
+  final RequestTimeouts thumbnailTimeouts, originalTimeouts;
+  final Duration thumbnailTimeout;
   final _frames = Expando<WeakReference<ImageTrace>>();
 
   void readerFrame(CachedForumImage image, {required bool decoded}) {
@@ -901,7 +917,7 @@ final class ForumImageStore {
       network: network(),
       connectTimeout: _dio.options.connectTimeout,
       receiveTimeout: task.thumbnail
-          ? _thumbnailTimeout
+          ? thumbnailTimeout
           : _dio.options.receiveTimeout,
       activeThumbnails: _thumbRunning,
       activeOriginals: _fullRunning,
@@ -1116,14 +1132,20 @@ final class ForumImageStore {
           cancelToken: task.token,
           options: Options(
             responseType: ResponseType.stream,
-            receiveTimeout: task.thumbnail ? _thumbnailTimeout : null,
+            receiveTimeout: task.thumbnail ? thumbnailTimeout : null,
             followRedirects: false,
             validateStatus: (status) =>
                 status != null && status >= 200 && status < 400,
+            extra: {
+              RequestTimeouts.extraKey: task.thumbnail
+                  ? thumbnailTimeouts
+                  : originalTimeouts,
+            },
             headers: {
               HttpHeaders.userAgentHeader: kDiscuzDesktopUserAgent,
               HttpHeaders.acceptHeader: 'image/*',
               HttpHeaders.acceptEncodingHeader: 'identity',
+              'priority': _priorityHeader(task),
               if (resume != null) ...resume.headers,
               if (sameOrigin)
                 HttpHeaders.refererHeader:
@@ -1154,6 +1176,16 @@ final class ForumImageStore {
       uri = uri.resolve(location);
     }
     throw const FormatException('Image response unavailable');
+  }
+
+  // RFC 9218 urgency/incremental hint. Interactive previews outrank
+  // originals, and background work never competes with visible images.
+  static String _priorityHeader(_InFlightImageTask task) {
+    if (task.priority == ImagePriority.background) return 'u=6, i';
+    if (task.thumbnail || task.priority == ImagePriority.urgent) {
+      return 'u=0, i';
+    }
+    return 'u=2, i';
   }
 
   static void _checkCancelled(_InFlightImageTask task) {

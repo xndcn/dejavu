@@ -12,6 +12,7 @@ final class TransportRoutes {
   final _quality = <(String, String), _Quality>{};
   final _pops = <(String, String), _Quality>{};
   final _gates = <String, _Gate>{};
+  final _switches = <String, DateTime>{};
   int _generation = 0;
   int get generation => _generation;
 
@@ -19,6 +20,7 @@ final class TransportRoutes {
     _generation++;
     _quality.clear();
     _pops.clear();
+    _switches.clear();
   }
 
   void report(
@@ -36,6 +38,7 @@ final class TransportRoutes {
     int? bytes,
     String? pop,
     bool complete = false,
+    bool stallTimeout = false,
   }) {
     if (generation != _generation) return;
     final now = _now();
@@ -54,6 +57,7 @@ final class TransportRoutes {
       } else if (slow) {
         q.defer(now, 30, RouteFailure.slowHandshake);
       } else {
+        if (stallTimeout) q.defer(now, 45, RouteFailure.stalled);
         if (tlsMs != null) {
           q.handshakes++;
           q.tls = _blend(q.tls, tlsMs);
@@ -62,7 +66,9 @@ final class TransportRoutes {
         if (stallsMs != null) {
           final total = math.max(1, transferMs ?? stallsMs);
           q.stallRatio = _blend(q.stallRatio, (stallsMs / total).clamp(0, 1));
-          if (stallsMs >= 2000) q.defer(now, 45, RouteFailure.stalled);
+          if (stallTimeout || stallsMs >= 2000) {
+            q.defer(now, 45, RouteFailure.stalled);
+          }
         }
         if (complete) {
           q.samples++;
@@ -118,6 +124,139 @@ final class TransportRoutes {
   }
 
   int penalty(String origin, String peer) => estimate(origin, peer).penalty;
+
+  /// Byte-progress idle budget for a response body. Uses the EWMA time to
+  /// first byte when available and stays within 2-5 s unless a request asked
+  /// for something shorter or a caller-specific floor applies. Never extends
+  /// a caller's explicit timeout.
+  int idleTimeoutMs(
+    String origin,
+    String? peer, {
+    required int fallbackMs,
+    int floorMs = 0,
+  }) {
+    if (fallbackMs <= 0) return fallbackMs;
+    final q = peer == null ? null : estimate(origin, peer);
+    final observed =
+        q?.firstByte ??
+        (q?.tcp != null && q?.tls != null ? q!.tcp! + q.tls! : null);
+    final adaptive = ((observed ?? 500) * 3).round().clamp(2000, 5000);
+    final budget = math.max(adaptive, floorMs);
+    return math.min(fallbackMs, budget);
+  }
+
+  /// Response-header budget. Uses observed first-byte or handshake history
+  /// when available and stays within 4-15 s unless the caller asked for less.
+  int headerTimeoutMs(String origin, String? peer, {required int fallbackMs}) {
+    if (fallbackMs <= 0) return fallbackMs;
+    final q = peer == null ? null : estimate(origin, peer);
+    final observed =
+        q?.firstByte ??
+        (q?.tcp != null && q?.tls != null ? q!.tcp! + q.tls! : null);
+    final budget = observed == null
+        ? 8000
+        : (observed * 5 + 1000).round().clamp(4000, 15000);
+    return math.min(fallbackMs, budget);
+  }
+
+  /// Remember an actual connection migration so speculative prewarming does
+  /// not flap between near-equal routes right after a switch.
+  void recordSwitch(String origin) {
+    final now = _now();
+    _switches.remove(origin);
+    _switches[origin] = now;
+    if (_switches.length > 128) _switches.remove(_switches.keys.first);
+  }
+
+  bool inSwitchCooldown(String origin) {
+    final last = _switches[origin];
+    return last != null &&
+        _now().difference(last) < const Duration(seconds: 10);
+  }
+
+  RouteEstimate? bestAlternative(String origin, String? currentPeer) {
+    final now = _now();
+    RouteEstimate? best;
+    String? bestId;
+    for (final entry in _quality.entries) {
+      if (entry.key.$1 != origin || entry.key.$2 == currentPeer) continue;
+      if (!entry.value.alive(now)) continue;
+      final candidate = estimate(origin, entry.key.$2);
+      if (candidate.remainingMs > 0) continue;
+      if (best == null || candidate.rank < best.rank) {
+        best = candidate;
+        bestId = entry.key.$2;
+      }
+    }
+    return bestId == null ? null : best;
+  }
+
+  /// Whether opening a speculative connection or migrating is expected to pay
+  /// off. Connection-wide stalls justify a fresh socket even without a second
+  /// address; a single stalled stream on the only known route waits for the
+  /// request timeout instead of paying for an unproven handshake.
+  bool switchBenefit(
+    String origin,
+    String? currentPeer, {
+    int? remainingBytes,
+    bool connectionWide = false,
+  }) {
+    if (connectionWide) return true;
+    final current = currentPeer == null ? null : estimate(origin, currentPeer);
+    if (current != null && current.remainingMs > 0) return true;
+    if (inSwitchCooldown(origin)) return false;
+    final alt = bestAlternative(origin, currentPeer);
+    if (alt == null) return false;
+    if (current == null) return true;
+    if (alt.quality >= current.quality + 6) return true;
+    final rate = current.kbps, altRate = alt.kbps;
+    if (rate == null || altRate == null || rate <= 0 || altRate <= 0) {
+      return false;
+    }
+    final bytes = remainingBytes ?? 65536;
+    double predicted(RouteEstimate q, double kbps) {
+      final body = bytes * 8 / kbps;
+      return (q.firstByte ?? 500) + body * (1 + (q.stallRatio ?? .15));
+    }
+
+    final currentMs = predicted(current, rate);
+    final altMs = predicted(alt, altRate);
+    return altMs < currentMs * .8 && currentMs - altMs >= 250;
+  }
+
+  /// Handshake budget. A stalled single-address connect should not wait ten
+  /// seconds before the caller can retry with fresh DNS answers. History
+  /// narrows the default 5 s cap but never extends a caller's timeout.
+  int connectTimeoutMs(String origin, {String? peer, required int fallbackMs}) {
+    if (fallbackMs <= 0) return fallbackMs;
+    final q = peer == null ? null : estimate(origin, peer);
+    final observed = q != null && (q.tcp != null || q.tls != null)
+        ? (q.tcp ?? 0) + (q.tls ?? 0)
+        : null;
+    final budget = observed == null
+        ? 5000
+        : (observed * 4 + 1000).round().clamp(3000, 8000);
+    return math.min(fallbackMs, budget);
+  }
+
+  /// Origin-wide handshake budget for a new connection before an address is
+  /// selected. Uses the fastest known handshake history for this origin.
+  int connectTimeoutForOrigin(String origin, {required int fallbackMs}) {
+    if (fallbackMs <= 0) return fallbackMs;
+    final now = _now();
+    int? observed;
+    for (final entry in _quality.entries) {
+      if (entry.key.$1 != origin || !entry.value.alive(now)) continue;
+      final tcp = entry.value.tcp, tls = entry.value.tls;
+      if (tcp == null && tls == null) continue;
+      final sum = ((tcp ?? 0) + (tls ?? 0)).round();
+      if (observed == null || sum < observed) observed = sum;
+    }
+    final budget = observed == null
+        ? 5000
+        : (observed * 4 + 1000).clamp(3000, 8000);
+    return math.min(fallbackMs, budget);
+  }
 
   // Only give outstanding DNS a short grace period if there is evidence that
   // another family may contain a better route. Never dial a cached address.

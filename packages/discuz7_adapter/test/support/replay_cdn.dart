@@ -21,9 +21,12 @@ final class ReplayCdn implements HttpClientAdapter {
     required this.timing,
     required this.serve,
     this.singleAnswerFirst = false,
+    this.ipv6Paths = const [],
+    this.dnsMs = 0,
   });
 
-  final List<ReplayPath> paths;
+  final List<ReplayPath> paths, ipv6Paths;
+  final int dnsMs;
   final bool singleAnswerFirst;
   final HttpTiming Function(Uri) timing;
   final Future<void> Function(ReplayGet) serve;
@@ -41,19 +44,33 @@ final class ReplayCdn implements HttpClientAdapter {
 
   ConnectionTask<Socket> _open(Uri uri, ConnectionTiming hop) {
     final chosen = <Socket, ReplayPath>{};
-    final available = singleAnswerFirst && dials.isEmpty ? 1 : paths.length;
+    final firstOnly = singleAnswerFirst && dials.isEmpty;
     return TimedConnection(
       uri,
       hop,
       routes: routes,
       singleAddressBackup: true,
-      lookup: (_, {required type}) async => [
-        if (type == InternetAddressType.IPv4)
-          for (var i = 0; i < available; i++)
+      lookup: (_, {required type}) async {
+        if (dnsMs > 0) {
+          await Future<void>.delayed(Duration(milliseconds: dnsMs));
+        }
+        if (type == InternetAddressType.IPv6) {
+          return [
+            if (!firstOnly)
+              for (var i = 0; i < ipv6Paths.length; i++)
+                InternetAddress('2001:db8::${(i + 1).toRadixString(16)}'),
+          ];
+        }
+        return [
+          for (var i = 0; i < (firstOnly ? 1 : paths.length); i++)
             InternetAddress('192.0.2.${i + 1}'),
-      ],
+        ];
+      },
       dial: (address, port) async {
-        final route = paths[address.rawAddress.last - 1];
+        final candidates = address.type == InternetAddressType.IPv6
+            ? ipv6Paths
+            : paths;
+        final route = candidates[address.rawAddress.last - 1];
         final socket = MemoryH2Socket();
         chosen[socket] = route;
         dials.add(clock.elapsedMilliseconds);
@@ -142,19 +159,29 @@ final class ReplayGet {
   String get path => headers[':path']!;
   static const tag = '"synthetic-v1"';
 
-  void headersFor(int total, {int offset = 0}) {
-    _stream.sendHeaders([
-      h2.Header.ascii(':status', offset > 0 ? '206' : '200'),
-      h2.Header.ascii('content-length', '${total - offset}'),
-      h2.Header.ascii('accept-ranges', 'bytes'),
-      h2.Header.ascii('etag', tag),
-      h2.Header.ascii('cf-ray', '0123456789abcdef-$pop'),
-      h2.Header.ascii('cf-cache-status', 'HIT'),
-      if (offset > 0)
-        h2.Header.ascii('content-range', 'bytes $offset-${total - 1}/$total'),
-    ]);
+  void headersFor(int total, {int offset = 0, int? ageSeconds}) {
+    try {
+      _stream.sendHeaders([
+        h2.Header.ascii(':status', offset > 0 ? '206' : '200'),
+        h2.Header.ascii('content-length', '${total - offset}'),
+        h2.Header.ascii('accept-ranges', 'bytes'),
+        h2.Header.ascii('etag', tag),
+        h2.Header.ascii('cf-ray', '0123456789abcdef-$pop'),
+        h2.Header.ascii('cf-cache-status', 'HIT'),
+        if (ageSeconds != null) h2.Header.ascii('age', '$ageSeconds'),
+        if (offset > 0)
+          h2.Header.ascii('content-range', 'bytes $offset-${total - 1}/$total'),
+      ]);
+    } on StateError {
+      // The client may cancel while a staged response is still being scripted.
+    }
   }
 
-  void write(List<int> bytes, {bool end = false}) =>
+  void write(List<int> bytes, {bool end = false}) {
+    try {
       _stream.sendData(bytes, endStream: end);
+    } on StateError {
+      // The client may cancel while a staged response is still being scripted.
+    }
+  }
 }

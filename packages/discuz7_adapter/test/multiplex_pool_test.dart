@@ -19,6 +19,7 @@ RequestOptions _get(String path) => RequestOptions(
     'Accept-Encoding': 'identity',
     'Range': 'bytes=8-',
     'Connection': 'keep-alive',
+    'Priority': 'u=2, i',
   },
 );
 
@@ -103,10 +104,13 @@ void main() {
         expect(h[':authority'], 'img02.4d4y.com');
         expect(h[':path'], endsWith('.jpg?b=%20'));
         expect(h['range'], 'bytes=8-');
+        expect(h['priority'], 'u=2, i');
         expect(h, isNot(contains('connection')));
       }
       expect(times.first.toJson()['connectionReused'], isFalse);
+      expect(times.first.toJson()['connectBudgetMs'], 5000);
       expect(times.last.toJson()['joinedHandshake'], isTrue);
+      expect(times.last.toJson()['connectBudgetMs'], 5000);
       final reuse = HttpTiming();
       await (await pool.fetch(_get('b'), null, reuse))!.stream.drain<void>();
       expect(reuse.toJson()['connectionReused'], isTrue);
@@ -244,6 +248,7 @@ void main() {
           await sibling;
           expect(joined.toJson()['joinedHandshake'], isTrue);
           expect(joined.toJson()['connectionPhase'], 'tls');
+          expect(joined.toJson()['connectBudgetMs'], 45);
           expect(joined.phase, 'tls');
           expect(joined.connections.single.healthSummary, contains('TLS 握手失败'));
           expect(joined.toJson(), isNot(contains('tcpDials')));
@@ -428,23 +433,567 @@ void main() {
     'missing headers time out without poisoning the next connection',
     () async {
       handle = (_) {};
+      final timing = HttpTiming();
       final req = _get('slow')
         ..receiveTimeout = const Duration(milliseconds: 60);
-      await expectLater(
-        pool.fetch(req, null, null),
-        throwsA(
-          isA<DioException>().having(
-            (d) => d.type,
-            'type',
-            DioExceptionType.receiveTimeout,
-          ),
+      Object? failure;
+      try {
+        await pool.fetch(req, null, timing);
+      } catch (error) {
+        failure = error;
+        timing.finish(error: error);
+      }
+      expect(
+        failure,
+        isA<DioException>().having(
+          (d) => d.type,
+          'type',
+          DioExceptionType.receiveTimeout,
         ),
       );
+      expect(timing.timeoutKind, HttpTimeoutKind.responseHeaders);
       handle = (stream) => stream.sendHeaders([
         h2.Header.ascii(':status', '204'),
       ], endStream: true);
       expect((await pool.fetch(_get('next'), null, null))!.statusCode, 204);
       expect(pipes, hasLength(2));
+    },
+  );
+  test('first-byte wait is distinguished from mid-body stalls', () async {
+    handle = (stream) {
+      stream.sendHeaders([
+        h2.Header.ascii(':status', '200'),
+        h2.Header.ascii('content-length', '6'),
+      ]);
+    };
+    final timing = HttpTiming();
+    final body = (await pool.fetch(
+      _get('first')..receiveTimeout = const Duration(milliseconds: 90),
+      null,
+      timing,
+    ))!;
+    await expectLater(
+      body.stream.drain<void>(),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.error,
+          'cause',
+          isA<HttpTimeout>().having(
+            (t) => t.kind,
+            'kind',
+            HttpTimeoutKind.firstChunk,
+          ),
+        ),
+      ),
+    );
+    final hop = timing.connections.single;
+    expect(hop.http2, containsPair('timeoutKind', 'firstChunk'));
+    expect(hop.http2, containsPair('stallTimedOut', true));
+  });
+  test(
+    'sustained trickle trips the low-speed guard before the idle budget',
+    () async {
+      var calls = 0;
+      handle = (stream) {
+        if (++calls > 1) {
+          stream.sendHeaders([
+            h2.Header.ascii(':status', '200'),
+            h2.Header.ascii('content-length', '3'),
+          ]);
+          stream.sendData([7, 8, 9], endStream: true);
+          return;
+        }
+        stream.sendHeaders([
+          h2.Header.ascii(':status', '200'),
+          h2.Header.ascii('content-length', '1000'),
+        ]);
+        var sent = 0;
+        Timer.periodic(const Duration(milliseconds: 40), (timer) {
+          if (++sent > 6) {
+            timer.cancel();
+            return;
+          }
+          try {
+            stream.sendData([1]);
+          } catch (_) {
+            timer.cancel();
+          }
+        });
+      };
+      final timing = HttpTiming();
+      final req = _get('trickle')..receiveTimeout = const Duration(seconds: 2);
+      req.extra[RequestTimeouts.extraKey] = const RequestTimeouts(
+        overall: Duration(seconds: 5),
+        lowSpeedWindow: Duration(milliseconds: 150),
+        minBytesPerSecond: 1000,
+      );
+      final body = (await pool.fetch(req, null, timing))!;
+      await expectLater(
+        body.stream.drain<void>(),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'cause',
+            isA<HttpTimeout>().having(
+              (t) => t.kind,
+              'kind',
+              HttpTimeoutKind.lowSpeed,
+            ),
+          ),
+        ),
+      );
+      final hop = timing.connections.single;
+      expect(hop.http2, containsPair('timeoutKind', 'lowSpeed'));
+      expect(hop.http2, containsPair('stallTimedOut', true));
+      expect(routes.estimate(req.uri.origin, hop.peerId!).failures, 0);
+    },
+  );
+  test(
+    'overall deadline bounds progress without retiring a healthy connection',
+    () async {
+      var calls = 0;
+      handle = (stream) {
+        if (++calls > 1) {
+          stream.sendHeaders([
+            h2.Header.ascii(':status', '200'),
+            h2.Header.ascii('content-length', '3'),
+          ]);
+          stream.sendData([4, 5, 6], endStream: true);
+          return;
+        }
+        stream.sendHeaders([
+          h2.Header.ascii(':status', '200'),
+          h2.Header.ascii('content-length', '100'),
+        ]);
+        var sent = 0;
+        Timer.periodic(const Duration(milliseconds: 50), (timer) {
+          if (++sent > 8) {
+            timer.cancel();
+            return;
+          }
+          try {
+            stream.sendData([1]);
+          } catch (_) {
+            timer.cancel();
+          }
+        });
+      };
+      final timing = HttpTiming();
+      final req = _get('overall')..receiveTimeout = const Duration(seconds: 2);
+      req.extra[RequestTimeouts.extraKey] = const RequestTimeouts(
+        overall: Duration(milliseconds: 180),
+      );
+      final body = (await pool.fetch(req, null, timing))!;
+      await expectLater(
+        body.stream.drain<void>(),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'cause',
+            isA<HttpTimeout>().having(
+              (t) => t.kind,
+              'kind',
+              HttpTimeoutKind.overall,
+            ),
+          ),
+        ),
+      );
+      final hop = timing.connections.single;
+      expect(hop.http2, containsPair('timeoutKind', 'overall'));
+      expect(hop.http2, isNot(contains('retireReason')));
+      expect(hop.http2, containsPair('health', 'healthy'));
+      expect(routes.estimate(req.uri.origin, hop.peerId!).failures, 0);
+      expect(
+        await (await pool.fetch(_get('next'), null, null))!.stream.single,
+        [4, 5, 6],
+      );
+      expect(pipes, hasLength(1));
+    },
+  );
+  test(
+    'overall deadline after accumulated stalls keeps the connection healthy',
+    () async {
+      var calls = 0;
+      handle = (stream) {
+        if (++calls > 1) {
+          stream.sendHeaders([
+            h2.Header.ascii(':status', '200'),
+            h2.Header.ascii('content-length', '3'),
+          ]);
+          stream.sendData([7, 8, 9], endStream: true);
+          return;
+        }
+        stream.sendHeaders([
+          h2.Header.ascii(':status', '200'),
+          h2.Header.ascii('content-length', '100'),
+        ]);
+        stream.sendData([1]);
+        Timer(const Duration(milliseconds: 1100), () {
+          try {
+            stream.sendData([2]);
+          } catch (_) {}
+        });
+        Timer(const Duration(milliseconds: 2200), () {
+          try {
+            stream.sendData([3]);
+          } catch (_) {}
+        });
+      };
+      final timing = HttpTiming();
+      final req = _get('overall-stalls')
+        ..receiveTimeout = const Duration(seconds: 5);
+      req.extra[RequestTimeouts.extraKey] = const RequestTimeouts(
+        overall: Duration(milliseconds: 2500),
+      );
+      final body = (await pool.fetch(req, null, timing))!;
+      await expectLater(
+        body.stream.drain<void>(),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.error,
+            'cause',
+            isA<HttpTimeout>().having(
+              (t) => t.kind,
+              'kind',
+              HttpTimeoutKind.overall,
+            ),
+          ),
+        ),
+      );
+      final hop = timing.connections.single;
+      expect(hop.http2, containsPair('timeoutKind', 'overall'));
+      expect(hop.http2, isNot(contains('retireReason')));
+      expect(hop.http2, containsPair('health', 'healthy'));
+      expect(routes.estimate(req.uri.origin, hop.peerId!).failures, 0);
+      expect(
+        await (await pool.fetch(_get('next'), null, null))!.stream.single,
+        [7, 8, 9],
+      );
+      expect(pipes, hasLength(1));
+    },
+  );
+  test('a long consumer pause does not retire the connection', () async {
+    final release = Completer<void>();
+    handle = (stream) async {
+      final headers =
+          await stream.incomingMessages.first as h2.HeadersStreamMessage;
+      if (!headers.headers.any((h) => ascii.decode(h.name) == ':path')) {
+        return;
+      }
+      stream.sendHeaders([
+        h2.Header.ascii(':status', '200'),
+        h2.Header.ascii('content-length', '6'),
+      ]);
+      stream.sendData([1, 2, 3]);
+      unawaited(
+        release.future.then((_) {
+          stream.sendData([4, 5, 6], endStream: true);
+        }),
+      );
+    };
+    final timing = HttpTiming();
+    final body = (await pool.fetch(
+      _get('pause-long')..receiveTimeout = const Duration(seconds: 3),
+      null,
+      timing,
+    ))!;
+    final values = <int>[];
+    final first = Completer<void>();
+    final done = Completer<void>();
+    late StreamSubscription<List<int>> sub;
+    sub = body.stream.listen(
+      (chunk) {
+        values.addAll(chunk);
+        if (!first.isCompleted) first.complete();
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+      onError: (Object _) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await first.future;
+    sub.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 2200));
+    release.complete();
+    sub.resume();
+    await done.future;
+    final hop = timing.connections.single;
+    expect(values, [1, 2, 3, 4, 5, 6]);
+    expect(hop.http2, containsPair('health', 'healthy'));
+    expect(hop.http2, isNot(contains('retireReason')));
+    expect(routes.estimate('https://img02.4d4y.com', hop.peerId!).failures, 0);
+    expect(pipes, hasLength(1));
+  });
+  test('a joined handshake respects its own overall deadline', () async {
+    final slowPool = MultiplexPool(
+      routes,
+      idle: const Duration(seconds: 30),
+      dial: (uri, hop) {
+        final pipe = MemoryH2Socket();
+        pipes.add(pipe);
+        hop.fresh(proxy: false, lookup: true);
+        final d = hop.dialing(InternetAddress.loopbackIPv4);
+        hop.tcpConnected(d, secure: true);
+        hop.selected(d);
+        pipe.server.incomingStreams.listen((stream) => handle(stream));
+        return ConnectionTask.fromSocket(
+          Future<Socket>.delayed(const Duration(milliseconds: 400), () => pipe),
+          pipe.destroy,
+        );
+      },
+    );
+    addTearDown(() => slowPool.close(force: true));
+    final first = slowPool.fetch(
+      _get('first')..connectTimeout = const Duration(seconds: 2),
+      null,
+      null,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final joined = _get('joined')..connectTimeout = const Duration(seconds: 2);
+    joined.extra[RequestTimeouts.extraKey] = const RequestTimeouts(
+      overall: Duration(milliseconds: 120),
+    );
+    final started = Stopwatch()..start();
+    await expectLater(
+      slowPool.fetch(joined, null, null),
+      throwsA(
+        isA<DioException>().having(
+          (e) => e.error,
+          'cause',
+          isA<HttpTimeout>().having(
+            (t) => t.kind,
+            'kind',
+            HttpTimeoutKind.overall,
+          ),
+        ),
+      ),
+    );
+    expect(started.elapsedMilliseconds, lessThan(350));
+    final body = (await first)!;
+    expect(await body.stream.single, [1, 2, 3]);
+  });
+  test(
+    'a lone stalled stream does not open an unproven standby connection',
+    () async {
+      pool = MultiplexPool(
+        routes,
+        idle: pool.idle,
+        dial: pool.dial,
+        standbyDelay: const Duration(milliseconds: 100),
+      );
+      var calls = 0;
+      handle = (stream) {
+        if (++calls > 1) return;
+        stream.sendHeaders([
+          h2.Header.ascii(':status', '200'),
+          h2.Header.ascii('content-length', '6'),
+        ]);
+        stream.sendData([1, 2]);
+      };
+      final body = (await pool.fetch(
+        _get('lone')..receiveTimeout = const Duration(milliseconds: 600),
+        null,
+        null,
+      ))!;
+      await expectLater(
+        body.stream.drain<void>(),
+        throwsA(isA<DioException>()),
+      );
+      expect(pipes, hasLength(1));
+    },
+  );
+  test(
+    'body stall watchdog aborts early, retires without a failure and leaves a clean route',
+    () async {
+      var calls = 0;
+      handle = (stream) {
+        if (++calls == 1) {
+          stream.sendHeaders([
+            h2.Header.ascii(':status', '200'),
+            h2.Header.ascii('content-length', '6'),
+          ]);
+          stream.sendData([1, 2, 3]);
+          return;
+        }
+        stream.sendHeaders([
+          h2.Header.ascii(':status', '200'),
+          h2.Header.ascii('content-length', '3'),
+        ]);
+        stream.sendData([4, 5, 6], endStream: true);
+      };
+      final timing = HttpTiming();
+      final req = _get('stall')
+        ..receiveTimeout = const Duration(milliseconds: 120);
+      final body = (await pool.fetch(req, null, timing))!;
+      await expectLater(
+        body.stream.drain<void>(),
+        throwsA(
+          isA<DioException>().having(
+            (e) => e.type,
+            'type',
+            DioExceptionType.receiveTimeout,
+          ),
+        ),
+      );
+      final hop = timing.connections.single;
+      expect(hop.http2, containsPair('stallTimedOut', true));
+      expect(hop.http2, containsPair('stallTimeoutMs', 120));
+      expect(hop.http2, containsPair('retireReason', 'sustainedStalls'));
+      expect(hop.http2, containsPair('health', 'degraded'));
+      final estimate = routes.estimate(req.uri.origin, hop.peerId!);
+      expect(estimate.failures, 0);
+      expect(estimate.reason, RouteFailure.stalled);
+      expect(estimate.remainingMs, greaterThan(44000));
+      expect(
+        await (await pool.fetch(_get('next'), null, null))!.stream.single,
+        [4, 5, 6],
+      );
+      expect(pipes, hasLength(2));
+    },
+  );
+  test('consumer pause is not a network stall', () async {
+    final release = Completer<void>();
+    handle = (stream) async {
+      final headers =
+          await stream.incomingMessages.first as h2.HeadersStreamMessage;
+      if (!headers.headers.any((h) => ascii.decode(h.name) == ':path')) return;
+      stream.sendHeaders([
+        h2.Header.ascii(':status', '200'),
+        h2.Header.ascii('content-length', '6'),
+      ]);
+      stream.sendData([1, 2, 3]);
+      unawaited(
+        release.future.then((_) {
+          stream.sendData([4, 5, 6], endStream: true);
+        }),
+      );
+    };
+    final body = (await pool.fetch(
+      _get('pause')..receiveTimeout = const Duration(milliseconds: 100),
+      null,
+      HttpTiming(),
+    ))!;
+    final values = <int>[];
+    final first = Completer<void>();
+    final done = Completer<void>();
+    Object? failure;
+    late StreamSubscription<List<int>> sub;
+    sub = body.stream.listen(
+      (chunk) {
+        values.addAll(chunk);
+        if (!first.isCompleted) first.complete();
+      },
+      onError: (Object error) {
+        failure = error;
+        if (!first.isCompleted) first.complete();
+        if (!done.isCompleted) done.complete();
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    await first.future;
+    sub.pause();
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(failure, isNull);
+    release.complete();
+    sub.resume();
+    await done.future;
+    expect(failure, isNull);
+    expect(values, [1, 2, 3, 4, 5, 6]);
+  });
+  test(
+    'page bodies use the dedicated idle floor; thumbnails stay adaptive',
+    () async {
+      final page = _get('page')..receiveTimeout = const Duration(seconds: 20);
+      final pageTiming = HttpTiming();
+      await (await pool.fetch(page, null, pageTiming))!.stream.drain<void>();
+      expect(pageTiming.connections.single.http2!['stallTimeoutMs'], 8000);
+      final thumbnail = _get('thumb')
+        ..receiveTimeout = const Duration(seconds: 6);
+      thumbnail.extra[RequestTimeouts.extraKey] = RequestTimeouts.thumbnail;
+      final thumbTiming = HttpTiming();
+      await (await pool.fetch(
+        thumbnail,
+        null,
+        thumbTiming,
+      ))!.stream.drain<void>();
+      expect(thumbTiming.connections.single.http2!['stallTimeoutMs'], 2000);
+    },
+  );
+  test(
+    'connectBudgetMs records the adaptive and deadline-capped handshake budget',
+    () async {
+      final origin = 'https://img02.4d4y.com';
+      routes.report(origin, 'known', routes.generation, tcpMs: 200, tlsMs: 300);
+      final socket = Completer<Socket>();
+      final delayed = MultiplexPool(
+        routes,
+        idle: const Duration(seconds: 1),
+        dial: (_, hop) {
+          hop.fresh(proxy: false, lookup: false);
+          final d = hop.dialing(InternetAddress.loopbackIPv4);
+          hop.tcpConnected(d, secure: true);
+          return ConnectionTask.fromSocket(socket.future, () {
+            if (!socket.isCompleted) {
+              socket.completeError(const SocketException('cancelled'));
+            }
+          });
+        },
+      );
+      addTearDown(() => delayed.close(force: true));
+      final adaptive = HttpTiming();
+      final first = delayed.fetch(_get('budget'), null, adaptive);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(adaptive.connections.single.connectBudgetMs, 3000);
+      expect(adaptive.connections.single.toJson()['connectBudgetMs'], 3000);
+      final joined = HttpTiming();
+      final second = delayed.fetch(_get('joined-budget'), null, joined);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      final pipe = MemoryH2Socket();
+      pipes.add(pipe);
+      pipe.server.incomingStreams.listen((stream) async {
+        await stream.incomingMessages.first;
+        stream.sendHeaders([h2.Header.ascii(':status', '200')]);
+        stream.sendData([7], endStream: true);
+      });
+      socket.complete(pipe);
+      await (await first)!.stream.drain<void>();
+      await (await second)!.stream.drain<void>();
+      expect(joined.toJson()['joinedHandshake'], isTrue);
+      expect(joined.toJson()['connectBudgetMs'], 3000);
+      expect(joined.connections.single.toJson()['connectBudgetMs'], 3000);
+      delayed.close(force: true);
+
+      final capped = HttpTiming();
+      final options = _get('capped')
+        ..extra[RequestDeadline.extraKey] = RequestDeadline(
+          const Duration(milliseconds: 120),
+        );
+      final cappedPool = MultiplexPool(
+        TransportRoutes(),
+        idle: const Duration(seconds: 1),
+        dial: (_, hop) {
+          hop.fresh(proxy: false, lookup: false);
+          final d = hop.dialing(InternetAddress.loopbackIPv4);
+          hop.tcpConnected(d, secure: true);
+          return ConnectionTask.fromSocket(Completer<Socket>().future, () {});
+        },
+      );
+      addTearDown(() => cappedPool.close(force: true));
+      final deadline = expectLater(
+        cappedPool.fetch(options, null, capped),
+        throwsA(isA<DioException>()),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(
+        capped.connections.single.connectBudgetMs,
+        inInclusiveRange(1, 120),
+      );
+      cappedPool.close(force: true);
+      await deadline;
     },
   );
 }

@@ -41,6 +41,19 @@ void main() {
     timeout: const Duration(seconds: 10),
   );
 
+  test('response status and headers survive a failed body stream', () {
+    final timing = HttpTiming()
+      ..recordStatus(200, {
+        'cf-cache-status': ['DYNAMIC'],
+        'content-type': ['text/html; charset=gbk'],
+      });
+    expect(timing.responseStatus, 200);
+    expect(timing.responseHeaders, {
+      'cf-cache-status': 'DYNAMIC',
+      'content-type': 'text/html; charset=gbk',
+    });
+  });
+
   group('Cloudflare response evidence', () {
     const id = '1234567890abcdef';
     HttpTiming capture(Map<String, List<String>> fields) => HttpTiming()
@@ -690,6 +703,35 @@ void main() {
       expect(map['ipFamily'], 'IPv4');
       expect(map, isNot(contains('responseWaitMs')));
       expect(jsonEncode(map), isNot(contains('secret')));
+    },
+  );
+
+  test(
+    'avoidPeer prefers an alternate address when one is available',
+    () async {
+      final timing = HttpTiming();
+      final other = InternetAddress('192.0.2.10');
+      final winner = _Socket();
+      final dialed = <InternetAddress>[];
+      final task = TimedConnection(
+        Uri.parse('https://example.test/'),
+        timing.beginOpen()..avoidPeer = peerAlias(ipv4),
+        lookup: (_, {required type}) async =>
+            type == InternetAddressType.IPv4 ? [ipv4, other] : [],
+        dial: (address, _) async {
+          dialed.add(address);
+          return ConnectionTask.fromSocket(
+            Future<Socket>.value(address == other ? winner : _Socket()),
+            () {},
+          );
+        },
+        secure: (socket, _) async => socket,
+      ).start();
+      expect(
+        await task.socket.timeout(const Duration(seconds: 2)),
+        same(winner),
+      );
+      expect(dialed.single, other);
     },
   );
 

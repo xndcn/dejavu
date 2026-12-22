@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -7,6 +8,8 @@ import 'package:dio/io.dart';
 
 import 'http_timing.dart';
 import 'multiplex_pool.dart';
+import 'request_timeouts.dart';
+import 'transfer_watchdog.dart';
 import 'transport_routes.dart';
 import 'timed_connection.dart';
 
@@ -66,6 +69,11 @@ final class TimedHttpAdapter implements HttpClientAdapter {
     if (_closed) throw StateError('Closed HTTP adapter');
     final generation = routes.generation;
     final origin = options.uri.origin;
+    final policy = RequestTimeouts.fromExtra(options.extra);
+    final deadline =
+        RequestDeadline.fromExtra(options.extra) ??
+        RequestDeadline(policy.overall);
+    options.extra[RequestDeadline.extraKey] = deadline;
     _Handoff? fallback;
     final h2 = requestStream == null && MultiplexPool.eligible(options)
         ? await _h2.fetch(
@@ -76,18 +84,51 @@ final class TimedHttpAdapter implements HttpClientAdapter {
           )
         : null;
     late ResponseBody body;
-    try {
-      if (options.cancelToken?.isCancelled == true) {
-        throw options.cancelToken!.cancelError!;
-      }
-      Future<ResponseBody> legacy() =>
-          _sdk.fetch(options, requestStream, cancelFuture);
-      body =
-          h2 ??
-          await (fallback == null
-              ? legacy()
-              : runZoned(legacy, zoneValues: {_Handoff.key: fallback}));
-    } on DioException catch (error) {
+    Future<ResponseBody> legacy(
+      RequestOptions opts,
+      Stream<Uint8List>? stream,
+    ) {
+      final peer = timing?.peerId;
+      final headerBudget = routes.headerTimeoutMs(
+        origin,
+        peer,
+        fallbackMs: math.max(
+          1,
+          (opts.receiveTimeout ?? const Duration(seconds: 20)).inMilliseconds,
+        ),
+      );
+      final remaining = deadline.remainingMs;
+      final budget = remaining <= 0 ? 1 : math.min(headerBudget, remaining);
+      final cancel = Completer<void>();
+      cancelFuture?.then((_) {
+        if (!cancel.isCompleted) cancel.complete();
+      });
+      final future = _sdk.fetch(opts, stream, cancel.future);
+      return future.timeout(
+        Duration(milliseconds: math.max(1, budget)),
+        onTimeout: () {
+          if (!cancel.isCompleted) cancel.complete();
+          unawaited(future.then<void>((_) {}, onError: (Object _) {}));
+          final overall = deadline.expired;
+          throw DioException.receiveTimeout(
+            requestOptions: opts,
+            timeout: overall
+                ? policy.overall
+                : Duration(milliseconds: headerBudget),
+            error: HttpTimeout(
+              overall
+                  ? HttpTimeoutKind.overall
+                  : HttpTimeoutKind.responseHeaders,
+            ),
+          );
+        },
+      );
+    }
+
+    void reportFailure(DioException error) {
+      final kind = error.error is HttpTimeout
+          ? (error.error! as HttpTimeout).kind
+          : null;
       if (error.type == DioExceptionType.connectionTimeout) {
         for (final peer
             in timing?.current?.pendingPeers.toSet() ?? const <String>{}) {
@@ -100,6 +141,7 @@ final class TimedHttpAdapter implements HttpClientAdapter {
           );
         }
       } else if (error.type == DioExceptionType.receiveTimeout &&
+          kind != HttpTimeoutKind.overall &&
           timing?.peerId != null) {
         routes.report(
           origin,
@@ -109,6 +151,22 @@ final class TimedHttpAdapter implements HttpClientAdapter {
           reason: RouteFailure.transport,
         );
       }
+    }
+
+    try {
+      if (options.cancelToken?.isCancelled == true) {
+        throw options.cancelToken!.cancelError!;
+      }
+      body =
+          h2 ??
+          await (fallback == null
+              ? legacy(options, requestStream)
+              : runZoned(
+                  () => legacy(options, requestStream),
+                  zoneValues: {_Handoff.key: fallback},
+                ));
+    } on DioException catch (error) {
+      reportFailure(error);
       rethrow;
     } finally {
       fallback?.socket?.destroy();
@@ -131,7 +189,12 @@ final class TimedHttpAdapter implements HttpClientAdapter {
           queryParameters: {},
           maxRedirects: options.maxRedirects - 1,
         );
-        body = await _sdk.fetch(redirected, null, cancelFuture);
+        try {
+          body = await legacy(redirected, null);
+        } on DioException catch (error) {
+          reportFailure(error);
+          rethrow;
+        }
         body.redirects = [
           RedirectRecord(h2.statusCode, 'GET', destination),
           ...?body.redirects,
@@ -139,34 +202,66 @@ final class TimedHttpAdapter implements HttpClientAdapter {
       }
     }
     final peer = timing?.peerId;
-    if (peer != null &&
-        h2 == null &&
+    if (h2 == null &&
         options.method == 'GET' &&
         body.statusCode >= 200 &&
         body.statusCode < 300) {
       final length = int.tryParse(
         body.headers['content-length']?.firstOrNull ?? '',
       );
-      timing!.onTransfer = (stalls, failed) {
-        routes.report(
-          origin,
-          peer,
-          generation,
-          failed: failed,
-          stallsMs: stalls,
-          reason: RouteFailure.transport,
-          firstByteMs: timing.responseWaitMs,
-          transferMs: timing.responseWaitMs + (timing.bodyMs ?? 0),
-          bytes: timing.receivedBytes,
-          pop: timing.cdnPop,
-          complete:
-              !failed &&
-              timing.receivedBytes > 0 &&
-              (length == null || length == timing.receivedBytes),
+      if (peer != null) {
+        timing!.onTransfer = (stalls, failed, stallTimeout) {
+          final kind = timing.timeoutKind;
+          // An overall request deadline does not prove the route is damaged.
+          if (kind == HttpTimeoutKind.overall) return;
+          routes.report(
+            origin,
+            peer,
+            generation,
+            failed: failed,
+            stallsMs: stalls,
+            stallTimeout: stallTimeout,
+            reason: stallTimeout
+                ? RouteFailure.stalled
+                : RouteFailure.transport,
+            firstByteMs: timing.responseWaitMs,
+            transferMs: timing.responseWaitMs + (timing.bodyMs ?? 0),
+            bytes: timing.receivedBytes,
+            pop: timing.cdnPop,
+            complete:
+                !failed &&
+                !stallTimeout &&
+                timing.receivedBytes > 0 &&
+                (length == null || length == timing.receivedBytes),
+          );
+        };
+      }
+      final idle = routes.idleTimeoutMs(
+        origin,
+        peer,
+        fallbackMs: (options.receiveTimeout ?? const Duration(seconds: 20))
+            .inMilliseconds,
+        floorMs: policy.bodyIdleFloor.inMilliseconds,
+      );
+      if (idle > 0) {
+        body.stream = _guardBody(
+          body.stream,
+          idle,
+          policy: policy,
+          deadline: deadline,
+          onTimeout: (kind, timeout) {
+            timing?.markTimeout(kind);
+            return DioException.receiveTimeout(
+              requestOptions: options,
+              timeout: timeout,
+              error: HttpTimeout(kind),
+            );
+          },
         );
-      };
+      }
     }
     timing?.response();
+    timing?.recordStatus(body.statusCode, body.headers);
     timing?.recordHeaders(
       body.headers,
       options,
@@ -174,6 +269,83 @@ final class TimedHttpAdapter implements HttpClientAdapter {
     );
     return body;
   }
+}
+
+/// Byte-progress guards for an HTTP/1.1 response body: idle, sustained low
+/// speed and the shared overall deadline. Local consumer pauses pause the
+/// idle/low-speed timers but not the wall-clock deadline.
+Stream<Uint8List> _guardBody(
+  Stream<Uint8List> source,
+  int budgetMs, {
+  required RequestTimeouts policy,
+  required RequestDeadline deadline,
+  required DioException Function(HttpTimeoutKind kind, Duration timeout)
+  onTimeout,
+}) {
+  late StreamController<Uint8List> controller;
+  StreamSubscription<Uint8List>? sub;
+  late TransferWatchdog watchdog;
+  var closed = false, bytes = 0;
+
+  void fail(HttpTimeoutKind kind, Duration timeout) {
+    if (closed) return;
+    closed = true;
+    watchdog.dispose();
+    unawaited(sub?.cancel());
+    controller.addError(onTimeout(kind, timeout));
+    unawaited(controller.close());
+  }
+
+  controller = StreamController<Uint8List>(
+    onListen: () {
+      watchdog = TransferWatchdog(
+        onTimeout: fail,
+        policy: policy,
+        deadline: deadline,
+        idleBudgetMs: budgetMs,
+        bytes: () => bytes,
+        paused: () => controller.isPaused,
+      );
+      watchdog.start();
+      if (closed) return;
+      sub = source.listen(
+        (data) {
+          if (closed) return;
+          bytes += data.length;
+          controller.add(data);
+          watchdog.progress();
+        },
+        onError: (Object error, StackTrace stack) {
+          if (closed) return;
+          closed = true;
+          watchdog.dispose();
+          controller.addError(error, stack);
+          unawaited(controller.close());
+        },
+        onDone: () {
+          if (closed) return;
+          closed = true;
+          watchdog.dispose();
+          unawaited(controller.close());
+        },
+      );
+      watchdog.startBody();
+    },
+    onPause: () {
+      sub?.pause();
+      watchdog.pause();
+    },
+    onResume: () {
+      sub?.resume();
+      watchdog.resume();
+    },
+    onCancel: () async {
+      closed = true;
+      watchdog.dispose();
+      await sub?.cancel();
+    },
+  );
+  return controller.stream;
 }
 
 /// Hand the negotiated HTTP/1.1 socket to the SDK without another handshake.
