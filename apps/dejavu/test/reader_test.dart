@@ -67,6 +67,8 @@ Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
 class _ReaderOcr extends ChangeNotifier implements OcrService {
   @override
   bool readerEnabled = true;
+  @override
+  bool get shouldShowGuidePrompt => false;
   final inputs = <(OcrOrigin, CachedForumImage, bool)>[];
   final finish = Completer<void>();
 

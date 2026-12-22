@@ -343,3 +343,21 @@ Review 修复：
 1. `_OcrWorkerClient._ensureStarted` 增加 `_starting` 合并，避免空闲预热与首次识别并发时重复 spawn OCR worker。
 2. `OcrTopK.run` 在 `_run` 失败路径上先清空输出指针并纳入 `try/finally`，防止未初始化指针被释放或输出 OrtValue 泄漏。
 3. Android 走查若设置 `OCR_WALK_OUT` 需使用模拟器可写路径，否则截图目录创建失败；走查本身不依赖该参数。
+
+### 端侧智能设置页方案 B 双端走查（2026-12-22）
+
+在 Linux 原生桌面（1280×720）与 Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，x86_64，393dp 宽）运行 `integration_test/on_device_settings_walkthrough_test.dart`，真实渲染 `SettingsPage`、首次引导瘦卡、菜单项、Hub、图片识字详情页、方案卡、模型明细展开、移除确认、缺失 Tiny 提示与样图区；仅模型传输用门闩替身。两端均完整通过 `01-guide` 至 `12-sample` 共 12 个状态截图，并复核截图。
+
+同时用本地回环模型服务重跑 `reader_ocr_walkthrough_test.dart`：Linux 与 Android 均通过，调用序列 `tiny → small → tiny → tiny`，论坛图片请求保持 4 次（Android 日志 Tiny 490 ms / Small 649 ms / Tiny 269 ms / 会话复用 187 ms）。
+
+走查发现并修复：
+
+1. 桌面侧栏「端侧智能」副标题 `图片识字 · 画廊 Small（正文待补 Tiny）` 被单行截断，`_MeMenuRow` 支持 `subtitleMaxLines`，`on_device` 允许两行。
+2. 手机 393px 宽方案卡「Tiny 单引擎全能」出现单字孤行，方案卡内边距改为 12、引擎行字号改为 10，双卡保持等高。
+3. 手机模型明细行的下载/删除操作掉到说明下方且左对齐，按 `scale(14) * 16` 阈值判断窄屏并将操作区改為 `Align(centerRight)`。
+4. 走查集成测试补充 `_StagedModels.remove` 清理已完成门闩，修复补齐 Tiny 时进度卡顿与静态分析 `use_super_parameters`。
+### 端侧智能设置页双端复验（2026-12-23）
+
+在 Linux 原生桌面（1280×720）与 Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，1080×2400）重新执行 `integration_test/on_device_settings_walkthrough_test.dart`，两端均通过 `01-guide` 至 `12-sample` 共 12 个状态截图，并逐张复核提示弹层、菜单进度、Hub、方案卡、模型明细、移除确认、缺失 Tiny 与样图区。
+
+走查修复：移动端 Hub 顶栏已展示 `ON DEVICE / 端侧智能` 时正文重复显示 `ON-DEVICE INTELLIGENCE / 端侧智能`。`DeviceIntelligencePanel` 新增 `showHubHeader`，移动端设置子页关闭正文页头并保留「本机模型」徽标，桌面端保持原布局；补充移动端标题去重回归测试。

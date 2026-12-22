@@ -143,40 +143,46 @@ class OcrModelStore {
     final dir = directory(model);
     final stage = Directory('${dir.path}.download');
     await stage.create(recursive: true);
-    var done = 0;
-    for (final a in model.assets) {
-      if (token.isCancelled) return;
-      final f = a.file(stage);
-      if (!await a.valid(f)) {
-        void report(int n) => onProgress((done + n) / model.bytes);
-        try {
+    try {
+      var done = 0;
+      for (final a in model.assets) {
+        if (token.isCancelled) return;
+        final f = a.file(stage);
+        if (!await a.valid(f)) {
+          void report(int n) => onProgress((done + n) / model.bytes);
           try {
-            await _fetch(a.url(model), f, a.bytes, token, report);
-          } on Exception catch (e) {
-            // A streamed response can still fail after the headers arrived.
-            // Only retry transport errors, never disk or integrity errors.
-            final interrupted =
-                e is DioException ||
-                e is SocketException ||
-                e is HttpException ||
-                e is TlsException;
-            if (token.isCancelled || !interrupted) rethrow;
-            await _fetch(a.mirror(model), f, a.bytes, token, report);
+            try {
+              await _fetch(a.url(model), f, a.bytes, token, report);
+            } on Exception catch (e) {
+              // A streamed response can still fail after the headers arrived.
+              // Only retry transport errors, never disk or integrity errors.
+              final interrupted =
+                  e is DioException ||
+                  e is SocketException ||
+                  e is HttpException ||
+                  e is TlsException;
+              if (token.isCancelled || !interrupted) rethrow;
+              await _fetch(a.mirror(model), f, a.bytes, token, report);
+            }
+            if (!await a.valid(f)) throw const FormatException('模型文件未通过校验');
+          } on Exception {
+            // Do not strand an inaccessible partial file after cancellation.
+            if (await f.exists()) await f.delete();
+            if (token.isCancelled) return;
+            rethrow;
           }
-          if (!await a.valid(f)) throw const FormatException('模型文件未通过校验');
-        } on Exception {
-          // Do not strand an inaccessible partial file after cancellation.
-          if (await f.exists()) await f.delete();
-          if (token.isCancelled) return;
-          rethrow;
         }
+        done += a.bytes;
+        onProgress(done / model.bytes);
       }
-      done += a.bytes;
-      onProgress(done / model.bytes);
+      if (token.isCancelled) return;
+      if (await dir.exists()) await dir.delete(recursive: true);
+      await stage.rename(dir.path);
+    } finally {
+      if (token.isCancelled && await stage.exists()) {
+        await stage.delete(recursive: true);
+      }
     }
-    if (token.isCancelled) return;
-    if (await dir.exists()) await dir.delete(recursive: true);
-    await stage.rename(dir.path);
   }
 
   Future<void> remove(OcrModel model) async {

@@ -6,20 +6,42 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ocr_service.dart';
+import 'ocr_plan.dart';
+import 'ocr_status_badge.dart';
+import 'on_device_guide_sheet.dart';
 import 'on_device_settings.dart';
 
-enum _DevicePage { hub, ocr }
+enum DevicePage { hub, ocr }
+
+class _DevicePageNotifier extends Notifier<DevicePage> {
+  @override
+  DevicePage build() => DevicePage.hub;
+  void set(DevicePage value) => state = value;
+}
+
+final devicePageProvider = NotifierProvider<_DevicePageNotifier, DevicePage>(
+  _DevicePageNotifier.new,
+  name: 'devicePageProvider',
+);
 
 // Both PopScopes on the workspace route receive the same back event.
 class DeviceNavigation {
   VoidCallback? back;
+  VoidCallback? openOcr;
 }
 
 final deviceNavigationProvider = Provider((ref) => DeviceNavigation());
 
 class DeviceIntelligencePanel extends ConsumerStatefulWidget {
-  const DeviceIntelligencePanel({super.key, this.hudHandlesBack = false});
+  const DeviceIntelligencePanel({
+    super.key,
+    this.hudHandlesBack = false,
+    this.showBreadcrumb = true,
+    this.showHubHeader = true,
+  });
   final bool hudHandlesBack;
+  final bool showBreadcrumb;
+  final bool showHubHeader;
 
   @override
   ConsumerState<DeviceIntelligencePanel> createState() =>
@@ -30,21 +52,23 @@ class _DeviceIntelligencePanelState
     extends ConsumerState<DeviceIntelligencePanel> {
   final _models = GlobalKey();
   late final _navigation = ref.read(deviceNavigationProvider);
-  _DevicePage _page = _DevicePage.hub;
   bool _changing = false;
 
   @override
   void dispose() {
     if (_navigation.back == _back) _navigation.back = null;
+    if (_navigation.openOcr == _openOcr) _navigation.openOcr = null;
     super.dispose();
   }
 
-  void _back() => _open(_DevicePage.hub);
+  void _back() => ref.read(devicePageProvider.notifier).set(DevicePage.hub);
 
-  void _open(_DevicePage page, {bool focusModels = false}) {
-    setState(() => _page = page);
+  void _openOcr() => _open(DevicePage.ocr);
+
+  void _open(DevicePage page, {bool focusModels = false}) {
+    ref.read(devicePageProvider.notifier).set(page);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || page != _page) return;
+      if (!mounted || ref.read(devicePageProvider) != page) return;
       final position = Scrollable.maybeOf(context)?.position;
       position?.jumpTo(position.minScrollExtent);
       final target = _models.currentContext;
@@ -61,46 +85,74 @@ class _DeviceIntelligencePanelState
     });
   }
 
-  Future<void> _toggleOcr(OcrService service, bool on) async {
-    final selected = service.selected;
-    if (on && (selected == null || !service.installed(selected))) {
-      _open(_DevicePage.ocr, focusModels: true);
-      return;
-    }
+  Future<void> _runChange(Future<void> Function() action) async {
+    if (_changing) return;
     setState(() => _changing = true);
     try {
-      if (on) {
-        await service.activate(selected!);
-      } else {
-        await service.disable();
-      }
+      await action();
     } finally {
       if (mounted) setState(() => _changing = false);
     }
   }
 
-  String _ocrStatus(OcrService s) {
-    if (!s.ready) return '正在检查模型';
-    if (s.downloading != null && s.installed(s.downloading!)) return '正在切换';
-    if (s.downloading != null) return '正在下载 ${(s.progress * 100).round()}%';
-    if (_changing) return '正在切换';
-    if (!s.enabled) {
-      return OcrModel.values.any(s.installed) ? '已下载模型 · 已关闭' : '未启用';
+  Future<void> _toggleOcr(OcrService service, bool on) async {
+    if (!on) {
+      await _runChange(service.disable);
+      return;
     }
-    return [
-      s.selected!.label,
-      s.autoOcr ? '正文自动识字开启' : '仅画廊识别',
-      if (s.autoOcr && !s.installed(OcrModel.tiny)) '正文待安装 Tiny',
-    ].join(' · ');
+    final selected = service.selected;
+    if (selected != null && service.installed(selected)) {
+      await _runChange(() => service.activate(selected));
+      return;
+    }
+    final installed = OcrModel.values.where(service.installed).firstOrNull;
+    if (installed != null) {
+      await _runChange(() => service.activate(installed));
+      return;
+    }
+    unawaited(service.markGuidePromptSeen());
+    final action = await showOnDeviceGuideSheet(
+      context: context,
+      showSettingsLink: false,
+    );
+    if (!mounted || action == null) return;
+    await _startPlan(service, action);
+  }
+
+  Future<void> _startPlan(
+    OcrService service,
+    OnDeviceGuideAction action,
+  ) async {
+    if (action != OnDeviceGuideAction.lite &&
+        action != OnDeviceGuideAction.high) {
+      return;
+    }
+    unawaited(service.markGuidePromptSeen());
+    if (action == OnDeviceGuideAction.lite) {
+      unawaited(
+        service.installAndActivate(
+          galleryModel: OcrModel.tiny,
+          includeReaderTiny: true,
+        ),
+      );
+      return;
+    }
+    unawaited(() async {
+      await service.setAutoOcr(true);
+      await service.installAndActivate(
+        galleryModel: OcrModel.small,
+        includeReaderTiny: true,
+      );
+    }());
   }
 
   @override
   Widget build(BuildContext context) {
     final service = ref.watch(ocrServiceProvider);
-    final hub = _page == _DevicePage.hub;
+    final page = ref.watch(devicePageProvider);
+    final hub = page == DevicePage.hub;
     _navigation.back = hub ? null : _back;
-    final t = DejavuThemeTokens.of(context);
-    final type = DejavuTypography.of(context);
+    _navigation.openOcr = _openOcr;
     return PopScope<Object?>(
       canPop: hub,
       onPopInvokedWithResult: (didPop, _) {
@@ -116,32 +168,31 @@ class _DeviceIntelligencePanelState
                   key: const Key('device_detail_ocr'),
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    InkWell(
-                      key: const Key('device_back'),
-                      onTap: _back,
-                      child: SizedBox(
-                        height: 48,
-                        child: Row(
-                          children: [
-                            Icon(
-                              FLucideIcons.chevronLeft,
-                              size: 16,
-                              color: t.inkSecondary,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '端侧智能',
-                              style: type.uiLabel.copyWith(
-                                color: t.inkSecondary,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    if (widget.showBreadcrumb) _breadcrumb(),
                     OnDeviceSettingsPanel(modelsKey: _models),
                   ],
                 ),
+        ),
+      ),
+    );
+  }
+
+  Widget _breadcrumb() {
+    final t = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return InkWell(
+      key: const Key('device_back'),
+      onTap: _back,
+      child: SizedBox(
+        height: 44,
+        child: Row(
+          children: [
+            Icon(FLucideIcons.chevronLeft, size: 15, color: t.inkSecondary),
+            const SizedBox(width: 5),
+            Text('端侧智能', style: type.uiLabel.copyWith(color: t.inkSecondary)),
+            Text(' / ', style: type.uiLabel.copyWith(color: t.inkMuted)),
+            Text('图片识字', style: type.uiLabel.copyWith(color: t.inkPrimary)),
+          ],
         ),
       ),
     );
@@ -153,86 +204,159 @@ class _DeviceIntelligencePanelState
     return ListenableBuilder(
       key: const Key('device_hub'),
       listenable: ocr,
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('仅本机', style: type.sectionHeading),
-          const SizedBox(height: 6),
-          Text(
-            '文字识别只使用本机内容，不上传帖子或图片。模型由你选择下载。',
-            style: type.uiLabel.copyWith(color: t.inkSecondary, height: 1.6),
-          ),
-          const SizedBox(height: 18),
-          DejavuSurface(
-            child: Material(
-              type: MaterialType.transparency,
-              child: _row(
-                _DevicePage.ocr,
-                '图片识别',
-                '在画廊识别文字、正文自动识字，搜索图片里的内容。',
-                _ocrStatus(ocr),
-                ocr.enabled,
-                !ocr.ready || ocr.downloading != null || _changing
-                    ? null
-                    : (on) => _toggleOcr(ocr, on),
-                loading: !ocr.ready,
-                error: ocr.error,
+      builder: (context, _) {
+        final installed = OcrModel.values.where(ocr.installed).toList();
+        final summary = ocrStatusSummary(ocr);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (widget.showHubHeader || installed.isNotEmpty)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  Expanded(
+                    child: widget.showHubHeader
+                        ? Text(
+                            'ON-DEVICE INTELLIGENCE',
+                            style: type.microCaps.copyWith(color: t.accentAi),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                  if (installed.isNotEmpty)
+                    Container(
+                      key: const Key('device_installed_badge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: t.bgSubtle,
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rPill,
+                        ),
+                        border: Border.all(color: t.borderSubtle),
+                      ),
+                      child: Text(
+                        '${formatOcrInstalledSize(installed)} 本机模型',
+                        style: type.metaMono.copyWith(
+                          fontSize: 10,
+                          color: t.inkSecondary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            if (widget.showHubHeader) ...<Widget>[
+              const SizedBox(height: 4),
+              Text('端侧智能', style: type.sectionHeading),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              '全程本机推理，数据不离设备。所有端侧能力仅使用本机缓存，不上传帖子、图片或记录；模型按需下载，随时可移除。',
+              style: type.uiLabel.copyWith(color: t.inkSecondary, height: 1.6),
+            ),
+            const SizedBox(height: 18),
+            Text('已支持能力', style: type.microCaps),
+            const SizedBox(height: 8),
+            DejavuSurface(
+              child: Material(
+                type: MaterialType.transparency,
+                child: _ocrCard(ocr, summary),
               ),
             ),
-          ),
-        ],
-      ),
+            if (ocr.error case final message?
+                when ocr.enabled || installed.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  message,
+                  style: type.uiLabel.copyWith(color: t.semanticDanger),
+                ),
+              ),
+            const SizedBox(height: 12),
+            Text(
+              '后续新增的其他本机端侧能力将统一在此处展示与管理。',
+              style: type.uiLabel.copyWith(fontSize: 11.5, color: t.inkMuted),
+            ),
+          ],
+        );
+      },
     );
   }
 
-  Widget _row(
-    _DevicePage page,
-    String title,
-    String description,
-    String status,
-    bool value,
-    ValueChanged<bool>? toggle, {
-    required bool loading,
-    String? error,
-  }) {
+  Widget _ocrCard(OcrService ocr, OcrStatusSummary summary) {
     final t = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
-    void open() => _open(page);
+    final downloading = ocr.downloading != null;
+    final toggle = !ocr.ready || downloading || _changing
+        ? null
+        : (bool on) => unawaited(_toggleOcr(ocr, on));
+    void open() => _openOcr();
     return Row(
-      children: [
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: <Widget>[
         Expanded(
           child: InkWell(
-            key: Key('device_open_${page.name}'),
+            key: const Key('device_open_ocr'),
             hoverColor: t.bgSubtle,
             highlightColor: t.bgActive,
             onTap: open,
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 18, 10, 18),
+              padding: const EdgeInsets.fromLTRB(14, 16, 8, 16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(title, style: type.feedTitle),
-                  const SizedBox(height: 4),
+                children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: t.accentAiSoft,
+                          borderRadius: BorderRadius.circular(
+                            DejavuThemeTokens.rSm,
+                          ),
+                        ),
+                        child: Icon(
+                          FLucideIcons.scanText,
+                          size: 16,
+                          color: t.accentAi,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text('图片识字', style: type.feedTitle)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   Text(
-                    description,
+                    '画廊图片选字、正文静默识字，离线搜索图中文字。',
                     style: type.uiLabel.copyWith(
                       color: t.inkSecondary,
                       height: 1.6,
                     ),
                   ),
                   const SizedBox(height: 8),
-                  Text(
-                    status,
-                    style: type.metaMono.copyWith(color: t.inkMuted),
-                  ),
-                  if (loading)
-                    const EditorialAiHairline(
-                      phase: EditorialAiProgressPhase.tooling,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OcrStatusBadge(
+                      key: const Key('device_status_badge'),
+                      summary: summary,
                     ),
-                  if (error != null)
-                    Text(
-                      error,
-                      style: type.uiLabel.copyWith(color: t.semanticDanger),
+                  ),
+                  if (!ocr.ready)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: EditorialAiHairline(
+                        phase: EditorialAiProgressPhase.tooling,
+                      ),
+                    ),
+                  if (downloading)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: EditorialAiHairline(
+                        phase: EditorialAiProgressPhase.tooling,
+                        determinateProgress: ocr.progress,
+                      ),
                     ),
                 ],
               ),
@@ -240,16 +364,16 @@ class _DeviceIntelligencePanelState
           ),
         ),
         Semantics(
-          label: '启用$title',
+          label: '启用图片识字',
           child: EditorialSwitch(
-            key: Key('device_${page.name}_switch'),
-            value: value,
+            key: const Key('device_ocr_switch'),
+            value: ocr.enabled,
             activeColor: t.accentAi,
             onChanged: toggle,
           ),
         ),
         InkWell(
-          key: Key('device_chevron_${page.name}'),
+          key: const Key('device_chevron_ocr'),
           onTap: open,
           excludeFromSemantics: true,
           child: SizedBox(

@@ -2162,6 +2162,7 @@ void main() {
         final now = DateTime.now().toUtc();
         SharedPreferences.setMockInitialValues(<String, Object>{
           'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
+          'ocr.guidePromptSeen': true,
         });
         final prefs = await SharedPreferences.getInstance();
         final db = DejavuDatabase(NativeDatabase.memory());
@@ -4064,8 +4065,13 @@ void main() {
       }
       await tester.tap(find.byKey(const Key('device_open_ocr')));
       await tester.pumpAndSettle();
-      expect(find.text('内置测试图'), findsOneWidget);
-      expect(find.text('下载并启用'), findsNWidgets(2));
+      expect(find.text('样图试跑与自检'), findsOneWidget);
+      expect(find.text('模型包明细与存储管理'), findsOneWidget);
+      expect(find.text('下载'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('ocr_models_toggle')));
+      await tester.tap(find.byKey(const Key('ocr_models_toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('下载'), findsNWidgets(2));
       await tester.enterText(searchInput, '微图');
       await tester.pumpAndSettle();
       expect(find.textContaining('直达 · 行为、微图与扩展'), findsOneWidget);

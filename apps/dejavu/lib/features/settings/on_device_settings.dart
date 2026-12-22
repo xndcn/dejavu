@@ -8,6 +8,9 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/ocr_service.dart';
+import 'ocr_plan.dart';
+import 'ocr_status_badge.dart';
+import 'on_device_guide_sheet.dart';
 
 /// Shared by the compact settings route and desktop detail column.
 class OnDeviceSettingsPanel extends ConsumerWidget {
@@ -34,7 +37,6 @@ class OnDeviceSettingsPanel extends ConsumerWidget {
 class _OcrSettings extends StatefulWidget {
   const _OcrSettings({required this.service, this.modelsKey});
   final Key? modelsKey;
-
   final OcrService service;
 
   @override
@@ -51,6 +53,8 @@ class _OcrSettingsState extends State<_OcrSettings> {
   String? _result;
   String? _testError;
   bool _changing = false;
+  bool _modelsExpanded = false;
+  bool _sampleExpanded = false;
 
   OcrService get service => widget.service;
   bool get _busy => _changing || service.downloading != null || _test != null;
@@ -87,17 +91,134 @@ class _OcrSettingsState extends State<_OcrSettings> {
     }
   }
 
+  Future<void> _startPlan(OcrPlan plan, {bool forceReader = false}) async {
+    if (_busy) return;
+    final gallery = plan.galleryModel;
+    final includeTiny =
+        plan == OcrPlan.high && (forceReader || service.autoOcr);
+    final needTiny = includeTiny && !service.installed(OcrModel.tiny);
+    final needGallery = !service.installed(gallery);
+    final needAuto = forceReader && plan == OcrPlan.high && !service.autoOcr;
+    if (!needGallery && !needTiny && !needAuto) {
+      if (!service.enabled || service.selected != gallery) {
+        await _change(() => service.activate(gallery));
+      }
+      return;
+    }
+    unawaited(service.markGuidePromptSeen());
+    await _change(() async {
+      if (needAuto) await service.setAutoOcr(true);
+      await service.installAndActivate(
+        galleryModel: gallery,
+        includeReaderTiny: includeTiny,
+      );
+    });
+  }
+
+  Future<void> _toggleMaster(bool on) async {
+    if (_busy) return;
+    if (!on) {
+      await _change(service.disable);
+      return;
+    }
+    final selected = service.selected;
+    if (selected != null && service.installed(selected)) {
+      await _change(() => service.activate(selected));
+      return;
+    }
+    final installed = OcrModel.values.where(service.installed).firstOrNull;
+    if (installed != null) {
+      await _change(() => service.activate(installed));
+      return;
+    }
+    unawaited(service.markGuidePromptSeen());
+    final action = await showOnDeviceGuideSheet(
+      context: context,
+      showSettingsLink: false,
+    );
+    if (!mounted || action == null) return;
+    if (action == OnDeviceGuideAction.lite) {
+      await _startPlan(OcrPlan.lite, forceReader: true);
+    } else if (action == OnDeviceGuideAction.high) {
+      await _startPlan(OcrPlan.high, forceReader: true);
+    }
+  }
+
+  Future<void> _toggleAutoReader(bool on) async {
+    if (_busy) return;
+    if (!on) {
+      await _change(() => service.setAutoOcr(false));
+      return;
+    }
+    if (service.enabled &&
+        service.selected == OcrModel.small &&
+        !service.installed(OcrModel.tiny)) {
+      final confirmed = await showEditorialAdaptiveSheet<bool>(
+        context: context,
+        builder: (dialog, isDialog) => EditorialSheetContainer(
+          isDialog: isDialog,
+          title: '开启正文静默识字？',
+          subtitle: '正文静默固定使用 6.0 MiB 轻量组件 Tiny，下载后画廊仍保持 Small。',
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              EditorialButton(
+                label: '取消',
+                variant: EditorialButtonVariant.ghost,
+                onPressed: () => Navigator.pop(dialog),
+              ),
+              EditorialButton(
+                key: const Key('ocr_confirm_reader_tiny'),
+                label: '下载 Tiny · 6.0 MiB',
+                icon: FLucideIcons.download,
+                variant: EditorialButtonVariant.ai,
+                onPressed: () => Navigator.pop(dialog, true),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (mounted && confirmed == true) {
+        await _change(() async {
+          await service.installReaderModel();
+          if (service.installed(OcrModel.tiny) && service.enabled) {
+            await service.setAutoOcr(true);
+          }
+        });
+      }
+      return;
+    }
+    await _change(() => service.setAutoOcr(true));
+  }
+
+  String _removalImpact(OcrModel model) {
+    final other = OcrModel.values
+        .where((m) => m != model && service.installed(m))
+        .firstOrNull;
+    if (service.enabled && service.selected == model) {
+      if (other != null) {
+        return '移除 ${model.label} 后，画廊将切换至已安装的 ${other.label}。';
+      }
+      return '移除 ${model.label} 后，图片识字将关闭。';
+    }
+    if (model == OcrModel.tiny &&
+        service.enabled &&
+        service.selected == OcrModel.small &&
+        service.autoOcr) {
+      return '移除 Tiny 后，正文静默识字将暂停，画廊仍保持 Small。';
+    }
+    return '再次使用此模型需要重新下载。';
+  }
+
   Future<void> _remove(OcrModel model) async {
     final confirmed = await showEditorialAdaptiveSheet<bool>(
       context: context,
       builder: (dialog, isDialog) => EditorialSheetContainer(
         isDialog: isDialog,
         title: '移除 ${model.label} 模型？',
-        subtitle: service.enabled && model == service.selected
-            ? '移除后会关闭本机文字识别。再次使用需要重新下载。'
-            : model == OcrModel.tiny && service.readerEnabled
-            ? '移除后正文自动 OCR 将暂停，画廊仍使用 Small。'
-            : '再次使用此模型需要重新下载。',
+        subtitle: _removalImpact(model),
         child: Wrap(
           alignment: WrapAlignment.end,
           spacing: 8,
@@ -109,6 +230,7 @@ class _OcrSettingsState extends State<_OcrSettings> {
               onPressed: () => Navigator.pop(dialog),
             ),
             EditorialButton(
+              key: const Key('ocr_confirm_remove'),
               label: '移除模型',
               onPressed: () => Navigator.pop(dialog, true),
             ),
@@ -123,6 +245,7 @@ class _OcrSettingsState extends State<_OcrSettings> {
 
   Future<void> _recognize() async {
     if (_busy || !service.enabled) return;
+    setState(() => _sampleExpanded = true);
     final scroll = Scrollable.maybeOf(context)?.position;
     final start = scroll?.pixels;
     final token = LlmCancelToken();
@@ -179,14 +302,15 @@ class _OcrSettingsState extends State<_OcrSettings> {
 
   @override
   Widget build(BuildContext context) {
-    final type = DejavuTypography.of(context);
     final tokens = DejavuThemeTokens.of(context);
-    final selected = service.selected;
-    final enabled = service.enabled;
+    final type = DejavuTypography.of(context);
     final secondary = type.uiLabel.copyWith(
       color: tokens.inkSecondary,
       height: 1.6,
     );
+    final summary = ocrStatusSummary(service);
+    final sampleForced = _test != null || _result != null || _testError != null;
+    final sampleExpanded = _sampleExpanded || sampleForced;
     return Align(
       alignment: Alignment.topLeft,
       child: ConstrainedBox(
@@ -194,159 +318,396 @@ class _OcrSettingsState extends State<_OcrSettings> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('图片识别', style: type.sectionHeading),
-            const SizedBox(height: 8),
-            Text('画廊用所选模型识别原图，更新本机搜索结果。长按图片选字，或点「文字」查看全文。', style: secondary),
-            const SizedBox(height: 8),
-            Text(
-              '离线识别无需配置 AI。使用 AI 读图时，所选 AI 服务可能收到图中文字和局部原图。',
-              style: secondary,
-            ),
-            const SizedBox(height: 24),
-            Row(
-              children: [
-                Expanded(child: Text('正文自动 OCR', style: type.feedTitle)),
-                const SizedBox(width: 10),
-                Semantics(
-                  label: '正文自动 OCR',
-                  child: EditorialSwitch(
-                    key: const Key('ocr_auto_reader_switch'),
-                    value: service.autoOcr,
-                    activeColor: tokens.accentAi,
-                    onChanged: _busy
-                        ? null
-                        : (on) =>
-                              unawaited(_change(() => service.setAutoOcr(on))),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '用 Tiny 识别正文图片，方便搜索图中文字。已加载原图就识别原图，否则识别缩略图，不额外下载图片。',
-              style: secondary,
-            ),
-            if (service.autoOcr && !enabled)
-              Text('启用本机文字识别并安装 Tiny 后生效。', style: secondary)
-            else if (service.autoOcr && !service.installed(OcrModel.tiny)) ...[
-              Text('正文识别已暂停。下载 Tiny 后，画廊仍使用 Small。', style: secondary),
-              if (service.downloading != OcrModel.tiny)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: EditorialButton(
-                    key: const Key('ocr_install_reader'),
-                    label:
-                        '下载 Tiny · ${(OcrModel.tiny.bytes / (1024 * 1024)).toStringAsFixed(1)} MiB',
-                    icon: FLucideIcons.download,
-                    variant: EditorialButtonVariant.subtle,
-                    onPressed: _busy
-                        ? null
-                        : () => _change(service.installReaderModel),
-                  ),
-                ),
-            ] else if (!service.autoOcr)
-              Text('保留已识别的文字，画廊仍按本机文字识别设置运行。', style: secondary),
-            const SizedBox(height: 24),
-            Text(
-              '模型管理 · PP-OCRv6',
-              key: widget.modelsKey,
-              style: type.feedTitle,
-            ),
-            const SizedBox(height: 8),
             DejavuSurface(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final model in OcrModel.values) ...[
-                    if (model != OcrModel.values.first)
-                      Divider(color: tokens.borderSubtle, height: 1),
-                    _modelRow(context, model),
-                  ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('图片识字', style: type.sectionHeading),
+                        const SizedBox(height: 6),
+                        OcrStatusBadge(summary: summary),
+                        const SizedBox(height: 6),
+                        Text(
+                          '长按画廊图片选字、全文搜索图中文字；正文静默识字只处理已加载图片。',
+                          style: secondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Semantics(
+                    label: '启用图片识字',
+                    child: EditorialSwitch(
+                      key: const Key('ocr_master_switch'),
+                      value: service.enabled,
+                      activeColor: tokens.accentAi,
+                      onChanged: _busy
+                          ? null
+                          : (on) => unawaited(_toggleMaster(on)),
+                    ),
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              '从 Hugging Face 下载模型，连接失败时尝试魔搭社区。关闭识别会保留已下载的模型。',
-              style: secondary,
-            ),
+            if (service.downloading != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: _downloadCard(context),
+              ),
             if (service.error case final message?) ...[
-              const SizedBox(height: 6),
-              Text(
-                message,
-                style: type.uiLabel.copyWith(color: tokens.semanticDanger),
-              ),
-            ],
-            const SizedBox(height: 24),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                Text('内置测试图', style: type.sectionHeading),
-                if (_test case final token?)
-                  EditorialButton(
-                    label: '取消测试',
-                    onPressed: () {
-                      token.cancel();
-                      // A queued test may still be waiting for a gallery scan.
-                      setState(() => _test = null);
-                    },
-                    variant: EditorialButtonVariant.subtle,
-                  )
-                else
-                  EditorialButton(
-                    key: const Key('ocr_test_sample'),
-                    label: _result == null ? '测试识别' : '重新测试',
-                    icon: FLucideIcons.scanText,
-                    variant: EditorialButtonVariant.ai,
-                    onPressed: enabled && !_busy ? _recognize : null,
-                  ),
-              ],
-            ),
-            if (_test != null) _progressLine(context, '正在识别', _progress),
-            const SizedBox(height: 10),
-            DejavuSurface(
-              borderRadius: DejavuThemeTokens.rSm,
-              padding: const EdgeInsets.all(1),
-              child: AspectRatio(
-                aspectRatio: 1120 / 508,
-                child: Image.asset(
-                  _sample,
-                  semanticLabel: '城市阅读周刊的夜读活动通知，含中文、英文、时间和数字',
-                  fit: BoxFit.contain,
-                ),
-              ),
-            ),
-            if (!enabled) ...[
               const SizedBox(height: 8),
-              Text('启用任一模型后即可测试。', style: secondary),
-            ],
-            if (_testError case final message?) ...[
-              const SizedBox(height: 10),
               Text(
                 message,
                 style: type.uiLabel.copyWith(color: tokens.semanticDanger),
               ),
             ],
-            if (_result case final result?) ...[
-              const SizedBox(height: 12),
-              Text(
-                '识别结果 · ${selected?.label} · $_elapsed ms',
-                style: type.metaMono,
-              ),
-              const SizedBox(height: 6),
-              SelectableText(
-                result.isEmpty ? '未识别到文字' : result,
-                key: _output,
-                style: type.readingBody,
-              ),
-            ],
+            const SizedBox(height: 22),
+            Text('离线识字方案', style: type.microCaps),
+            const SizedBox(height: 8),
+            _planCards(context),
+            const SizedBox(height: 20),
+            _autoReaderCard(context, secondary),
+            const SizedBox(height: 18),
+            _CollapsibleSection(
+              headerKey: const Key('ocr_models_toggle'),
+              title: '模型包明细与存储管理',
+              subtitle: _modelsSubtitle(),
+              expanded: _modelsExpanded,
+              onToggle: () =>
+                  setState(() => _modelsExpanded = !_modelsExpanded),
+              child: _modelsBody(context),
+            ),
+            const SizedBox(height: 10),
+            _CollapsibleSection(
+              headerKey: const Key('ocr_sample_toggle'),
+              title: '样图试跑与自检',
+              subtitle: _sampleSubtitle(),
+              expanded: sampleExpanded,
+              onToggle: () {
+                if (sampleForced) return;
+                setState(() => _sampleExpanded = !_sampleExpanded);
+              },
+              child: _sampleBody(context, secondary),
+            ),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _downloadCard(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final model = service.downloading;
+    final queue = service.downloadingModels;
+    return DejavuSurface(
+      key: const Key('ocr_download_progress'),
+      borderColor: tokens.accentAiBorder,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '正在下载 ${model?.label ?? ''} · ${(service.progress * 100).floor()}%',
+                  style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(width: 8),
+              EditorialButton(
+                key: const Key('ocr_cancel_download'),
+                label: '取消',
+                variant: EditorialButtonVariant.subtle,
+                compact: true,
+                onPressed: service.cancelDownload,
+              ),
+            ],
+          ),
+          if (queue.length > 1) ...[
+            const SizedBox(height: 4),
+            Text(
+              '队列：${queue.map((m) => m.label).join(' → ')}',
+              style: type.metaMono.copyWith(fontSize: 11),
+            ),
+          ],
+          const SizedBox(height: 8),
+          EditorialAiHairline(
+            phase: EditorialAiProgressPhase.tooling,
+            determinateProgress: service.progress,
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '从 Hugging Face 下载，连接失败时自动切换魔搭社区。',
+            style: type.uiLabel.copyWith(fontSize: 11, color: tokens.inkMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _planCards(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14.0;
+        final stack = constraints.maxWidth < 240 * scale;
+        if (stack) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _planCard(context, OcrPlan.lite, fillHeight: false),
+              const SizedBox(height: 10),
+              _planCard(context, OcrPlan.high, fillHeight: false),
+            ],
+          );
+        }
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: _planCard(context, OcrPlan.lite, fillHeight: true),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _planCard(context, OcrPlan.high, fillHeight: true),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _planCard(
+    BuildContext context,
+    OcrPlan plan, {
+    required bool fillHeight,
+  }) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final active = service.enabled && service.selected == plan.galleryModel;
+    final auto = service.autoOcr;
+    final installedTiny = service.installed(OcrModel.tiny);
+    final required = plan == OcrPlan.lite
+        ? <OcrModel>[OcrModel.tiny]
+        : <OcrModel>[OcrModel.small, if (auto) OcrModel.tiny];
+    final missing = required.where((m) => !service.installed(m)).toList();
+    final String badge;
+    final OcrStatusTone badgeTone;
+    if (active && plan == OcrPlan.high && auto && !installedTiny) {
+      badge = '待补 6.0M';
+      badgeTone = OcrStatusTone.warning;
+    } else if (active) {
+      badge = '当前使用';
+      badgeTone = OcrStatusTone.ai;
+    } else if (plan == OcrPlan.lite) {
+      badge = '推荐起步';
+      badgeTone = OcrStatusTone.muted;
+    } else {
+      badge = '长图优选';
+      badgeTone = OcrStatusTone.muted;
+    }
+    final readiness = missing.isNotEmpty
+        ? '还需下载 ${formatOcrCompactSize(missing)}'
+        : plan == OcrPlan.lite
+        ? 'Tiny 已就绪'
+        : auto
+        ? 'Small + Tiny 已就绪'
+        : 'Small 已就绪';
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        key: Key('ocr_plan_${plan.name}'),
+        onTap: _busy ? null : () => unawaited(_startPlan(plan)),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+          decoration: BoxDecoration(
+            color: active ? null : tokens.bgSurface,
+            gradient: active
+                ? LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [tokens.accentAiSoft, tokens.bgSurface],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+            border: Border.all(
+              color: active ? tokens.accentAi : tokens.borderSubtle,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: Text(plan.title, style: type.feedTitle)),
+                  const SizedBox(width: 6),
+                  OcrStatusBadge(
+                    key: const Key('ocr_plan_badge'),
+                    summary: OcrStatusSummary(badge, badgeTone),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${plan.sizeLabel(autoOcr: auto)} · ${plan.engineLine(autoOcr: auto)}',
+                style: type.metaMono.copyWith(
+                  fontSize: 10,
+                  color: tokens.inkSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                plan.summary,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  color: tokens.inkSecondary,
+                  height: 1.5,
+                ),
+              ),
+              if (fillHeight) const Spacer() else const SizedBox(height: 8),
+              Text(
+                readiness,
+                style: type.metaMono.copyWith(
+                  fontSize: 10.5,
+                  color: tokens.inkMuted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _autoReaderCard(BuildContext context, TextStyle secondary) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final missingTiny =
+        service.enabled &&
+        service.selected == OcrModel.small &&
+        service.autoOcr &&
+        !service.installed(OcrModel.tiny);
+    return DejavuSurface(
+      key: const Key('ocr_auto_reader_card'),
+      borderColor: missingTiny ? tokens.semanticWarningBorder : null,
+      color: missingTiny
+          ? Color.alphaBlend(tokens.semanticWarningSoft, tokens.bgSurface)
+          : null,
+      padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('看帖时静默识字（搜图内文字）', style: type.feedTitle),
+                    if (missingTiny)
+                      const OcrStatusBadge(
+                        key: Key('ocr_reader_missing_badge'),
+                        summary: OcrStatusSummary(
+                          '需补充 Tiny',
+                          OcrStatusTone.warning,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Semantics(
+                label: '看帖时静默识字',
+                child: EditorialSwitch(
+                  key: const Key('ocr_auto_reader_switch'),
+                  value: service.autoOcr,
+                  activeColor: tokens.accentAi,
+                  onChanged: _busy
+                      ? null
+                      : (on) => unawaited(_toggleAutoReader(on)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text('只识别已加载的正文图片，绝不偷跑原图流量；关闭保留已识别文字，画廊识字不受影响。', style: secondary),
+          if (!service.enabled && service.autoOcr) ...[
+            const SizedBox(height: 6),
+            Text('启用图片识字并安装 Tiny 后生效。', style: secondary),
+          ],
+          if (missingTiny) ...[
+            const SizedBox(height: 8),
+            Text(
+              '正文静默固定使用 6.0 MiB 轻量组件 Tiny；补齐后画廊仍保持 Small。',
+              style: secondary,
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: EditorialButton(
+                key: const Key('ocr_install_reader'),
+                label: '一键补齐 · 6.0 MiB',
+                icon: FLucideIcons.download,
+                variant: EditorialButtonVariant.subtle,
+                onPressed: _busy
+                    ? null
+                    : () => _change(service.installReaderModel),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  String _modelsSubtitle() {
+    final installed = OcrModel.values.where(service.installed).toList();
+    final names = installed.isEmpty
+        ? '未安装'
+        : installed.map((m) => m.label).join(' + ');
+    return 'PP-OCRv6 · 已占用 ${formatOcrInstalledSize(installed)} · $names';
+  }
+
+  String _sampleSubtitle() {
+    if (!service.enabled) return '启用图片识字后可离线试跑';
+    final label = service.selected?.label ?? 'Tiny';
+    return '使用当前画廊引擎（$label）离线验证';
+  }
+
+  Widget _modelsBody(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final model in OcrModel.values) ...[
+          if (model != OcrModel.values.first)
+            Divider(color: tokens.borderSubtle, height: 1),
+          _modelRow(context, model),
+        ],
+        const SizedBox(height: 8),
+        Text(
+          '从 Hugging Face 下载模型，连接失败时尝试魔搭社区。关闭识别会保留已下载的模型。',
+          style: type.uiLabel.copyWith(color: tokens.inkSecondary, height: 1.6),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '使用 AI 读图时，所选 AI 服务可能收到图中文字和局部原图。',
+          style: type.uiLabel.copyWith(color: tokens.inkSecondary, height: 1.6),
+        ),
+      ],
     );
   }
 
@@ -356,17 +717,26 @@ class _OcrSettingsState extends State<_OcrSettings> {
     final active = service.enabled && service.selected == model;
     final installed = service.installed(model);
     final downloading = !installed && service.downloading == model;
-    final size = (model.bytes / (1024 * 1024)).toStringAsFixed(1);
+    final size = formatOcrModelSize(model);
     final description = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
           spacing: 8,
+          runSpacing: 2,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(model.label, style: type.feedTitle),
-            Text('$size MiB', style: type.metaMono),
-            if (model == OcrModel.tiny && service.readerEnabled && !active)
+            Text(
+              '${model.label} · ${model == OcrModel.tiny ? '轻快' : '精准'}',
+              style: type.feedTitle,
+            ),
+            Text(size, style: type.metaMono),
+            if (active)
+              Text(
+                '画廊使用中',
+                style: type.uiLabel.copyWith(color: tokens.accentAi),
+              ),
+            if (model == OcrModel.tiny && service.readerEnabled)
               Text(
                 '正文使用中',
                 style: type.uiLabel.copyWith(color: tokens.accentAi),
@@ -375,7 +745,9 @@ class _OcrSettingsState extends State<_OcrSettings> {
         ),
         const SizedBox(height: 4),
         Text(
-          model == OcrModel.tiny ? '占用空间少，适合日常截图' : '字库更大，适合密集排版和生僻字',
+          model == OcrModel.tiny
+              ? '占用空间少，适合日常截图；同时供正文静默识字使用。'
+              : '字库更大，适合密集排版和生僻字。',
           style: type.uiLabel.copyWith(color: tokens.inkSecondary),
         ),
       ],
@@ -385,27 +757,20 @@ class _OcrSettingsState extends State<_OcrSettings> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         if (downloading)
-          EditorialButton(
-            label: '取消下载',
-            variant: EditorialButtonVariant.subtle,
-            onPressed: service.cancelDownload,
-          )
-        else if (active)
-          Text('画廊使用中', style: type.uiLabel.copyWith(color: tokens.accentAi))
-        else
+          Text('正在下载', style: type.uiLabel.copyWith(color: tokens.accentAi))
+        else if (!installed)
           EditorialButton(
             key: Key('ocr_activate_${model.name}'),
-            label: service.enabled
-                ? (installed ? '用于画廊' : '下载并切换')
-                : (installed ? '启用' : '下载并启用'),
-            icon: installed ? FLucideIcons.check : FLucideIcons.download,
+            label: '下载',
+            icon: FLucideIcons.download,
             variant: EditorialButtonVariant.subtle,
             onPressed: _busy
                 ? null
-                : () => _change(() => service.activate(model)),
+                : () => _change(() => service.installModel(model)),
           ),
         if (installed)
           IconButton(
+            key: Key('ocr_remove_${model.name}'),
             tooltip: '移除 ${model.label} 模型',
             onPressed: _busy ? null : () => _remove(model),
             icon: Icon(
@@ -417,49 +782,188 @@ class _OcrSettingsState extends State<_OcrSettings> {
       ],
     );
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LayoutBuilder(
-            builder: (context, constraints) {
-              if (constraints.maxWidth <
-                  MediaQuery.textScalerOf(context).scale(14) * 25) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [description, const SizedBox(height: 8), controls],
-                );
-              }
-              return Row(
-                children: [
-                  Expanded(child: description),
-                  const SizedBox(width: 12),
-                  controls,
-                ],
-              );
-            },
-          ),
-          if (downloading) _progressLine(context, '正在下载', service.progress),
-        ],
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth <
+              MediaQuery.textScalerOf(context).scale(14) * 16) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                description,
+                const SizedBox(height: 8),
+                Align(alignment: Alignment.centerRight, child: controls),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: description),
+              const SizedBox(width: 12),
+              controls,
+            ],
+          );
+        },
       ),
     );
   }
 
-  Widget _progressLine(BuildContext context, String action, double fraction) {
+  Widget _sampleBody(BuildContext context, TextStyle secondary) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final enabled = service.enabled;
+    final selected = service.selected;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            if (!enabled)
+              Text('启用图片识字后可离线试跑。', style: secondary)
+            else
+              const SizedBox.shrink(),
+            if (_test case final token?)
+              EditorialButton(
+                label: '取消测试',
+                onPressed: () {
+                  token.cancel();
+                  // A queued test may still be waiting for a gallery scan.
+                  setState(() => _test = null);
+                },
+                variant: EditorialButtonVariant.subtle,
+              )
+            else
+              EditorialButton(
+                key: const Key('ocr_test_sample'),
+                label: _result == null ? '测试识别' : '重新测试',
+                icon: FLucideIcons.scanText,
+                variant: EditorialButtonVariant.ai,
+                onPressed: enabled && !_busy ? _recognize : null,
+              ),
+          ],
+        ),
+        if (_test != null) ...[
+          const SizedBox(height: 8),
+          EditorialAiHairline(
+            phase: EditorialAiProgressPhase.tooling,
+            determinateProgress: _progress,
+          ),
+          const SizedBox(height: 6),
+          Text('正在识别 · ${(_progress * 100).floor()}%', style: type.metaMono),
+        ],
         const SizedBox(height: 10),
-        EditorialAiHairline(
-          phase: EditorialAiProgressPhase.tooling,
-          determinateProgress: fraction,
+        DejavuSurface(
+          borderRadius: DejavuThemeTokens.rSm,
+          padding: const EdgeInsets.all(1),
+          child: AspectRatio(
+            aspectRatio: 1120 / 508,
+            child: Image.asset(
+              _sample,
+              semanticLabel: '城市阅读周刊的夜读活动通知，含中文、英文、时间和数字',
+              fit: BoxFit.contain,
+            ),
+          ),
         ),
-        const SizedBox(height: 6),
-        Text(
-          '$action · ${(fraction * 100).floor()}%',
-          style: DejavuTypography.of(context).metaMono,
-        ),
+        if (_testError case final message?) ...[
+          const SizedBox(height: 10),
+          Text(
+            message,
+            style: type.uiLabel.copyWith(color: tokens.semanticDanger),
+          ),
+        ],
+        if (_result case final result?) ...[
+          const SizedBox(height: 12),
+          Text(
+            '识别结果 · ${selected?.label} · $_elapsed ms',
+            style: type.metaMono,
+          ),
+          const SizedBox(height: 6),
+          SelectableText(
+            result.isEmpty ? '未识别到文字' : result,
+            key: _output,
+            style: type.readingBody,
+          ),
+        ],
       ],
+    );
+  }
+}
+
+class _CollapsibleSection extends StatelessWidget {
+  const _CollapsibleSection({
+    required this.headerKey,
+    required this.title,
+    required this.subtitle,
+    required this.expanded,
+    required this.onToggle,
+    required this.child,
+  });
+
+  final Key headerKey;
+  final String title;
+  final String subtitle;
+  final bool expanded;
+  final VoidCallback onToggle;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    return DejavuSurface(
+      padding: EdgeInsets.zero,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: headerKey,
+            onTap: onToggle,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rMd),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: type.feedTitle),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: type.metaMono.copyWith(
+                            fontSize: 11,
+                            color: tokens.inkMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Icon(
+                    expanded
+                        ? FLucideIcons.chevronUp
+                        : FLucideIcons.chevronDown,
+                    size: 16,
+                    color: tokens.inkMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (expanded) ...[
+            Divider(color: tokens.borderSubtle, height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+              child: child,
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

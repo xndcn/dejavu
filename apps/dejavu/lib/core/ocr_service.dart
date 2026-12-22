@@ -84,12 +84,18 @@ class OcrService extends ChangeNotifier {
         : choice.split(':').last;
     _selected = OcrModel.values.where((m) => m.name == name).firstOrNull;
     _autoOcr = _prefs.getBool(_autoKey) ?? true;
+    _guidePromptSeen = _prefs.getBool(_guidePromptSeenKey) ?? false;
+    _hadExplicitChoice =
+        _prefs.containsKey(_choiceKey) || _prefs.getBool('ocr.enabled') == true;
     initialized = _init();
   }
   // A single preference avoids reviving a previous enabled bit with a new model.
   static const _choiceKey = 'ocr.choice';
   static const _autoKey = 'ocr.autoReader';
+  static const _guidePromptSeenKey = 'ocr.guidePromptSeen';
   final SharedPreferences _prefs;
+  late bool _guidePromptSeen;
+  late final bool _hadExplicitChoice;
   Future<void> _settingsTail = Future.value();
   Future<void> _settings(Future<void> Function() action) {
     return _settingsTail = _settingsTail.then((_) async {
@@ -109,6 +115,33 @@ class OcrService extends ChangeNotifier {
     }
   }
 
+  Future<void> _persistWithGuide(OcrModel? model, bool on) async {
+    await _persist(model, on);
+    if (!_guidePromptSeen) {
+      if (!await _prefs.setBool(_guidePromptSeenKey, true)) {
+        throw const FileSystemException('未能保存设置');
+      }
+      _guidePromptSeen = true;
+    }
+  }
+
+  void _markGuideSeen() {
+    if (_guidePromptSeen) return;
+    _guidePromptSeen = true;
+    _notify();
+  }
+
+  Future<void> markGuidePromptSeen() async {
+    if (_disposed || _guidePromptSeen) return;
+    _guidePromptSeen = true;
+    _notify();
+    await _settings(() async {
+      if (!await _prefs.setBool(_guidePromptSeenKey, true)) {
+        throw const FileSystemException('未能保存设置');
+      }
+    });
+  }
+
   final LocalImageTextStore archive;
   final OcrModelStore? _models;
   final OcrRunner _runner;
@@ -122,6 +155,7 @@ class OcrService extends ChangeNotifier {
   final _slots = <String, _Slot>{};
   bool _disposed = false, _ready = false, _enabled = false;
   OcrModel? _selected, _downloading;
+  List<OcrModel> _downloadingModels = const <OcrModel>[];
   CancelToken? _download;
   LlmCancelToken _generation = LlmCancelToken();
   LlmCancelToken _readerToken = LlmCancelToken();
@@ -135,8 +169,18 @@ class OcrService extends ChangeNotifier {
   bool get ready => _ready;
   OcrModel? get selected => _selected;
   OcrModel? get downloading => _downloading;
+  List<OcrModel> get downloadingModels => _downloadingModels;
   double get progress => _progress;
   String? get error => _error;
+
+  /// Whether the first-run guide should be offered. Hidden until model
+  /// verification finishes so the navigation dot never flashes on launch.
+  bool get shouldShowGuidePrompt =>
+      _ready &&
+      !_guidePromptSeen &&
+      !_enabled &&
+      _installed.isEmpty &&
+      !_hadExplicitChoice;
   bool installed(OcrModel model) => _installed.contains(model);
   void _notify() {
     if (!_disposed) notifyListeners();
@@ -284,11 +328,39 @@ class OcrService extends ChangeNotifier {
     }
   }
 
-  Future<void> activate(OcrModel model) => _install(model, activate: true);
+  Future<void> activate(OcrModel model) async {
+    await initialized;
+    await _installModels([if (!installed(model)) model], activateModel: model);
+  }
 
-  Future<void> installReaderModel() => _install(OcrModel.tiny, activate: false);
+  /// Downloads the missing models in [queue] with one byte-weighted progress
+  /// stream, then activates [galleryModel] in a single preference write.
+  Future<void> installAndActivate({
+    required OcrModel galleryModel,
+    required bool includeReaderTiny,
+  }) async {
+    await initialized;
+    final queue = <OcrModel>[
+      if (!installed(galleryModel)) galleryModel,
+      if (includeReaderTiny &&
+          galleryModel != OcrModel.tiny &&
+          !installed(OcrModel.tiny))
+        OcrModel.tiny,
+    ];
+    await _installModels(queue, activateModel: galleryModel);
+  }
 
-  Future<void> _install(OcrModel model, {required bool activate}) async {
+  Future<void> installModel(OcrModel model) async {
+    await initialized;
+    await _installModels([if (!installed(model)) model]);
+  }
+
+  Future<void> installReaderModel() => installModel(OcrModel.tiny);
+
+  Future<void> _installModels(
+    List<OcrModel> queue, {
+    OcrModel? activateModel,
+  }) async {
     await initialized;
     final store = _models;
     if (_disposed || _download != null) return;
@@ -297,33 +369,59 @@ class OcrService extends ChangeNotifier {
       _notify();
       return;
     }
+    if (queue.isEmpty && activateModel == null) {
+      _markGuideSeen();
+      await _settings(_persistGuideSeen);
+      return;
+    }
     final token = _download = CancelToken();
     _progress = 0;
     _error = null;
-    _downloading = model;
+    _downloadingModels = List<OcrModel>.unmodifiable(queue);
+    _downloading = queue.firstOrNull;
     _notify();
+    final totalBytes = queue.fold<int>(0, (sum, model) => sum + model.bytes);
     try {
-      if (!installed(model)) {
+      var completedBytes = 0;
+      for (final model in queue) {
+        if (token.isCancelled) break;
+        _downloading = model;
+        _notify();
         await store.install(model, token, (p) {
-          if (p - _progress >= .005 || p == 1) {
-            _progress = p;
+          if (token.isCancelled) return;
+          final overall = totalBytes == 0
+              ? 1.0
+              : (completedBytes + p * model.bytes) / totalBytes;
+          if (overall - _progress >= .005 || overall >= 1) {
+            _progress = overall.clamp(0.0, 1.0);
             _notify();
           }
         });
-        if (token.isCancelled) return;
+        if (token.isCancelled) break;
         _installed.add(model);
+        completedBytes += model.bytes;
+        _progress = totalBytes == 0
+            ? 1.0
+            : (completedBytes / totalBytes).clamp(0.0, 1.0);
+        _notify();
       }
-      if (!activate) return;
+      if (token.isCancelled) return;
+      if (activateModel == null) {
+        _markGuideSeen();
+        await _settings(() => _persistGuideSeen());
+        return;
+      }
       await _settings(() async {
         if (_disposed || token.isCancelled) return;
-        await _persist(model, true);
+        await _persistWithGuide(activateModel, true);
         if (_disposed || token.isCancelled) {
           await _persist(_selected, _enabled);
           return;
         }
-        if (_selected != model) _reset();
-        _selected = model;
+        if (_selected != activateModel) _reset();
+        _selected = activateModel;
         _enabled = true;
+        _guidePromptSeen = true;
       });
       _schedulePrewarm();
     } catch (_) {
@@ -331,7 +429,14 @@ class OcrService extends ChangeNotifier {
     } finally {
       _download = null;
       _downloading = null;
+      _downloadingModels = const <OcrModel>[];
       _notify();
+    }
+  }
+
+  Future<void> _persistGuideSeen() async {
+    if (!await _prefs.setBool(_guidePromptSeenKey, true)) {
+      throw const FileSystemException('未能保存设置');
     }
   }
 
@@ -345,23 +450,53 @@ class OcrService extends ChangeNotifier {
     _cancelReader();
     _reset();
     _error = null;
+    _markGuideSeen();
     _notify();
-    await _settings(() => _persist(_selected, false));
+    await _settings(() => _persistWithGuide(_selected, false));
   }
 
   Future<void> remove(OcrModel model) async {
     await initialized;
     if (_download != null) return;
     _error = null;
+    final other = OcrModel.values
+        .where((m) => m != model && _installed.contains(m))
+        .firstOrNull;
+    final wasSelected = _selected == model;
     try {
-      if (_selected == model) {
-        await disable();
-        _selected = null;
-        await _settings(() => _persist(null, false));
+      if (wasSelected && _enabled && other != null) {
+        await _models?.remove(model);
+        _installed.remove(model);
+        if (model == OcrModel.tiny) _cancelReader();
+        _reset();
+        await _settings(() async {
+          await _persistWithGuide(other, true);
+          _selected = other;
+          _enabled = true;
+          _guidePromptSeen = true;
+        });
+        _schedulePrewarm();
+        _notify();
+        return;
+      }
+      if (wasSelected) {
+        _enabled = false;
+        _cancelPrewarm();
+        if (model == OcrModel.tiny) _cancelReader();
+        _reset();
+        await _models?.remove(model);
+        _installed.remove(model);
+        _selected = other;
+        _markGuideSeen();
+        await _settings(() => _persistWithGuide(other, false));
+        _notify();
+        return;
       }
       if (model == OcrModel.tiny) _cancelReader();
       await _models?.remove(model);
       _installed.remove(model);
+      _markGuideSeen();
+      await _settings(() => _persistWithGuide(_selected, _enabled));
     } on Exception {
       _error = '未能移除模型，请重试';
     }

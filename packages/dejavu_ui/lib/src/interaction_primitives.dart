@@ -69,6 +69,7 @@ class EditorialSheetContainer extends StatelessWidget {
     this.trailing,
     this.isDialog = false,
     this.padding = const EdgeInsets.fromLTRB(20, 10, 20, 18),
+    this.dialogPadding,
   });
 
   final Widget child;
@@ -77,6 +78,7 @@ class EditorialSheetContainer extends StatelessWidget {
   final Widget? trailing;
   final bool isDialog;
   final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? dialogPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -132,7 +134,8 @@ class EditorialSheetContainer extends StatelessWidget {
               bottom: !isDialog,
               child: Padding(
                 padding: isDialog
-                    ? const EdgeInsets.fromLTRB(22, 18, 22, 20)
+                    ? (dialogPadding ??
+                          const EdgeInsets.fromLTRB(22, 18, 22, 20))
                     : padding,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,

@@ -37,6 +37,7 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
     required this.child,
     this.scrollable = true,
     this.maxWidth = 720,
+    this.onBack,
     super.key,
   });
 
@@ -45,6 +46,7 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
   final Widget child;
   final bool scrollable;
   final double maxWidth;
+  final VoidCallback? onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -63,7 +65,7 @@ class EditorialSettingsSubpageScaffold extends StatelessWidget {
             size: 18,
             color: tokens.inkPrimary,
           ),
-          onPressed: () => Navigator.of(context).maybePop(),
+          onPressed: onBack ?? () => Navigator.of(context).maybePop(),
         ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
