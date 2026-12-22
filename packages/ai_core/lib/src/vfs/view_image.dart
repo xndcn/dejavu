@@ -61,7 +61,11 @@ final class _ViewImageDelegation {
     );
     // A high-resolution check can satisfy auto, but never the reverse.
     final cached =
-        _imageCache[(sources: key.sources, question: key.question, high: true)] ??
+        _imageCache[(
+          sources: key.sources,
+          question: key.question,
+          high: true,
+        )] ??
         _imageCache[key];
     if (cached != null) return cached;
     if (_failedImageCalls >= maxFailedImageCalls) {

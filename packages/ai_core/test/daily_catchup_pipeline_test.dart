@@ -1071,9 +1071,10 @@ void main() {
           ['T2#101·1', '#1·1'],
           ['#1·1', 'T2#101·1'],
         ]) {
+          final question = '两张相同吗？${refs.join('、')}';
           final check = await tools.viewImages({
             'images': refs,
-            'question': '两张相同吗？',
+            'question': question,
           });
           expect(check['ok'], true);
           expect(provider.questions.last, startsWith('图片顺序：${refs.join('、')}'));
