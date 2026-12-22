@@ -473,7 +473,7 @@ void main() {
       expect(seen.last, InternetAddress('192.0.2.10'));
       now = now.add(const Duration(minutes: 6));
       await one();
-      expect(seen.last, ipv4);
+      expect(seen.last, InternetAddress('192.0.2.10'));
       routes.report(uri.origin, 'test', 0, stallsMs: 2600);
       expect(routes.penalty(uri.origin, 'test'), greaterThan(0));
       routes.reset();
@@ -522,6 +522,79 @@ void main() {
       expect(json, isNot(contains(ipv6.address)));
     },
   );
+
+  test('avoidPop prefers a different POP over an equal peer', () async {
+    final routes = TransportRoutes();
+    final origin = uri.origin;
+    final other = InternetAddress('192.0.2.10');
+    void ok(InternetAddress address, String pop) => routes.report(
+      origin,
+      peerAlias(address),
+      0,
+      complete: true,
+      stallsMs: 0,
+      firstByteMs: 150,
+      transferMs: 350,
+      pop: pop,
+    );
+    ok(ipv4, 'LAX');
+    ok(other, 'HKG');
+    final hop = HttpTiming().beginOpen()..avoidPop = 'LAX';
+    final seen = <InternetAddress>[];
+    final task = TimedConnection(
+      uri,
+      hop,
+      routes: routes,
+      lookup: (_, {required type}) async =>
+          type == InternetAddressType.IPv4 ? [ipv4, other] : [],
+      dial: (address, _) async {
+        seen.add(address);
+        return ConnectionTask.fromSocket(
+          Future<Socket>.value(_Socket()),
+          () {},
+        );
+      },
+      secure: (socket, _) async => socket,
+    ).start();
+    await task.socket;
+    expect(seen.first, other);
+    expect(hop.peerId, peerAlias(other));
+  });
+
+  test('a penalized handshake waits briefly for a healthy rival', () async {
+    final routes = TransportRoutes();
+    final url = Uri.parse('https://example.test/photo');
+    final other = InternetAddress('192.0.2.10');
+    routes.report(url.origin, peerAlias(ipv4), 0, failed: true);
+    final hkgSocket = _Socket();
+    final laxSocket = _Socket();
+    final timing = HttpTiming();
+    final task = TimedConnection(
+      url,
+      timing.beginOpen(),
+      routes: routes,
+      tcpDelay: const Duration(milliseconds: 20),
+      tlsDelay: const Duration(milliseconds: 20),
+      lookup: (_, {required type}) async =>
+          type == InternetAddressType.IPv4 ? [other, ipv4] : [],
+      dial: (address, _) async => ConnectionTask.fromSocket(
+        Future<Socket>.value(address == other ? hkgSocket : laxSocket),
+        () {},
+      ),
+      secure: (socket, _) async {
+        if (socket == hkgSocket) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+        return socket;
+      },
+    ).start();
+    expect(
+      await task.socket.timeout(const Duration(seconds: 2)),
+      same(hkgSocket),
+    );
+    expect(laxSocket.destroyed, isTrue);
+    expect(timing.peerId, peerAlias(other));
+  });
 
   test('handshake budget is shared by origin, not by other hosts', () async {
     final routes = TransportRoutes();

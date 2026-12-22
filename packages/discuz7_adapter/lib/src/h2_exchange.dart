@@ -163,6 +163,7 @@ final class _Exchange {
       this.status = status;
       firstHeaderMs = session.now - started;
       pop = CloudflareEvidence.parse(fields)?.pop;
+      if (pop != null) session.lastPop = pop;
       final lengths = fields['content-length'];
       if (status == 204 || status == 304) {
         // On a 304 this header describes the original representation.

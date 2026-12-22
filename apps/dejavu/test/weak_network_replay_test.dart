@@ -493,7 +493,7 @@ Future<void> _run(_Case scenario) async {
         cdn.routes
             .estimate('https://cdn.invalid', failedHop.peerId!)
             .remainingMs,
-        greaterThan(40000),
+        greaterThan(290000),
       );
       expect(next.timing.connections.single.connectionId, hop.connectionId);
     }

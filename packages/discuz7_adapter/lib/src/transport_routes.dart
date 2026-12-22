@@ -45,19 +45,32 @@ final class TransportRoutes {
     final observedPop = pop != null && RegExp(r'^[A-Z]{3}$').hasMatch(pop)
         ? pop
         : null;
+    final prior = _quality[(origin, peer)];
+    final knownPop = prior != null && prior.alive(now) ? prior.lastPop : null;
+    // A TLS failure cannot be attributed to a previously seen POP. Data-plane
+    // failures (headers, body stalls and timeouts) can.
+    final popTarget =
+        observedPop ??
+        (((failed &&
+                    reason != RouteFailure.connect &&
+                    reason != RouteFailure.connectTimeout) ||
+                stallTimeout ||
+                (stallsMs != null && stallsMs >= 2000))
+            ? knownPop
+            : null);
 
     void record(Map<(String, String), _Quality> table, String id, int limit) {
       final key = (origin, id);
       final old = table.remove(key);
       final q = old != null && old.alive(now) ? old : _Quality(now);
       q.age(now);
+      q.attempts++;
       if (observedPop != null) q.lastPop = observedPop;
       if (failed) {
         q.fail(now, reason ?? RouteFailure.connect);
       } else if (slow) {
         q.defer(now, 30, RouteFailure.slowHandshake);
       } else {
-        if (stallTimeout) q.defer(now, 45, RouteFailure.stalled);
         if (tlsMs != null) {
           q.handshakes++;
           q.tls = _blend(q.tls, tlsMs);
@@ -66,9 +79,9 @@ final class TransportRoutes {
         if (stallsMs != null) {
           final total = math.max(1, transferMs ?? stallsMs);
           q.stallRatio = _blend(q.stallRatio, (stallsMs / total).clamp(0, 1));
-          if (stallTimeout || stallsMs >= 2000) {
-            q.defer(now, 45, RouteFailure.stalled);
-          }
+        }
+        if (stallTimeout || (stallsMs != null && stallsMs >= 2000)) {
+          q.penalize(now, RouteFailure.stalled);
         }
         if (complete) {
           q.samples++;
@@ -82,9 +95,7 @@ final class TransportRoutes {
             q.kbps = _blend(q.kbps, bytes * 8 / bodyMs);
           }
           if ((stallsMs ?? 0) == 0 && (firstByteMs ?? 0) < 1500) {
-            q.consecutive = 0;
-            q.until = null;
-            q.reason = null;
+            q.recover();
           }
         }
       }
@@ -93,8 +104,7 @@ final class TransportRoutes {
     }
 
     record(_quality, peer, 128);
-    // A TLS failure cannot be attributed to a previously seen POP.
-    if (observedPop != null) record(_pops, observedPop, 32);
+    if (popTarget != null) record(_pops, popTarget, 32);
   }
 
   RouteEstimate estimate(String origin, String peer) {
@@ -102,16 +112,23 @@ final class TransportRoutes {
     final q = _quality[(origin, peer)];
     if (q == null || !q.alive(now)) return const RouteEstimate();
     final pop = _pops[(origin, q.lastPop)];
-    final usePop = pop != null && pop.alive(now) && pop.samples >= 3;
+    final popAlive = pop != null && pop.alive(now);
+    final usePop = popAlive && pop.attempts >= 3;
     final score = q.score(now);
-    final remaining = q.until?.difference(now).inMilliseconds ?? 0;
+    final peerRemaining = q.until?.difference(now).inMilliseconds ?? 0;
+    final popRemaining = popAlive
+        ? pop.until?.difference(now).inMilliseconds ?? 0
+        : 0;
+    final remaining = math.max(0, math.max(peerRemaining, popRemaining));
+    final usePopReason = popRemaining > peerRemaining;
     return RouteEstimate(
-      quality: usePop ? score * .9 + pop.score(now) * .1 : score,
+      quality: usePop ? score * .75 + pop.score(now) * .25 : score,
       popQuality: usePop ? pop.score(now).round() : null,
       samples: q.samples,
       failures: q.consecutive,
-      remainingMs: math.max(0, remaining),
-      reason: remaining > 0 ? q.reason : null,
+      strikes: math.max(q.strikes, popAlive ? pop.strikes : 0),
+      remainingMs: remaining,
+      reason: remaining > 0 ? (usePopReason ? pop?.reason : q.reason) : null,
       tcp: q.tcp,
       tls: q.tls,
       firstByte: q.firstByte,
@@ -302,10 +319,12 @@ final class _Quality {
   RouteFailure? reason;
   String? lastPop;
   double? tcp, tls, firstByte, stallRatio, failureRate, kbps;
-  int samples = 0, consecutive = 0, handshakes = 0;
+  int samples = 0, consecutive = 0, handshakes = 0, attempts = 0, strikes = 0;
 
-  bool alive(DateTime now) =>
-      now.difference(updated) < const Duration(minutes: 5);
+  static const _backoffSeconds = [300, 900, 3600, 7200];
+  static const _historyRetention = Duration(hours: 24);
+
+  bool alive(DateTime now) => now.difference(updated) < _historyRetention;
   double _weight(DateTime now) => math
       .pow(.5, math.max(0, now.difference(updated).inMilliseconds) / 90000)
       .toDouble();
@@ -327,12 +346,29 @@ final class _Quality {
   void fail(DateTime now, RouteFailure cause) {
     samples++;
     consecutive++;
+    strikes++;
     failureRate = _blend(failureRate, 1);
     defer(
       now,
-      const [15, 30, 60, 120, 300][math.min(consecutive - 1, 4)],
+      _backoffSeconds[math.min(strikes - 1, _backoffSeconds.length - 1)],
       cause,
     );
+  }
+
+  void penalize(DateTime now, RouteFailure cause) {
+    strikes++;
+    defer(
+      now,
+      _backoffSeconds[math.min(strikes - 1, _backoffSeconds.length - 1)],
+      cause,
+    );
+  }
+
+  void recover() {
+    consecutive = 0;
+    strikes = 0;
+    until = null;
+    reason = null;
   }
 
   double score(DateTime now) {
@@ -351,6 +387,7 @@ final class RouteEstimate {
     this.quality = 84,
     this.samples = 0,
     this.failures = 0,
+    this.strikes = 0,
     this.remainingMs = 0,
     this.reason,
     this.tcp,
@@ -364,17 +401,19 @@ final class RouteEstimate {
     this.adaptive = false,
   });
   final double quality;
-  final int samples, failures, remainingMs;
+  final int samples, failures, strikes, remainingMs;
   final double? tcp, tls, firstByte, kbps, failureRate, stallRatio;
   final String? lastPop;
   final int? popQuality;
   final RouteFailure? reason;
   final bool adaptive;
 
-  int get penalty =>
-      remainingMs > 0 ? 1000 + failures : math.max(0, (84 - quality).round());
-  double get rank =>
-      remainingMs > 0 ? 200 + failures + (100 - quality) / 100 : 100 - quality;
+  int get penalty => remainingMs > 0
+      ? 1000 + failures + strikes
+      : math.max(0, (84 - quality).round()) + strikes * 4;
+  double get rank => remainingMs > 0
+      ? 200 + failures + strikes + (100 - quality) / 100
+      : 100 - quality + strikes * 4;
   Duration get tcpDelay => Duration(
     milliseconds: adaptive && tcp != null
         ? (tcp! * 1.5).round().clamp(100, 400)

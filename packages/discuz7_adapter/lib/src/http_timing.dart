@@ -288,8 +288,9 @@ final class ConnectionTiming {
   // The effective handshake budget after adaptive routing and deadline caps,
   // distinct from the caller's configured connect timeout.
   int? connectBudgetMs;
-  // Speculative standbys prefer a different peer when one is available.
+  // Speculative standbys prefer a different peer or POP when one is available.
   String? avoidPeer;
+  String? avoidPop;
   String? negotiated, fallbackReason;
   Map<String, Object?>? routeSelection;
   Map<String, Object?>? http2;

@@ -132,10 +132,15 @@ final class TimedConnection {
       _estimate(ip);
     }
     final avoid = timing.avoidPeer;
-    double rank(InternetAddress ip) =>
-        _estimate(ip).rank +
-        (avoid != null && peerAlias(ip) == avoid ? 100 : 0) +
-        (ip.type == _lastFamily ? .5 : 0);
+    final avoidPop = timing.avoidPop;
+    double rank(InternetAddress ip) {
+      final estimate = _estimate(ip);
+      return estimate.rank +
+          (avoid != null && peerAlias(ip) == avoid ? 100 : 0) +
+          (avoidPop != null && estimate.lastPop == avoidPop ? 100 : 0) +
+          (ip.type == _lastFamily ? .5 : 0);
+    }
+
     final address = _pending.reduce((a, b) => rank(a) <= rank(b) ? a : b);
     if (_lookups > 0 &&
         _active.isEmpty &&
@@ -149,7 +154,7 @@ final class TimedConnection {
     _pending.remove(address);
     _decision(address);
     _lastFamily = address.type;
-    final c = _Candidate();
+    final c = _Candidate()..address = address;
     _active.add(c);
     unawaited(_connect(c, address));
   }
@@ -233,11 +238,17 @@ final class TimedConnection {
       for (final ip in _pending) {
         _estimate(ip);
       }
-      _decision(address, selected: true);
-      timing.selected(d);
-      _result.complete(ready);
-      _active.remove(c);
-      _stopOthers(winner: d.peerId);
+      if (_hasHealthierRival(c, address)) {
+        // A previously penalized route may not win a handshake race while a
+        // healthy candidate is still completing. Give the healthy path a
+        // short commit grace, then fall back to the winner if it stalls.
+        c.commit = Timer(const Duration(milliseconds: 300), () {
+          if (_done || !_active.contains(c)) return;
+          _select(c, address, ready, d);
+        });
+        return;
+      }
+      _select(c, address, ready, d);
     } catch (error, stack) {
       if (_done) return;
       d.finish(TcpOutcome.failed);
@@ -262,12 +273,41 @@ final class TimedConnection {
     }
   }
 
+  bool _hasHealthierRival(_Candidate self, InternetAddress address) {
+    final mine = _estimate(address);
+    if (mine.penalty <= 0) return false;
+    return _active.any((other) {
+      if (other == self || other.address == null) return false;
+      final estimate = _estimate(other.address!);
+      return estimate.penalty < mine.penalty && estimate.remainingMs == 0;
+    });
+  }
+
+  void _select(
+    _Candidate candidate,
+    InternetAddress address,
+    Socket ready,
+    TcpDial dial,
+  ) {
+    if (_done) {
+      ready.destroy();
+      return;
+    }
+    _decision(address, selected: true);
+    timing.selected(dial);
+    _result.complete(ready);
+    _active.remove(candidate);
+    _stopOthers(winner: dial.peerId);
+  }
+
   void _stopOthers({String? winner}) {
     _single?.cancel();
     _ipv6?.cancel();
     _fallback?.cancel();
     _grace?.cancel();
     for (final candidate in _active) {
+      candidate.commit?.cancel();
+      candidate.commit = null;
       // A slower handshake lost the race. Count its delay, not a failure.
       if (winner != null &&
           winner != candidate.dial?.peerId &&
@@ -298,9 +338,11 @@ final class TimedConnection {
 final class _Candidate {
   late Duration delay;
   final watch = Stopwatch();
+  InternetAddress? address;
   TcpDial? dial;
   ConnectionTask<Socket>? task;
   Socket? socket;
+  Timer? commit;
   void Function()? release;
   void done() {
     release?.call();
