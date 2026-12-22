@@ -24,7 +24,7 @@
 
 ## 端侧智能与内置测试图
 
-- [设置工作台](../../apps/dejavu/lib/features/settings/settings_page.dart) 在 AI 引擎之前提供「端侧智能」。窄屏二级页和宽屏详情共用 [OnDeviceSettingsPanel](../../apps/dejavu/lib/features/settings/on_device_settings.dart)。搜索 OCR、离线、选字、Tiny 或 Small 可定位此项。进入页面不会下载模型或识别图片。
+- [设置工作台](../../apps/dejavu/lib/features/settings/settings_page.dart) 在 AI 引擎之前提供「端侧智能」。搜索 OCR、图片识别、离线、选字、Tiny 或 Small 可定位此项。[首页](../../apps/dejavu/lib/features/settings/device_intelligence_panel.dart)只列图片识别、仅本机说明和真实状态。总开关与详情入口分开，下载或切换时禁止切换。未安装模型时点总开关进入详情并定位模型区，必须显式点击模型操作才会下载。关闭保留已安装模型。详情不重复总开关，按正文自动 OCR、模型管理与离线样图排列。进入页面不会下载模型或识别图片。[首页与 OCR 回归](../../apps/dejavu/test/on_device_settings_test.dart)
 - 本机识别独立于 AI 开关和密钥。用户自行选择 PP-OCRv6 Tiny 或 Small，查看模型和字典的合计体积后点「下载并启用」。[OcrService](../../apps/dejavu/lib/core/ocr_service.dart) 提供下载进度、取消及失败信息。已下载的模型可切换、关闭后重启或确认移除。页面提示 AI 读图时远端可能收到文字与局部原图。模型与启用状态以一个偏好值串行写入，兼容此前分开的键。写入期间取消下载或关闭识别，下一次启动不得重新启用。各模型独立校验。
 - 「正文自动 OCR」偏好 `ocr.autoReader` 缺省开启，需本机文字识别已启用且 Tiny 校验通过。只装 Small 时提示暂停，可单独下载 Tiny，保留画廊与 AI 的模型选择。模型列表用「正文使用中」「画廊使用中」区分同时工作的两个模型，「下载并切换」会改变画廊与 AI 读图的模型。关闭自动识别仅取消正文任务，保留本地可检索文字。移除 Tiny 后，已选 Small 的画廊继续工作。搜索「自动 OCR」「正文图片」「图片文字」可定位设置。[窄屏和模型切换回归](../../apps/dejavu/test/on_device_settings_test.dart)
 - [内置测试图](../../apps/dejavu/assets/images/ocr_sample.png) 为使用打包字体排印的虚构夜读活动通知，含中英文、日期、时间和人数。测试读取同一张 PNG 的原始字节，使用当前模型离线运行，显示实际耗时与可选择的识别结果。停止重测时立即恢复操作并保留上次结果。等待队列中的旧测试退出时，不得覆盖新测试状态。停用或切换模型后清除上个模型的测试结果，离开面板时取消测试。

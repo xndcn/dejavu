@@ -10,6 +10,7 @@ import 'package:dejavu/core/app_update/app_update.dart';
 import 'package:dejavu/core/discuz_reparser.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/network_policy_monitor.dart';
+import 'package:dejavu/core/ocr_service.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/ai_studio/reader_memory_sheet.dart';
@@ -2399,6 +2400,41 @@ void main() {
           container.read(activeNavTabProvider.notifier).set(2);
           container
               .read(meWorkspaceSectionProvider.notifier)
+              .set(MeWorkspaceSection.onDevice);
+          // Allow the real file checks to finish before settling the loading hairline.
+          await tester.pump();
+          for (var i = 0; i < 20; i++) {
+            if (container.read(ocrServiceProvider).ready) break;
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 10)),
+            );
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await settle();
+          final openOcr = find.byKey(const Key('device_open_ocr'));
+          await tester.tap(openOcr);
+          await settle();
+          expect(find.byKey(const Key('device_detail_ocr')), findsOneWidget);
+          await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+          await settle();
+          expect(openOcr, findsOneWidget);
+          await tester.tap(openOcr);
+          await settle();
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(openOcr, findsOneWidget);
+          expect(
+            container.read(meWorkspaceSectionProvider),
+            MeWorkspaceSection.onDevice,
+          );
+          await tester.binding.handlePopRoute();
+          await settle();
+          expect(
+            container.read(meWorkspaceSectionProvider),
+            MeWorkspaceSection.overview,
+          );
+          container
+              .read(meWorkspaceSectionProvider.notifier)
               .set(MeWorkspaceSection.storage);
           await settle();
           expect(find.text('应用与账号'), findsOneWidget);
@@ -4019,6 +4055,15 @@ void main() {
         container.read(meWorkspaceSectionProvider),
         MeWorkspaceSection.onDevice,
       );
+      expect(find.byKey(const Key('device_hub')), findsOneWidget);
+      expect(find.text('内置测试图'), findsNothing);
+      for (final term in ['图片识别', '本机文字识别', '选字', '图片文字']) {
+        await tester.enterText(searchInput, term);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('直达 · 端侧智能'), findsOneWidget);
+      }
+      await tester.tap(find.byKey(const Key('device_open_ocr')));
+      await tester.pumpAndSettle();
       expect(find.text('内置测试图'), findsOneWidget);
       expect(find.text('下载并启用'), findsNWidgets(2));
       await tester.enterText(searchInput, '微图');

@@ -23,7 +23,7 @@ import '../profile/inbox_page.dart';
 import '../profile/my_activity_page.dart';
 import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
-import 'on_device_settings.dart';
+import 'device_intelligence_panel.dart';
 import 'reminder_marker.dart';
 import 'settings_subpages.dart';
 import 'usage_ledger_page.dart' show formatCompactTokens;
@@ -161,8 +161,10 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
   ),
   _SettingsSearchTarget(
     section: MeWorkspaceSection.onDevice,
-    subTabLabel: '本机文字识别',
+    subTabLabel: '端侧智能',
     keywords: [
+      '本机文字识别',
+      '图片识别',
       '端侧',
       '本地',
       '离线',
@@ -543,10 +545,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         scrollable: false,
         child: AppearanceSettingsPanel(fillViewport: true),
       ),
-      MeWorkspaceSection.onDevice => const EditorialSettingsSubpageScaffold(
+      MeWorkspaceSection.onDevice => EditorialSettingsSubpageScaffold(
         kicker: 'ON DEVICE',
         title: '端侧智能',
-        child: OnDeviceSettingsPanel(),
+        child: DeviceIntelligencePanel(
+          hudHandlesBack: ref.watch(hudHandlesBackProvider),
+        ),
       ),
       MeWorkspaceSection.ai => AiEngineSettingsPage(
         providerBuilder: widget.providerBuilder,
@@ -588,6 +592,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   void _handleMobileSectionSystemBack() {
     final section = ref.read(meWorkspaceSectionProvider);
+    if (section == MeWorkspaceSection.onDevice &&
+        ref.read(deviceNavigationProvider).back != null) {
+      return;
+    }
     if (section == MeWorkspaceSection.alerts) {
       final close = ref.read(inboxProvider).closeConversation;
       if (close != null) {
@@ -953,7 +961,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               MeWorkspaceSection.appearance =>
                                 const AppearanceSettingsPanel(),
                               MeWorkspaceSection.onDevice =>
-                                const OnDeviceSettingsPanel(),
+                                DeviceIntelligencePanel(
+                                  hudHandlesBack: ref.watch(
+                                    hudHandlesBackProvider,
+                                  ),
+                                ),
                               MeWorkspaceSection.ai => AiEngineSettingsPanel(
                                 desktopSplit: true,
                                 providerBuilder: widget.providerBuilder,

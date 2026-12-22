@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/ocr/models.dart' show OcrModelStore;
 import 'package:dejavu/core/ocr_service.dart';
-import 'package:dejavu/features/settings/on_device_settings.dart';
+import 'package:dejavu/features/settings/device_intelligence_panel.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:dio/dio.dart' show CancelToken;
@@ -102,12 +102,21 @@ Future<(OcrService, _LocalModels)> _panel(
         home: const EditorialSettingsSubpageScaffold(
           title: '端侧智能',
           kicker: 'ON DEVICE',
-          child: OnDeviceSettingsPanel(),
+          child: DeviceIntelligencePanel(),
         ),
       ),
     ),
   );
   await tester.pumpAndSettle();
+  expect(find.byType(EditorialSwitch), findsOneWidget);
+  expect(find.byKey(const Key('device_ocr_switch')), findsOneWidget);
+  expect(find.byKey(const Key('ocr_test_sample')), findsNothing);
+  expect(find.text('未启用'), findsOneWidget);
+  await _tap(tester, find.byKey(const Key('device_ocr_switch')));
+  await tester.pumpAndSettle();
+  expect(service.downloading, isNull);
+  expect(service.enabled, isFalse);
+  expect(find.byKey(const Key('device_detail_ocr')), findsOneWidget);
   return (service, store);
 }
 
@@ -184,7 +193,10 @@ void main() {
     'offline OCR at 320dp 1.5x can cancel, change model, disable and remove',
     (tester) async {
       final (service, store) = await _panel(tester, narrow: true);
-      expect(find.text('未启用'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('device_hub')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('device_open_ocr')));
       expect(find.text('下载并启用'), findsNWidgets(2));
       final tiny = find.byKey(const Key('ocr_activate_tiny'));
       final small = find.byKey(const Key('ocr_activate_small'));
@@ -204,7 +216,8 @@ void main() {
       store.transfer.complete();
       await tester.pumpAndSettle();
       expect(service.selected, OcrModel.small);
-      final toggle = find.byKey(const Key('ocr_enabled_switch'));
+      await _tap(tester, find.byKey(const Key('device_back')));
+      final toggle = find.byKey(const Key('device_ocr_switch'));
       await _tap(tester, toggle);
       await tester.pumpAndSettle();
       expect(service.enabled, isFalse);
@@ -213,6 +226,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(service.enabled, isTrue);
       expect(service.selected, OcrModel.small);
+      expect(find.byKey(const Key('device_hub')), findsOneWidget);
+      await _tap(tester, find.byKey(const Key('device_open_ocr')));
       await _tap(tester, find.byTooltip('移除 Small 模型'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('移除模型'));
