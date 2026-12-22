@@ -12,10 +12,13 @@ import 'package:image/image.dart' as im;
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 import 'package:yaml/yaml.dart';
 
+import 'decode.dart';
 import 'document.dart';
 import 'models.dart';
 import 'ort.dart';
 import 'timing.dart';
+
+export 'decode.dart';
 
 typedef OcrRunner =
     Future<OcrDocument> Function(
@@ -121,6 +124,12 @@ class OcrEngineConfig {
 
 /// Runs OCR on a persistent worker isolate. Sessions and the ORT environment
 /// are reused across images until the model, configuration or worker changes.
+///
+/// Encoded images are decoded with the platform codec on this isolate because
+/// Flutter's image decoder registry is only reachable from the root isolate.
+/// The RGBA pixels then travel to the worker via [TransferableTypedData]. If
+/// the platform codec rejects the input, the worker falls back to the
+/// pure-Dart decoder.
 Future<OcrDocument> runOcr(
   Directory directory,
   OcrModel model,
@@ -129,19 +138,41 @@ Future<OcrDocument> runOcr(
   void Function(double) progress,
   LlmCancelToken token, {
   OcrEngineConfig config = OcrEngineConfig.defaults,
-}) => _ocrWorker.recognize(
-  directory: directory,
-  model: model,
-  bytes: bytes,
-  avif: avif,
-  progress: progress,
-  token: token,
-  config: config,
-);
+}) async {
+  token.check();
+  PlatformPixels? pixels;
+  var platformDecodeMs = 0.0;
+  if (!avif) {
+    final watch = Stopwatch()..start();
+    pixels = await decodePlatformPixels(bytes);
+    platformDecodeMs = watch.elapsedMicroseconds / 1000;
+    token.check();
+  }
+  return _ocrWorker.recognize(
+    directory: directory,
+    model: model,
+    bytes: bytes,
+    pixels: pixels,
+    platformDecodeMs: platformDecodeMs,
+    avif: avif,
+    progress: progress,
+    token: token,
+    config: config,
+  );
+}
 
 /// Releases the persistent worker and its native sessions. Safe to call more
 /// than once; a later [runOcr] starts a fresh worker.
 Future<void> shutdownOcrWorker() => _ocrWorker.shutdown();
+
+/// Loads the model sessions and runs one tiny inference while the app is idle
+/// so the first real recognition does not pay session creation and ORT memory
+/// planning. Best effort: errors are ignored by callers.
+Future<void> warmUpOcr(
+  Directory directory,
+  OcrModel model, {
+  OcrEngineConfig config = OcrEngineConfig.defaults,
+}) => _ocrWorker.warmUp(directory: directory, model: model, config: config);
 
 final _ocrWorker = _OcrWorkerClient();
 
@@ -151,6 +182,8 @@ class _OcrJob {
     required this.directory,
     required this.model,
     required this.bytes,
+    required this.pixels,
+    required this.platformDecodeMs,
     required this.avif,
     required this.progress,
     required this.token,
@@ -160,6 +193,8 @@ class _OcrJob {
   final Directory directory;
   final OcrModel model;
   final Uint8List bytes;
+  final PlatformPixels? pixels;
+  final double platformDecodeMs;
   final bool avif;
   final void Function(double) progress;
   final LlmCancelToken token;
@@ -176,14 +211,19 @@ class _OcrWorkerClient {
   ReceivePort? _errors;
   SendPort? _commands;
   Completer<void>? _ready;
+  Future<void>? _starting;
   final _queue = ListQueue<_OcrJob>();
   _OcrJob? _current;
   bool _pumping = false;
+  int? _warmId;
+  Completer<void>? _warm;
 
   Future<OcrDocument> recognize({
     required Directory directory,
     required OcrModel model,
     required Uint8List bytes,
+    required PlatformPixels? pixels,
+    required double platformDecodeMs,
     required bool avif,
     required void Function(double) progress,
     required LlmCancelToken token,
@@ -195,6 +235,8 @@ class _OcrWorkerClient {
       directory: directory,
       model: model,
       bytes: bytes,
+      pixels: pixels,
+      platformDecodeMs: platformDecodeMs,
       avif: avif,
       progress: progress,
       token: token,
@@ -211,8 +253,43 @@ class _OcrWorkerClient {
     return job.completer.future;
   }
 
-  Future<void> _ensureStarted() async {
-    if (_commands != null) return;
+  Future<void> warmUp({
+    required Directory directory,
+    required OcrModel model,
+    required OcrEngineConfig config,
+  }) {
+    final pending = _warm;
+    if (pending != null) return pending.future;
+    final completer = _warm = Completer<void>();
+    final id = _warmId = _nextId++;
+    unawaited(() async {
+      try {
+        await _ensureStarted();
+        _commands!.send(<String, Object?>{
+          'type': 'prewarm',
+          'id': id,
+          'directory': directory.path,
+          'model': model.name,
+          'config': config.toJson(),
+        });
+      } catch (error) {
+        if (!completer.isCompleted) completer.completeError(error);
+      }
+    }());
+    return completer.future.whenComplete(() {
+      if (identical(_warm, completer)) {
+        _warm = null;
+        _warmId = null;
+      }
+    });
+  }
+
+  Future<void> _ensureStarted() {
+    if (_commands != null) return Future<void>.value();
+    return _starting ??= _start().whenComplete(() => _starting = null);
+  }
+
+  Future<void> _start() async {
     final events = ReceivePort();
     final errors = ReceivePort();
     _events = events;
@@ -281,6 +358,17 @@ class _OcrWorkerClient {
           };
           if (!job.completer.isCompleted) job.completer.completeError(error);
         }
+      case 'warm':
+        final warm = _warm;
+        if (warm != null && event['id'] == _warmId && !warm.isCompleted) {
+          if (event['ok'] == true) {
+            warm.complete();
+          } else {
+            warm.completeError(
+              Exception(event['message'] as String? ?? 'OCR 预热失败'),
+            );
+          }
+        }
       case 'closed':
         _resetWorker();
     }
@@ -294,6 +382,10 @@ class _OcrWorkerClient {
     final ready = _ready;
     if (ready != null && !ready.isCompleted) {
       ready.completeError(error ?? StateError('OCR 工作线程已退出'));
+    }
+    final warm = _warm;
+    if (warm != null && !warm.isCompleted) {
+      warm.completeError(error ?? StateError('OCR 工作线程已退出'));
     }
     final isolate = _isolate;
     _isolate = null;
@@ -338,15 +430,24 @@ class _OcrWorkerClient {
           continue;
         }
         _current = job;
-        _commands!.send(<String, Object?>{
+        final message = <String, Object?>{
           'type': 'run',
           'id': job.id,
           'directory': job.directory.path,
           'model': job.model.name,
-          'bytes': job.bytes,
           'avif': job.avif,
+          'platformDecodeMs': job.platformDecodeMs,
           'config': job.config.toJson(),
-        });
+        };
+        final pixels = job.pixels;
+        if (pixels != null) {
+          message['rgba'] = TransferableTypedData.fromList([pixels.rgba]);
+          message['width'] = pixels.width;
+          message['height'] = pixels.height;
+        } else {
+          message['bytes'] = TransferableTypedData.fromList([job.bytes]);
+        }
+        _commands!.send(message);
         try {
           await job.completer.future;
         } catch (_) {
@@ -398,6 +499,27 @@ Future<void> _ocrWorkerMain(SendPort events) async {
           commands.close();
           events.send({'type': 'closed'});
         });
+      case 'prewarm':
+        final warmId = message['id'] as int;
+        tail = tail.then((_) async {
+          try {
+            await state.warmUp(
+              directory: message['directory'] as String,
+              modelName: message['model'] as String,
+              config: OcrEngineConfig.fromJson(
+                (message['config'] as Map).cast<String, Object?>(),
+              ),
+            );
+            events.send({'type': 'warm', 'id': warmId, 'ok': true});
+          } catch (error) {
+            events.send({
+              'type': 'warm',
+              'id': warmId,
+              'ok': false,
+              'message': error.toString(),
+            });
+          }
+        });
       case 'run':
         final id = message['id'] as int;
         tail = tail.then((_) async {
@@ -408,7 +530,20 @@ Future<void> _ocrWorkerMain(SendPort events) async {
               id: id,
               directory: message['directory'] as String,
               modelName: message['model'] as String,
-              bytes: message['bytes'] as Uint8List,
+              bytes: switch (message['bytes']) {
+                final TransferableTypedData data =>
+                  data.materialize().asUint8List(),
+                _ => Uint8List(0),
+              },
+              rgba: switch (message['rgba']) {
+                final TransferableTypedData data =>
+                  data.materialize().asUint8List(),
+                _ => null,
+              },
+              rgbaWidth: message['width'] as int?,
+              rgbaHeight: message['height'] as int?,
+              platformDecodeMs:
+                  (message['platformDecodeMs'] as num?)?.toDouble() ?? 0,
               avif: message['avif'] as bool,
               config: OcrEngineConfig.fromJson(
                 (message['config'] as Map).cast<String, Object?>(),
@@ -460,28 +595,43 @@ class _OcrWorkerState {
   final SendPort events;
   OcrSession? _det;
   OcrSession? _rec;
+  OcrTopK? _topK;
   OrtSessionOptions? _options;
   List<String>? _keys;
   String? _modelKey;
   List<String> _availableProviders = const <String>[];
+  Uint8List? _detectMarked;
+  Int32List? _detectQueue;
+  String? _warmedKey;
 
   Future<void> close() async {
     await _closeModel();
+    _detectMarked = null;
+    _detectQueue = null;
     OrtEnv.instance.release();
   }
 
   Future<void> _closeModel() async {
     final rec = _rec;
     final det = _det;
+    final topK = _topK;
     final options = _options;
     _rec = null;
     _det = null;
+    _topK = null;
     _options = null;
     _keys = null;
     _modelKey = null;
+    _warmedKey = null;
+    await topK?.close();
     await rec?.close();
     await det?.close();
     options?.release();
+  }
+
+  void _disableTopK(OcrTopK failed) {
+    if (identical(_topK, failed)) _topK = null;
+    unawaited(failed.close());
   }
 
   String _stamp(File file) {
@@ -550,8 +700,15 @@ class _OcrWorkerState {
     await checkCancelled();
     _availableProviders = _providers();
     final opened = await _openSessions(dir, config);
+    OcrTopK? topK;
+    try {
+      topK = OcrTopK(opened.options);
+    } catch (_) {
+      topK = null;
+    }
     _det = opened.det;
     _rec = opened.rec;
+    _topK = topK;
     _options = opened.options;
     _keys = keys;
     _modelKey = key;
@@ -559,11 +716,48 @@ class _OcrWorkerState {
     return (reused: false, loadMs: clock.elapsedMicroseconds / 1000);
   }
 
+  Future<void> warmUp({
+    required String directory,
+    required String modelName,
+    required OcrEngineConfig config,
+  }) async {
+    final model = OcrModel.values.firstWhere(
+      (value) => value.name == modelName,
+      orElse: () => throw FormatException('未知 OCR 模型：$modelName'),
+    );
+    await _ensureModel(Directory(directory), model, config, () async {});
+    if (_warmedKey == _modelKey) return;
+    final det = _det!, rec = _rec!;
+    det.runPrepared(
+      64,
+      64,
+      (target) => target.fillRange(0, target.length, 0),
+      (_) {},
+    );
+    void fill(Float32List target) => target.fillRange(0, target.length, 0);
+    final topK = _topK;
+    if (topK != null) {
+      try {
+        rec.runPreparedArgmax(320, 48, fill, topK, (_, _) {});
+      } catch (_) {
+        _disableTopK(topK);
+        rec.runPrepared(320, 48, fill, (_) {});
+      }
+    } else {
+      rec.runPrepared(320, 48, fill, (_) {});
+    }
+    _warmedKey = _modelKey;
+  }
+
   Future<OcrDocument> run({
     required int id,
     required String directory,
     required String modelName,
     required Uint8List bytes,
+    required Uint8List? rgba,
+    required int? rgbaWidth,
+    required int? rgbaHeight,
+    required double platformDecodeMs,
     required bool avif,
     required OcrEngineConfig config,
     required bool Function() isCancelled,
@@ -585,8 +779,16 @@ class _OcrWorkerState {
       orElse: () => throw FormatException('未知 OCR 模型：$modelName'),
     );
     final dir = Directory(directory);
-    final image = decodePixels(bytes, avif);
-    final decodeMs = clock.elapsedMicroseconds / 1000;
+    final decodeStart = clock.elapsedMicroseconds;
+    final OcrImage image;
+    if (rgba != null && rgbaWidth != null && rgbaHeight != null) {
+      image = OcrImage.fromRgba(rgba, rgbaWidth, rgbaHeight);
+    } else {
+      final decoded = decodePixels(bytes, avif);
+      image = OcrImage.fromImage(decoded);
+    }
+    final decodeMs =
+        platformDecodeMs + (clock.elapsedMicroseconds - decodeStart) / 1000;
     await checkpoint(.05);
 
     final loaded = await _ensureModel(dir, model, config, checkCancelled);
@@ -607,42 +809,65 @@ class _OcrWorkerState {
       final y0 = i * h ~/ bands, y1 = (i + 1) * h ~/ bands;
       final top = math.max(0, y0 - config.tallBandOverlap);
       final bottom = math.min(h, y1 + config.tallBandOverlap);
-      final start = clock.elapsedMicroseconds;
-      final part = bands == 1
-          ? image
-          : im.copyCrop(image, x: 0, y: top, width: w, height: bottom - top);
+      final partHeight = bottom - top;
       final ratio = math
           .min(
-            config.detectionMaxSide / math.max(w, part.height),
-            math.sqrt(config.detectionMaxPixels / (w * part.height)),
+            config.detectionMaxSide / math.max(w, partHeight),
+            math.sqrt(config.detectionMaxPixels / (w * partHeight)),
           )
           .clamp(0.0, 1.0);
       int aligned(int n) => math.max(32, (n * ratio / 32).round() * 32);
-      final dw = aligned(w), dh = aligned(part.height);
-      final input = _input(part, dw, dh, detector: true);
-      detPreprocessMs += (clock.elapsedMicroseconds - start) / 1000;
+      final dw = aligned(w), dh = aligned(partHeight);
+      final mapSize = dw * dh;
+      if (_detectMarked == null || _detectMarked!.length < mapSize) {
+        _detectMarked = Uint8List(mapSize);
+        _detectQueue = Int32List(mapSize);
+      }
       final detStart = clock.elapsedMicroseconds;
+      var preprocessThis = 0.0;
       var postMs = 0.0;
-      final found = det.run(input, dw, dh, (values) {
-        final pStart = clock.elapsedMicroseconds;
-        final regions = detectRegions(
-          values,
-          dw,
-          dh,
-          model == OcrModel.tiny ? 0.40 : 0.45,
-        );
-        postMs += (clock.elapsedMicroseconds - pStart) / 1000;
-        return regions;
-      });
+      final found = det.runPrepared(
+        dw,
+        dh,
+        (target) {
+          final pStart = clock.elapsedMicroseconds;
+          prepareOcrInput(
+            image,
+            dw,
+            dh,
+            detector: true,
+            srcX: 0,
+            srcY: top,
+            srcWidth: w,
+            srcHeight: partHeight,
+            target: target,
+          );
+          preprocessThis = (clock.elapsedMicroseconds - pStart) / 1000;
+        },
+        (values) {
+          final pStart = clock.elapsedMicroseconds;
+          final regions = detectRegions(
+            values,
+            dw,
+            dh,
+            model == OcrModel.tiny ? 0.40 : 0.45,
+            marked: _detectMarked,
+            queue: _detectQueue,
+          );
+          postMs += (clock.elapsedMicroseconds - pStart) / 1000;
+          return regions;
+        },
+      );
       final totalDet = (clock.elapsedMicroseconds - detStart) / 1000;
-      detModelMs += math.max(0, totalDet - postMs);
+      detPreprocessMs += preprocessThis;
+      detModelMs += math.max(0, totalDet - postMs - preprocessThis);
       detPostMs += postMs;
       for (final box in found) {
         final region = Rect.fromLTRB(
           (box.left * w / dw).floorToDouble(),
-          top + (box.top * part.height / dh).floorToDouble(),
+          top + (box.top * partHeight / dh).floorToDouble(),
           (box.right * w / dw).ceilToDouble(),
-          top + (box.bottom * part.height / dh).ceilToDouble(),
+          top + (box.bottom * partHeight / dh).ceilToDouble(),
         );
         if (region.center.dy >= y0 &&
             region.center.dy < y1 &&
@@ -665,28 +890,70 @@ class _OcrWorkerState {
     var recDecodeMs = 0.0;
     if (ordered.isNotEmpty) {
       for (final (i, box) in ordered.indexed) {
-        final cropStart = clock.elapsedMicroseconds;
-        final crop = im.copyCrop(
-          image,
-          x: box.left.toInt(),
-          y: box.top.toInt(),
-          width: box.width.toInt(),
-          height: box.height.toInt(),
-        );
         final sw = (48 * box.width / box.height).round().clamp(8, 2048);
         final padded = math.max(config.recognitionMinWidth, (sw + 7) ~/ 8 * 8);
-        final input = _input(crop, sw, 48, padded: padded);
-        recPreprocessMs += (clock.elapsedMicroseconds - cropStart) / 1000;
+        final cropX = box.left.toInt().clamp(0, math.max(0, w - 1)).toInt();
+        final cropY = box.top.toInt().clamp(0, math.max(0, h - 1)).toInt();
+        final cropW = math
+            .max(1, math.min(box.width.toInt(), w - cropX))
+            .toInt();
+        final cropH = math
+            .max(1, math.min(box.height.toInt(), h - cropY))
+            .toInt();
         final recStart = clock.elapsedMicroseconds;
+        var preprocessThis = 0.0;
         var decodeThis = 0.0;
-        final line = rec.run(input, padded, 48, (values) {
+        void fill(Float32List target) {
+          final pStart = clock.elapsedMicroseconds;
+          prepareOcrInput(
+            image,
+            sw,
+            48,
+            padded: padded,
+            srcX: cropX,
+            srcY: cropY,
+            srcWidth: cropW,
+            srcHeight: cropH,
+            target: target,
+          );
+          preprocessThis = (clock.elapsedMicroseconds - pStart) / 1000;
+        }
+
+        OcrLine? decodeFull() => rec.runPrepared(padded, 48, fill, (values) {
           final dStart = clock.elapsedMicroseconds;
-          final decoded = decodeLine(values, keys, box, padded / sw);
+          final decodedLine = decodeLine(values, keys, box, padded / sw);
           decodeThis += (clock.elapsedMicroseconds - dStart) / 1000;
-          return decoded;
+          return decodedLine;
         });
+        final topK = _topK;
+        OcrLine? line;
+        if (topK != null) {
+          try {
+            line = rec.runPreparedArgmax(padded, 48, fill, topK, (
+              values,
+              indices,
+            ) {
+              final dStart = clock.elapsedMicroseconds;
+              final decodedLine = decodeLineFromPeaks(
+                indices,
+                values,
+                keys,
+                box,
+                padded / sw,
+              );
+              decodeThis += (clock.elapsedMicroseconds - dStart) / 1000;
+              return decodedLine;
+            });
+          } catch (_) {
+            _disableTopK(topK);
+            line = decodeFull();
+          }
+        } else {
+          line = decodeFull();
+        }
         final totalRec = (clock.elapsedMicroseconds - recStart) / 1000;
-        recModelMs += math.max(0, totalRec - decodeThis);
+        recPreprocessMs += preprocessThis;
+        recModelMs += math.max(0, totalRec - decodeThis - preprocessThis);
         recDecodeMs += decodeThis;
         if (line != null) lines.add(line);
         if (i % 2 == 0 || i == ordered.length - 1) {
@@ -694,6 +961,7 @@ class _OcrWorkerState {
         }
       }
     }
+    _warmedKey = _modelKey;
     final timing = OcrRunTiming(
       decodeMs: decodeMs,
       detPreprocessMs: detPreprocessMs,
@@ -704,7 +972,7 @@ class _OcrWorkerState {
       recDecodeMs: recDecodeMs,
       postprocessMs: postprocessMs,
       modelLoadMs: loaded.loadMs,
-      totalMs: clock.elapsedMicroseconds / 1000,
+      totalMs: platformDecodeMs + clock.elapsedMicroseconds / 1000,
       bands: bands,
       boxes: boxes.length,
       lines: lines.length,
@@ -751,61 +1019,122 @@ im.Image decodePixels(Uint8List bytes, bool avif) {
   return result;
 }
 
-/// PP-OCR's BGR / NCHW input. Right padding stays zero after normalization.
-Float32List _input(
-  im.Image src,
+Float32List _buildLut(double offset, double scale) {
+  final lut = Float32List(256);
+  for (var i = 0; i < 256; i++) {
+    lut[i] = (i / 255 - offset) / scale;
+  }
+  return lut;
+}
+
+final Float32List _detBLut = _buildLut(.485, .229);
+final Float32List _detGLut = _buildLut(.456, .224);
+final Float32List _detRLut = _buildLut(.406, .225);
+final Float32List _recLut = Float32List.fromList([
+  for (var i = 0; i < 256; i++) i / 127.5 - 1,
+]);
+
+/// PP-OCR's BGR / NCHW input. Resize, crop and normalization are fused into
+/// one bilinear pass over tightly packed RGB pixels. Right padding stays zero.
+Float32List prepareOcrInput(
+  OcrImage src,
   int width,
   int height, {
   int? padded,
   bool detector = false,
+  int srcX = 0,
+  int srcY = 0,
+  int? srcWidth,
+  int? srcHeight,
+  Float32List? target,
 }) {
-  final resized = im.copyResize(
-    src,
-    width: width,
-    height: height,
-    interpolation: im.Interpolation.linear,
-  );
-  final rgb = resized.getBytes(order: im.ChannelOrder.rgb);
+  if (width <= 0 || height <= 0) throw const FormatException('OCR 输入尺寸无效');
   final pitch = padded ?? width;
+  if (pitch < width) throw const FormatException('OCR 输入填充尺寸无效');
   final n = pitch * height;
-  final input = Float32List(3 * n);
-  final bLut = Float32List(256);
-  final gLut = Float32List(256);
-  final rLut = Float32List(256);
-  for (var i = 0; i < 256; i++) {
-    if (detector) {
-      bLut[i] = (i / 255 - .485) / .229;
-      gLut[i] = (i / 255 - .456) / .224;
-      rLut[i] = (i / 255 - .406) / .225;
-    } else {
-      bLut[i] = i / 127.5 - 1;
-      gLut[i] = i / 127.5 - 1;
-      rLut[i] = i / 127.5 - 1;
-    }
+  final out = target ?? Float32List(3 * n);
+  if (out.length < 3 * n) throw const FormatException('OCR 输入缓冲区过小');
+  if (target != null && pitch != width) out.fillRange(0, 3 * n, 0);
+
+  final maxX = src.width - 1, maxY = src.height - 1;
+  if (maxX < 0 || maxY < 0) throw const FormatException('图片尺寸无效');
+  final x0 = srcX.clamp(0, maxX);
+  final y0 = srcY.clamp(0, maxY);
+  final sw = (srcWidth ?? src.width).clamp(1, src.width - x0);
+  final sh = (srcHeight ?? src.height).clamp(1, src.height - y0);
+  final dx = sw / width;
+  final dy = sh / height;
+  final ix = Int32List(width), nx = Int32List(width);
+  final kx = Float64List(width);
+  for (var x = 0; x < width; x++) {
+    final fx = x * dx;
+    var i = fx.toInt();
+    if (i >= sw) i = sw - 1;
+    kx[x] = fx - i;
+    ix[x] = (x0 + i) * 3;
+    nx[x] = (x0 + (i + 1 < sw ? i + 1 : i)) * 3;
   }
-  var k = 0;
+  final bLut = detector ? _detBLut : _recLut;
+  final gLut = detector ? _detGLut : _recLut;
+  final rLut = detector ? _detRLut : _recLut;
+  final rgb = src.rgb;
+  final stride = src.width * 3;
   for (var y = 0; y < height; y++) {
-    for (var i = y * pitch; i < y * pitch + width; i++) {
-      final r = rgb[k++], g = rgb[k++], b = rgb[k++];
-      input[i] = bLut[b];
-      input[i + n] = gLut[g];
-      input[i + 2 * n] = rLut[r];
+    final fy = y * dy;
+    var iy = fy.toInt();
+    if (iy >= sh) iy = sh - 1;
+    final ky = fy - iy;
+    final ny = iy + 1 < sh ? iy + 1 : iy;
+    final row0 = (y0 + iy) * stride;
+    final row1 = (y0 + ny) * stride;
+    final dstRow = y * pitch;
+    for (var x = 0; x < width; x++) {
+      final i0 = row0 + ix[x], n0 = row0 + nx[x];
+      final i1 = row1 + ix[x], n1 = row1 + nx[x];
+      final k = kx[x];
+      final r0 = rgb[i0].toDouble(), r1 = rgb[n0].toDouble();
+      final r2 = rgb[i1].toDouble(), r3 = rgb[n1].toDouble();
+      final r = (r0 + k * (r1 - r0 + ky * (r0 + r3 - r2 - r1)) + ky * (r2 - r0))
+          .toInt();
+      final g0 = rgb[i0 + 1].toDouble(), g1 = rgb[n0 + 1].toDouble();
+      final g2 = rgb[i1 + 1].toDouble(), g3 = rgb[n1 + 1].toDouble();
+      final g = (g0 + k * (g1 - g0 + ky * (g0 + g3 - g2 - g1)) + ky * (g2 - g0))
+          .toInt();
+      final b0 = rgb[i0 + 2].toDouble(), b1 = rgb[n0 + 2].toDouble();
+      final b2 = rgb[i1 + 2].toDouble(), b3 = rgb[n1 + 2].toDouble();
+      final b = (b0 + k * (b1 - b0 + ky * (b0 + b3 - b2 - b1)) + ky * (b2 - b0))
+          .toInt();
+      final p = dstRow + x;
+      out[p] = bLut[b];
+      out[p + n] = gLut[g];
+      out[p + 2 * n] = rLut[r];
     }
   }
-  return input;
+  return out;
 }
 
 /// DB probability map. Forum screenshots are predominantly axis-aligned.
 /// Use 8-connected regions and a rectangular DB unclip to avoid shipping OpenCV.
-List<Rect> detectRegions(Float32List map, int w, int h, double threshold) {
+List<Rect> detectRegions(
+  Float32List map,
+  int w,
+  int h,
+  double threshold, {
+  Uint8List? marked,
+  Int32List? queue,
+}) {
   if (map.length != w * h) throw const FormatException('检测输出尺寸错误');
   final boxes = <Rect>[];
-  final marked = Uint8List(map.length);
-  final q = Int32List(map.length);
+  final seen = marked != null && marked.length >= map.length
+      ? (marked..fillRange(0, map.length, 0))
+      : Uint8List(map.length);
+  final q = queue != null && queue.length >= map.length
+      ? queue
+      : Int32List(map.length);
   for (var seed = 0; seed < map.length; seed++) {
-    if (map[seed] < .2 || marked[seed] != 0) continue;
+    if (map[seed] < .2 || seen[seed] != 0) continue;
     q[0] = seed;
-    marked[seed] = 1;
+    seen[seed] = 1;
     var count = 1, left = w, top = h, right = 0, bottom = 0;
     for (var n = 0; n < count; n++) {
       final p = q[n], x = p % w, y = p ~/ w;
@@ -816,8 +1145,8 @@ List<Rect> detectRegions(Float32List map, int w, int h, double threshold) {
       for (var r = math.max(0, y - 1); r <= math.min(h - 1, y + 1); r++) {
         for (var c = math.max(0, x - 1); c <= math.min(w - 1, x + 1); c++) {
           final j = r * w + c;
-          if (marked[j] == 0 && map[j] >= .2) {
-            marked[j] = 1;
+          if (seen[j] == 0 && map[j] >= .2) {
+            seen[j] = 1;
             q[count++] = j;
           }
         }
@@ -887,44 +1216,105 @@ OcrLine? decodeLine(
   Rect box,
   double paddingRatio,
 ) {
-  if (probs.length % keys.length != 0) {
+  final vocabulary = keys.length;
+  if (vocabulary == 0 || probs.length % vocabulary != 0) {
     throw const FormatException('识别输出与字典不匹配');
   }
-  final steps = probs.length ~/ keys.length;
-  final peaks = <double>[];
+  final steps = probs.length ~/ vocabulary;
   final text = StringBuffer();
+  final edges = <double>[box.left];
+  double? lastPeak;
+  var glyphCount = 0;
   var prior = 0, score = 0.0;
   for (var t = 0; t < steps; t++) {
-    final start = t * keys.length;
+    final start = t * vocabulary;
     var best = 0;
-    for (var i = 1; i < keys.length; i++) {
-      if (probs[start + i] > probs[start + best]) best = i;
+    var bestValue = probs[start];
+    for (var i = 1; i < vocabulary; i++) {
+      final value = probs[start + i];
+      if (value > bestValue) {
+        bestValue = value;
+        best = i;
+      }
     }
     if (best != 0 && best != prior) {
       final glyph = keys[best];
       text.write(glyph);
+      final peak = math.min(1.0, (t + .5) * paddingRatio / steps);
       for (final _ in glyph.runes) {
-        score += probs[start + best];
-        peaks.add(math.min(1.0, (t + .5) * paddingRatio / steps));
+        score += bestValue;
+        if (lastPeak != null) {
+          edges.add(box.left + box.width * (lastPeak + peak) / 2);
+        }
+        lastPeak = peak;
+        glyphCount++;
       }
     }
     prior = best;
   }
-  if (peaks.isEmpty ||
-      score / peaks.length < .45 ||
-      text.toString().trim().isEmpty) {
-    return null;
-  }
-  final edges = [
-    box.left,
-    for (var i = 1; i < peaks.length; i++)
-      box.left + box.width * (peaks[i - 1] + peaks[i]) / 2,
-    box.right,
-  ];
+  if (glyphCount == 0) return null;
+  final confidence = score / glyphCount;
+  if (confidence < .45) return null;
+  final original = text.toString();
+  if (original.trim().isEmpty) return null;
+  edges.add(box.right);
   return OcrLine(
-    original: text.toString(),
+    original: original,
     rect: box,
     edges: edges,
-    confidence: score / peaks.length,
+    confidence: confidence,
+  );
+}
+
+/// CTC greedy decode over precomputed per-step argmax values (for example
+/// from the in-graph TopK session). Mirrors [decodeLine] exactly.
+OcrLine? decodeLineFromPeaks(
+  Int64List indices,
+  Float32List values,
+  List<String> keys,
+  Rect box,
+  double paddingRatio,
+) {
+  final steps = indices.length;
+  if (steps == 0 || values.length != steps || keys.isEmpty) {
+    throw const FormatException('识别输出与字典不匹配');
+  }
+  final text = StringBuffer();
+  final edges = <double>[box.left];
+  double? lastPeak;
+  var glyphCount = 0;
+  var prior = 0, score = 0.0;
+  for (var t = 0; t < steps; t++) {
+    final best = indices[t].toInt();
+    final bestValue = values[t];
+    if (best < 0 || best >= keys.length) {
+      throw const FormatException('识别输出与字典不匹配');
+    }
+    if (best != 0 && best != prior) {
+      final glyph = keys[best];
+      text.write(glyph);
+      final peak = math.min(1.0, (t + .5) * paddingRatio / steps);
+      for (final _ in glyph.runes) {
+        score += bestValue;
+        if (lastPeak != null) {
+          edges.add(box.left + box.width * (lastPeak + peak) / 2);
+        }
+        lastPeak = peak;
+        glyphCount++;
+      }
+    }
+    prior = best;
+  }
+  if (glyphCount == 0) return null;
+  final confidence = score / glyphCount;
+  if (confidence < .45) return null;
+  final original = text.toString();
+  if (original.trim().isEmpty) return null;
+  edges.add(box.right);
+  return OcrLine(
+    original: original,
+    rect: box,
+    edges: edges,
+    confidence: confidence,
   );
 }

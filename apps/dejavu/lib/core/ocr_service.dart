@@ -1,9 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:ai_core/ai_core.dart';
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +9,7 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'deferred_work.dart';
 import 'forum_image_store.dart';
 import 'ocr/archive.dart';
 import 'ocr/diagnostics.dart';
@@ -116,6 +115,8 @@ class OcrService extends ChangeNotifier {
   final bool _ownsWorker;
   final OcrEngineConfig engineConfig;
   final OcrDiagnosticsLog diagnostics = OcrDiagnosticsLog();
+  ImageDigestWorker? _digests;
+  IdleTask? _prewarmTask;
   late final Future<void> initialized;
   final _installed = <OcrModel>{};
   final _slots = <String, _Slot>{};
@@ -218,7 +219,39 @@ class OcrService extends ChangeNotifier {
     } finally {
       _ready = true;
       _notify();
+      _schedulePrewarm();
     }
+  }
+
+  Future<String> _digest(Uint8List bytes) =>
+      (_digests ??= ImageDigestWorker()).digest(bytes);
+
+  void _cancelPrewarm() {
+    _prewarmTask?.cancel();
+    _prewarmTask = null;
+  }
+
+  void _schedulePrewarm() {
+    if (!_ownsWorker ||
+        _disposed ||
+        _prewarmTask?.isPending == true ||
+        !_enabled) {
+      return;
+    }
+    final model = _selected;
+    final store = _models;
+    if (model == null || store == null || !_installed.contains(model)) return;
+    _prewarmTask = runWhenIdle(() {
+      _prewarmTask = null;
+      if (_disposed || !_enabled || _selected != model) return;
+      unawaited(
+        warmUpOcr(
+          store.directory(model),
+          model,
+          config: engineConfig,
+        ).catchError((Object _) {}),
+      );
+    }, debugLabel: 'ocr prewarm');
   }
 
   void _cancelReader() {
@@ -240,6 +273,7 @@ class OcrService extends ChangeNotifier {
   }
 
   void _reset() {
+    _cancelPrewarm();
     _generation.cancel();
     _generation = LlmCancelToken();
     for (final slot in _slots.values) {
@@ -291,6 +325,7 @@ class OcrService extends ChangeNotifier {
         _selected = model;
         _enabled = true;
       });
+      _schedulePrewarm();
     } catch (_) {
       if (!token.isCancelled) _error = '下载或校验失败，请检查网络和可用空间后重试';
     } finally {
@@ -306,6 +341,7 @@ class OcrService extends ChangeNotifier {
     await initialized;
     cancelDownload();
     _enabled = false;
+    _cancelPrewarm();
     _cancelReader();
     _reset();
     _error = null;
@@ -487,6 +523,7 @@ class OcrService extends ChangeNotifier {
     const model = OcrModel.tiny;
     return _readerTail = _readerTail.then(
       (_) => _queue(() async {
+        final clock = Stopwatch()..start();
         try {
           if (!current() || !wanted()) return;
           final bytes = await _read(image);
@@ -522,7 +559,6 @@ class OcrService extends ChangeNotifier {
           }
 
           report(0);
-          final clock = Stopwatch()..start();
           OcrDocument? doc;
           try {
             doc = await _runner(
@@ -590,6 +626,7 @@ class OcrService extends ChangeNotifier {
     slot.source = source;
     if (!reuse) slot.value = const OcrState(progress: 0);
     final work = _queue(() async {
+      final clock = Stopwatch()..start();
       bool current() => !token.isCancelled && slot.source == source;
       if (!current()) return null;
       try {
@@ -631,7 +668,6 @@ class OcrService extends ChangeNotifier {
         }
         if (reuse) slot.value = const OcrState(progress: 0);
         slot.fingerprint = fingerprint;
-        final clock = Stopwatch()..start();
         OcrDocument? doc;
         try {
           doc = await _runner(
@@ -766,6 +802,8 @@ class OcrService extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _cancelPrewarm();
+    unawaited(_digests?.close() ?? Future<void>.value());
     _readerToken.cancel();
     _generation.cancel();
     cancelDownload();
@@ -778,6 +816,3 @@ class OcrService extends ChangeNotifier {
     super.dispose();
   }
 }
-
-Future<String> _digest(Uint8List bytes) =>
-    Isolate.run(() => sha256.convert(bytes).toString());

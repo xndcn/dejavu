@@ -31,11 +31,19 @@ class OcrRunReport {
   String get provider => timing.provider;
   bool get failed => error != null;
 
+  /// Wall-clock time spent outside the worker's measured stages, such as
+  /// reading the image, hashing it, waiting in the queue and archive lookups.
+  double get unattributedMs {
+    final value = wallMs - timing.totalMs;
+    return value < 0 ? 0 : value;
+  }
+
   Map<String, Object?> toJson() => <String, Object?>{
     'time': timestamp.toUtc().toIso8601String(),
     'source': source,
     'model': model,
     'wallMs': wallMs,
+    'unattributedMs': unattributedMs,
     'cached': cached,
     'error': ?error,
     'timing': timing.toJson(),

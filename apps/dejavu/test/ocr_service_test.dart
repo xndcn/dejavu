@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui';
 
 import 'package:ai_core/ai_core.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dejavu/core/ai_image_loader_bridge.dart';
 import 'package:dejavu/core/forum_image_store.dart';
 import 'package:dejavu/core/ocr/archive.dart';
@@ -686,6 +687,153 @@ void main() {
     },
   );
   test(
+    'fused OCR preprocessing matches the resize path and clears padding',
+    () {
+      final source = im.Image(width: 7, height: 5);
+      for (var y = 0; y < source.height; y++) {
+        for (var x = 0; x < source.width; x++) {
+          source.setPixelRgb(
+            x,
+            y,
+            (x * 37 + y * 11) % 256,
+            (x * 17 + y * 43) % 256,
+            (x * 7 + y * 71) % 256,
+          );
+        }
+      }
+      final pixels = OcrImage.fromImage(source);
+      Float32List expected(
+        im.Image resized, {
+        required int width,
+        required int height,
+        required int padded,
+        required bool detector,
+      }) {
+        final rgb = resized.getBytes(order: im.ChannelOrder.rgb);
+        final n = padded * height;
+        final out = Float32List(3 * n);
+        final bLut = Float32List(256);
+        final gLut = Float32List(256);
+        final rLut = Float32List(256);
+        for (var i = 0; i < 256; i++) {
+          if (detector) {
+            bLut[i] = (i / 255 - .485) / .229;
+            gLut[i] = (i / 255 - .456) / .224;
+            rLut[i] = (i / 255 - .406) / .225;
+          } else {
+            bLut[i] = i / 127.5 - 1;
+            gLut[i] = i / 127.5 - 1;
+            rLut[i] = i / 127.5 - 1;
+          }
+        }
+        var k = 0;
+        for (var y = 0; y < height; y++) {
+          for (var x = 0; x < width; x++) {
+            final r = rgb[k++], g = rgb[k++], b = rgb[k++];
+            final i = y * padded + x;
+            out[i] = bLut[b];
+            out[i + n] = gLut[g];
+            out[i + 2 * n] = rLut[r];
+          }
+        }
+        return out;
+      }
+
+      const width = 5, height = 3, padded = 8;
+      final crop = im.copyCrop(source, x: 1, y: 1, width: 6, height: 4);
+      final resized = im.copyResize(
+        crop,
+        width: width,
+        height: height,
+        interpolation: im.Interpolation.linear,
+      );
+      final reused = Float32List(3 * padded * height)
+        ..fillRange(0, 3 * padded * height, 1);
+      final actual = prepareOcrInput(
+        pixels,
+        width,
+        height,
+        padded: padded,
+        srcX: 1,
+        srcY: 1,
+        srcWidth: 6,
+        srcHeight: 4,
+        target: reused,
+      );
+      expect(
+        actual,
+        expected(
+          resized,
+          width: width,
+          height: height,
+          padded: padded,
+          detector: false,
+        ),
+      );
+      for (var y = 0; y < height; y++) {
+        for (var x = width; x < padded; x++) {
+          final i = y * padded + x;
+          expect(actual[i], 0);
+          expect(actual[i + padded * height], 0);
+          expect(actual[i + 2 * padded * height], 0);
+        }
+      }
+
+      final det = im.copyResize(
+        source,
+        width: 4,
+        height: 3,
+        interpolation: im.Interpolation.linear,
+      );
+      expect(
+        prepareOcrInput(pixels, 4, 3, detector: true),
+        expected(det, width: 4, height: 3, padded: 4, detector: true),
+      );
+    },
+  );
+
+  test('OcrImage converts non-uint8 images to packed RGB', () {
+    final image = im.Image(
+      width: 2,
+      height: 2,
+      format: im.Format.uint16,
+      numChannels: 3,
+    );
+    image.setPixelRgb(0, 0, 65535, 0, 32768);
+    final pixels = OcrImage.fromImage(image);
+    expect(pixels.width, 2);
+    expect(pixels.height, 2);
+    expect(pixels.rgb, hasLength(12));
+  });
+
+  test('detectRegions reuses workspace without leaking marked pixels', () {
+    final mask = Float32List(100 * 40);
+    for (var y = 8; y < 19; y++) {
+      mask.fillRange(y * 100 + 10, y * 100 + 80, .9);
+    }
+    final marked = Uint8List(mask.length);
+    final queue = Int32List(mask.length);
+    final first = detectRegions(
+      mask,
+      100,
+      40,
+      .4,
+      marked: marked,
+      queue: queue,
+    );
+    final second = detectRegions(
+      mask,
+      100,
+      40,
+      .4,
+      marked: marked,
+      queue: queue,
+    );
+    expect(second, first);
+    expect(first, hasLength(1));
+  });
+
+  test(
     'diagnostics record stage timings, archive hits and debug diagnoses',
     () async {
       var runs = 0;
@@ -752,6 +900,116 @@ void main() {
       );
     },
   );
+
+  test('CTC peak decoder matches full argmax scan', () {
+    const vocab = 120, steps = 80;
+    final keys = ['', ...List<String>.generate(vocab - 2, (i) => '字$i'), ' '];
+    final probs = Float32List(steps * vocab);
+    final indices = Int64List(steps);
+    final values = Float32List(steps);
+    for (var t = 0; t < steps; t++) {
+      probs[t * vocab] = .01;
+      final peak = 2 + (t * 7) % (vocab - 3);
+      probs[t * vocab + peak] = .95;
+      indices[t] = peak;
+      values[t] = .95;
+    }
+    const rect = Rect.fromLTRB(10, 10, 210, 50);
+    final full = decodeLine(probs, keys, rect, 1.25)!;
+    final peaks = decodeLineFromPeaks(indices, values, keys, rect, 1.25)!;
+    expect(peaks.original, full.original);
+    expect(peaks.edges, full.edges);
+    expect(peaks.confidence, closeTo(full.confidence, 1e-6));
+    expect(
+      () => decodeLineFromPeaks(
+        Int64List.fromList([vocab]),
+        Float32List.fromList([.9]),
+        keys,
+        rect,
+        1,
+      ),
+      throwsFormatException,
+    );
+  });
+
+  test('OcrImage composites straight RGBA over white', () {
+    final pixels = OcrImage.fromRgba(
+      Uint8List.fromList([
+        10,
+        20,
+        30,
+        255,
+        10,
+        20,
+        30,
+        128,
+        10,
+        20,
+        30,
+        0,
+        200,
+        100,
+        50,
+        255,
+      ]),
+      2,
+      2,
+    );
+    expect(pixels.rgb, [
+      10,
+      20,
+      30,
+      132,
+      137,
+      142,
+      255,
+      255,
+      255,
+      200,
+      100,
+      50,
+    ]);
+  });
+
+  test('platform decode matches the pure Dart decoder', () async {
+    final source = im.Image(width: 64, height: 40);
+    for (var y = 0; y < 40; y++) {
+      for (var x = 0; x < 64; x++) {
+        source.setPixelRgb(x, y, x * 3, y * 5, 200);
+      }
+    }
+    final bytes = Uint8List.fromList(im.encodePng(source));
+    final platform = await decodePlatformPixels(bytes);
+    expect(platform, isNotNull);
+    expect((platform!.width, platform.height), (64, 40));
+    final rgb = OcrImage.fromRgba(platform.rgba, 64, 40);
+    final legacy = OcrImage.fromImage(decodePixels(bytes, false));
+    expect(rgb.rgb, legacy.rgb);
+    expect(await decodePlatformPixels(Uint8List.fromList([1, 2, 3])), isNull);
+  });
+
+  test('persistent digest worker matches sha256 across calls', () async {
+    final worker = ImageDigestWorker();
+    addTearDown(worker.close);
+    final bytes = Uint8List.fromList(List.generate(1024, (i) => i % 251));
+    final expected = sha256.convert(bytes).toString();
+    expect(await worker.digest(bytes), expected);
+    expect(await worker.digest(bytes), expected);
+    await worker.close();
+    expect(() => worker.digest(bytes), throwsStateError);
+  });
+
+  test('unattributed time is derived from wall and engine totals', () {
+    final report = OcrRunReport(
+      timestamp: DateTime.utc(2026, 1, 1),
+      source: 'debug',
+      model: 'tiny',
+      wallMs: 30,
+      timing: const OcrRunTiming(totalMs: 18.5),
+    );
+    expect(report.unattributedMs, 11.5);
+    expect(report.toJson()['unattributedMs'], 11.5);
+  });
 
   test('diagnostics log bounds reports and exports scrubbed JSON', () {
     final log = OcrDiagnosticsLog();
