@@ -9,8 +9,12 @@ import 'package:http2/transport.dart' as h2;
 
 import 'http_evidence.dart';
 import 'http_timing.dart';
+import 'request_timeouts.dart';
 import 'timed_connection.dart';
+import 'transfer_watchdog.dart';
 import 'transport_routes.dart';
+
+part 'h2_exchange.dart';
 
 typedef H2Dial =
     ConnectionTask<Socket> Function(Uri uri, ConnectionTiming timing);
@@ -99,6 +103,12 @@ final class MultiplexPool {
     }
     final uri = options.uri;
     final key = uri.origin;
+    final policy = RequestTimeouts.fromExtra(options.extra);
+    final existingDeadline = RequestDeadline.fromExtra(options.extra);
+    final deadline = existingDeadline ?? RequestDeadline(policy.overall);
+    if (existingDeadline == null) {
+      options.extra[RequestDeadline.extraKey] = deadline;
+    }
     if (_legacy[key]?.isAfter(DateTime.now()) == true) {
       timing?.nextFallback = 'recentHttp1';
       return null;
@@ -132,16 +142,42 @@ final class MultiplexPool {
     );
     try {
       final ready = slot.pending ??= slot.open(options);
+      Completer<void>? expiry;
+      Timer? expiryTimer;
+      if (joining) {
+        expiry = Completer<void>();
+        final remaining = deadline.remainingMs;
+        if (remaining <= 0) {
+          expiry.complete();
+        } else {
+          expiryTimer = Timer(Duration(milliseconds: remaining), () {
+            if (!expiry!.isCompleted) expiry.complete();
+          });
+        }
+      }
       try {
-        await Future.any<void>([ready, abort.future]);
+        await Future.any<void>([
+          ready,
+          abort.future,
+          if (expiry != null) expiry.future,
+        ]);
       } catch (_) {
         if (joining) hop.sharedFailure(slot.hop);
         rethrow;
+      } finally {
+        expiryTimer?.cancel();
       }
       if (cancelledNow || options.cancelToken?.isCancelled == true) {
         throw DioException.requestCancelled(
           requestOptions: options,
           reason: 'Cancelled',
+        );
+      }
+      if (deadline.expired) {
+        throw DioException.receiveTimeout(
+          requestOptions: options,
+          timeout: policy.overall,
+          error: const HttpTimeout(HttpTimeoutKind.overall),
         );
       }
       if (existing != null) {
@@ -183,7 +219,22 @@ final class MultiplexPool {
           error.type == DioExceptionType.connectionTimeout) {
         throw DioException.connectionTimeout(
           requestOptions: options,
-          timeout: options.connectTimeout ?? const Duration(seconds: 10),
+          timeout:
+              error.requestOptions.connectTimeout ??
+              options.connectTimeout ??
+              const Duration(seconds: 10),
+          error: error.error,
+        );
+      }
+      if (error is DioException &&
+          error.type == DioExceptionType.receiveTimeout &&
+          error.error is HttpTimeout) {
+        throw DioException.receiveTimeout(
+          requestOptions: options,
+          timeout:
+              error.requestOptions.receiveTimeout ??
+              const Duration(seconds: 20),
+          error: error.error,
         );
       }
       if (error is DioException) rethrow;
@@ -304,7 +355,15 @@ final class _Session {
   // a third connection, and never probe with cookies or any HTTP payload.
   void _watch() {
     if (retired || streams.isEmpty || _spare != null || warmed) return;
-    final delay = pool.standbyDelay.inMilliseconds;
+    final idle = pool.routes.idleTimeoutMs(
+      origin,
+      hop.peerId,
+      fallbackMs: 6000,
+    );
+    final delay = math.min(
+      pool.standbyDelay.inMilliseconds,
+      math.max(500, idle ~/ 2),
+    );
     final remaining = delay - (now - lastProgress);
     if (remaining > 0) {
       _check = Timer(Duration(milliseconds: remaining), _watch);
@@ -313,11 +372,32 @@ final class _Session {
     if (generation != pool.routes.generation || pool._closed) return;
     if (streams.any((s) => s.paused) ||
         (streams.length == 1 && _finishedSibling(streams.single))) {
-      _check = Timer(pool.standbyDelay, _watch);
+      _check = Timer(Duration(milliseconds: delay), _watch);
       return;
     }
-    final spare = _spare = _Session(pool, origin, HttpTiming().beginOpen())
-      ..warmed = true;
+    int? remainingBytes;
+    for (final s in streams) {
+      final total = s.expected;
+      if (total == null) {
+        remainingBytes = null;
+        break;
+      }
+      remainingBytes = (remainingBytes ?? 0) + math.max(0, total - s.bytes);
+    }
+    if (!pool.routes.switchBenefit(
+      origin,
+      hop.peerId,
+      remainingBytes: remainingBytes,
+      connectionWide: streams.length > 1,
+    )) {
+      _check = Timer(Duration(milliseconds: delay), _watch);
+      return;
+    }
+    final spare = _spare = _Session(
+      pool,
+      origin,
+      HttpTiming().beginOpen()..avoidPeer = hop.peerId,
+    )..warmed = true;
     for (final s in streams) {
       s.trace['health'] = 'suspect';
       s.trace['standbyConnectionId'] = spare.id;
@@ -343,6 +423,7 @@ final class _Session {
 
   void _retire(String reason) {
     retiredFor = reason;
+    if (reason != 'connectionClosed') pool.routes.recordSwitch(origin);
     final spare = _spare;
     if (spare != null &&
         !spare.retired &&
@@ -383,7 +464,13 @@ final class _Session {
         !connectionClosed &&
         (s.lengthMismatch || s.resetCode != null || recentSibling || s.paused);
     final peer = hop.peerId;
-    final unhealthy = failed || s._stalls >= 2000;
+    final overallTimeout = s.timeoutKind == HttpTimeoutKind.overall;
+    final stallTimeout =
+        s.timeoutKind == HttpTimeoutKind.firstChunk ||
+        s.timeoutKind == HttpTimeoutKind.bodyStall ||
+        s.timeoutKind == HttpTimeoutKind.lowSpeed;
+    final unhealthy =
+        !overallTimeout && (failed || s._stalls >= 2000 || stallTimeout);
     final badStatus = s.status != null && (s.status! < 200 || s.status! >= 300);
     final eligible = !cancelled && !retired && !badStatus;
     final scoped = isolated && unhealthy;
@@ -393,14 +480,16 @@ final class _Session {
           !failed &&
           s.bytes > 0 &&
           (s.expected == null || s.expected == s.bytes);
-      if (peer != null && (failed || complete)) {
+      if (peer != null &&
+          (complete || (failed && !overallTimeout) || stallTimeout)) {
         pool.routes.report(
           origin,
           peer,
           generation,
-          failed: failed,
-          reason: RouteFailure.transport,
-          stallsMs: s._stalls,
+          failed: failed && !overallTimeout && !stallTimeout,
+          reason: stallTimeout ? RouteFailure.stalled : RouteFailure.transport,
+          stallsMs: math.max(s._stalls, stallTimeout ? s.idleBudgetMs : 0),
+          stallTimeout: stallTimeout,
           firstByteMs: s.firstHeaderMs,
           transferMs: transfer,
           bytes: s.bytes,
@@ -412,6 +501,8 @@ final class _Session {
         _retire(
           connectionClosed
               ? 'connectionClosed'
+              : stallTimeout
+              ? 'sustainedStalls'
               : failed
               ? 'transportFailure'
               : 'sustainedStalls',
@@ -427,6 +518,10 @@ final class _Session {
       if (s.endStream || !s.completed) 'endStreamReceived': s.endStream,
       'streamCompleted': s.completed,
       if (s.lengthMismatch) 'lengthMismatch': true,
+      if (s.stallTimedOut) 'stallTimedOut': true,
+      if (s.timeoutKind != null) 'timeoutKind': s.timeoutKind!.name,
+      if (s.idleBudgetMs > 0) 'stallTimeoutMs': s.idleBudgetMs,
+      if (s.headerBudgetMs > 0) 'headerTimeoutMs': s.headerBudgetMs,
       'resetCode': ?s.resetCode,
       'lastConnectionProgressMsAgo': at - lastProgress,
       'siblingStreams': {
@@ -456,7 +551,25 @@ final class _Session {
   }
 
   Future<void> open(RequestOptions options) async {
-    final timeout = options.connectTimeout ?? const Duration(seconds: 10);
+    final requested = options.connectTimeout ?? const Duration(seconds: 10);
+    final policy = RequestTimeouts.fromExtra(options.extra);
+    final deadline = RequestDeadline.fromExtra(options.extra);
+    if (deadline != null && deadline.expired) {
+      throw DioException.receiveTimeout(
+        requestOptions: options,
+        timeout: policy.overall,
+        error: const HttpTimeout(HttpTimeoutKind.overall),
+      );
+    }
+    var budget = pool.routes.connectTimeoutForOrigin(
+      origin,
+      fallbackMs: requested.inMilliseconds,
+    );
+    if (deadline != null) {
+      budget = math.min(budget, math.max(1, deadline.remainingMs));
+    }
+    hop.connectBudgetMs = budget;
+    final timeout = Duration(milliseconds: budget);
     final race = task =
         pool.dial?.call(options.uri, hop) ??
         MultiplexPool._connect(options.uri, hop, pool.routes);
@@ -464,19 +577,30 @@ final class _Session {
       final socket = await race.socket.timeout(
         timeout,
         onTimeout: () {
-          for (final peer in hop.pendingPeers.toSet()) {
-            pool.routes.report(
-              origin,
-              peer,
-              generation,
-              failed: true,
-              reason: RouteFailure.connectTimeout,
-            );
+          final overall = deadline != null && deadline.expired;
+          if (!overall) {
+            for (final peer in hop.pendingPeers.toSet()) {
+              pool.routes.report(
+                origin,
+                peer,
+                generation,
+                failed: true,
+                reason: RouteFailure.connectTimeout,
+              );
+            }
           }
           race.cancel();
+          if (overall) {
+            throw DioException.receiveTimeout(
+              requestOptions: options,
+              timeout: policy.overall,
+              error: const HttpTimeout(HttpTimeoutKind.overall),
+            );
+          }
           throw DioException.connectionTimeout(
             requestOptions: options,
             timeout: timeout,
+            error: const HttpTimeout(HttpTimeoutKind.connect),
           );
         },
       );
@@ -542,203 +666,5 @@ final class _Session {
         unawaited(h.terminate().then<void>((_) {}, onError: (Object _) {}));
       }
     }
-  }
-}
-
-/// The Dio receive timer covers DATA. Before headers arrive, guard this
-/// stream separately; cancellation sends RST_STREAM, never a connection reset.
-final class _Exchange {
-  _Exchange(
-    this.stream,
-    this.options,
-    this.release,
-    this.session,
-    ConnectionTiming hop,
-  ) : trace = hop.http2!,
-      started = session.now,
-      completedAtStart = session.completed {
-    progressAt = started;
-    session.begin(this);
-  }
-  final _Session session;
-  final Map<String, Object?> trace;
-  final int started, completedAtStart;
-  late int progressAt;
-  int peak = 1, messages = 0, bytes = 0;
-  int? status, expected, firstHeaderMs, resetCode;
-  String? pop;
-  bool endStream = false, completed = false, lengthMismatch = false;
-  bool get paused => _sub.isPaused;
-  final h2.ClientTransportStream stream;
-  final RequestOptions options;
-  final void Function() release;
-
-  // Observe transport gaps even when debug recording is disabled.
-  final _clock = Stopwatch();
-  int _last = 0, _stalls = 0;
-  final _headers = Completer<ResponseBody>();
-  final _data = StreamController<Uint8List>();
-  late final StreamSubscription<h2.StreamMessage> _sub;
-  Timer? _timer;
-  bool _done = false;
-
-  Future<ResponseBody> start() {
-    stream.onTerminated = (code) {
-      resetCode = code;
-    };
-    _sub = stream.incomingMessages.listen(
-      _message,
-      onError: (Object e) => _error(e),
-      onDone: () {
-        if (!_headers.isCompleted) {
-          _error(const HttpException('Missing response headers'));
-          return;
-        }
-        if (expected != null && bytes != expected) {
-          _invalidLength();
-          return;
-        }
-        completed = true;
-        _finish();
-      },
-    );
-    _data
-      ..onPause = _sub.pause
-      ..onResume = _sub.resume
-      ..onCancel = cancel;
-    final timeout = options.receiveTimeout;
-    if (timeout != null && timeout > Duration.zero) {
-      _timer = Timer(
-        timeout,
-        () => _error(
-          DioException.receiveTimeout(
-            requestOptions: options,
-            timeout: timeout,
-          ),
-        ),
-      );
-    }
-    return _headers.future;
-  }
-
-  void _message(h2.StreamMessage message) {
-    if (_done) return;
-    progressAt = session.lastProgress = session.now;
-    endStream = endStream || message.endStream;
-    if (message is h2.HeadersStreamMessage) {
-      if (_headers.isCompleted) return;
-      final fields = <String, List<String>>{};
-      int? status;
-      for (final header in message.headers) {
-        final name = latin1.decode(header.name);
-        final value = latin1.decode(header.value);
-        if (name == ':status') {
-          status = int.tryParse(value);
-        } else if (!name.startsWith(':')) {
-          (fields[name] ??= []).add(value);
-        }
-      }
-      if (status == null) {
-        _error(const HttpException('Missing status'));
-        return;
-      }
-      if (status < 200) return;
-      _timer?.cancel();
-      this.status = status;
-      firstHeaderMs = session.now - started;
-      pop = CloudflareEvidence.parse(fields)?.pop;
-      final lengths = fields['content-length'];
-      if (status == 204 || status == 304) {
-        // On a 304 this header describes the original representation.
-        expected = 0;
-      } else if (lengths != null) {
-        final raw = lengths.singleOrNull?.trim();
-        if (raw == null ||
-            !RegExp(r'^[0-9]+$').hasMatch(raw) ||
-            (expected = int.tryParse(raw)) == null) {
-          _invalidLength();
-          return;
-        }
-      }
-      _clock.start();
-      _headers.complete(
-        ResponseBody(
-          _data.stream,
-          status,
-          headers: fields,
-          onClose: () {
-            if (options.cancelToken?.isCancelled == true) {
-              cancel();
-            } else if (!_done) {
-              _finish(reset: true, failed: true);
-            }
-          },
-        )..extra[HttpClientAdapter.extraKeyHttpVersion] = '2',
-      );
-    } else if (message is h2.DataStreamMessage) {
-      if (!_headers.isCompleted) {
-        _error(const HttpException('DATA before headers'));
-        return;
-      }
-      messages++;
-      bytes += message.bytes.length;
-      if (expected != null && bytes > expected!) {
-        _invalidLength();
-        return;
-      }
-      final now = _clock.elapsedMilliseconds;
-      final gap = now - _last;
-      if (gap >= TransferStalls.thresholdMs) _stalls += gap;
-      _last = now;
-      _data.add(Uint8List.fromList(message.bytes));
-    }
-  }
-
-  void _invalidLength() {
-    lengthMismatch = true;
-    _error(const HttpException('Invalid HTTP/2 response length'));
-  }
-
-  void _error(Object error) {
-    if (_done) return;
-
-    final e = error is DioException
-        ? error
-        : DioException.connectionError(
-            requestOptions: options,
-            reason: 'HTTP/2 stream closed',
-          );
-    if (!_headers.isCompleted) {
-      _headers.completeError(e);
-    } else {
-      _data.addError(e);
-    }
-    _finish(reset: true, failed: true);
-  }
-
-  void cancel() {
-    if (_done) return;
-    if (!_headers.isCompleted) {
-      _headers.completeError(
-        DioException.requestCancelled(
-          requestOptions: options,
-          reason: 'Cancelled',
-        ),
-      );
-    }
-    _finish(reset: true);
-  }
-
-  void _finish({bool reset = false, bool failed = false}) {
-    if (_done) return;
-    _done = true;
-    session.end(this, failed: failed, cancelled: reset && !failed);
-    _timer?.cancel();
-    if (reset) {
-      unawaited(_sub.cancel());
-      stream.terminate();
-    }
-    unawaited(_data.close());
-    release();
   }
 }

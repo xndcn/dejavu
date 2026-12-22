@@ -150,6 +150,7 @@ final class ImageAttempt {
     'receiveTimeoutMs': ?receiveTimeout?.inMilliseconds,
     'result': timing.running ? 'pending' : _errorType ?? 'success',
     'phase': phase,
+    'timeoutKind': ?timing.timeoutKind?.name,
     'status': ?status,
     'elapsedMs': elapsedMs,
     'headersMs': _bodyStart ?? elapsedMs,

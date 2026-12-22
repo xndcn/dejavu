@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 
 import 'http_evidence.dart';
+import 'request_timeouts.dart';
 
 enum HttpNetwork { offline, wifi, ethernet, mobile, vpn, other, unknown }
 
@@ -13,10 +14,44 @@ final class HttpTiming {
     : _clock = clock ?? (Stopwatch()..start());
 
   final HttpNetwork network;
-  void Function(int stallsMs, bool failed)? onTransfer;
+  void Function(int stallsMs, bool failed, bool stallTimeout)? onTransfer;
+  bool stallTimeout = false;
+  HttpTimeoutKind? _timeoutKind;
+  HttpTimeoutKind? get timeoutKind => _timeoutKind;
+  void markTimeout(HttpTimeoutKind kind) {
+    _timeoutKind = kind;
+    stallTimeout =
+        kind == HttpTimeoutKind.firstChunk ||
+        kind == HttpTimeoutKind.bodyStall ||
+        kind == HttpTimeoutKind.lowSpeed;
+  }
+
+  static HttpTimeoutKind? _kindOf(Object? error) {
+    if (error is! DioException) return null;
+    final cause = error.error;
+    if (cause is HttpTimeout) return cause.kind;
+    if (error.type == DioExceptionType.connectionTimeout) {
+      return HttpTimeoutKind.connect;
+    }
+    return null;
+  }
+
   final Stopwatch _clock;
   final _stalls = TransferStalls();
   ResponseEvidence? _responseEvidence;
+  int? _responseStatus;
+  Map<String, String> _responseHeaders = const {};
+  int? get responseStatus => _responseStatus;
+  Map<String, String> get responseHeaders => _responseHeaders;
+  // Keep the status and headers reachable when the body fails mid-stream and
+  // Dio throws without a Response object.
+  void recordStatus(int status, Map<String, List<String>> headers) {
+    _responseStatus = status;
+    _responseHeaders = {
+      for (final entry in headers.entries) entry.key: entry.value.join(', '),
+    };
+  }
+
   // An injected adapter may skip the IO adapter's response-header hook.
   void recordResponseIfMissing(Response<Object?> response) {
     if (_responseEvidence != null) return;
@@ -153,6 +188,8 @@ final class HttpTiming {
     }
     final feedback = onTransfer;
     onTransfer = null;
+    final kind = _kindOf(error);
+    if (kind != null) markTimeout(kind);
     if (feedback != null &&
         (error == null ||
             error is HttpException ||
@@ -160,7 +197,7 @@ final class HttpTiming {
             (error is DioException &&
                 (error.type == DioExceptionType.receiveTimeout ||
                     error.type == DioExceptionType.connectionError)))) {
-      feedback(_stalls.totalMs, error != null);
+      feedback(_stalls.totalMs, error != null && !stallTimeout, stallTimeout);
     }
     _endNetwork = network;
     if (error != null) {
@@ -209,6 +246,7 @@ final class HttpTiming {
     'connectTimeoutMs': ?_connectTimeout,
     'receiveTimeoutMs': ?_receiveTimeout,
     'sendTimeoutMs': ?_sendTimeout,
+    'timeoutKind': ?_timeoutKind?.name,
     'elapsedMs': elapsedMs,
     'result': _clock.isRunning ? 'pending' : _error ?? 'success',
     'phase': phase,
@@ -247,6 +285,11 @@ final class ConnectionTiming {
   Iterable<String> get pendingPeers =>
       _dials.where((d) => d._end == null).map((d) => d.peerId);
   int? poolIdleTimeoutMs;
+  // The effective handshake budget after adaptive routing and deadline caps,
+  // distinct from the caller's configured connect timeout.
+  int? connectBudgetMs;
+  // Speculative standbys prefer a different peer when one is available.
+  String? avoidPeer;
   String? negotiated, fallbackReason;
   Map<String, Object?>? routeSelection;
   Map<String, Object?>? http2;
@@ -413,6 +456,7 @@ final class ConnectionTiming {
     _reused = false;
     _joinedPhase = source.phase;
     routeSelection = source.routeSelection;
+    connectBudgetMs = source.connectBudgetMs;
   }
 
   void shared(ConnectionTiming source, {required bool joining}) {
@@ -422,6 +466,7 @@ final class ConnectionTiming {
     routeSelection = joining
         ? source.routeSelection
         : {'reason': 'connectionReuse', 'selectedPeerId': ?source.peerId};
+    if (joining) connectBudgetMs = source.connectBudgetMs;
     _family = source._winner?._family ?? source._family;
     _peerId = source.peerId;
     _reused = !joining;
@@ -472,6 +517,7 @@ final class ConnectionTiming {
     'connectionReused': ?_reused,
     if (_joined) 'joinedHandshake': true,
     'poolIdleTimeoutMs': ?poolIdleTimeoutMs,
+    'connectBudgetMs': ?connectBudgetMs,
     'ipFamily': ?_family,
     'peerId': ?_peerId,
     if (_dials.isNotEmpty) 'tcpDials': [for (final d in _dials) d.toJson()],

@@ -116,4 +116,98 @@ void main() {
     }
     expect(sample().remainingMs, 0);
   });
+  test(
+    'adaptive idle and handshake budgets stay bounded by caller timeouts',
+    () {
+      expect(routes.idleTimeoutMs(origin, null, fallbackMs: 6000), 2000);
+      routes.report(
+        origin,
+        peer,
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: 698,
+        transferMs: 800,
+      );
+      expect(routes.idleTimeoutMs(origin, peer, fallbackMs: 6000), 2094);
+      expect(routes.idleTimeoutMs(origin, peer, fallbackMs: 1500), 1500);
+      expect(routes.idleTimeoutMs(origin, peer, fallbackMs: 0), 0);
+      expect(
+        routes.idleTimeoutMs(origin, peer, fallbackMs: 20000, floorMs: 8000),
+        8000,
+      );
+      expect(
+        routes.idleTimeoutMs(origin, peer, fallbackMs: 6000, floorMs: 8000),
+        6000,
+      );
+      expect(routes.connectTimeoutMs(origin, fallbackMs: 10000), 5000);
+      routes.report(origin, 'fast', 0, tcpMs: 100, tlsMs: 300);
+      expect(
+        routes.connectTimeoutMs(origin, peer: 'fast', fallbackMs: 10000),
+        3000,
+      );
+      expect(routes.connectTimeoutForOrigin(origin, fallbackMs: 10000), 3000);
+      expect(routes.connectTimeoutMs(origin, peer: 'fast', fallbackMs: 45), 45);
+      expect(routes.connectTimeoutForOrigin(origin, fallbackMs: 45), 45);
+    },
+  );
+  test('response-header budget adapts to history and respects the caller', () {
+    expect(routes.headerTimeoutMs(origin, null, fallbackMs: 6000), 6000);
+    expect(routes.headerTimeoutMs(origin, null, fallbackMs: 20000), 8000);
+    routes.report(
+      origin,
+      peer,
+      0,
+      complete: true,
+      stallsMs: 0,
+      firstByteMs: 698,
+      transferMs: 800,
+    );
+    expect(routes.headerTimeoutMs(origin, peer, fallbackMs: 20000), 4490);
+    expect(routes.headerTimeoutMs(origin, peer, fallbackMs: 1000), 1000);
+    expect(routes.headerTimeoutMs(origin, peer, fallbackMs: 0), 0);
+  });
+  test('switch benefit prefers clear wins, respects cooldown and recovery', () {
+    expect(routes.switchBenefit(origin, peer), isFalse);
+    expect(routes.switchBenefit(origin, peer, connectionWide: true), isTrue);
+    void sample(String id, {required int bodyMs, required int firstByteMs}) {
+      routes.report(
+        origin,
+        id,
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: firstByteMs,
+        transferMs: firstByteMs + bodyMs,
+        bytes: 100000,
+      );
+    }
+
+    sample(peer, bodyMs: 900, firstByteMs: 100);
+    sample('better', bodyMs: 200, firstByteMs: 100);
+    expect(routes.bestAlternative(origin, peer), isNotNull);
+    expect(routes.switchBenefit(origin, peer, remainingBytes: 100000), isTrue);
+    expect(
+      routes.switchBenefit(origin, 'better', remainingBytes: 100000),
+      isFalse,
+    );
+    routes.recordSwitch(origin);
+    expect(routes.switchBenefit(origin, peer, remainingBytes: 100000), isFalse);
+    routes.report(origin, peer, 0, failed: true);
+    expect(routes.switchBenefit(origin, peer, remainingBytes: 100000), isTrue);
+  });
+  test('stall timeout defers a route without counting a failure', () {
+    routes.report(
+      origin,
+      peer,
+      0,
+      stallTimeout: true,
+      stallsMs: 2000,
+      complete: false,
+    );
+    expect(sample().failures, 0);
+    expect(sample().samples, 0);
+    expect(sample().reason, RouteFailure.stalled);
+    expect(sample().remainingMs, inInclusiveRange(44000, 45000));
+  });
 }

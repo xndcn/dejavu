@@ -182,6 +182,39 @@ void main() {
     },
   );
 
+  test('image requests carry RFC 9218 priority by task urgency', () async {
+    final fixture = await ImageStoreFixture.create(indexStore: media);
+    addTearDown(fixture.dispose);
+    final bytes = await photoBytes(8, 8);
+    const urgentUrl = 'https://cdn.test/urgent.png';
+    const visibleUrl = 'https://cdn.test/visible.png';
+    const backgroundUrl = 'https://cdn.test/background.png';
+    const previewUrl = 'https://cdn.test/preview.png';
+    for (final url in [urgentUrl, visibleUrl, backgroundUrl, previewUrl]) {
+      fixture.http.reply(url, bytes);
+    }
+    await fixture.store.ensureFullImage(const ForumImageSource(urgentUrl));
+    await fixture.store.ensureFullImage(
+      const ForumImageSource(visibleUrl),
+      priority: ImagePriority.visible,
+    );
+    await fixture.store.ensureFullImage(
+      const ForumImageSource(backgroundUrl),
+      priority: ImagePriority.background,
+    );
+    await fixture.store.ensureThumbnail(
+      const ForumImageSource('https://cdn.test/full.png', thumbUrl: previewUrl),
+    );
+    String priority(String uri) => fixture.http.requests
+        .singleWhere((request) => request.uri.toString() == uri)
+        .headers['priority']!
+        .toString();
+    expect(priority(urgentUrl), 'u=0, i');
+    expect(priority(visibleUrl), 'u=2, i');
+    expect(priority(backgroundUrl), 'u=6, i');
+    expect(priority(previewUrl), 'u=0, i');
+  });
+
   test(
     'signed attachment WebP uses forum credentials and preserves the original bytes',
     () async {

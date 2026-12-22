@@ -16,6 +16,7 @@ import 'gbk.dart';
 import 'inbox_parser.dart';
 import 'http_client_factory.dart';
 import 'http_timing.dart';
+import 'request_timeouts.dart';
 import 'timed_http_adapter.dart';
 import 'markdown_compose_compiler.dart';
 import 'my_activity_parser.dart';
@@ -1637,6 +1638,22 @@ class Discuz7Adapter
     }, requireAuth: false);
   }
 
+  static String _errorLabel(Object error) => switch (error) {
+    DioException(error: HttpTimeout(:final kind)) => 'timeout.${kind.name}',
+    DioException(:final type) => type.name,
+    AuthRequiredException() => 'authRequired',
+    ChallengeRequiredException() => 'challengeRequired',
+    RateLimitedException() => 'rateLimited',
+    ForbiddenException() => 'forbidden',
+    ParseException() => 'parse',
+    NetworkException() => 'network',
+    TimeoutException() => 'timeout',
+    SocketException() => 'socket',
+    HttpException() => 'http',
+    FormatException() => 'format',
+    _ => 'other',
+  };
+
   void _report(
     _RawResponse r, {
     int parseMs = 0,
@@ -1676,7 +1693,7 @@ class Discuz7Adapter
         htmlSnippet: r.uri.path.endsWith('/logging.php')
             ? DiagnosticText.marker
             : snippet,
-        errorMessage: error?.runtimeType.toString(),
+        errorMessage: error == null ? null : _errorLabel(error),
         isDebugProbe: r.probe,
         isSwr: ForumRequestContext.isRevalidation,
       ),
@@ -1704,6 +1721,7 @@ class Discuz7Adapter
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
     TransferProgressCallback? onSendProgress,
+    bool allowRetry = true,
   }) async {
     final watch = Stopwatch()..start();
     final raw = _RawResponse(
@@ -1733,12 +1751,22 @@ class Discuz7Adapter
           cancelToken: abort,
           queryParameters: queryParameters,
           options: Options(
-            extra: {if (probe) 'debugProbe': true},
+            extra: {
+              if (probe) 'debugProbe': true,
+              RequestTimeouts.extraKey: RequestTimeouts.page,
+            },
             method: method,
             contentType: contentType,
             responseType: ResponseType.bytes,
             followRedirects: followRedirects,
             validateStatus: (_) => true,
+            headers: {
+              'priority': probe
+                  ? 'u=7'
+                  : ForumRequestContext.priority == 'prefetch'
+                  ? 'u=5'
+                  : 'u=1',
+            },
           ),
           onSendProgress: onSendProgress == null
               ? null
@@ -1802,18 +1830,60 @@ class Discuz7Adapter
       raw
         ..networkMs = watch.elapsedMilliseconds
         ..uri = error.requestOptions.uri;
+      final status = error.response?.statusCode ?? timing?.responseStatus;
+      if (status != null) raw.statusCode = status;
       if (captureDiagnostics(networkObserver)) {
         raw.requestHeaders = error.requestOptions.headers;
+        final headers = error.response?.headers.map ?? timing?.responseHeaders;
+        if (headers != null && headers.isNotEmpty) {
+          raw.responseHeaders = headers;
+        }
       }
-      _report(raw, error: error);
-      final msg = switch (error.type) {
-        DioExceptionType.connectionTimeout ||
-        DioExceptionType.sendTimeout ||
-        DioExceptionType.receiveTimeout => '连接超时，请检查网络后重试',
-        DioExceptionType.connectionError => '无法连接 4D4Y 服务器，请检查网络连接',
-        DioExceptionType.badCertificate => 'TLS 安全证书校验失败',
-        _ => '网络请求失败，请稍后重试',
+      final timeout = error.error is HttpTimeout
+          ? (error.error! as HttpTimeout).kind
+          : null;
+      final msg = switch (timeout) {
+        HttpTimeoutKind.responseHeaders => '等待服务器响应超时，请稍后重试',
+        HttpTimeoutKind.firstChunk ||
+        HttpTimeoutKind.bodyStall => '数据传输超时，请检查网络后重试',
+        HttpTimeoutKind.lowSpeed => '网络传输过慢，请稍后重试',
+        HttpTimeoutKind.overall => '请求总耗时超时，请稍后重试',
+        _ => switch (error.type) {
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.sendTimeout ||
+          DioExceptionType.receiveTimeout => '连接超时，请检查网络后重试',
+          DioExceptionType.connectionError => '无法连接 4D4Y 服务器，请检查网络连接',
+          DioExceptionType.badCertificate => 'TLS 安全证书校验失败',
+          _ => '网络请求失败，请稍后重试',
+        },
       };
+      _report(raw, error: error);
+      // A stalled page body is idempotent and usually connection-specific;
+      // the pool already retired that connection, so one fresh retry is safe.
+      final retryable =
+          allowRetry &&
+          !probe &&
+          method == 'GET' &&
+          data == null &&
+          cancellation?.isCancelled != true &&
+          !abort.isCancelled &&
+          (timeout == HttpTimeoutKind.firstChunk ||
+              timeout == HttpTimeoutKind.bodyStall);
+      if (retryable) {
+        return _sendRequest(
+          path,
+          method: method,
+          queryParameters: queryParameters,
+          data: data,
+          contentType: contentType,
+          followRedirects: followRedirects,
+          probe: probe,
+          cancellation: cancellation,
+          onProgress: onProgress,
+          onSendProgress: onSendProgress,
+          allowRetry: false,
+        );
+      }
       throw NetworkException(msg, error);
     } catch (error) {
       timing?.finish(network: networkType?.call(), error: error);

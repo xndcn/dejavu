@@ -227,3 +227,28 @@ Linux 原生窗口（Xvfb，1280×720、960×620）与 Android API 36 模拟器�
 3. **P1 — 桌面端 `SourceFocusBanner` 单行对齐**：当宽度 ≥ 420px 时使用 `Row(Expanded + actions)` 保证防迷失聚焦条紧凑单行左右齐边，窄屏自动折行避免截断。
 4. **P2 — 新建专题暗色主题输入框视觉精细化**：为「新建专题研究 / 全站随手问」弹层输入框显式补齐 `enabledBorder`、`focusedBorder(accentAi)` 与 `labelStyle`/`hintStyle`，在玄漆暗色主题下文字与边框清晰可读。
 5. **P2 — 视觉细节去重**：移除「你的持续追踪专题 · 今日新进展」标题中与左侧 `FLucideIcons.star` 重复的 `★` 字符，以及新建专题提交钮中与 `FLucideIcons.sparkles` 重复的 `✦` 字符。
+
+## 网络与配图超时分层双端走查（2026-12-22）
+
+在 **Linux 原生桌面** 与 **Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`）** 上使用最终代码运行双端集成走查：
+
+- `apps/dejavu` 下 `flutter test -d linux --no-pub integration_test/image_reading_walkthrough_test.dart` 与 `flutter test -d emulator-5554 --no-pub integration_test/image_reading_walkthrough_test.dart` 均完整通过 `01-reader` 至 `15-return` 全部 15 个阶段；`browse_flow_test.dart` 两端均通过。
+- Android 模拟器需在 `/data` 预留安装空间（本次清空旧用户数据）；SwiftShader 模式下 `RenderThread` 会段错误退出，改用 `-gpu host` 后稳定完成整轮走查。
+
+### 审查发现并修复的问题
+
+1. 消费端背压暂停不再计入 HTTP/2 数据块间隔；恢复时重置计时基准，避免长暂停误退役健康连接并降权地址。
+2. 整体 deadline 超时不再因历史累计停顿触发连接退役或切换记录，保持健康连接供其他请求使用。
+3. 复用进行中的握手时，各加入请求按自己的整体 deadline 等待，不再被其他请求的较长连接预算拖延。
+4. HTTP/2 新连接握手预算改为使用同源最快已知握手历史（3–5 秒自适应），不再忽略路由历史。
+5. 重定向后的 HTTP/1.1 跳失败同样回报传输失败证据。
+6. 图片 `Priority` 头改为合法的 Structured Fields 真值简写 `i`，修正所有单测断言。
+7. 将 HTTP/2 与 HTTP/1.1 重复的空闲/低速/整体看门狗抽为共享 `TransferWatchdog`，并把 `_Exchange` 拆为 `h2_exchange.dart`，主连接池文件降到 800 行以内。
+
+`./tool/check.sh static`、`dart`（`discuz7_adapter` 84.24%）与 `app`（618 项）全部通过。
+
+### 页面正文超时、页面重试与诊断字段复核（2026-12-22）
+
+- 页面响应正文空闲下限设为 8 秒（仍不超过调用方接收超时），缩略图/原图保持 2–5 秒自适应；页面 GET 遇 `firstChunk`/`bodyStall` 时在连接池退役旧连接后经新连接自动重试一次，其他超时、POST、调试探针与取消请求不重试。
+- 请求诊断 `error` 改为稳定分类（如 `timeout.bodyStall`、`connectionTimeout`），响应头到达即记录状态码与响应头，正文阶段失败仍保留已收到的元数据。
+- 最终代码在 Linux 原生桌面与 Android 16 / API 36 模拟器重新跑通 `image_reading_walkthrough_test.dart`（`01-reader` 至 `15-return`）与 `browse_flow_test.dart`。`./tool/check.sh static`、`dart`（`discuz7_adapter` 84.28%）与 `app`（618 项）全部通过；Android 模拟器并行运行时曾导致依赖计时的测试超时，关闭模拟器后单独及全量复跑通过，无代码回归。
