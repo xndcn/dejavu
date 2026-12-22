@@ -277,3 +277,69 @@ Review 修复：
 1. `reader_ocr_walkthrough_test.dart` 仍按设置页拆分前的 `OnDeviceSettingsPanel` 直接入口查找「本机文字识别」；改为从「端侧智能」首页进入 OCR 详情并匹配新标题「图片识别」。
 2. Android x86_64 模拟器上 XNNPACK 运行 Small PP-OCRv6 模型时在 `libonnxruntime.so` DartWorker 线程触发 `SIGSEGV`，Xiaomi 16 arm64 真机也在 XNNPACK 路径触发同类原生崩溃；OCR 引擎因此固定使用 CPU Execution Provider，不再启用 XNNPACK，调试工作台只展示可用 Provider 与 CPU 运行诊断。
 3. 引擎初始化模型时重复上报 `.05` 进度，已改为独立取消检查，不再重复发送进度。
+
+## Dart 侧 OCR 固定开销基准与 P0 优化（2026-12-22）
+
+在 Linux 桌面（Flutter 测试 JIT）新增 [`ocr_dart_benchmark_test.dart`](../apps/dejavu/benchmark/ocr_dart_benchmark_test.dart)，使用内置 `ocr_sample.png`（1120×508）与 2 倍 JPEG 样本，预热 3 次、取 15 次中位数；P0 完成后以 30 次复测。基准仅覆盖 Dart 侧固定开销，不加载 ONNX 模型。
+
+| 阶段 | 优化前 (ms) | 优化后 (ms) | 变化 |
+|---|---:|---:|---:|
+| 解码 PNG 样图 | 57.1 | 64.5 | 未改动（运行噪声） |
+| 解码 2× JPEG | 59.5 | 59.1 | 未改动 |
+| 检测预处理 | 12.2 | 9.4 | -23% |
+| 识别预处理 24 行 | 5.4 | 3.7 | -31% |
+| DB 后处理 | 3.8 | 3.4 | -10% |
+| CTC Tiny 10 行 | 5.7 | 4.6 | -20% |
+| CTC Small 10 行 | 14.8 | 12.1 | -19% |
+
+P0 实现：
+
+1. 解码后一次性得到紧凑 RGB `OcrImage`，检测与识别共用；`prepareOcrInput` 将裁剪、双线性缩放、BGR/NCHW 排布和 LUT 归一化融合为单遍，保持与原 `copyResize + getBytes + LUT` 逐字节一致的输出（新增等价性回归）。
+2. 归一化 LUT 改为模块级常量；`OcrSession.runPrepared` 让预处理直接写入 ORT 输入张量，移除 Dart 侧 `Float32List` 分配与 `setAll` 拷贝。
+3. DB 连通区域按最大 map 复用 `marked`/`queue` 缓冲，并在每次调用前清零；CTC 贪心解码单遍完成 argmax 与字符边界构建，去掉 `peaks` 列表和重复字符串转换。
+4. worker 间图像字节改用 `TransferableTypedData`，避免 `SendPort` 额外复制。
+
+`apps/dejavu/test/ocr_service_test.dart` 新增融合预处理与旧路径的等价性、复用缓冲清零和 DB 工作区复用回归，全部 20 项通过。
+
+Linux 原生桌面使用本机 Tiny/Small 模型重新运行 `reader_ocr_walkthrough_test.dart`（`OCR_WALK_PORT=18237`）：全部通过，识别文本、搜索、画廊升级与缓存复用结果不变；CPU 总耗时 Tiny 预览 492ms（原 517ms）、Small 原图 780ms（原 860ms）、Tiny 原图 282ms（原 349ms）、会话复用 223ms（原 254ms）。
+
+
+## OCR 解码、常驻摘要、预热与 TopK 后处理（2026-12-22）
+
+在 Linux 桌面（Flutter 测试 JIT）用 `OCR_BENCH_ITERATIONS=30` 重跑 [`ocr_dart_benchmark_test.dart`](../apps/dejavu/benchmark/ocr_dart_benchmark_test.dart)，并补充平台解码、RGBA→RGB 转换、TopK 峰值解码与常驻摘要 worker 阶段：
+
+| 阶段 | 优化前 p50 (ms) | 优化后 p50 (ms) | p95 (ms) |
+|---|---:|---:|---:|
+| 纯 Dart 解码 PNG 样图 | 57.1 | 55.7 | 62.2 |
+| 平台解码 PNG 样图 | — | 4.7 | 7.2 |
+| RGBA→RGB（PNG 样图，worker 内） | — | 2.4 | 3.8 |
+| 纯 Dart 解码 2× JPEG | 59.5 | 56.4 | 62.7 |
+| 平台解码 2× JPEG | — | 12.7 | 23.7 |
+| RGBA→RGB（2× JPEG，worker 内） | — | 9.6 | 11.8 |
+| 检测预处理 | 9.4 | 8.8 | 11.0 |
+| 识别预处理 24 行 | 3.7 | 3.5 | 3.6 |
+| DB 后处理 | 3.4 | 3.4 | 3.4 |
+| CTC Small 30 行（全词表扫描） | — | 35.0 | 35.7 |
+| CTC Small 30 行（TopK 峰值） | — | 0.09 | 0.28 |
+| 常驻摘要 worker（单图） | — | 0.84 | 1.0 |
+
+实现：
+
+1. 非 AVIF 图像在 root isolate 用 `dart:ui` `ImageDescriptor` 平台解码（含 EXIF 方向），RGBA 经 `TransferableTypedData` 交 worker 白底合成并转紧凑 RGB；平台解码失败回退 worker 内 `package:image`，AVIF 仍走原生解码。PNG 样图解码从约 57 ms 降至平台解码 4.7 ms + 转换 2.4 ms。
+2. 档案编解码改为同步；图片 sha256 改由常驻 `ImageDigestWorker` 计算，每张图不再派生临时 isolate。`OcrRunReport` 新增 `unattributedMs = wallMs - totalMs`，诊断 JSON 与调试工作台展示服务层未归属耗时。
+3. 启用 OCR 后在空闲时（`runWhenIdle`）预热当前模型会话并执行一次空推理，跳过重复预热；禁用、切换模型或释放服务时取消待执行预热。
+4. 识别输出经内嵌 238 字节 TopK ONNX 小图（`OcrTopK`）在 ORT 内完成每步 argmax，只向 Dart 暴露 `steps` 个索引与置信度；会话创建失败或输出异常时回退原全词表扫描。新增 `decodeLineFromPeaks` 与全词表 `decodeLine` 等价性、TopK 模型、RGBA 合成、平台解码与摘要 worker 回归测试（`ocr_service_test.dart`、`ocr_topk_test.dart`；无 ORT 动态库的环境自动跳过 TopK 模型测试）。
+
+### 双端 OCR 走查与 review 修复（2026-12-22）
+
+使用回环模型服务（清单校验通过的 PP-OCRv6 Tiny/Small 原始模型）在 Linux 原生桌面与 Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，x86_64，`-gpu host`）运行 `reader_ocr_walkthrough_test.dart`，两端均完整通过 `01-small` 至 `06-gallery-12`：调用序列为 `tiny(preview) → small(sample) → tiny(sample) → tiny(sample)`，论坛图片请求保持 4 次。
+
+- Linux：Tiny 预览 338 ms、Small 原图 495 ms、Tiny 原图 219 ms、会话复用 159 ms（首次运行分别为 246 / 524 / 175 / 151 ms，存在运行波动）。
+- Android 模拟器：Tiny 预览 383 ms、Small 原图 706 ms、Tiny 原图 266 ms、会话复用 234 ms。
+- 真实模型验证 TopK 路径生效：Linux Tiny 7 行 `recDecode=1.223 ms`、Small 7 行 `recDecode=0.276 ms`，识别文本与预期一致。
+
+Review 修复：
+
+1. `_OcrWorkerClient._ensureStarted` 增加 `_starting` 合并，避免空闲预热与首次识别并发时重复 spawn OCR worker。
+2. `OcrTopK.run` 在 `_run` 失败路径上先清空输出指针并纳入 `try/finally`，防止未初始化指针被释放或输出 OrtValue 泄漏。
+3. Android 走查若设置 `OCR_WALK_OUT` 需使用模拟器可写路径，否则截图目录创建失败；走查本身不依赖该参数。

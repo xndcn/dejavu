@@ -256,7 +256,8 @@ class _Ocr extends ConsumerState<DebugOcrTab> {
                       DebugMetricTile(
                         label: '总耗时',
                         value: '${latest.timing.totalMs.round()} ms',
-                        subtitle: '墙钟 ${latest.wallMs} ms',
+                        subtitle:
+                            '墙钟 ${latest.wallMs} ms · 未归属 ${latest.unattributedMs.round()} ms',
                         tone: DebugTone.ai,
                       ),
                       DebugMetricTile(
