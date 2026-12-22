@@ -8,6 +8,7 @@ import '../features/profile/inbox_controller.dart';
 import 'ai_task_orchestrator.dart';
 import 'app_update/app_update.dart';
 import 'idle_editorial_cover.dart';
+import 'ocr_service.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
 
@@ -371,6 +372,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                   ref.watch(mobileChromeHiddenProvider));
           final aiState = ref.watch(aiTaskOrchestratorProvider);
           final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
+          final ocr = ref.watch(ocrServiceProvider);
           final showMeDot = ref.watch(
             inboxProvider.select((box) => box.total > 0),
           );
@@ -457,13 +459,23 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                                       attentionDotRunning: intelDotRunning,
                                       onTap: () => selectTab(1),
                                     ),
-                                    _MobileNavItem(
-                                      icon: FLucideIcons.user,
-                                      showAttentionDot: showMeDot,
-                                      updateTag: updateTag,
-                                      label: '我的',
-                                      selected: activeTab == 2,
-                                      onTap: () => selectTab(2),
+                                    ListenableBuilder(
+                                      listenable: ocr,
+                                      builder: (context, _) {
+                                        final guide = ocr.shouldShowGuidePrompt;
+                                        return _MobileNavItem(
+                                          icon: FLucideIcons.user,
+                                          showAttentionDot: showMeDot || guide,
+                                          guideAttentionDot:
+                                              !showMeDot && guide,
+                                          showGuideBorder:
+                                              guide && activeTab != 2,
+                                          updateTag: updateTag,
+                                          label: '我的',
+                                          selected: activeTab == 2,
+                                          onTap: () => selectTab(2),
+                                        );
+                                      },
                                     ),
                                   ],
                                 ),
@@ -495,6 +507,7 @@ class _DesktopIconRail extends ConsumerWidget {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
     final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
+    final ocr = ref.watch(ocrServiceProvider);
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -522,15 +535,22 @@ class _DesktopIconRail extends ConsumerWidget {
             onTap: () => onSelect(1),
           ),
           const Spacer(),
-          _RailButton(
-            icon: FLucideIcons.user,
-            showAttentionDot: showMeDot,
-            updateTag: updateTag,
-            tooltip:
-                '我的档案与偏好设置${updateTag == null ? "" : " · 发现新版本 $updateTag"}',
-            selected: activeIndex == 2,
-            accentColor: tokens.accentPrimary,
-            onTap: () => onSelect(2),
+          ListenableBuilder(
+            listenable: ocr,
+            builder: (context, _) {
+              final guide = ocr.shouldShowGuidePrompt;
+              return _RailButton(
+                icon: FLucideIcons.user,
+                showAttentionDot: showMeDot || guide,
+                guideAttentionDot: !showMeDot && guide,
+                updateTag: updateTag,
+                tooltip:
+                    '我的档案与偏好设置${guide ? ' · 可开启端侧智能' : ''}${updateTag == null ? "" : " · 发现新版本 $updateTag"}',
+                selected: activeIndex == 2,
+                accentColor: tokens.accentPrimary,
+                onTap: () => onSelect(2),
+              );
+            },
           ),
         ],
       ),
@@ -557,6 +577,7 @@ class _TouchSideRail extends ConsumerWidget {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
     final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
+    final ocr = ref.watch(ocrServiceProvider);
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -611,14 +632,21 @@ class _TouchSideRail extends ConsumerWidget {
                             ),
                             const SizedBox(height: 6),
                           ],
-                          _TouchRailButton(
-                            icon: FLucideIcons.user,
-                            showAttentionDot: showMeDot,
-                            updateTag: updateTag,
-                            label: '我的',
-                            selected: activeIndex == 2,
-                            accentColor: tokens.accentPrimary,
-                            onTap: () => onSelect(2),
+                          ListenableBuilder(
+                            listenable: ocr,
+                            builder: (context, _) {
+                              final guide = ocr.shouldShowGuidePrompt;
+                              return _TouchRailButton(
+                                icon: FLucideIcons.user,
+                                showAttentionDot: showMeDot || guide,
+                                guideAttentionDot: !showMeDot && guide,
+                                updateTag: updateTag,
+                                label: '我的',
+                                selected: activeIndex == 2,
+                                accentColor: tokens.accentPrimary,
+                                onTap: () => onSelect(2),
+                              );
+                            },
                           ),
                         ],
                       ),
@@ -643,6 +671,7 @@ class _TouchRailButton extends StatelessWidget {
     required this.onTap,
     super.key,
     this.showAttentionDot = false,
+    this.guideAttentionDot = false,
     this.attentionDotRunning = false,
     this.updateTag,
   });
@@ -653,6 +682,7 @@ class _TouchRailButton extends StatelessWidget {
   final Color accentColor;
   final VoidCallback onTap;
   final bool showAttentionDot;
+  final bool guideAttentionDot;
   final bool attentionDotRunning;
   final String? updateTag;
 
@@ -715,7 +745,8 @@ class _TouchRailButton extends StatelessWidget {
                   right: updateTag == null ? 5 : null,
                   left: updateTag == null ? null : 5,
                   child: _NavAttentionDot(
-                    community: icon == FLucideIcons.user,
+                    community: icon == FLucideIcons.user && !guideAttentionDot,
+                    guide: guideAttentionDot,
                     running: attentionDotRunning,
                     placement: 'touch_rail',
                   ),
@@ -835,6 +866,7 @@ class _RailButton extends StatefulWidget {
     required this.accentColor,
     required this.onTap,
     this.showAttentionDot = false,
+    this.guideAttentionDot = false,
     this.attentionDotRunning = false,
     this.updateTag,
   });
@@ -845,6 +877,7 @@ class _RailButton extends StatefulWidget {
   final Color accentColor;
   final VoidCallback onTap;
   final bool showAttentionDot;
+  final bool guideAttentionDot;
   final bool attentionDotRunning;
   final String? updateTag;
 
@@ -902,7 +935,10 @@ class _RailButtonState extends State<_RailButton> {
                   right: widget.updateTag == null ? 4 : null,
                   left: widget.updateTag == null ? null : 4,
                   child: _NavAttentionDot(
-                    community: widget.icon == FLucideIcons.user,
+                    community:
+                        widget.icon == FLucideIcons.user &&
+                        !widget.guideAttentionDot,
+                    guide: widget.guideAttentionDot,
                     running: widget.attentionDotRunning,
                     placement: 'desktop_rail',
                   ),
@@ -923,6 +959,8 @@ class _MobileNavItem extends StatelessWidget {
     required this.onTap,
     this.accentColor,
     this.showAttentionDot = false,
+    this.guideAttentionDot = false,
+    this.showGuideBorder = false,
     this.attentionDotRunning = false,
     this.updateTag,
   });
@@ -933,6 +971,8 @@ class _MobileNavItem extends StatelessWidget {
   final VoidCallback onTap;
   final Color? accentColor;
   final bool showAttentionDot;
+  final bool guideAttentionDot;
+  final bool showGuideBorder;
   final bool attentionDotRunning;
   final String? updateTag;
 
@@ -960,6 +1000,9 @@ class _MobileNavItem extends StatelessWidget {
                 ? color.withValues(alpha: 0.12)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
+            border: showGuideBorder && !selected
+                ? Border.all(color: tokens.accentAiBorder)
+                : null,
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -980,7 +1023,9 @@ class _MobileNavItem extends StatelessWidget {
                       right: updateTag == null ? -3 : null,
                       left: updateTag == null ? null : -3,
                       child: _NavAttentionDot(
-                        community: icon == FLucideIcons.user,
+                        community:
+                            icon == FLucideIcons.user && !guideAttentionDot,
+                        guide: guideAttentionDot,
                         running: attentionDotRunning,
                         placement: 'mobile_nav',
                       ),
@@ -1151,17 +1196,25 @@ class _NavAttentionDot extends StatelessWidget {
     required this.community,
     required this.running,
     required this.placement,
+    this.guide = false,
   });
-  final bool community, running;
+  final bool community, running, guide;
   final String placement;
   @override
   Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
     final dot = AiStatusBreathingDot(
-      key: Key('${placement}_${community ? 'me' : 'ai'}_dot'),
-      running: !community && running,
-      color: community ? DejavuThemeTokens.of(context).accentPrimary : null,
+      key: Key(
+        '${placement}_${community ? 'me' : (guide ? 'guide' : 'ai')}_dot',
+      ),
+      running: !community && !guide && running,
+      color: community
+          ? tokens.accentPrimary
+          : (guide ? tokens.accentAi : null),
     );
-    return community ? Semantics(label: '有未读提醒', child: dot) : dot;
+    if (community) return Semantics(label: '有未读提醒', child: dot);
+    if (guide) return Semantics(label: '可开启端侧智能', child: dot);
+    return dot;
   }
 }
 

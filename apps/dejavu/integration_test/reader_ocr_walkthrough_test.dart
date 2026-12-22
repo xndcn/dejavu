@@ -274,26 +274,38 @@ void main() {
       expect(service.autoOcr, isTrue);
       await tap(key('device_open_ocr'));
       await until(
-        () => key('ocr_activate_small').evaluate().isNotEmpty,
+        () => key('ocr_plan_high').evaluate().isNotEmpty,
         'ocr-detail',
       );
-      await tap(key('ocr_activate_small'));
+      // Install Small alone first: turn silent reading off, choose the high plan.
+      await tap(key('ocr_auto_reader_switch'));
+      await until(() => !service.autoOcr, 'auto-off');
+      await tap(key('ocr_plan_high'));
       await until(() => service.enabled || service.error != null, 'small');
       expect(service.error, isNull);
-      await tester.ensureVisible(find.text('图片识别'));
+      expect(service.selected, OcrModel.small);
+      await tester.ensureVisible(find.text('图片识字').first);
       await settle();
       await snap('01-small');
-      await tap(key('ocr_install_reader'));
+      // Turning silent reading on with Small selected asks to add Tiny only.
+      await tap(key('ocr_auto_reader_switch'));
+      await until(
+        () => key('ocr_confirm_reader_tiny').evaluate().isNotEmpty,
+        'reader-confirm',
+      );
+      await tap(key('ocr_confirm_reader_tiny'));
       await until(() => service.readerEnabled || service.error != null, 'tiny');
       expect(service.error, isNull);
       expect(service.selected, OcrModel.small);
-      await tester.ensureVisible(find.text('图片识别'));
+      await tester.ensureVisible(find.text('图片识字').first);
       await settle();
       await snap('02-enabled');
       await tap(key('ocr_auto_reader_switch'));
+      await until(() => !service.autoOcr, 'reader-off');
       expect(service.readerEnabled, isFalse);
       expect(service.enabled, isTrue);
       await tap(key('ocr_auto_reader_switch'));
+      await until(() => service.autoOcr, 'reader-on');
       expect(service.readerEnabled, isTrue);
       final search = UnifiedLocalSearchStore(db, siteId: '4d4y');
 
@@ -436,7 +448,11 @@ void main() {
       await check('11', OcrModel.small, false);
       nav.currentState!.pop();
       await settle(550);
-      await tap(key('ocr_activate_tiny'));
+      await tap(key('ocr_plan_lite'));
+      await until(
+        () => service.selected == OcrModel.tiny && service.enabled,
+        'switch-tiny',
+      );
       await container
           .read(appSettingsProvider.notifier)
           .updateAppearance(autoFullImageMode: AutoFullImageMode.always);

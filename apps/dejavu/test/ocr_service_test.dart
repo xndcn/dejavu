@@ -28,15 +28,55 @@ class _Installed extends OcrModelStore {
   Future<bool> verified(OcrModel model) async => true;
 }
 
+class _Missing extends OcrModelStore {
+  _Missing(
+    super.root, {
+    this.installed = const <OcrModel>{},
+    this.autoComplete = false,
+  });
+  final Set<OcrModel> installed;
+  final bool autoComplete;
+  final started = <OcrModel>[];
+  final gates = <OcrModel, Completer<void>>{};
+
+  @override
+  Future<bool> verified(OcrModel model) async => installed.contains(model);
+
+  @override
+  Future<void> install(
+    OcrModel model,
+    CancelToken token,
+    void Function(double) onProgress,
+  ) async {
+    started.add(model);
+    onProgress(autoComplete ? 1 : .42);
+    if (autoComplete) return;
+    final gate = gates.putIfAbsent(model, Completer<void>.new);
+    await Future.any<void>([gate.future, token.whenCancel]);
+  }
+
+  void finish(OcrModel model) {
+    final gate = gates.putIfAbsent(model, Completer<void>.new);
+    if (!gate.isCompleted) gate.complete();
+  }
+
+  @override
+  Future<void> remove(OcrModel model) async {}
+}
+
 class _DelayedPreferences implements SharedPreferences {
   final values = <String, String>{};
   final saving = Completer<void>();
   final release = Completer<void>();
   bool writable = true;
+  final bools = <String, bool>{};
   @override
   String? getString(String key) => values[key];
   @override
-  bool? getBool(String key) => null;
+  bool? getBool(String key) => bools[key];
+  @override
+  bool containsKey(String key) =>
+      values.containsKey(key) || bools.containsKey(key);
   @override
   Future<bool> setString(String key, String value) async {
     if (!saving.isCompleted) {
@@ -44,6 +84,12 @@ class _DelayedPreferences implements SharedPreferences {
       await release.future;
     }
     if (writable) values[key] = value;
+    return writable;
+  }
+
+  @override
+  Future<bool> setBool(String key, bool value) async {
+    if (writable) bools[key] = value;
     return writable;
   }
 
@@ -1034,4 +1080,207 @@ void main() {
     expect(log.runs, 0);
     expect(log.reports, isEmpty);
   });
+
+  test(
+    'guide prompt state waits for readiness and clears after choice, install or activation',
+    () async {
+      final store = _Missing(dir);
+      final fresh = OcrService(
+        prefs,
+        dir,
+        models: store,
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(fresh.dispose);
+      expect(fresh.shouldShowGuidePrompt, isFalse);
+      await fresh.initialized;
+      expect(fresh.shouldShowGuidePrompt, isTrue);
+      await fresh.markGuidePromptSeen();
+      expect(fresh.shouldShowGuidePrompt, isFalse);
+      final restarted = OcrService(
+        prefs,
+        dir,
+        models: _Missing(dir),
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(restarted.dispose);
+      await restarted.initialized;
+      expect(restarted.shouldShowGuidePrompt, isFalse);
+
+      SharedPreferences.setMockInitialValues({'ocr.choice': 'off:tiny'});
+      final chosenOff = await SharedPreferences.getInstance();
+      final off = OcrService(
+        chosenOff,
+        dir,
+        models: _Missing(dir),
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(off.dispose);
+      await off.initialized;
+      expect(off.shouldShowGuidePrompt, isFalse);
+
+      SharedPreferences.setMockInitialValues({});
+      final enabledPrefs = await SharedPreferences.getInstance();
+      final withModel = OcrService(
+        enabledPrefs,
+        dir,
+        models: _Missing(dir, installed: {OcrModel.tiny}),
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(withModel.dispose);
+      await withModel.initialized;
+      expect(withModel.shouldShowGuidePrompt, isFalse);
+
+      SharedPreferences.setMockInitialValues({});
+      final activatingPrefs = await SharedPreferences.getInstance();
+      final activating = OcrService(
+        activatingPrefs,
+        dir,
+        models: _Missing(dir, autoComplete: true),
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(activating.dispose);
+      await activating.initialized;
+      expect(activating.shouldShowGuidePrompt, isTrue);
+      await activating.activate(OcrModel.tiny);
+      expect(activating.enabled, isTrue);
+      expect(activating.shouldShowGuidePrompt, isFalse);
+      expect(activatingPrefs.getBool('ocr.guidePromptSeen'), isTrue);
+    },
+  );
+
+  test(
+    'plan install chains Small and Tiny with continuous progress and activates once',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final planPrefs = await SharedPreferences.getInstance();
+      final store = _Missing(dir);
+      final service = OcrService(
+        planPrefs,
+        dir,
+        models: store,
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(service.dispose);
+      await service.initialized;
+      final progress = <double>[];
+      service.addListener(() {
+        if (service.downloading != null) progress.add(service.progress);
+      });
+      final pending = service.installAndActivate(
+        galleryModel: OcrModel.small,
+        includeReaderTiny: true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.started, [OcrModel.small]);
+      expect(service.downloadingModels, [OcrModel.small, OcrModel.tiny]);
+      final expectedFirst =
+          .42 *
+          OcrModel.small.bytes /
+          (OcrModel.small.bytes + OcrModel.tiny.bytes);
+      expect(service.progress, closeTo(expectedFirst, 1e-6));
+      store.finish(OcrModel.small);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.started, [OcrModel.small, OcrModel.tiny]);
+      expect(service.downloading, OcrModel.tiny);
+      expect(service.installed(OcrModel.small), isTrue);
+      expect(service.installed(OcrModel.tiny), isFalse);
+      expect(
+        service.progress,
+        greaterThanOrEqualTo(
+          OcrModel.small.bytes / (OcrModel.small.bytes + OcrModel.tiny.bytes),
+        ),
+      );
+      store.finish(OcrModel.tiny);
+      await pending;
+      expect(service.enabled, isTrue);
+      expect(service.selected, OcrModel.small);
+      expect(service.readerEnabled, isTrue);
+      expect(service.downloading, isNull);
+      expect(service.progress, 1);
+      expect(planPrefs.getString('ocr.choice'), 'on:small');
+      for (var i = 1; i < progress.length; i++) {
+        expect(progress[i], greaterThanOrEqualTo(progress[i - 1]));
+      }
+    },
+  );
+
+  test(
+    'cancelling a chained plan keeps the completed model without switching the gallery',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final planPrefs = await SharedPreferences.getInstance();
+      final store = _Missing(dir);
+      final service = OcrService(
+        planPrefs,
+        dir,
+        models: store,
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(service.dispose);
+      await service.initialized;
+      final pending = service.installAndActivate(
+        galleryModel: OcrModel.small,
+        includeReaderTiny: true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      store.finish(OcrModel.small);
+      await Future<void>.delayed(Duration.zero);
+      expect(store.started, [OcrModel.small, OcrModel.tiny]);
+      service.cancelDownload();
+      await pending;
+      expect(service.installed(OcrModel.small), isTrue);
+      expect(service.installed(OcrModel.tiny), isFalse);
+      expect(service.enabled, isFalse);
+      expect(service.selected, isNull);
+      expect(service.downloading, isNull);
+      expect(planPrefs.getString('ocr.choice'), isNull);
+    },
+  );
+
+  test(
+    'removing the gallery model falls back to the other installed model or disables',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final removePrefs = await SharedPreferences.getInstance();
+      final store = _Missing(dir, installed: {OcrModel.tiny, OcrModel.small});
+      final service = OcrService(
+        removePrefs,
+        dir,
+        models: store,
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(service.dispose);
+      await service.initialized;
+      await service.activate(OcrModel.small);
+      await service.remove(OcrModel.small);
+      expect(service.enabled, isTrue);
+      expect(service.selected, OcrModel.tiny);
+      expect(service.installed(OcrModel.tiny), isTrue);
+      expect(service.installed(OcrModel.small), isFalse);
+      expect(removePrefs.getString('ocr.choice'), 'on:tiny');
+      await service.remove(OcrModel.tiny);
+      expect(service.enabled, isFalse);
+      expect(service.selected, isNull);
+      expect(removePrefs.getString('ocr.choice'), 'off:');
+
+      SharedPreferences.setMockInitialValues({});
+      final tinyPrefs = await SharedPreferences.getInstance();
+      final reader = OcrService(
+        tinyPrefs,
+        dir,
+        models: _Missing(dir, installed: {OcrModel.tiny, OcrModel.small}),
+        archive: LocalImageTextStore(database, '4d4y'),
+      );
+      addTearDown(reader.dispose);
+      await reader.initialized;
+      await reader.activate(OcrModel.small);
+      expect(reader.readerEnabled, isTrue);
+      await reader.remove(OcrModel.tiny);
+      expect(reader.enabled, isTrue);
+      expect(reader.selected, OcrModel.small);
+      expect(reader.autoOcr, isTrue);
+      expect(reader.readerEnabled, isFalse);
+    },
+  );
 }

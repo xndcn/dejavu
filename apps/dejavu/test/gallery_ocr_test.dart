@@ -40,6 +40,8 @@ class _Ocr extends ChangeNotifier implements OcrService {
   @override
   bool enabled = true;
   @override
+  bool get shouldShowGuidePrompt => false;
+  @override
   OcrModel? selected = OcrModel.tiny;
   @override
   ValueNotifier<OcrState> watch(String url) =>

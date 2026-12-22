@@ -11,6 +11,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/ocr_service.dart';
 import '../../core/providers.dart';
 import '../../core/app_update/app_update.dart';
 import 'update_widgets.dart';
@@ -24,6 +25,8 @@ import '../profile/my_activity_page.dart';
 import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
 import 'device_intelligence_panel.dart';
+import 'ocr_plan.dart';
+import 'on_device_guide_sheet.dart';
 import 'reminder_marker.dart';
 import 'settings_subpages.dart';
 import 'usage_ledger_page.dart' show formatCompactTokens;
@@ -349,6 +352,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
+  late final OcrService _ocrService;
+  bool _guideScheduled = false;
+  bool _guideShowing = false;
 
   @override
   void initState() {
@@ -376,6 +382,77 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     unawaited(_loadCollectionCounts());
     unawaited(_loadDraftCount());
     unawaited(_loadActivityCounts());
+    _ocrService = ref.read(ocrServiceProvider);
+    _ocrService.addListener(_onOcrChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
+  }
+
+  void _onOcrChanged() => _maybeShowGuide();
+
+  void _maybeShowGuide() {
+    if (!mounted || _guideShowing || _guideScheduled) return;
+    if (ref.read(activeNavTabProvider) != 2) return;
+    if (ref.read(meWorkspaceSectionProvider) != MeWorkspaceSection.overview) {
+      return;
+    }
+    final ocr = _ocrService;
+    if (!ocr.ready || !ocr.shouldShowGuidePrompt) return;
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    _guideScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _guideScheduled = false;
+      if (!mounted || _guideShowing) return;
+      if (ref.read(activeNavTabProvider) != 2) return;
+      if (ref.read(meWorkspaceSectionProvider) != MeWorkspaceSection.overview) {
+        return;
+      }
+      if (!_ocrService.ready || !_ocrService.shouldShowGuidePrompt) return;
+      if (ModalRoute.of(context)?.isCurrent != true) return;
+      _guideShowing = true;
+      unawaited(_showGuide());
+    });
+  }
+
+  Future<void> _showGuide() async {
+    final service = _ocrService;
+    unawaited(service.markGuidePromptSeen());
+    final action = await showOnDeviceGuideSheet(context: context);
+    _guideShowing = false;
+    if (!mounted || action == null) return;
+    switch (action) {
+      case OnDeviceGuideAction.lite:
+        unawaited(_startGuidePlan(service, lite: true));
+      case OnDeviceGuideAction.high:
+        unawaited(_startGuidePlan(service, lite: false));
+      case OnDeviceGuideAction.openSettings:
+        _openOnDeviceOcr();
+    }
+  }
+
+  Future<void> _startGuidePlan(OcrService service, {required bool lite}) async {
+    if (lite) {
+      await service.installAndActivate(
+        galleryModel: OcrModel.tiny,
+        includeReaderTiny: true,
+      );
+      return;
+    }
+    await service.setAutoOcr(true);
+    await service.installAndActivate(
+      galleryModel: OcrModel.small,
+      includeReaderTiny: true,
+    );
+  }
+
+  void _openOnDeviceOcr() {
+    ref.read(devicePageProvider.notifier).set(DevicePage.ocr);
+    ref
+        .read(meWorkspaceSectionProvider.notifier)
+        .set(MeWorkspaceSection.onDevice);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(deviceNavigationProvider).openOcr?.call();
+    });
   }
 
   Future<void> _loadDraftCount() async {
@@ -419,6 +496,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     unawaited(_countsSub?.cancel());
     unawaited(_activityCountsSub?.cancel());
     unawaited(_draftsCountSub?.cancel());
+    _ocrService.removeListener(_onOcrChanged);
     _removeSectionHistory();
     _searchCtrl.dispose();
     super.dispose();
@@ -512,10 +590,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       ref.read(aiSettingsTabProvider.notifier).set(aiTab);
     }
     ref.read(meWorkspaceSectionProvider.notifier).set(section);
+    ref.read(devicePageProvider.notifier).set(DevicePage.hub);
     if (section == MeWorkspaceSection.overview) {
       unawaited(_loadLocalTelemetry());
       unawaited(_loadDraftCount());
       unawaited(_loadActivityCounts());
+      WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
     }
   }
 
@@ -545,13 +625,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         scrollable: false,
         child: AppearanceSettingsPanel(fillViewport: true),
       ),
-      MeWorkspaceSection.onDevice => EditorialSettingsSubpageScaffold(
-        kicker: 'ON DEVICE',
-        title: '端侧智能',
-        child: DeviceIntelligencePanel(
-          hudHandlesBack: ref.watch(hudHandlesBackProvider),
-        ),
-      ),
+      MeWorkspaceSection.onDevice => _buildOnDeviceMobile(),
       MeWorkspaceSection.ai => AiEngineSettingsPage(
         providerBuilder: widget.providerBuilder,
         csvExportDirectoryOverride: widget.csvExportDirectoryOverride,
@@ -574,13 +648,36 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     };
   }
 
+  Widget _buildOnDeviceMobile() {
+    final page = ref.watch(devicePageProvider);
+    final detail = page == DevicePage.ocr;
+    return EditorialSettingsSubpageScaffold(
+      kicker: detail ? 'ON DEVICE · 图片识字' : 'ON DEVICE',
+      title: detail ? '图片识字' : '端侧智能',
+      onBack: () {
+        if (detail) {
+          ref.read(devicePageProvider.notifier).set(DevicePage.hub);
+        } else {
+          _closeMobileSection();
+        }
+      },
+      child: DeviceIntelligencePanel(
+        hudHandlesBack: ref.watch(hudHandlesBackProvider),
+        showBreadcrumb: false,
+        showHubHeader: false,
+      ),
+    );
+  }
+
   void _closeMobileSection() {
     ref
         .read(meWorkspaceSectionProvider.notifier)
         .set(MeWorkspaceSection.overview);
+    ref.read(devicePageProvider.notifier).set(DevicePage.hub);
     unawaited(_loadLocalTelemetry());
     unawaited(_loadDraftCount());
     unawaited(_loadActivityCounts());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
   }
 
   void _returnFromCollectionsToFeed() {
@@ -649,6 +746,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final session = ref.watch(currentSessionProvider);
     final activeSection = ref.watch(meWorkspaceSectionProvider);
     final hudHandlesBack = ref.watch(hudHandlesBackProvider);
+    ref.listen<int>(activeNavTabProvider, (_, _) => _maybeShowGuide());
+    ref.listen<MeWorkspaceSection>(
+      meWorkspaceSectionProvider,
+      (_, _) => _maybeShowGuide(),
+    );
+    _maybeShowGuide();
 
     final profile = DejavuLayoutProfile.of(context);
     return ColoredBox(
@@ -1768,6 +1871,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
 
     final items = <Widget>[];
+    final ocr = ref.read(ocrServiceProvider);
     void addEntry({
       required Key key,
       required MeWorkspaceSection section,
@@ -1779,27 +1883,41 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }) {
       final matched = matchFor(section, title, subtitle);
       if (query.isNotEmpty && matched == null) return;
-      items.add(
-        _MeMenuRow(
-          key: key,
-          icon: icon,
-          iconColor: iconColor,
-          iconBg: iconBg,
-          title: title,
-          subtitle: subtitle,
-          updateTag: section == MeWorkspaceSection.storage ? updateTag : null,
-          matchedTag: matched?.subTabLabel,
-          inbox: section == MeWorkspaceSection.alerts
-              ? ref.read(inboxProvider)
-              : null,
-          selected: activeSection == section,
-          onTap: () => _selectSection(
-            section,
-            appearanceTab: matched?.appearanceTab,
-            aiTab: matched?.aiTab,
+      _MeMenuRow buildRow(String subtitleText, {double? progress}) =>
+          _MeMenuRow(
+            key: key,
+            icon: icon,
+            iconColor: iconColor,
+            iconBg: iconBg,
+            title: title,
+            subtitle: subtitleText,
+            progress: progress,
+            subtitleMaxLines: section == MeWorkspaceSection.onDevice ? 2 : null,
+            updateTag: section == MeWorkspaceSection.storage ? updateTag : null,
+            matchedTag: matched?.subTabLabel,
+            inbox: section == MeWorkspaceSection.alerts
+                ? ref.read(inboxProvider)
+                : null,
+            selected: activeSection == section,
+            onTap: () => _selectSection(
+              section,
+              appearanceTab: matched?.appearanceTab,
+              aiTab: matched?.aiTab,
+            ),
+          );
+      if (section == MeWorkspaceSection.onDevice) {
+        items.add(
+          ListenableBuilder(
+            listenable: ocr,
+            builder: (context, _) => buildRow(
+              ocrMenuSubtitle(ocr),
+              progress: ocr.downloading == null ? null : ocr.progress,
+            ),
           ),
-        ),
-      );
+        );
+        return;
+      }
+      items.add(buildRow(subtitle));
     }
 
     if (includeOverview) {
@@ -2061,6 +2179,8 @@ class _MeMenuRow extends StatelessWidget {
     required this.onTap,
     this.matchedTag,
     this.updateTag,
+    this.progress,
+    this.subtitleMaxLines,
     super.key,
     this.inbox,
   });
@@ -2071,6 +2191,8 @@ class _MeMenuRow extends StatelessWidget {
   final String title;
   final InboxState? inbox;
   final String subtitle;
+  final double? progress;
+  final int? subtitleMaxLines;
   final String? matchedTag, updateTag;
   final bool selected;
   final VoidCallback onTap;
@@ -2157,9 +2279,17 @@ class _MeMenuRow extends StatelessWidget {
                         fontSize: 11,
                         color: tokens.inkMuted,
                       ),
-                      maxLines: updateTag == null ? 1 : 2,
+                      maxLines: subtitleMaxLines ?? (updateTag == null ? 1 : 2),
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (progress != null) ...[
+                      const SizedBox(height: 5),
+                      EditorialAiHairline(
+                        key: const Key('me_menu_on_device_progress'),
+                        phase: EditorialAiProgressPhase.tooling,
+                        determinateProgress: progress,
+                      ),
+                    ],
                   ],
                 ),
               ),
