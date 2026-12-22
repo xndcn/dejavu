@@ -8,10 +8,12 @@ import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../../core/ocr_service.dart';
 import '../../core/providers.dart';
 import 'debug_ai_lab_tab.dart';
 import 'debug_cache_ir_tab.dart';
 import 'debug_network_probe_tab.dart';
+import 'debug_ocr_tab.dart';
 import 'debug_overview_tab.dart';
 import 'debug_talker_stream_tab.dart';
 import 'debug_widgets.dart';
@@ -36,6 +38,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
     (label: '4D4Y 网络与探针', icon: FLucideIcons.radar, tone: DebugTone.editorial),
     (label: 'AI 追踪与沙盒', icon: FLucideIcons.sparkles, tone: DebugTone.ai),
     (label: 'Talker / 状态流', icon: FLucideIcons.activity, tone: DebugTone.ai),
+    (label: '端侧 OCR 诊断', icon: FLucideIcons.scanText, tone: DebugTone.ai),
   ];
 
   Future<void> export() async {
@@ -43,6 +46,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
     try {
       final env = await environmentInfo(d, context);
       final stats = await d.storageInspector.listTableStats();
+      final ocr = ref.read(ocrServiceProvider);
       final json = d.debugHub.buildDiagnosticBundle(
         environment: env,
         scheduler: schedulerInfo(d.scheduler.snapshot),
@@ -54,6 +58,10 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
               'estimatedBytes': t.estimatedBytes,
             },
         ],
+        ocr: {
+          'config': ocr.engineConfig.toJson(),
+          'diagnostics': ocr.diagnostics.toJson(),
+        },
       );
       if (mounted) {
         await showDebugText(
@@ -222,6 +230,12 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                   compact: true,
                   variant: EditorialButtonVariant.subtle,
                   onPressed: () async {
+                    if (tab == 5) {
+                      if (await confirmDebug(c, '清空端侧 OCR 诊断记录')) {
+                        ref.read(ocrServiceProvider).diagnostics.clear();
+                      }
+                      return;
+                    }
                     final tag = switch (tab) {
                       2 => 'HTTP',
                       3 => 'LLM',
@@ -340,7 +354,8 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                   1 => const DebugCacheIrTab(),
                   2 => const DebugNetworkProbeTab(),
                   3 => const DebugAiLabTab(),
-                  _ => const DebugTalkerStreamTab(),
+                  4 => const DebugTalkerStreamTab(),
+                  _ => const DebugOcrTab(),
                 },
               ),
             ),

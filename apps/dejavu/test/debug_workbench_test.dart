@@ -396,6 +396,9 @@ void main() {
         expect(await d.usageLedger.exportRecords(), isEmpty);
         await tap(find.text('Talker / 状态流'));
         expect(find.text('事件时间线'), findsOneWidget);
+        await tap(find.text('端侧 OCR 诊断'));
+        expect(find.text('端侧 OCR 引擎'), findsOneWidget);
+        expect(find.text('运行内置样图'), findsOneWidget);
         await tap(find.text('导出诊断包'));
         expect(find.text('脱敏诊断包 · JSON'), findsOneWidget);
         await tap(find.text('关闭'));

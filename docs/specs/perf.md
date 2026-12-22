@@ -116,7 +116,7 @@
 
 ### 端侧文字识别
 
-[OCR 服务](../../apps/dejavu/lib/core/ocr_service.dart) 在首次订阅后异步核实已安装模型，启动与论坛列表不等待识别。画廊只在当前原图解码后的帧回调发起识别。单队列限制峰值并发，图像字节上限 48 MiB、像素上限 3200 万。[识别引擎](../../apps/dejavu/lib/core/ocr/engine.dart) 在后台 isolate 执行解码、检测和识别，按分片和逐行批次反馈进度、检查取消。检测保持长边约 1600、面积约 150 万像素上限；高宽比超过 2 且高于 2400px 的长图按高度分片，上下扩 112px，按检测中心归属消重。基于轴对齐连通区域做 DB 后处理，双栏仅在存在连续空隙时分区，按原像素裁行并使用 CTC 峰值估算字符边界。超过 1500 个候选框时终止。正文、测试入口、画廊、AI 共享相同推理路径；测试图不进入论坛图缓存。旋转文字和混排表格的区域与顺序不保证精确。
+[OCR 服务](../../apps/dejavu/lib/core/ocr_service.dart) 在首次订阅后异步核实已安装模型，启动与论坛列表不等待识别。画廊只在当前原图解码后的帧回调发起识别。单队列限制峰值并发，图像字节上限 48 MiB、像素上限 3200 万（由 `OcrEngineConfig` 统一配置）。[识别引擎](../../apps/dejavu/lib/core/ocr/engine.dart) 在常驻 worker isolate 执行解码、检测和识别，按模型文件指纹与配置签名复用 ONNX 会话，按分片和逐行批次反馈进度、检查取消。固定使用 CPU Execution Provider，不启用 XNNPACK；Android ORT 1.23.2 的 XNNPACK 在 PP-OCRv6 推理中会原生崩溃，Linux 随包 ORT 1.22.0 也仅暴露 CPU；检测保持长边约 1600、面积约 150 万像素上限；高宽比超过 2 且高于 2400px 的长图按高度分片，上下扩 112px，按检测中心归属消重。基于轴对齐连通区域做 DB 后处理，双栏仅在存在连续空隙时分区，按原像素裁行并使用 CTC 峰值估算字符边界。超过 1500 个候选框时终止。引擎在 isolate 内记录解码、检测/识别预处理、模型推理、DB/CTC 后处理与模型加载耗时，`OcrService.diagnostics` 保留最近 30 次运行（含来源、模型、Provider、会话复用、墙钟与错误）并记录缓存命中计数；开发者调试工作台「端侧 OCR 诊断」可运行内置样图、查看阶段耗时与可用 Provider 并导出脱敏 JSON。正文、测试入口、画廊、AI 共享相同推理路径；测试图不进入论坛图缓存。旋转文字和混排表格的区域与顺序不保证精确。[诊断回归](../../apps/dejavu/test/ocr_service_test.dart) · [调试工作台回归](../../apps/dejavu/test/debug_workbench_test.dart)
 
 [正文自动 OCR](../../apps/dejavu/lib/features/reader/reader_image_ocr.dart)在可见配图首帧后经 runWhenIdle 排队。移出视口时跳过未开始的工作，已进入推理的图片可完成索引。后台一次仅向共享队列提交一张，避免画廊等待整组图片。进度只重绘对应图片的覆盖层，命中缓存不显示识别进度。
 

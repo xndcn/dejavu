@@ -261,3 +261,19 @@ Review 修复：
 2. **弱网回放退避断言**：`sustainedStalls` 的降权窗口由 45 秒更新为 5 分钟指数退避，回放与适配器单测同步验证 `remainingMs` 与 `deferredCandidates`。
 
 验收：`./tool/check.sh static`、`discuz7_adapter` 单测与弱网回放测试通过。
+
+
+## 端侧 OCR 常驻 worker 与双端走查（2026-12-22）
+
+在 **Linux 原生桌面** 与 **Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，x86_64）** 上使用本地回环模型服务与最终代码运行 `reader_ocr_walkthrough_test.dart`（Tiny 预览、Small 原图升级、Tiny 原图缓存复用、帖内查找、全局搜索与画廊）。
+
+- Linux 与 Android 默认配置均完整通过 `01-small` 至 `06-gallery-12`，`calls` 为 `tiny(preview) → small(sample) → tiny(sample)`，论坛图片请求数保持 4 次。
+- 走查日志核对 Provider：Linux 随包 ORT 1.22.0 仅报告 `CPUExecutionProvider`；Android x86_64 报告 `NnapiExecutionProvider,XnnpackExecutionProvider,CPUExecutionProvider`，引擎固定使用 `CPU`。Android ORT 1.23.2 的 XNNPACK 在 x86_64 模拟器与 arm64 真机的 PP-OCRv6 推理中均出现原生崩溃，因此不再启用 XNNPACK。
+- 走查末尾通过 `service.diagnose()` 验证连续同模型运行 `sessionReused=true`，并核对诊断记录来源；复用后 Tiny 样图总耗时从 Linux 349 ms 降至 254 ms、Android 418 ms 降至 323 ms。
+- 实测阶段耗时（CPU，含首次加载）：Linux Tiny 预览 517 ms（det 28 ms / rec 36 ms）、Small 原图 860 ms（det 185 ms / rec 184 ms）、Tiny 原图 349 ms（det 89 ms / rec 38 ms）、复用 254 ms；Android x86_64 Tiny 预览 711 ms（det 32 ms / rec 48 ms）、Small 原图 1053 ms（det 208 ms / rec 250 ms）、Tiny 原图 418 ms（det 108 ms / rec 60 ms）、复用 323 ms。
+
+### 走查发现并修复的问题
+
+1. `reader_ocr_walkthrough_test.dart` 仍按设置页拆分前的 `OnDeviceSettingsPanel` 直接入口查找「本机文字识别」；改为从「端侧智能」首页进入 OCR 详情并匹配新标题「图片识别」。
+2. Android x86_64 模拟器上 XNNPACK 运行 Small PP-OCRv6 模型时在 `libonnxruntime.so` DartWorker 线程触发 `SIGSEGV`，Xiaomi 16 arm64 真机也在 XNNPACK 路径触发同类原生崩溃；OCR 引擎因此固定使用 CPU Execution Provider，不再启用 XNNPACK，调试工作台只展示可用 Provider 与 CPU 运行诊断。
+3. 引擎初始化模型时重复上报 `.05` 进度，已改为独立取消检查，不再重复发送进度。
