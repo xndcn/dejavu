@@ -252,3 +252,12 @@ Linux 原生窗口（Xvfb，1280×720、960×620）与 Android API 36 模拟器�
 - 页面响应正文空闲下限设为 8 秒（仍不超过调用方接收超时），缩略图/原图保持 2–5 秒自适应；页面 GET 遇 `firstChunk`/`bodyStall` 时在连接池退役旧连接后经新连接自动重试一次，其他超时、POST、调试探针与取消请求不重试。
 - 请求诊断 `error` 改为稳定分类（如 `timeout.bodyStall`、`connectionTimeout`），响应头到达即记录状态码与响应头，正文阶段失败仍保留已收到的元数据。
 - 最终代码在 Linux 原生桌面与 Android 16 / API 36 模拟器重新跑通 `image_reading_walkthrough_test.dart`（`01-reader` 至 `15-return`）与 `browse_flow_test.dart`。`./tool/check.sh static`、`dart`（`discuz7_adapter` 84.28%）与 `app`（618 项）全部通过；Android 模拟器并行运行时曾导致依赖计时的测试超时，关闭模拟器后单独及全量复跑通过，无代码回归。
+
+### 路由退避优化复验（2026-12-23）
+
+Review 修复：
+
+1. **过期历史污染 POP 归因（适配层）**：超过 24 小时的路由记录虽已失效，失败仍可能读取旧 `lastPop` 并降权同机房新对端。现仅在原记录仍存活时归因已知 POP，并补「stale peer history does not attribute failures to an old POP」回归。
+2. **弱网回放退避断言**：`sustainedStalls` 的降权窗口由 45 秒更新为 5 分钟指数退避，回放与适配器单测同步验证 `remainingMs` 与 `deferredCandidates`。
+
+验收：`./tool/check.sh static`、`discuz7_adapter` 单测与弱网回放测试通过。

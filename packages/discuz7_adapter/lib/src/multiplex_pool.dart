@@ -113,7 +113,16 @@ final class MultiplexPool {
       timing?.nextFallback = 'recentHttp1';
       return null;
     }
-    final existing = _sessions[key];
+    var existing = _sessions[key];
+    if (existing != null &&
+        existing.users == 0 &&
+        existing.connection != null &&
+        existing.hop.peerId != null &&
+        routes.estimate(key, existing.hop.peerId!).remainingMs > 0 &&
+        routes.bestAlternative(key, existing.hop.peerId!) != null) {
+      _remove(existing);
+      existing = null;
+    }
     final hop = timing?.beginOpen() ?? HttpTiming().beginOpen();
     hop.poolIdleTimeoutMs = idle.inMilliseconds;
     final slot = existing ?? (_sessions[key] = _Session(this, key, hop));
@@ -322,6 +331,7 @@ final class _Session {
   Timer? _check;
   _Session? _spare;
   bool warmed = false;
+  String? lastPop;
   String? retiredFor;
 
   void begin(_Exchange stream) {
@@ -396,7 +406,9 @@ final class _Session {
     final spare = _spare = _Session(
       pool,
       origin,
-      HttpTiming().beginOpen()..avoidPeer = hop.peerId,
+      HttpTiming().beginOpen()
+        ..avoidPeer = hop.peerId
+        ..avoidPop = lastPop,
     )..warmed = true;
     for (final s in streams) {
       s.trace['health'] = 'suspect';
@@ -425,8 +437,14 @@ final class _Session {
     retiredFor = reason;
     if (reason != 'connectionClosed') pool.routes.recordSwitch(origin);
     final spare = _spare;
+    final sparePeer = spare?.hop.peerId;
+    final spareDeferred =
+        sparePeer != null &&
+        pool.routes.estimate(origin, sparePeer).remainingMs > 0 &&
+        pool.routes.bestAlternative(origin, sparePeer) != null;
     if (spare != null &&
         !spare.retired &&
+        !spareDeferred &&
         generation == pool.routes.generation &&
         !pool._closed &&
         identical(pool._sessions[origin], this)) {
@@ -437,6 +455,9 @@ final class _Session {
         pool.idle,
         () => pool._remove(spare, force: true),
       );
+    } else if (spare != null && spareDeferred) {
+      _spare = null;
+      spare.close(force: true);
     }
     pool._remove(this);
   }

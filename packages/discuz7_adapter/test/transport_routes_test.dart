@@ -14,7 +14,7 @@ void main() {
   test(
     'backoff counts independent failures, full recovery alone clears it',
     () {
-      for (final seconds in [15, 30, 60, 120, 300, 300]) {
+      for (final seconds in [300, 900, 3600, 7200, 7200, 7200]) {
         routes.report(origin, peer, 0, failed: true);
         expect(sample().remainingMs, seconds * 1000);
         now = now.add(const Duration(seconds: 1));
@@ -30,7 +30,7 @@ void main() {
         firstByteMs: 150,
         transferMs: 2450,
       );
-      expect(sample().remainingMs, greaterThan(45000));
+      expect(sample().remainingMs, greaterThan(7000000));
       routes.report(
         origin,
         peer,
@@ -42,10 +42,13 @@ void main() {
       );
       expect(sample().remainingMs, 0);
       expect(sample().failures, 0);
+      expect(sample().strikes, 0);
       routes.report(origin, peer, 0, failed: true);
-      expect(sample().remainingMs, 15000);
+      expect(sample().remainingMs, 300000);
       expect(routes.estimate('https://other.test', peer).samples, 0);
       now = now.add(const Duration(minutes: 5));
+      expect(sample().samples, 9);
+      now = now.add(const Duration(hours: 25));
       expect(sample().samples, 0);
     },
   );
@@ -110,7 +113,7 @@ void main() {
     routes.report(origin, peer, 0, slow: true);
     expect(sample().remainingMs, 30000);
     routes.report(origin, peer, 0, stallsMs: 2000);
-    expect(sample().remainingMs, 45000);
+    expect(sample().remainingMs, 300000);
     for (var i = 0; i < 128; i++) {
       routes.report(origin, 'p$i', 0, failed: true);
     }
@@ -208,6 +211,120 @@ void main() {
     expect(sample().failures, 0);
     expect(sample().samples, 0);
     expect(sample().reason, RouteFailure.stalled);
-    expect(sample().remainingMs, inInclusiveRange(44000, 45000));
+    expect(sample().remainingMs, inInclusiveRange(299000, 300000));
   });
+  test(
+    'POP penalties propagate to other peers and survive beyond five minutes',
+    () {
+      void ok(String id, String pop) => routes.report(
+        origin,
+        id,
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: 140,
+        transferMs: 320,
+        pop: pop,
+      );
+      ok('lax-a', 'LAX');
+      ok('lax-b', 'LAX');
+      ok('hkg', 'HKG');
+      now = now.add(const Duration(minutes: 6));
+      expect(routes.estimate(origin, 'lax-b').samples, 1);
+      routes.report(
+        origin,
+        'lax-a',
+        0,
+        stallTimeout: true,
+        stallsMs: 2000,
+        pop: 'LAX',
+      );
+      final sibling = routes.estimate(origin, 'lax-b');
+      expect(sibling.remainingMs, inInclusiveRange(299000, 300000));
+      expect(sibling.reason, RouteFailure.stalled);
+      expect(sibling.penalty, greaterThan(0));
+      expect(routes.estimate(origin, 'hkg').remainingMs, 0);
+      expect(routes.estimate(origin, 'hkg').penalty, 0);
+      now = now.add(const Duration(minutes: 6));
+      expect(routes.estimate(origin, 'lax-b').remainingMs, 0);
+      expect(routes.estimate(origin, 'lax-b').penalty, greaterThan(0));
+      expect(routes.bestAlternative(origin, 'lax-a'), isNotNull);
+      ok('lax-a', 'LAX');
+      expect(routes.estimate(origin, 'lax-b').penalty, 0);
+      now = now.add(const Duration(hours: 25));
+      expect(routes.estimate(origin, 'lax-b').samples, 0);
+    },
+  );
+  test('stale peer history does not attribute failures to an old POP', () {
+    routes.report(
+      origin,
+      peer,
+      0,
+      complete: true,
+      stallsMs: 0,
+      firstByteMs: 120,
+      transferMs: 300,
+      pop: 'LAX',
+    );
+    now = now.add(const Duration(hours: 25));
+    routes.report(
+      origin,
+      'fresh',
+      0,
+      complete: true,
+      stallsMs: 0,
+      firstByteMs: 120,
+      transferMs: 300,
+      pop: 'LAX',
+    );
+    routes.report(
+      origin,
+      peer,
+      0,
+      failed: true,
+      reason: RouteFailure.transport,
+    );
+    expect(routes.estimate(origin, 'fresh').remainingMs, 0);
+  });
+  test(
+    'data-plane failure attributes to a known POP but connect failure does not',
+    () {
+      routes.report(
+        origin,
+        peer,
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: 120,
+        transferMs: 300,
+        pop: 'LAX',
+      );
+      routes.report(
+        origin,
+        'other',
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: 120,
+        transferMs: 300,
+        pop: 'LAX',
+      );
+      routes.report(
+        origin,
+        peer,
+        0,
+        failed: true,
+        reason: RouteFailure.connectTimeout,
+      );
+      expect(routes.estimate(origin, 'other').remainingMs, 0);
+      routes.report(
+        origin,
+        peer,
+        0,
+        failed: true,
+        reason: RouteFailure.transport,
+      );
+      expect(routes.estimate(origin, 'other').remainingMs, greaterThan(0));
+    },
+  );
 }

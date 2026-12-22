@@ -200,6 +200,38 @@ void main() {
     },
   );
   test(
+    'a deferred idle session is replaced when a healthy route exists',
+    () async {
+      final first = HttpTiming();
+      await (await pool.fetch(_get('a'), null, first))!.stream.drain<void>();
+      final hop = first.connections.single;
+      final origin = _get('b').uri.origin;
+      routes.report(
+        origin,
+        'healthy',
+        0,
+        complete: true,
+        stallsMs: 0,
+        firstByteMs: 120,
+        transferMs: 300,
+        pop: 'HKG',
+      );
+      routes.report(
+        origin,
+        hop.peerId!,
+        0,
+        failed: true,
+        reason: RouteFailure.transport,
+      );
+      final second = HttpTiming();
+      await (await pool.fetch(_get('b'), null, second))!.stream.drain<void>();
+      expect(second.toJson()['connectionReused'], isFalse);
+      expect(pipes, hasLength(2));
+      expect(second.connections.single.connectionId, isNot(hop.connectionId));
+    },
+  );
+
+  test(
     'only connection timeout penalizes a pending peer, even without a trace',
     () async {
       for (final cancel in [true, false]) {
@@ -845,7 +877,7 @@ void main() {
       final estimate = routes.estimate(req.uri.origin, hop.peerId!);
       expect(estimate.failures, 0);
       expect(estimate.reason, RouteFailure.stalled);
-      expect(estimate.remainingMs, greaterThan(44000));
+      expect(estimate.remainingMs, greaterThan(290000));
       expect(
         await (await pool.fetch(_get('next'), null, null))!.stream.single,
         [4, 5, 6],
