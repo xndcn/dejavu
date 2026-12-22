@@ -685,4 +685,95 @@ void main() {
       );
     },
   );
+  test(
+    'diagnostics record stage timings, archive hits and debug diagnoses',
+    () async {
+      var runs = 0;
+      final s = create(
+        runner: (d, m, bytes, avif, progress, token) async {
+          runs++;
+          progress(.5);
+          return const OcrDocument(
+            width: 240,
+            height: 200,
+            lines: [],
+            timing: OcrRunTiming(
+              decodeMs: 1,
+              detPreprocessMs: 2,
+              detModelMs: 3,
+              detPostMs: 4,
+              recPreprocessMs: 5,
+              recModelMs: 6,
+              recDecodeMs: 7,
+              postprocessMs: 8,
+              modelLoadMs: 9,
+              totalMs: 45,
+              bands: 1,
+              boxes: 2,
+              lines: 0,
+              width: 240,
+              height: 200,
+              bytes: 4,
+              provider: 'CPU',
+              availableProviders: ['CPUExecutionProvider'],
+              sessionReused: true,
+            ),
+          );
+        },
+      );
+      await s.activate(OcrModel.tiny);
+      final sample = Uint8List.fromList([1, 2, 3, 4]);
+      await s.test(sample, onProgress: (_) {}, cancelToken: LlmCancelToken());
+      expect(s.diagnostics.runs, 1);
+      final report = s.diagnostics.latest!;
+      expect(report.source, 'test');
+      expect(report.model, OcrModel.tiny.name);
+      expect(report.provider, 'CPU');
+      expect(report.timing.detModelMs, 3);
+      expect(report.timing.sessionReused, isTrue);
+      expect(report.toJson()['timing'], containsPair('provider', 'CPU'));
+
+      final original = (await fixture.store.ensureFullImage(
+        const ForumImageSource(_url),
+      ))!;
+      await s.recognize(_url, original, origin: _target.ocrOrigin);
+      await s.recognize(_url, original, origin: _target.ocrOrigin);
+      expect(s.diagnostics.runs, 2);
+      expect(s.diagnostics.cacheHits, 1);
+      expect(s.diagnostics.latest!.source, 'gallery');
+
+      await s.diagnose(sample);
+      expect(s.diagnostics.runs, 3);
+      expect(s.diagnostics.latest!.source, 'debug');
+      expect(runs, 3);
+      expect(
+        OcrEngineConfig.fromJson(const OcrEngineConfig().toJson()).signature,
+        const OcrEngineConfig().signature,
+      );
+    },
+  );
+
+  test('diagnostics log bounds reports and exports scrubbed JSON', () {
+    final log = OcrDiagnosticsLog();
+    addTearDown(log.dispose);
+    for (var i = 0; i < OcrDiagnosticsLog.maxReports + 3; i++) {
+      log.record(
+        OcrRunReport(
+          timestamp: DateTime.utc(2026, 1, 1, 0, 0, i),
+          source: 'debug',
+          model: 'tiny',
+          wallMs: i,
+          timing: OcrRunTiming(totalMs: i.toDouble()),
+        ),
+      );
+    }
+    expect(log.runs, OcrDiagnosticsLog.maxReports + 3);
+    expect(log.reports.length, OcrDiagnosticsLog.maxReports);
+    expect(log.reports.first.wallMs, OcrDiagnosticsLog.maxReports + 2);
+    final json = log.toJson();
+    expect(json['reports'], hasLength(OcrDiagnosticsLog.maxReports));
+    log.clear();
+    expect(log.runs, 0);
+    expect(log.reports, isEmpty);
+  });
 }

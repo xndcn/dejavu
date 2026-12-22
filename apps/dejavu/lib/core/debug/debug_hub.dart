@@ -715,12 +715,14 @@ class DebugHub
     Map<String, Object?> scheduler = const {},
     Map<String, Object?>? feedback,
     Map<String, Object?>? irSkeleton,
+    Map<String, Object?>? ocr,
   }) {
     final data = <String, Object?>{
       'build': AppBuildInfo.toJson(),
       'activeContext': _activeContext.toJson(),
       'feedback': ?feedback,
       'irSkeleton': ?irSkeleton,
+      'ocr': ?ocr,
       'environment': environment,
       'tables': tables,
       'scheduler': scheduler,

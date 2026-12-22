@@ -1,5 +1,7 @@
 import 'dart:ui';
 
+import 'timing.dart';
+
 /// Coordinates refer to the oriented input. Gallery and AI use only originals.
 class OcrLine {
   const OcrLine({
@@ -57,9 +59,11 @@ class OcrDocument {
     required this.width,
     required this.height,
     required this.lines,
+    this.timing,
   });
   final int width, height;
   final List<OcrLine> lines;
+  final OcrRunTiming? timing;
   bool get corrected => lines.any((l) => l.correction != null);
   String get text => _display(original: false);
   String get originalText => _display(original: true);
@@ -169,6 +173,7 @@ class OcrDocument {
   OcrDocument edit(Map<int, String>? changes) => OcrDocument(
     width: width,
     height: height,
+    timing: timing,
     lines: [
       for (final (i, l) in lines.indexed)
         if (changes == null)

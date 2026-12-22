@@ -13,12 +13,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'forum_image_store.dart';
 import 'ocr/archive.dart';
+import 'ocr/diagnostics.dart';
 import 'ocr/document.dart';
 import 'ocr/engine.dart';
 import 'ocr/models.dart';
 import 'providers.dart';
 
 export 'package:forum_store/forum_store.dart' show OcrOrigin;
+export 'ocr/diagnostics.dart';
 export 'ocr/document.dart';
 export 'ocr/models.dart' show OcrModel;
 
@@ -62,9 +64,21 @@ class OcrService extends ChangeNotifier {
     Directory? root, {
     OcrModelStore? models,
     required this.archive,
-    OcrRunner runner = runOcr,
+    OcrRunner? runner,
+    this.engineConfig = OcrEngineConfig.defaults,
   }) : _models = models ?? (root == null ? null : OcrModelStore(root)),
-       _runner = runner {
+       _ownsWorker = runner == null,
+       _runner =
+           runner ??
+           ((directory, model, bytes, avif, progress, token) => runOcr(
+             directory,
+             model,
+             bytes,
+             avif,
+             progress,
+             token,
+             config: engineConfig,
+           )) {
     final choice = _prefs.getString(_choiceKey);
     final name = choice == null
         ? _prefs.getString('ocr.model')
@@ -99,6 +113,9 @@ class OcrService extends ChangeNotifier {
   final LocalImageTextStore archive;
   final OcrModelStore? _models;
   final OcrRunner _runner;
+  final bool _ownsWorker;
+  final OcrEngineConfig engineConfig;
+  final OcrDiagnosticsLog diagnostics = OcrDiagnosticsLog();
   late final Future<void> initialized;
   final _installed = <OcrModel>{};
   final _slots = <String, _Slot>{};
@@ -122,6 +139,60 @@ class OcrService extends ChangeNotifier {
   bool installed(OcrModel model) => _installed.contains(model);
   void _notify() {
     if (!_disposed) notifyListeners();
+  }
+
+  Future<OcrDocument> _runEngine(
+    Directory directory,
+    OcrModel model,
+    Uint8List bytes,
+    bool avif,
+    void Function(double) progress,
+    LlmCancelToken token, {
+    OcrEngineConfig? config,
+  }) {
+    if (config != null && _ownsWorker) {
+      return runOcr(
+        directory,
+        model,
+        bytes,
+        avif,
+        progress,
+        token,
+        config: config,
+      );
+    }
+    return _runner(directory, model, bytes, avif, progress, token);
+  }
+
+  void _recordRun({
+    required String source,
+    required OcrModel model,
+    required int byteLength,
+    required int wallMs,
+    OcrDocument? document,
+    Object? error,
+    OcrEngineConfig? config,
+  }) {
+    final timing =
+        document?.timing ??
+        OcrRunTiming(
+          totalMs: wallMs.toDouble(),
+          width: document?.width ?? 0,
+          height: document?.height ?? 0,
+          lines: document?.lines.length ?? 0,
+          bytes: byteLength,
+          provider: config == null ? '未报告' : 'CPU',
+        );
+    diagnostics.record(
+      OcrRunReport(
+        timestamp: DateTime.now().toUtc(),
+        source: source,
+        model: model.name,
+        wallMs: wallMs,
+        timing: timing,
+        error: error?.toString(),
+      ),
+    );
   }
 
   Future<void> _init() async {
@@ -279,17 +350,87 @@ class OcrService extends ChangeNotifier {
       cancelToken.check();
       if (!enabled) throw StateError('请先启用端侧识别');
       final detach = token.addListener(cancelToken.cancel);
+      final clock = Stopwatch()..start();
+      final model = _selected!;
       try {
-        return await _runner(
-          _models!.directory(_selected!),
-          _selected!,
+        final document = await _runner(
+          _models!.directory(model),
+          model,
           bytes,
           false,
           onProgress,
           cancelToken,
         );
+        _recordRun(
+          source: 'test',
+          model: model,
+          byteLength: bytes.length,
+          wallMs: clock.elapsedMilliseconds,
+          document: document,
+        );
+        return document;
+      } catch (error) {
+        _recordRun(
+          source: 'test',
+          model: model,
+          byteLength: bytes.length,
+          wallMs: clock.elapsedMilliseconds,
+          error: error,
+        );
+        rethrow;
       } finally {
         detach();
+      }
+    });
+  }
+
+  /// Runs one sample with an installed model without changing the user's
+  /// enabled state. Used by the developer OCR diagnostics panel.
+  Future<OcrDocument> diagnose(
+    Uint8List bytes, {
+    OcrEngineConfig? config,
+    String source = 'debug',
+  }) async {
+    await initialized;
+    if (_disposed) throw StateError('OCR 服务已释放');
+    final model = (_selected != null && installed(_selected!))
+        ? _selected!
+        : OcrModel.values.where(installed).firstOrNull;
+    if (model == null || _models == null) {
+      throw StateError('请先下载并安装至少一个 OCR 模型');
+    }
+    return _queue(() async {
+      final token = LlmCancelToken();
+      final clock = Stopwatch()..start();
+      try {
+        final document = await _runEngine(
+          _models.directory(model),
+          model,
+          bytes,
+          false,
+          (_) {},
+          token,
+          config: config,
+        );
+        _recordRun(
+          source: source,
+          model: model,
+          byteLength: bytes.length,
+          wallMs: clock.elapsedMilliseconds,
+          document: document,
+          config: config,
+        );
+        return document;
+      } catch (error) {
+        _recordRun(
+          source: source,
+          model: model,
+          byteLength: bytes.length,
+          wallMs: clock.elapsedMilliseconds,
+          error: error,
+          config: config,
+        );
+        rethrow;
       }
     });
   }
@@ -306,14 +447,16 @@ class OcrService extends ChangeNotifier {
 
   ValueListenable<OcrState> watch(String url) => _slot(url);
 
-  static const _byteLimit = 48 * 1024 * 1024;
   bool _tooLarge(CachedForumImage image) {
     final size = image.info.dimensions;
-    return size.width * size.height > 32000000 || image.bytes > _byteLimit;
+    return size.width * size.height > engineConfig.maxImagePixels ||
+        image.bytes > engineConfig.maxImageBytes;
   }
 
   Future<Uint8List> _read(CachedForumImage image) async {
-    if (await image.file.length() > _byteLimit) throw const FormatException();
+    if (await image.file.length() > engineConfig.maxImageBytes) {
+      throw const FormatException();
+    }
     return image.file.readAsBytes();
   }
 
@@ -359,7 +502,9 @@ class OcrService extends ChangeNotifier {
             current: current,
             recognized: row,
           );
-          if (await bind() || !current() || !wanted()) return;
+          final bound = await bind();
+          if (bound) diagnostics.recordCacheHit();
+          if (bound || !current() || !wanted()) return;
           final key = forumImageKey(origin.url);
           void report(double value) {
             if (!current()) return;
@@ -377,14 +522,34 @@ class OcrService extends ChangeNotifier {
           }
 
           report(0);
-          final doc = await _runner(
-            _models!.directory(model),
-            model,
-            bytes,
-            image.info.mimeExt == 'avif',
-            report,
-            token,
-          );
+          final clock = Stopwatch()..start();
+          OcrDocument? doc;
+          try {
+            doc = await _runner(
+              _models!.directory(model),
+              model,
+              bytes,
+              image.info.mimeExt == 'avif',
+              report,
+              token,
+            );
+            _recordRun(
+              source: 'reader',
+              model: model,
+              byteLength: bytes.length,
+              wallMs: clock.elapsedMilliseconds,
+              document: doc,
+            );
+          } catch (error) {
+            _recordRun(
+              source: 'reader',
+              model: model,
+              byteLength: bytes.length,
+              wallMs: clock.elapsedMilliseconds,
+              error: error,
+            );
+            rethrow;
+          }
           if (!current()) return;
           final row = await prepareArchive(
             doc,
@@ -455,6 +620,7 @@ class OcrService extends ChangeNotifier {
               current: current,
             );
             if (!bound || !current()) return null;
+            diagnostics.recordCacheHit();
             slot.fingerprint = fingerprint;
             slot.revision = saved.revision;
             if (slot.value.document != cached) {
@@ -465,16 +631,36 @@ class OcrService extends ChangeNotifier {
         }
         if (reuse) slot.value = const OcrState(progress: 0);
         slot.fingerprint = fingerprint;
-        final doc = await _runner(
-          _models!.directory(model),
-          model,
-          bytes,
-          image.info.mimeExt == 'avif',
-          (v) {
-            if (current()) slot.value = OcrState(progress: v);
-          },
-          token,
-        );
+        final clock = Stopwatch()..start();
+        OcrDocument? doc;
+        try {
+          doc = await _runner(
+            _models!.directory(model),
+            model,
+            bytes,
+            image.info.mimeExt == 'avif',
+            (v) {
+              if (current()) slot.value = OcrState(progress: v);
+            },
+            token,
+          );
+          _recordRun(
+            source: 'gallery',
+            model: model,
+            byteLength: bytes.length,
+            wallMs: clock.elapsedMilliseconds,
+            document: doc,
+          );
+        } catch (error) {
+          _recordRun(
+            source: 'gallery',
+            model: model,
+            byteLength: bytes.length,
+            wallMs: clock.elapsedMilliseconds,
+            error: error,
+          );
+          rethrow;
+        }
         if (!current()) return null;
         await _publish(slot, model, doc, current);
         return current() ? doc : null;
@@ -584,6 +770,8 @@ class OcrService extends ChangeNotifier {
     _generation.cancel();
     cancelDownload();
     _models?.close();
+    diagnostics.dispose();
+    if (_ownsWorker) unawaited(shutdownOcrWorker());
     for (final slot in _slots.values) {
       slot.dispose();
     }

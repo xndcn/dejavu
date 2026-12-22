@@ -16,7 +16,7 @@ import 'package:dejavu/features/gallery/image_progress.dart';
 import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dejavu/features/search/unified_search_sheet.dart';
-import 'package:dejavu/features/settings/on_device_settings.dart';
+import 'package:dejavu/features/settings/device_intelligence_panel.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:dio/dio.dart';
@@ -215,7 +215,15 @@ void main() {
         runner: (dir, model, bytes, avif, progress, token) async {
           calls.add((model, bytes.length));
           debugPrint('OCR RUN ${model.name} bytes=${bytes.length}');
-          return runOcr(dir, model, bytes, avif, progress, token);
+          final doc = await runOcr(dir, model, bytes, avif, progress, token);
+          final timing = doc.timing;
+          debugPrint(
+            'OCR DONE ${model.name} provider=${timing?.provider} '
+            'available=${timing?.availableProviders.join(',')} '
+            'reused=${timing?.sessionReused} total=${timing?.totalMs.round()}ms '
+            'det=${timing?.detModelMs.round()}ms rec=${timing?.recModelMs.round()}ms',
+          );
+          return doc;
         },
       );
       final container = ProviderContainer(
@@ -253,28 +261,33 @@ void main() {
               home: const EditorialSettingsSubpageScaffold(
                 title: '端侧智能',
                 kicker: 'ON DEVICE',
-                child: OnDeviceSettingsPanel(),
+                child: DeviceIntelligencePanel(),
               ),
             ),
           ),
         ),
       );
       await until(
-        () => key('ocr_activate_small').evaluate().isNotEmpty,
+        () => key('device_open_ocr').evaluate().isNotEmpty,
         'settings',
       );
       expect(service.autoOcr, isTrue);
+      await tap(key('device_open_ocr'));
+      await until(
+        () => key('ocr_activate_small').evaluate().isNotEmpty,
+        'ocr-detail',
+      );
       await tap(key('ocr_activate_small'));
       await until(() => service.enabled || service.error != null, 'small');
       expect(service.error, isNull);
-      await tester.ensureVisible(find.text('本机文字识别'));
+      await tester.ensureVisible(find.text('图片识别'));
       await settle();
       await snap('01-small');
       await tap(key('ocr_install_reader'));
       await until(() => service.readerEnabled || service.error != null, 'tiny');
       expect(service.error, isNull);
       expect(service.selected, OcrModel.small);
-      await tester.ensureVisible(find.text('本机文字识别'));
+      await tester.ensureVisible(find.text('图片识别'));
       await settle();
       await snap('02-enabled');
       await tap(key('ocr_auto_reader_switch'));
@@ -438,6 +451,14 @@ void main() {
       expect(
         fixture.http.requests.where((r) => r.uri.toString() == _url('12')),
         hasLength(1),
+      );
+      final probe = await service.diagnose(sample, source: 'walk');
+      expect(probe.timing?.sessionReused, isTrue);
+      expect(service.diagnostics.latest?.source, 'walk');
+      debugPrint(
+        'OCR REUSE provider=${probe.timing?.provider} '
+        'reused=${probe.timing?.sessionReused} '
+        'total=${probe.timing?.totalMs.round()}ms',
       );
       debugPrint(
         'OCR PASS calls=$calls requests=${fixture.http.requests.length}',
