@@ -489,12 +489,12 @@ void main() {
   );
 
   testWidgets(
-    'high plan card uses neutral labels, real pending delta and auto-off wording',
+    'recommended high plan card uses real pending delta and auto-off wording',
     (tester) async {
       final h = await _harness(installed: {OcrModel.tiny});
       await _pumpDetail(tester, h);
-      expect(find.text('长图优选'), findsOneWidget);
       expect(find.text('推荐起步'), findsOneWidget);
+      expect(find.text('轻量省空间'), findsOneWidget);
       expect(find.text('待补 35.7M'), findsNothing);
       expect(find.text('待补 29.7M'), findsNothing);
       expect(find.text('还需下载 29.7M'), findsOneWidget);
@@ -560,7 +560,7 @@ void main() {
       await _tap(tester, find.byKey(const Key('device_ocr_switch')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('on_device_guide_sample')), findsOneWidget);
-      expect(find.text('后台开启 · 6.0 MiB'), findsOneWidget);
+      expect(find.text('后台开启 · 35.7 MiB'), findsOneWidget);
       expect(
         find.byKey(const Key('on_device_guide_settings_link')),
         findsNothing,
