@@ -1,7 +1,7 @@
 name: dejavu
 description: Editorial-grade, AI-native cross-platform client for 4D4Y (Android & Linux).
 publish_to: none
-version: 1.2.0+10200
+version: 1.3.0+10300
 resolution: workspace
 
 environment:
