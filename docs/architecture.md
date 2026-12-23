@@ -257,8 +257,9 @@ final class ContainingPost extends PageLocator { const ContainingPost(this.postI
    - `Dio` 由 `HttpClientFactory` 构造（方便二期在 Android 切换 `native_dio_adapter`/Cronet 对齐浏览器 TLS 指纹）；
    - 关闭原生 `HttpClient` 自动解压，以便 `onReceiveProgress` 的 `received` 与 `Content-Length` 保持同一网络压缩字节口径，随后在 `Isolate.run` 中按头/Magic Bytes 执行单次 Gzip 解压 + GBK 解码 + DOM 解析。
 3. **会话与守卫 (`PageGuard`)**：
-   - 登录：`GET logging.php?action=login` 取 8 位十六进制 `formhash` → `POST logging.php?action=login&loginsubmit=yes&inajax=1`（UTF-8 计算 `md5(password)`，表单 GBK 百分号编码，支持可选 `questionid` + `answer`，`cookietime=2592000`）；
+   - 登录：`GET logging.php?action=login` 解析 8 位十六进制 `formhash`、隐藏 `sid` 与 `select#questionid` 安全提问选项（`fetchLoginForm` 预取可复用于当次提交）→ `POST logging.php?action=login&loginsubmit=yes&inajax=1`（UTF-8 计算 `md5(password)`，表单 GBK 百分号编码，按用户选择提交 `questionid` + `answer`，`cookietime=2592000`）；登录页或响应出现 `seccodeverify` / 验证码文案抛出 `ChallengeRequiredException`，失败次数冷静期抛出 `RateLimitedException`；
    - 鉴权判定：优先检测 Cloudflare 标记（`cf_chl_opt` / `challenges.cloudflare.com` → `ChallengeRequiredException`），再检查 `div#umenu` 是否包含 `space.php?uid=`（已登录）或 `logging.php?action=login`（未登录 → `AuthRequiredException` 并触发防重 `expired` 事件）。
+   - 质询处理：登录页展示质询卡片，提供「在应用内完成验证」与「在系统浏览器打开」。Android 复用 `webview_flutter`，Linux 复用动态加载的 WebKitGTK，均使用同一桌面 UA 且只允许 4D4Y / Cloudflare 挑战域导航；用户手动完成验证后，仅将 `cf_clearance` / `__cf_bm` / `__cflb` 写回 `PersistCookieJar`，不导入或覆盖 Discuz 会话 Cookie，随后重试原操作。绝不自动绕过。
 4. **列表解析 (`forumdisplay.php`)**：
    - 固定主版块：`fid=2`（Discovery）、`fid=6`（Buy & Sell）；动态从 `#subforum h2 a` 发现并注册真实子版块（含预置已验证 `fid=63/64/70`）；
    - 排序参数：默认最新无附加参数、热门 `orderby=heats`、精华 `filter=digest`；
@@ -403,6 +404,6 @@ abstract interface class LlmProvider {
 | 接入新论坛（V2EX / NGA / Discourse） | `ForumAdapter` + `site_id` 全表隔离 + 通用 IR | 仅新增一个 `packages/<site>_adapter` |
 | 发帖 / 回帖 / 引用回复 | `WritableForumAdapter` 接口 + 表单编码工具 | 适配器实现 + 编辑器弹窗，零破坏只读链路 |
 | 应用内直链视频播放 | `EmbedBlock(platform: directVideo)` | 在 `dejavu_ui` 视频卡片内挂载 `media_kit` 播放器 |
-| Cloudflare 质询自动通过 | 统一桌面 UA + `HttpClientFactory` 可替换传输层 | Android 接 Cronet / WebView 写回 `CookieJar` |
+| Cloudflare 质询用户协助通过 | 统一桌面 UA + `ChallengeBrowserAdapter` + 内嵌 WebView / WebKitGTK | 已实现 Android WebView 与 Linux WebKitGTK 同源验证页，仅回写 `cf_clearance` / `__cf_bm` / `__cflb`；绝不自动绕过 |
 | 本地全文搜索 | Drift SQLite + `Content.plainText()` | 新增 FTS5 虚拟表与 Command Palette 搜索源 |
 | Anthropic / Gemini 原生协议 | `LlmProvider` 接口 | 新增 Provider 实现类，AI 引擎零修改 |

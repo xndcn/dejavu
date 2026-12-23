@@ -23,7 +23,7 @@
 | 三档自适应壳层（移动柔渐隐底幕 / 双栏 `AnimatedSwitcher` 淡切 / 可拖拽三栏与 ≥380px 正文保护夹紧 / 中屏 AI 浮层点击外部遮罩） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | `shell_test.dart` |
 | `ThreadSelection.openReplies` 经桌面阅读窗或移动路由传递列表回复跳转意图，桌面同帖可再次触发 | [`providers.dart`](../../apps/dejavu/lib/core/providers.dart)、[`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart) | [浏览集成测试](../../apps/dejavu/integration_test/browse_flow_test.dart) |
 | 桌面端待机杂志扉页封面（`EditorialDatelineRule`、羽量级 AI 导览与可点 `? 全部快捷键`） | [`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart) | `shell_test.dart` |
-| 建筑感登录页（桌面无边框控制栏 + 缓存抢跑恢复） | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/login_page_test.dart` |
+| 建筑感登录页（桌面无边框控制栏 + 缓存抢跑恢复 + Cloudflare 质询卡片与内嵌验证页） | [`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart)、[`challenge_browser.dart`](../../apps/dejavu/lib/features/auth/challenge_browser.dart)、[`challenge_browser.cc`](../../apps/dejavu/linux/runner/challenge_browser.cc) | `apps/dejavu/test/login_page_test.dart` |
 | 移动端横屏方案 B（触控安全区 52px 微轨 `_TouchSideRail`、`_TouchDualPanes` 与 `readerFocusExpandedProvider` 一键全幅 680px 专注态、非桌面剥离 `DejavuDesktopTitleBar` 与键鼠提示、竖屏 `/thread/:id` ↔ 横屏 `selectedThreadProvider` 双向旋转同步、横屏对称双栏登录页） | [`adaptive_shell.dart`](../../apps/dejavu/lib/core/adaptive_shell.dart)、[`app.dart`](../../apps/dejavu/lib/core/app.dart)、[`providers.dart`](../../apps/dejavu/lib/core/providers.dart)、[`idle_editorial_cover.dart`](../../apps/dejavu/lib/core/idle_editorial_cover.dart)、[`login_page.dart`](../../apps/dejavu/lib/features/auth/login_page.dart) | `apps/dejavu/test/mobile_landscape_test.dart`、`apps/dejavu/test/shell_test.dart` |
 
 ## 启动恢复的所有权
@@ -80,7 +80,7 @@
 [实时 HUD](../../apps/dejavu/lib/core/debug/debug_hud_overlay.dart) 由应用根层持有同一实例，在可见调试模式和持久化 HUD 开关同时生效时叠于工作台与移动阅读页，胶囊采用磨砂半透明表面、微点拖拽握把、光晕状态灯、HTTP/AI 实时指标、平滑边缘吸附，展开态内嵌紧凑耗时瀑布图与录制快捷开关。紧凑端默认安全区右上，宽屏默认右下，拖动可吸附两侧。列表与帖子往返期间，胶囊保持挂载和拖动后的吸附位置。弹窗与画廊覆盖 HUD，退场完成后恢复显示。Android 系统返回和桌面 Esc 先收起展开的 HUD，再处理底层设置子页、阅读器或 AI 侧栏。[跨路由位置与系统返回回归](../../apps/dejavu/test/settings_test.dart) · [快捷键回归](../../apps/dejavu/test/keyboard_shortcuts_test.dart)
 
 - [阅读偏好](../../apps/dejavu/lib/core/settings_state.dart)用本机 SharedPreferences 保存 `resumeReadingPosition`，缺少此键的旧配置默认开启。[threadTitleLocator](../../apps/dejavu/lib/core/providers.dart)统一选择版块与足迹标题的落点。[偏好重载回归](../../apps/dejavu/test/settings_test.dart)
-- [登录页](../../apps/dejavu/lib/features/auth/login_page.dart)的安全提问入口在窄屏大字号下随可用宽度换行，整行可点开。
+- [登录页](../../apps/dejavu/lib/features/auth/login_page.dart)的安全提问入口在窄屏大字号下随可用宽度换行，整行可点开；展开后自动读取登录页安全提问选项，通过自适应选择面板按真实问题名称选择，选中后才显示答案输入框，读取失败提供原地重试。遇到 Cloudflare 质询时展示质询卡片，提供「在应用内完成验证」（Android 系统 WebView / Linux WebKitGTK，同 UA、同源限制，仅回写 Cloudflare Cookie）与「在系统浏览器打开」及「重试」；遇到 Discuz 登录图形验证码时仅提供「重试」并提示冷却后自动消失，不自动绕过。[回归](../../apps/dejavu/test/login_page_test.dart)
 
 - [外观偏好](../../apps/dejavu/lib/core/settings_state.dart)按枚举名保存七档 `readingRhythm`，兼容原有 compact、standard、airy 三个值，缺失、类型错误或无法识别时回退标准节奏。`dimImagesInDarkMode` 默认开启。[应用根主题](../../apps/dejavu/lib/core/app.dart)将阅读节奏传给明暗两套主题。[偏好回归](../../apps/dejavu/test/settings_test.dart)
 

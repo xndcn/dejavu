@@ -44,8 +44,17 @@
 | `d-search-fid6-cn.html` | 2026-12-10 真实登录态 `search.php` GBK 中文 `"出"` + `srchfid[]=6` + 30 天（已脱敏） | Buy & Sell 单版过滤 50 条、`<em style="color:red;">` 关键词高亮与交易信号标题 |
 | `d-search-fulltext-cn.html` | 2026-12-10 真实登录态 `search.php` 全文检索 `"咖啡机"`（`srchtype=fulltext`，已脱敏） | 50 条 `div.sp_list` 卡片、`gotopost.php?pid=...` 精确楼层链接、高亮正文摘要 `div.sp_content` 与 `div.sp_theard` 元信息 |
 | `d-search-empty.html` | 2026-12-10 真实登录态 `search.php` 无命中检索（已脱敏） | 空表格 `<th>对不起，没有找到匹配结果。</th>` 与无数字计数 `<h1>` |
-| `logging.html` | `research/site/logging.html` | 登录表单与 formhash |
+| `logging.html` | 2026-12-23 未登录 `GET logging.php?action=login`（已脱敏） | 登录表单、`formhash`、8 项 `select#questionid`（含 `7` 驾驶执照的最后四位数字）；`sid` 与会话参数已清除 |
 | `login-result.html` | `research/site/login-result.html` | 登录成功结果 |
+| `login-failed.xml` | 2026-12-23 未登录 `POST loginsubmit=yes&inajax=1`（不存在用户名，已脱敏） | 失败提示「登录失败，您还可以尝试 4 次」；不泄露账号或密码 |
+| `login-seccode.xml` | 2026-12-23 `GET logging.php?action=seccode`（已脱敏） | 登录图形验证码片段：`seccodeverify_logging`、刷新脚本与校验文案 |
+| `cloudflare-challenge.html` | 2026-12-23 `GET https://www.4d4y.com/forum/`，桌面 Chrome UA + 浏览器 Accept 头，HTTP 403、`Cf-Mitigated: challenge`（UTF-8，已脱敏） | 真实 Cloudflare 托管质询页：`Just a moment...`、`cf_chl_opt`、`challenges.cloudflare.com`；挑战令牌与 nonce 已替换为 `SCRUBBED` |
+
+### 登录失败与人机校验触发条件（2026-12-23 实测）
+
+Discuz! 7.2 按来源 IP 在 `failedlogins` 表累计登录失败，15 分钟窗口内有效：`logincheck()` 首次记录并返回剩余尝试次数，`loginfailed()` 在每次失败后递增。4D4Y 实测同一 IP 连续失败后依次返回「还可以尝试 4 / 3 / 2 / 1 次」；登录页在 4 次失败后仍未渲染图形验证码，说明站点的「用户登录验证码」开关未启用，但失败计数与最终冷静期仍生效（源码阈值为累计 5 次后 `login_strike`，15 分钟后自动清除）。
+
+若站点启用登录验证码（`seccodestatus & 2` 且 `seccodedata.loginfailedcount` 命中），登录页会在 `div#seccodelayer` 输出 `seccodeverify` 或 `logging.php?action=seccode` 脚本；客户端检测到该标记或响应出现验证码文案时抛出 `ChallengeRequiredException`，绝不尝试绕过。Cloudflare 质询同样按 `cf_chl_opt` / `challenges.cloudflare.com` 识别；2026-12-23 已复现真实托管质询并固化为 `cloudflare-challenge.html`（403、`Cf-Mitigated: challenge`）。`login-seccode.xml` 为真实片段，不伪造完整验证码页面；`login-strike.xml` 未抓取，冷静期响应由单元测试覆盖。
 
 由仓库根目录运行：
 

@@ -1135,6 +1135,176 @@ void main() {
     );
 
     test(
+      'recognizes the real Cloudflare challenge fixture and imports only clearance cookies',
+      () async {
+        final html = File(
+          'test/fixtures/cloudflare-challenge.html',
+        ).readAsStringSync();
+        expect(PageGuard.isCloudflareChallenge(html), isTrue);
+        expect(
+          () => DiscuzLoginFormParser.parse(html),
+          throwsA(isA<ChallengeRequiredException>()),
+        );
+
+        final adapter = Discuz7Adapter(
+          cookieJar: CookieJar(),
+          baseUri: Uri.parse('https://www.4d4y.com/forum/'),
+        );
+        addTearDown(adapter.close);
+        await adapter.importChallengeCookies(<String, String>{
+          'cf_clearance': 'clearance-token',
+          '__cf_bm': 'bm-token',
+          'cdb_auth': 'must-not-import',
+          'cdb_sid': 'must-not-import',
+        });
+        final cookies = await adapter.inspectCookies();
+        expect(
+          cookies.map((cookie) => cookie.name),
+          containsAll(<String>['cf_clearance', '__cf_bm']),
+        );
+        expect(cookies.any((cookie) => cookie.name == 'cdb_auth'), isFalse);
+        expect(cookies.any((cookie) => cookie.name == 'cdb_sid'), isFalse);
+        final clearance = cookies.firstWhere(
+          (cookie) => cookie.name == 'cf_clearance',
+        );
+        expect(clearance.secure, isTrue);
+        expect(clearance.httpOnly, isTrue);
+        expect(clearance.domain, 'www.4d4y.com');
+        expect(
+          adapter.challengeWebUri,
+          Uri.parse('https://www.4d4y.com/forum/'),
+        );
+      },
+    );
+
+    test(
+      'login form parses security questions and submits the chosen question id',
+      () async {
+        var loggingGets = 0;
+        String? posted;
+        final adapter = makeAdapter((options) async {
+          if (options.method == 'GET') {
+            if (options.uri.path.endsWith('logging.php')) {
+              loggingGets++;
+              expect(options.uri.queryParameters['action'], 'login');
+              return ResponseBody.fromBytes(_loadFixture('logging.html'), 200);
+            }
+            return ResponseBody.fromBytes(_loadFixture('d-fid2.html'), 200);
+          }
+          posted = options.data as String;
+          return ResponseBody.fromBytes(_loadFixture('login-result.html'), 200);
+        });
+        addTearDown(adapter.close);
+
+        final form = await adapter.fetchLoginForm();
+        expect(form.formhash, '00000000');
+        expect(form.sid, isEmpty);
+        expect(form.captchaRequired, isFalse);
+        expect(
+          form.questions.first,
+          const SecurityQuestion(id: 0, label: '安全提问'),
+        );
+        expect(form.selectableQuestions.length, 7);
+        expect(
+          form.selectableQuestions.last,
+          const SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字'),
+        );
+
+        final session = await adapter.login(
+          const LoginRequest(
+            username: 'dx3906',
+            password: '123456',
+            questionId: 7,
+            answer: '0000',
+          ),
+        );
+        expect(session.userId, '1');
+        expect(loggingGets, 1);
+        expect(posted, contains('questionid=7'));
+        expect(posted, contains('answer=0000'));
+        expect(posted, contains('formhash=00000000'));
+      },
+    );
+
+    test('login failure, captcha page and strike map to typed errors', () async {
+      var mode = 'failed';
+      final adapter = makeAdapter((options) async {
+        if (options.method == 'GET') {
+          if (mode == 'captcha_page') {
+            return ResponseBody.fromBytes(
+              _loadFixture('login-seccode.xml'),
+              200,
+            );
+          }
+          if (mode == 'cf') {
+            return ResponseBody.fromString(
+              '<html><script>window._cf_chl_opt = {}</script></html>',
+              403,
+            );
+          }
+          return ResponseBody.fromBytes(_loadFixture('logging.html'), 200);
+        }
+        return switch (mode) {
+          'failed' => ResponseBody.fromBytes(
+            _loadFixture('login-failed.xml'),
+            200,
+          ),
+          'strike' => ResponseBody.fromBytes(
+            gbkCodec.encode(
+              '<?xml version="1.0" encoding="gbk"?><root><![CDATA[登录失败次数过多，请15分钟后再试]]></root>',
+            ),
+            200,
+          ),
+          'captcha_error' => ResponseBody.fromBytes(
+            gbkCodec.encode(
+              '<?xml version="1.0" encoding="gbk"?><root><![CDATA[验证码输入错误，请重新填写。]]></root>',
+            ),
+            200,
+          ),
+          _ => ResponseBody.fromBytes(_loadFixture('login-result.html'), 200),
+        };
+      });
+      addTearDown(adapter.close);
+
+      await expectLater(
+        () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+        throwsA(
+          isA<AuthRequiredException>().having(
+            (error) => error.message,
+            'message',
+            contains('还可以尝试 4 次'),
+          ),
+        ),
+      );
+
+      mode = 'captcha_page';
+      final captchaForm = await adapter.fetchLoginForm();
+      expect(captchaForm.captchaRequired, isTrue);
+      await expectLater(
+        () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+        throwsA(isA<ChallengeRequiredException>()),
+      );
+
+      mode = 'cf';
+      await expectLater(
+        adapter.fetchLoginForm(),
+        throwsA(isA<ChallengeRequiredException>()),
+      );
+
+      mode = 'strike';
+      await expectLater(
+        () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+        throwsA(isA<RateLimitedException>()),
+      );
+
+      mode = 'captcha_error';
+      await expectLater(
+        () => adapter.login(const LoginRequest(username: 'u', password: 'p')),
+        throwsA(isA<ChallengeRequiredException>()),
+      );
+    });
+
+    test(
       'parses real space.php profiles, search.php user threads, and viewthread author previews',
       () async {
         // 1. AuthorPreview from real d-thread-3259384.html

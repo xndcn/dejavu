@@ -478,6 +478,15 @@ void main() {
         contains('AuthRequiredException'),
       );
       expect(const ChallengeRequiredException().message, isNotEmpty);
+      expect(const ChallengeRequiredException().kind, ChallengeKind.cloudflare);
+      expect(
+        const ChallengeRequiredException(
+          '验证码',
+          null,
+          ChallengeKind.loginCaptcha,
+        ).kind,
+        ChallengeKind.loginCaptcha,
+      );
       expect(const RateLimitedException().message, isNotEmpty);
       expect(const ForbiddenException().message, isNotEmpty);
       expect(const ParseException('bad').message, 'bad');
@@ -592,4 +601,25 @@ void main() {
       expect(utPage.items.single.isDigest, isTrue);
     });
   });
+  test(
+    'LoginForm exposes selectable security questions and value equality',
+    () {
+      const q0 = SecurityQuestion(id: 0, label: '安全提问');
+      const q7 = SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字');
+      const form = LoginForm(
+        formhash: '00000000',
+        sid: 'abc',
+        questions: <SecurityQuestion>[q0, q7],
+        captchaRequired: true,
+      );
+      expect(form.selectableQuestions, <SecurityQuestion>[q7]);
+      expect(q7, const SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字'));
+      expect(
+        q7.hashCode,
+        const SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字').hashCode,
+      );
+      expect(q7.toString(), contains('驾驶执照'));
+      expect(form.captchaRequired, isTrue);
+    },
+  );
 }

@@ -7,6 +7,29 @@ import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:test/test.dart';
 
+class _ChallengeAdapter extends _FakeAdapter
+    implements ChallengeBrowserAdapter {
+  final Map<String, String> imported = <String, String>{};
+
+  @override
+  Uri get challengeWebUri => Uri.parse('https://www.4d4y.com/forum/');
+
+  @override
+  Future<void> importChallengeCookies(Map<String, String> cookies) async {
+    imported.addAll(cookies);
+  }
+}
+
+class _LoginFormAdapter extends _FakeAdapter implements LoginFormAdapter {
+  @override
+  Future<LoginForm> fetchLoginForm() async => const LoginForm(
+    formhash: '00000000',
+    questions: <SecurityQuestion>[
+      SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字'),
+    ],
+  );
+}
+
 class _FakeAdapter implements ForumAdapter {
   _FakeAdapter({this.siteId = '4d4y'});
 
@@ -383,6 +406,47 @@ void main() {
         scheduler.close();
         await db.close();
       });
+
+      test(
+        'fetchLoginForm delegates only when the adapter supports it',
+        () async {
+          expect((await repo.fetchLoginForm()).questions, isEmpty);
+          final supporting = ForumRepository(
+            adapter: _LoginFormAdapter(),
+            db: db,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          final form = await supporting.fetchLoginForm();
+          expect(form.formhash, '00000000');
+          expect(form.selectableQuestions.single.id, 7);
+        },
+      );
+
+      test(
+        'challenge browser metadata and cookie import delegate safely',
+        () async {
+          expect(
+            repo.challengeWebUri,
+            Uri.parse('https://www.4d4y.com/forum/'),
+          );
+          await repo.importChallengeCookies(<String, String>{
+            'cf_clearance': 'x',
+          });
+          final adapter = _ChallengeAdapter();
+          final supporting = ForumRepository(
+            adapter: adapter,
+            db: db,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          expect(supporting.challengeWebUri, adapter.challengeWebUri);
+          await supporting.importChallengeCookies(<String, String>{
+            'cf_clearance': 'token',
+          });
+          expect(adapter.imported, <String, String>{'cf_clearance': 'token'});
+        },
+      );
 
       test(
         'daily delta respects sparse replies and earlier snapshots above the previous tid',
