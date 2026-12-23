@@ -262,7 +262,9 @@ void main() {
     await settle(400);
     await snap('01-guide');
 
-    // Start the recommended lite plan from the guide; verify menu progress.
+    // Pick lite explicitly (high is the default recommendation) to exercise
+    // the Tiny-only path, then verify menu progress.
+    await tap(key('on_device_guide_plan_lite'));
     await tap(key('on_device_guide_start'));
     await until(() => service.downloading == OcrModel.tiny, 'lite-progress');
     await reveal(key('me_menu_on_device'));

@@ -38,7 +38,7 @@ class _OnDeviceGuideSheet extends StatefulWidget {
 }
 
 class _OnDeviceGuideSheetState extends State<_OnDeviceGuideSheet> {
-  OcrPlan _plan = OcrPlan.lite;
+  OcrPlan _plan = OcrPlan.high;
 
   @override
   Widget build(BuildContext context) {
@@ -401,7 +401,7 @@ class _PlanChoiceCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (plan == OcrPlan.lite) ...<Widget>[
+                  if (plan == OcrPlan.high) ...<Widget>[
                     const SizedBox(width: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(

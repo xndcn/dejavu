@@ -264,12 +264,18 @@ void main() {
       expect(find.text('搜「Room 307」命中'), findsOneWidget);
       expect(find.text('轻巧标准'), findsOneWidget);
       expect(find.text('高精增强'), findsOneWidget);
-      expect(find.text('推荐'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('on_device_guide_plan_high')),
+          matching: find.text('推荐'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('6.0 MiB · Tiny'), findsOneWidget);
       expect(find.text('35.7 MiB · 双模型'), findsOneWidget);
       expect(find.text('画廊 + 正文静默'), findsOneWidget);
       expect(find.text('高精画廊 + 正文静默'), findsOneWidget);
-      expect(find.text('后台开启 · 6.0 MiB'), findsOneWidget);
+      expect(find.text('后台开启 · 35.7 MiB'), findsOneWidget);
       expect(find.text('本机离线 · 不上传图片'), findsOneWidget);
       expect(find.text('端侧设置 →'), findsOneWidget);
       final sheet = find.byType(EditorialSheetContainer);
@@ -277,6 +283,9 @@ void main() {
       expect(tester.getSize(sheet).width, 316);
       expect(tester.takeException(), isNull);
 
+      await tester.tap(find.byKey(const Key('on_device_guide_plan_lite')));
+      await tester.pump();
+      expect(find.text('后台开启 · 6.0 MiB'), findsOneWidget);
       await tester.tap(find.byKey(const Key('on_device_guide_plan_high')));
       await tester.pump();
       expect(find.text('后台开启 · 35.7 MiB'), findsOneWidget);
@@ -300,6 +309,8 @@ void main() {
     (tester) async {
       final h = await _settingsHarness();
       await _pumpSettings(tester, h);
+      await tester.tap(find.byKey(const Key('on_device_guide_plan_lite')));
+      await tester.pump();
       await tester.tap(find.byKey(const Key('on_device_guide_start')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('on_device_guide_sample')), findsNothing);
@@ -415,8 +426,6 @@ void main() {
       final h = await _settingsHarness(prefs: {'ocr.autoReader': false});
       await _pumpSettings(tester, h);
       expect(h.service.autoOcr, isFalse);
-      await tester.tap(find.byKey(const Key('on_device_guide_plan_high')));
-      await tester.pump();
       await tester.tap(find.byKey(const Key('on_device_guide_start')));
       await tester.pumpAndSettle();
       expect(h.service.autoOcr, isTrue);

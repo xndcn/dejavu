@@ -515,11 +515,11 @@ class _OcrSettingsState extends State<_OcrSettings> {
     } else if (active) {
       badge = '当前使用';
       badgeTone = OcrStatusTone.ai;
-    } else if (plan == OcrPlan.lite) {
+    } else if (plan == OcrPlan.high) {
       badge = '推荐起步';
       badgeTone = OcrStatusTone.muted;
     } else {
-      badge = '长图优选';
+      badge = '轻量省空间';
       badgeTone = OcrStatusTone.muted;
     }
     final readiness = missing.isNotEmpty
