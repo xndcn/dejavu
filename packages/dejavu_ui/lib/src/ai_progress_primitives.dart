@@ -224,21 +224,14 @@ class _EditorialAiHairlineState extends State<EditorialAiHairline>
         return Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: 1,
-              child: ColoredBox(color: trackColor),
-            ),
+            Positioned.fill(child: ColoredBox(color: trackColor)),
             Align(
               alignment: Alignment.centerLeft,
               child: AnimatedFractionallySizedBox(
-                duration: reduce
-                    ? Duration.zero
-                    : const Duration(milliseconds: 140),
+                duration: reduce ? Duration.zero : DejavuMotion.micro(context),
                 curve: DejavuMotion.microCurve,
                 widthFactor: clamped,
+                heightFactor: 1.0,
                 child: ColoredBox(color: activeColor),
               ),
             ),

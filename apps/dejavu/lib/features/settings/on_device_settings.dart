@@ -404,49 +404,58 @@ class _OcrSettingsState extends State<_OcrSettings> {
     final type = DejavuTypography.of(context);
     final model = service.downloading;
     final queue = service.downloadingModels;
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return DejavuSurface(
       key: const Key('ocr_download_progress'),
       borderColor: tokens.accentAiBorder,
       padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '正在下载 ${model?.label ?? ''} · ${(service.progress * 100).floor()}%',
-                  style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: service.progress),
+        duration: reduce ? Duration.zero : const Duration(milliseconds: 240),
+        curve: DejavuMotion.standardCurve,
+        builder: (context, animated, _) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '正在下载 ${model?.label ?? ''} · ${(animated * 100).floor()}%',
+                    style: type.uiLabel.copyWith(fontWeight: FontWeight.w600),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              EditorialButton(
-                key: const Key('ocr_cancel_download'),
-                label: '取消',
-                variant: EditorialButtonVariant.subtle,
-                compact: true,
-                onPressed: service.cancelDownload,
+                const SizedBox(width: 8),
+                EditorialButton(
+                  key: const Key('ocr_cancel_download'),
+                  label: '取消',
+                  variant: EditorialButtonVariant.subtle,
+                  compact: true,
+                  onPressed: service.cancelDownload,
+                ),
+              ],
+            ),
+            if (queue.length > 1) ...[
+              const SizedBox(height: 4),
+              Text(
+                '队列：${queue.map((m) => m.label).join(' → ')}',
+                style: type.metaMono.copyWith(fontSize: 11),
               ),
             ],
-          ),
-          if (queue.length > 1) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 8),
+            EditorialAiHairline(
+              phase: EditorialAiProgressPhase.tooling,
+              determinateProgress: animated,
+            ),
+            const SizedBox(height: 6),
             Text(
-              '队列：${queue.map((m) => m.label).join(' → ')}',
-              style: type.metaMono.copyWith(fontSize: 11),
+              '从 Hugging Face 下载，连接失败时自动切换魔搭社区。',
+              style: type.uiLabel.copyWith(
+                fontSize: 11,
+                color: tokens.inkMuted,
+              ),
             ),
           ],
-          const SizedBox(height: 8),
-          EditorialAiHairline(
-            phase: EditorialAiProgressPhase.tooling,
-            determinateProgress: service.progress,
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '从 Hugging Face 下载，连接失败时自动切换魔搭社区。',
-            style: type.uiLabel.copyWith(fontSize: 11, color: tokens.inkMuted),
-          ),
-        ],
+        ),
       ),
     );
   }

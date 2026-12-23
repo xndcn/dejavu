@@ -361,3 +361,7 @@ Review 修复：
 在 Linux 原生桌面（1280×720）与 Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，1080×2400）重新执行 `integration_test/on_device_settings_walkthrough_test.dart`，两端均通过 `01-guide` 至 `12-sample` 共 12 个状态截图，并逐张复核提示弹层、菜单进度、Hub、方案卡、模型明细、移除确认、缺失 Tiny 与样图区。
 
 走查修复：移动端 Hub 顶栏已展示 `ON DEVICE / 端侧智能` 时正文重复显示 `ON-DEVICE INTELLIGENCE / 端侧智能`。`DeviceIntelligencePanel` 新增 `showHubHeader`，移动端设置子页关闭正文页头并保留「本机模型」徽标，桌面端保持原布局；补充移动端标题去重回归测试。
+
+### 模型下载进度条与平滑度修复（2026-12-23）
+
+排查发现 `EditorialAiHairline` 的 `determinateProgress` 填充位于 `Align` 的宽松约束中，`AnimatedFractionallySizedBox` 未指定 `heightFactor`，导致 `ColoredBox` 高度塌陷为 0，进度卡片与「我的」菜单仅剩 1px 轨道；同时百分比直接按分片更新。修复为 2px 轨道 + `heightFactor: 1.0` 实心填充，下载卡百分比与横条共用 240ms `standardCurve` 插值，`OcrService` 进度回调增加严格单调保护。`dejavu_ui_test.dart` 与 `on_device_settings_test.dart` 增加横条高度回归；Linux 设置走查截图 `06-progress` 确认卡片与菜单均正常显示 41% 蓝色进度横条。
