@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -82,6 +83,9 @@ final _expectedFixtures = <String>[
   'd-search-empty.html',
   'logging.html',
   'login-result.html',
+  'login-failed.xml',
+  'login-seccode.xml',
+  'cloudflare-challenge.html',
 ];
 
 const _forbiddenBasenames = <String>{
@@ -158,7 +162,9 @@ Future<void> main(List<String> args) async {
       failed = true;
       continue;
     }
-    final html = const GbkCodec(allowInvalid: false).decode(bytes);
+    final html = filename == 'cloudflare-challenge.html'
+        ? utf8.decode(bytes)
+        : const GbkCodec(allowInvalid: false).decode(bytes);
     if (_residualFormhash.hasMatch(html)) {
       stderr.writeln('Residual unscrubbed formhash in $filename');
       failed = true;
@@ -174,7 +180,10 @@ Future<void> main(List<String> args) async {
     if (filename != 'd-pm-send.xml' &&
         !filename.contains('guest') &&
         filename != 'logging.html' &&
-        filename != 'login-result.html') {
+        filename != 'login-result.html' &&
+        filename != 'login-failed.xml' &&
+        filename != 'login-seccode.xml' &&
+        filename != 'cloudflare-challenge.html') {
       final link = html_parser
           .parse(html)
           .querySelector('div#umenu a[href*="space.php?uid="]');
@@ -195,7 +204,7 @@ Future<void> main(List<String> args) async {
     return;
   }
   stdout.writeln(
-    'fixtures: verified (${_expectedFixtures.length} scrubbed GBK files and 1 reviewed forum snapshot)',
+    'fixtures: verified (${_expectedFixtures.length} scrubbed fixture files and 1 reviewed forum snapshot)',
   );
 }
 

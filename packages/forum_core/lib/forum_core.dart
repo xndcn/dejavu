@@ -3,6 +3,7 @@ library;
 
 export 'src/board_catalog.dart';
 export 'src/board_scope.dart';
+export 'src/challenge.dart';
 export 'src/site_boards.dart';
 
 export 'src/diagnostic_text.dart';
@@ -16,6 +17,7 @@ export 'src/exceptions.dart';
 export 'src/favorites.dart';
 export 'src/highlights.dart';
 export 'src/inbox.dart';
+export 'src/login.dart';
 export 'src/notes_markdown_exporter.dart';
 export 'src/forum_adapter.dart';
 export 'src/forum_link.dart';

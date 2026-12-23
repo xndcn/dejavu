@@ -328,6 +328,32 @@ class ForumRepository {
     await persistCatalog?.call();
   }
 
+  /// Page used to complete an anti-bot challenge in an embedded browser.
+  Uri get challengeWebUri {
+    final source = adapter;
+    if (source is ChallengeBrowserAdapter) {
+      return (source as ChallengeBrowserAdapter).challengeWebUri;
+    }
+    return Uri.parse('https://www.4d4y.com/forum/');
+  }
+
+  /// Imports anti-bot clearance cookies obtained from the embedded browser.
+  Future<void> importChallengeCookies(Map<String, String> cookies) async {
+    final source = adapter;
+    if (source is ChallengeBrowserAdapter) {
+      await (source as ChallengeBrowserAdapter).importChallengeCookies(cookies);
+    }
+  }
+
+  /// Reads login page metadata (formhash and security question options).
+  Future<LoginForm> fetchLoginForm() async {
+    final source = adapter;
+    if (source is LoginFormAdapter) {
+      return (source as LoginFormAdapter).fetchLoginForm();
+    }
+    return const LoginForm();
+  }
+
   /// Never retry the credentials POST as part of a scheduled read.
   Future<({Session session, ForumEntry? entry})> login(
     LoginRequest request,

@@ -15,12 +15,18 @@ final class AuthRequiredException extends ForumException {
     : super(cause: cause);
 }
 
+/// The kind of anti-bot challenge that blocked a request.
+enum ChallengeKind { cloudflare, loginCaptcha, generic }
+
 /// Anti-bot / Cloudflare challenge detected; never bypassed automatically.
 final class ChallengeRequiredException extends ForumException {
   const ChallengeRequiredException([
     super.message = '论坛触发安全校验，请稍后重试或在浏览器中打开',
     Object? cause,
+    this.kind = ChallengeKind.cloudflare,
   ]) : super(cause: cause);
+
+  final ChallengeKind kind;
 }
 
 /// HTTP 429 or explicit rate-limiting response; eligible for exponential backoff.

@@ -14,6 +14,7 @@ import 'forum_link_parser.dart';
 import 'favorites_parser.dart';
 import 'gbk.dart';
 import 'inbox_parser.dart';
+import 'login_form_parser.dart';
 import 'http_client_factory.dart';
 import 'http_timing.dart';
 import 'request_timeouts.dart';
@@ -40,7 +41,9 @@ class Discuz7Adapter
         SearchForumAdapter,
         FavoriteForumAdapter,
         BoardCatalogSource,
-        ForumLinkResolver {
+        ForumLinkResolver,
+        LoginFormAdapter,
+        ChallengeBrowserAdapter {
   Discuz7Adapter({
     BoardCatalog? catalog,
     this.tradeEnabled,
@@ -76,6 +79,7 @@ class Discuz7Adapter
       StreamController<SessionState>.broadcast();
   bool _expiredNotified = false;
   String? _cachedFormhash;
+  LoginForm? _prefetchedLoginForm;
 
   @override
   final BoardCatalog catalog;
@@ -116,25 +120,71 @@ class Discuz7Adapter
   Future<Session> login(LoginRequest request) async =>
       (await loginWithPage(request, catalog.roots.first.id)).session;
 
+  static const _challengeCookieNames = <String>{
+    'cf_clearance',
+    '__cf_bm',
+    '__cflb',
+  };
+
+  @override
+  Uri get challengeWebUri => baseUri;
+
+  @override
+  Future<void> importChallengeCookies(Map<String, String> cookies) async {
+    final selected = <Cookie>[];
+    for (final entry in cookies.entries) {
+      if (!_challengeCookieNames.contains(entry.key) || entry.value.isEmpty) {
+        continue;
+      }
+      selected.add(
+        Cookie(entry.key, entry.value)
+          ..domain = baseUri.host
+          ..path = '/'
+          ..secure = true
+          ..httpOnly = true,
+      );
+    }
+    if (selected.isNotEmpty) {
+      await _cookieJar.saveFromResponse(baseUri, selected);
+    }
+  }
+
+  @override
+  Future<LoginForm> fetchLoginForm() async {
+    final form = await _readLogin(
+      await _sendRequest('logging.php?action=login'),
+      DiscuzLoginFormParser.parse,
+    );
+    _prefetchedLoginForm = form;
+    return form;
+  }
+
   @override
   Future<RestoredEntry> loginWithPage(
     LoginRequest request,
     String boardId,
   ) async {
-    final formhash = await _readLogin(
+    var form = _prefetchedLoginForm;
+    _prefetchedLoginForm = null;
+    form ??= await _readLogin<LoginForm>(
       await _sendRequest('logging.php?action=login'),
-      (html) {
-        final match = RegExp(
-          r'name="formhash"\s+value="([0-9a-fA-F]{8})"',
-        ).firstMatch(html);
-        if (match == null) throw const ParseException('无法从登录页解析 formhash');
-        return match[1]!;
-      },
+      DiscuzLoginFormParser.parse,
     );
+    if (form.captchaRequired) {
+      throw const ChallengeRequiredException(
+        '登录需要图形验证码，请稍后重试（连续失败冷却后会自动消失）',
+        null,
+        ChallengeKind.loginCaptcha,
+      );
+    }
+    if (form.formhash.isEmpty) {
+      throw const ParseException('无法从登录页解析 formhash');
+    }
 
     final passwordMd5 = md5.convert(utf8.encode(request.password)).toString();
     final body = encodeGbkFormBody(<String, String>{
-      'formhash': formhash,
+      if (form.sid.isNotEmpty) 'sid': form.sid,
+      'formhash': form.formhash,
       'referer': baseUri.resolve('index.php').toString(),
       'loginfield': 'username',
       'username': request.username,
@@ -154,7 +204,17 @@ class Discuz7Adapter
       if (PageGuard.isCloudflareChallenge(html)) {
         throw const ChallengeRequiredException();
       }
+      if (DiscuzLoginFormParser.isLoginStrike(html)) {
+        throw const RateLimitedException('登录失败次数过多，请 15 分钟后再试');
+      }
       if (!html.contains('欢迎您回来')) {
+        if (DiscuzLoginFormParser.requiresCaptchaResponse(html)) {
+          throw const ChallengeRequiredException(
+            '登录需要图形验证码，请稍后重试（连续失败冷却后会自动消失）',
+            null,
+            ChallengeKind.loginCaptcha,
+          );
+        }
         final errorMsg = _extractLoginError(html);
         throw AuthRequiredException(errorMsg);
       }

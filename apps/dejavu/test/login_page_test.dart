@@ -17,11 +17,26 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _MockAuthAdapter implements ForumAdapter {
+const _defaultQuestions = <SecurityQuestion>[
+  SecurityQuestion(id: 0, label: '安全提问'),
+  SecurityQuestion(id: 1, label: '母亲的名字'),
+  SecurityQuestion(id: 2, label: '爷爷的名字'),
+  SecurityQuestion(id: 3, label: '父亲出生的城市'),
+  SecurityQuestion(id: 4, label: '您其中一位老师的名字'),
+  SecurityQuestion(id: 5, label: '您个人计算机的型号'),
+  SecurityQuestion(id: 6, label: '您最喜欢的餐馆名称'),
+  SecurityQuestion(id: 7, label: '驾驶执照的最后四位数字'),
+];
+
+class _MockAuthAdapter implements ForumAdapter, LoginFormAdapter {
   _MockAuthAdapter({this.onLogin, this.onRestore});
 
   final Future<Session> Function(LoginRequest req)? onLogin;
   final Future<Session?> Function()? onRestore;
+
+  @override
+  Future<LoginForm> fetchLoginForm() async =>
+      const LoginForm(formhash: '00000000', questions: _defaultQuestions);
   final StreamController<SessionState> _sessionCtrl =
       StreamController<SessionState>.broadcast();
   int restoreCalls = 0;
@@ -329,25 +344,153 @@ void main() {
       await tester.enterText(find.byKey(const Key('login_password')), 'wrong');
       await tester.tap(find.text('账号启用了安全提问？（可选）'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byKey(const Key('login_question_id')), '2');
-      await tester.enterText(find.byKey(const Key('login_answer')), 'ans');
+      await tester.tap(find.byKey(const Key('login_question_select')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('login_question_option_7')));
+      await tester.pumpAndSettle();
+      expect(find.text('驾驶执照的最后四位数字'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('login_answer')), '0000');
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('login_submit')));
       await tester.tap(find.byKey(const Key('login_submit')));
       await tester.pumpAndSettle();
 
       expect(find.text('密码错误'), findsOneWidget);
-      expect(captured?.questionId, 2);
-      expect(captured?.answer, 'ans');
+      expect(captured?.questionId, 7);
+      expect(captured?.answer, '0000');
 
       shouldFail = false;
       await tester.enterText(find.byKey(const Key('login_password')), '123456');
       await tester.pump();
       expect(find.text('密码错误'), findsNothing);
+      await tester.ensureVisible(find.byKey(const Key('login_submit')));
       await tester.tap(find.byKey(const Key('login_submit')));
       await tester.pumpAndSettle();
 
       expect(authed, isTrue);
     },
   );
+
+  testWidgets('cloudflare challenge shows actions and retries login', (
+    tester,
+  ) async {
+    final tmp = Directory.systemTemp.createTempSync('dejavu_challenge_test_');
+    var attempts = 0;
+    final adapter = _MockAuthAdapter(
+      onLogin: (req) async {
+        attempts++;
+        if (attempts == 1) {
+          throw const ChallengeRequiredException('论坛触发安全校验，请稍后重试或在浏览器中打开');
+        }
+        return Session(
+          siteId: '4d4y',
+          userId: '1',
+          username: req.username,
+          restoredAt: DateTime.utc(2026, 11, 26),
+        );
+      },
+    );
+    final deps = await _deps(adapter, tmp);
+    addTearDown(() async {
+      deps.scheduler.close();
+      await deps.database.close();
+      await adapter.close();
+      tmp.deleteSync(recursive: true);
+    });
+
+    var authed = false;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: deps.prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: LoginPage(
+            sessionExpired: true,
+            onAuthenticated: () => authed = true,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('login_username')), 'dx3906');
+    await tester.enterText(find.byKey(const Key('login_password')), '123456');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('login_submit')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('login_submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('login_challenge_card')), findsOneWidget);
+    expect(find.text('论坛当前触发人机校验'), findsOneWidget);
+    expect(find.byKey(const Key('login_challenge_in_app')), findsOneWidget);
+    expect(find.byKey(const Key('login_challenge_browser')), findsOneWidget);
+    expect(find.byKey(const Key('login_challenge_retry')), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('login_challenge_retry')));
+    await tester.tap(find.byKey(const Key('login_challenge_retry')));
+    await tester.pumpAndSettle();
+
+    expect(attempts, 2);
+    expect(authed, isTrue);
+  });
+
+  testWidgets('login captcha keeps only retry action', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('dejavu_captcha_test_');
+    final adapter = _MockAuthAdapter(
+      onLogin: (req) async => throw const ChallengeRequiredException(
+        '登录需要图形验证码，请稍后重试',
+        null,
+        ChallengeKind.loginCaptcha,
+      ),
+    );
+    final deps = await _deps(adapter, tmp);
+    addTearDown(() async {
+      deps.scheduler.close();
+      await deps.database.close();
+      await adapter.close();
+      tmp.deleteSync(recursive: true);
+    });
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appDependenciesProvider.overrideWithValue(deps),
+          appSettingsProvider.overrideWith(
+            () => AppSettingsController(
+              prefs: deps.prefs,
+              initialSecretStore: deps.secretStore,
+            ),
+          ),
+        ],
+        child: MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: LoginPage(sessionExpired: true, onAuthenticated: () {}),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('login_username')), 'dx3906');
+    await tester.enterText(find.byKey(const Key('login_password')), '123456');
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(const Key('login_submit')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('login_submit')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('论坛要求登录验证码'), findsOneWidget);
+    expect(find.byKey(const Key('login_challenge_in_app')), findsNothing);
+    expect(find.byKey(const Key('login_challenge_browser')), findsNothing);
+    expect(find.byKey(const Key('login_challenge_retry')), findsOneWidget);
+  });
 
   testWidgets('normal startup restores valid session automatically', (
     tester,

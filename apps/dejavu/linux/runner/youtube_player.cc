@@ -12,9 +12,10 @@ struct WebKit {
   void (*load)(WebKitWebView*, const gchar*, const gchar*) = nullptr;
   void (*run)(WebKitWebView*, const gchar*, GCancellable*, GAsyncReadyCallback,
               gpointer) = nullptr;
+  gpointer (*get_settings)(WebKitWebView*) = nullptr;
 
   bool init() {
-    if (view_type && policies_type && load && run) return true;
+    if (view_type && policies_type && load && run && get_settings) return true;
     // GTypes registered by WebKit must stay loaded for the application
     // lifetime.
     static void* module = [] {
@@ -31,7 +32,9 @@ struct WebKit {
         dlsym(module, "webkit_web_view_load_html"));
     run = reinterpret_cast<decltype(run)>(
         dlsym(module, "webkit_web_view_run_javascript"));
-    return view_type && policies_type && load && run;
+    get_settings = reinterpret_cast<decltype(get_settings)>(
+        dlsym(module, "webkit_web_view_get_settings"));
+    return view_type && policies_type && load && run && get_settings;
   }
 };
 
@@ -86,10 +89,12 @@ void on_method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     auto* web = player->web =
         GTK_WIDGET(g_object_new(player->api.view_type(), "website-policies",
                                 policies, "is-ephemeral", TRUE, nullptr));
-    g_autoptr(GObject) settings = nullptr;
-    g_object_get(web, "settings", &settings, nullptr);
-    g_object_set(settings, "media-playback-requires-user-gesture", FALSE,
-                 "enable-mediasource", TRUE, nullptr);
+    gpointer settings = player->api.get_settings(
+        reinterpret_cast<WebKitWebView*>(web));
+    if (settings) {
+      g_object_set(settings, "media-playback-requires-user-gesture", FALSE,
+                   "enable-mediasource", TRUE, nullptr);
+    }
     g_signal_connect(web, "destroy", G_CALLBACK(gtk_widget_destroyed),
                      &player->web);
     g_signal_connect(web, "notify::title", G_CALLBACK(on_title), player);

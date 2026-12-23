@@ -1,3 +1,4 @@
+#include "challenge_browser.h"
 #include "my_application.h"
 #include "youtube_player.h"
 
@@ -60,6 +61,7 @@ static void my_application_activate(GApplication* application) {
   gtk_container_add(GTK_CONTAINER(overlay), GTK_WIDGET(view));
   gtk_widget_show(overlay);
   register_youtube_player(view, GTK_OVERLAY(overlay));
+  register_challenge_browser(view, GTK_OVERLAY(overlay));
 
   // Show the window when Flutter renders.
   // Requires the view to be realized so we can start rendering.

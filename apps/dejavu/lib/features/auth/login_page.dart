@@ -7,10 +7,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/providers.dart';
 import '../../core/window_chrome.dart';
 import '../../core/wordmark.dart';
+import 'challenge_browser.dart';
+
+enum _ChallengeRetry { none, login, questions, restore }
 
 /// Quiet architectural login screen with cache-racing session restore.
 class LoginPage extends ConsumerStatefulWidget {
@@ -30,16 +34,23 @@ class LoginPage extends ConsumerStatefulWidget {
 class _LoginPageState extends ConsumerState<LoginPage> {
   final TextEditingController _usernameController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
-  final TextEditingController _questionIdController = TextEditingController();
   final TextEditingController _answerController = TextEditingController();
 
   bool _restoring = false;
   bool _submitting = false;
   bool _showSecurityQuestion = false;
+  bool _loadingQuestions = false;
+  bool _questionsLoaded = false;
   bool _obscurePassword = true;
   bool _navigated = false;
   bool _observedExpired = false;
   String? _errorMessage;
+  String? _questionLoadError;
+  bool _challengeRequired = false;
+  ChallengeKind _challengeKind = ChallengeKind.cloudflare;
+  _ChallengeRetry _challengeRetry = _ChallengeRetry.none;
+  int _questionId = 0;
+  List<SecurityQuestion> _questions = const <SecurityQuestion>[];
   StreamSubscription<SessionState>? _sessionSub;
 
   @override
@@ -47,7 +58,6 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     super.initState();
     _usernameController.addListener(_onFieldChanged);
     _passwordController.addListener(_onFieldChanged);
-    _questionIdController.addListener(_onFieldChanged);
     _answerController.addListener(_onFieldChanged);
 
     final adapter = ref.read(forumAdapterProvider);
@@ -68,16 +78,114 @@ class _LoginPageState extends ConsumerState<LoginPage> {
     unawaited(_sessionSub?.cancel());
     _usernameController.dispose();
     _passwordController.dispose();
-    _questionIdController.dispose();
     _answerController.dispose();
     super.dispose();
   }
 
   void _onFieldChanged() {
-    if (_errorMessage != null) {
+    if (!_challengeRequired && _errorMessage != null) {
       setState(() => _errorMessage = null);
     } else {
       setState(() {});
+    }
+  }
+
+  void _showChallenge(
+    String message, {
+    _ChallengeRetry retry = _ChallengeRetry.none,
+    ChallengeKind kind = ChallengeKind.cloudflare,
+  }) {
+    setState(() {
+      _restoring = false;
+      _submitting = false;
+      _loadingQuestions = false;
+      _questionLoadError = null;
+      _challengeRequired = true;
+      _challengeKind = kind;
+      _challengeRetry = retry;
+      _errorMessage = message;
+    });
+  }
+
+  void _clearChallenge() {
+    _challengeRequired = false;
+    _challengeKind = ChallengeKind.cloudflare;
+    _challengeRetry = _ChallengeRetry.none;
+  }
+
+  Future<void> _retryAfterChallenge() async {
+    final retry = _challengeRetry;
+    setState(() {
+      _clearChallenge();
+      _errorMessage = null;
+    });
+    switch (retry) {
+      case _ChallengeRetry.login:
+        if (_canSubmit) {
+          await _submit();
+        } else if (mounted) {
+          setState(() => _errorMessage = '请补全用户名、密码和安全提问答案后重试');
+        }
+      case _ChallengeRetry.questions:
+        await _loadSecurityQuestions();
+      case _ChallengeRetry.restore:
+        setState(() => _restoring = true);
+        await _attemptRestoreWithCacheRace();
+      case _ChallengeRetry.none:
+        if (mounted) {
+          setState(() => _errorMessage = '验证已完成，请重试登录');
+        }
+    }
+  }
+
+  Future<void> _openInAppChallenge() async {
+    final repo = ref.read(forumRepositoryProvider);
+    final result = await openChallengeBrowser(
+      context,
+      uri: repo.challengeWebUri,
+    );
+    if (!mounted || result == null) return;
+    if (result.error != null && result.cookies.isEmpty) {
+      setState(() {
+        _challengeRequired = true;
+        _errorMessage = result.error!;
+      });
+      return;
+    }
+    try {
+      await repo.importChallengeCookies(result.cookies);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _challengeRequired = true;
+        _errorMessage = '无法保存 Cloudflare 验证 Cookie，请重试';
+      });
+      return;
+    }
+    if (!mounted) return;
+    if ((result.cookies['cf_clearance'] ?? '').isEmpty) {
+      setState(() {
+        _challengeRequired = true;
+        _errorMessage = '未检测到 Cloudflare 验证 Cookie，请完成验证后重试，或改用系统浏览器';
+      });
+      return;
+    }
+    await _retryAfterChallenge();
+  }
+
+  Future<void> _openExternalChallenge() async {
+    final uri = ref.read(forumRepositoryProvider).challengeWebUri;
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = opened
+            ? '已在系统浏览器打开。完成验证后返回点击「重试」'
+            : '无法打开系统浏览器，请手动访问 ${uri.host}';
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _errorMessage = '无法打开系统浏览器，请手动访问 ${uri.host}');
     }
   }
 
@@ -147,10 +255,18 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           _errorMessage = '网络连接失败，请检查网络后重试';
         });
       }
+    } on ChallengeRequiredException catch (error) {
+      if (!mounted) return;
+      _showChallenge(
+        error.message,
+        retry: _ChallengeRetry.restore,
+        kind: error.kind,
+      );
     } on ForumException catch (error) {
       if (!mounted) return;
       setState(() {
         _restoring = false;
+        _challengeRequired = false;
         _errorMessage = error.message;
       });
     } catch (_) {
@@ -167,19 +283,162 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   bool get _canSubmit =>
       !_submitting &&
       _usernameController.text.isNotEmpty &&
-      _passwordController.text.isNotEmpty;
+      _passwordController.text.isNotEmpty &&
+      (_questionId == 0 || _answerController.text.trim().isNotEmpty);
+
+  Future<void> _loadSecurityQuestions() async {
+    if (_loadingQuestions) return;
+    setState(() {
+      _loadingQuestions = true;
+      _questionLoadError = null;
+    });
+    try {
+      final form = await ref.read(forumRepositoryProvider).fetchLoginForm();
+      if (!mounted) return;
+      setState(() {
+        _questions = form.questions;
+        _questionsLoaded = true;
+        _loadingQuestions = false;
+        if (form.captchaRequired) {
+          _challengeRequired = true;
+          _challengeKind = ChallengeKind.loginCaptcha;
+          _challengeRetry = _ChallengeRetry.questions;
+          _errorMessage = '登录页要求图形验证码，请稍后重试（连续失败冷却后会自动消失）';
+        }
+      });
+    } on ChallengeRequiredException catch (error) {
+      if (!mounted) return;
+      _showChallenge(
+        error.message,
+        retry: _ChallengeRetry.questions,
+        kind: error.kind,
+      );
+    } on ForumException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadingQuestions = false;
+        _questionLoadError = error.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingQuestions = false;
+        _questionLoadError = '无法读取安全提问列表，请检查网络后重试';
+      });
+    }
+  }
+
+  void _toggleSecurityQuestion() {
+    final next = !_showSecurityQuestion;
+    setState(() => _showSecurityQuestion = next);
+    if (next && !_questionsLoaded && !_loadingQuestions) {
+      unawaited(_loadSecurityQuestions());
+    }
+  }
+
+  Future<void> _pickSecurityQuestion() async {
+    final picked = await showEditorialAdaptiveSheet<int>(
+      context: context,
+      builder: (sheetContext, isDialog) {
+        final tokens = DejavuThemeTokens.of(sheetContext);
+        final type = DejavuTypography.of(sheetContext);
+        return DejavuSurface(
+          borderRadius: DejavuThemeTokens.rLg,
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Text(
+                    '安全提问',
+                    style: type.sectionHeading.copyWith(fontSize: 16),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    onPressed: () => Navigator.of(sheetContext).pop(),
+                    icon: Icon(
+                      FLucideIcons.x,
+                      size: 18,
+                      color: tokens.inkMuted,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: <Widget>[
+                      _questionOption(sheetContext, 0, '未启用安全提问'),
+                      for (final question in _questions.where((q) => q.id > 0))
+                        _questionOption(
+                          sheetContext,
+                          question.id,
+                          question.label,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _questionId = picked;
+      if (picked == 0) _answerController.clear();
+      if (!_challengeRequired) _errorMessage = null;
+    });
+  }
+
+  Widget _questionOption(BuildContext context, int id, String label) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final selected = _questionId == id;
+    return InkWell(
+      key: Key('login_question_option_$id'),
+      onTap: () => Navigator.of(context).pop(id),
+      borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
+        decoration: BoxDecoration(
+          color: selected ? tokens.accentPrimarySoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Text(
+                label,
+                style: type.uiLabel.copyWith(
+                  fontSize: 13.5,
+                  color: selected ? tokens.accentPrimary : tokens.inkPrimary,
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(FLucideIcons.check, size: 15, color: tokens.accentPrimary),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _submit() async {
     if (!_canSubmit) return;
     setState(() {
       _submitting = true;
+      _challengeRequired = false;
+      _challengeRetry = _ChallengeRetry.none;
       _errorMessage = null;
     });
 
     final repo = ref.read(forumRepositoryProvider);
-    final questionId = _showSecurityQuestion
-        ? (int.tryParse(_questionIdController.text.trim()) ?? 0)
-        : 0;
+    final questionId = _questionId;
 
     try {
       final result = await repo.login(
@@ -187,7 +446,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           username: _usernameController.text,
           password: _passwordController.text,
           questionId: questionId,
-          answer: _showSecurityQuestion ? _answerController.text : '',
+          answer: questionId > 0 ? _answerController.text : '',
         ),
         ref.read(activeSubforumIdProvider) ??
             ref.read(activeParentBoardProvider),
@@ -200,11 +459,20 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       );
       unawaited(HapticFeedback.lightImpact());
       _enterHomeOnce();
+    } on ChallengeRequiredException catch (error) {
+      if (!mounted) return;
+      unawaited(HapticFeedback.mediumImpact());
+      _showChallenge(
+        error.message,
+        retry: _ChallengeRetry.login,
+        kind: error.kind,
+      );
     } on ForumException catch (error) {
       if (!mounted) return;
       unawaited(HapticFeedback.mediumImpact());
       setState(() {
         _submitting = false;
+        _challengeRequired = false;
         _errorMessage = error.message;
       });
     } catch (_) {
@@ -346,10 +614,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               ],
                               SizedBox(height: compact ? 8 : 14),
                               InkWell(
-                                onTap: () => setState(
-                                  () => _showSecurityQuestion =
-                                      !_showSecurityQuestion,
-                                ),
+                                onTap: _toggleSecurityQuestion,
                                 borderRadius: BorderRadius.circular(
                                   DejavuThemeTokens.rXs,
                                 ),
@@ -382,39 +647,180 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                               ),
                               if (_showSecurityQuestion) ...<Widget>[
                                 const SizedBox(height: 10),
-                                Row(
-                                  children: <Widget>[
-                                    SizedBox(
-                                      width: 110,
-                                      child: TextField(
-                                        key: const Key('login_question_id'),
-                                        controller: _questionIdController,
-                                        enabled: !_submitting,
-                                        keyboardType: TextInputType.number,
-                                        style: type.uiLabel,
-                                        decoration: _inputDecoration(
-                                          tokens,
-                                          hint: '提问 ID',
+                                if (_loadingQuestions)
+                                  Row(
+                                    children: <Widget>[
+                                      const EditorialPulseSkeleton(
+                                        width: 150,
+                                        height: 3,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Text(
+                                        '正在读取登录页安全提问…',
+                                        style: type.uiLabel.copyWith(
+                                          fontSize: 12,
+                                          color: tokens.inkMuted,
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: TextField(
-                                        key: const Key('login_answer'),
-                                        controller: _answerController,
-                                        enabled: !_submitting,
-                                        style: type.uiLabel,
-                                        decoration: _inputDecoration(
-                                          tokens,
-                                          hint: '安全提问答案',
+                                    ],
+                                  )
+                                else if (_questionLoadError != null)
+                                  Row(
+                                    children: <Widget>[
+                                      Expanded(
+                                        child: Text(
+                                          _questionLoadError!,
+                                          style: type.uiLabel.copyWith(
+                                            fontSize: 12,
+                                            color: tokens.semanticDanger,
+                                          ),
                                         ),
                                       ),
+                                      const SizedBox(width: 8),
+                                      InkWell(
+                                        key: const Key('login_questions_retry'),
+                                        onTap: _loadSecurityQuestions,
+                                        borderRadius: BorderRadius.circular(
+                                          DejavuThemeTokens.rXs,
+                                        ),
+                                        child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 6,
+                                            vertical: 4,
+                                          ),
+                                          child: Text(
+                                            '重试',
+                                            style: type.uiLabel.copyWith(
+                                              fontSize: 12,
+                                              color: tokens.accentPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                else if (_challengeRequired &&
+                                    !_questionsLoaded)
+                                  Text(
+                                    '完成人机校验后重试读取安全提问',
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: 12,
+                                      color: tokens.inkMuted,
                                     ),
-                                  ],
-                                ),
+                                  )
+                                else ...<Widget>[
+                                  Builder(
+                                    builder: (context) {
+                                      String? selectedLabel;
+                                      for (final question in _questions) {
+                                        if (question.id == _questionId) {
+                                          selectedLabel = question.label;
+                                          break;
+                                        }
+                                      }
+                                      final hasOptions = _questions.any(
+                                        (question) => question.id > 0,
+                                      );
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: <Widget>[
+                                          InkWell(
+                                            key: const Key(
+                                              'login_question_select',
+                                            ),
+                                            onTap: _submitting
+                                                ? null
+                                                : _pickSecurityQuestion,
+                                            borderRadius: BorderRadius.circular(
+                                              DejavuThemeTokens.rSm,
+                                            ),
+                                            child: Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 11,
+                                                  ),
+                                              decoration: BoxDecoration(
+                                                color: tokens.bgSubtle,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      DejavuThemeTokens.rSm,
+                                                    ),
+                                                border: Border.all(
+                                                  color: tokens.borderSubtle,
+                                                ),
+                                              ),
+                                              child: Row(
+                                                children: <Widget>[
+                                                  Icon(
+                                                    FLucideIcons.shieldCheck,
+                                                    size: 15,
+                                                    color: _questionId > 0
+                                                        ? tokens.accentPrimary
+                                                        : tokens.inkMuted,
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  Expanded(
+                                                    child: Text(
+                                                      _questionId > 0
+                                                          ? (selectedLabel ??
+                                                                '安全提问')
+                                                          : (hasOptions
+                                                                ? '选择安全提问'
+                                                                : '未启用安全提问'),
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: type.uiLabel
+                                                          .copyWith(
+                                                            fontSize: 13.5,
+                                                            color:
+                                                                _questionId > 0
+                                                                ? tokens
+                                                                      .inkPrimary
+                                                                : tokens
+                                                                      .inkMuted,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  Icon(
+                                                    FLucideIcons.chevronDown,
+                                                    size: 15,
+                                                    color: tokens.inkMuted,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          if (_questionId > 0) ...<Widget>[
+                                            const SizedBox(height: 8),
+                                            TextField(
+                                              key: const Key('login_answer'),
+                                              controller: _answerController,
+                                              enabled: !_submitting,
+                                              textInputAction:
+                                                  TextInputAction.done,
+                                              onSubmitted: (_) => _submit(),
+                                              style: type.uiLabel.copyWith(
+                                                fontSize: 14.5,
+                                              ),
+                                              decoration: _inputDecoration(
+                                                tokens,
+                                                hint: '安全提问答案',
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      );
+                                    },
+                                  ),
+                                ],
                               ],
-                              if (_errorMessage != null) ...<Widget>[
+                              if (_challengeRequired) ...<Widget>[
+                                SizedBox(height: compact ? 8 : 14),
+                                _challengeCard(tokens, type),
+                              ] else if (_errorMessage != null) ...<Widget>[
                                 SizedBox(height: compact ? 8 : 14),
                                 Container(
                                   padding: const EdgeInsets.all(10),
@@ -602,6 +1008,99 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _challengeCard(DejavuThemeTokens tokens, DejavuTypography type) {
+    return Container(
+      key: const Key('login_challenge_card'),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: tokens.semanticWarning.withValues(
+          alpha: tokens.isDark ? 0.14 : 0.09,
+        ),
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        border: Border.all(
+          color: tokens.semanticWarning.withValues(alpha: 0.30),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(
+                FLucideIcons.shieldAlert,
+                size: 16,
+                color: tokens.semanticWarning,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _challengeKind == ChallengeKind.loginCaptcha
+                      ? '论坛要求登录验证码'
+                      : '论坛当前触发人机校验',
+                  style: type.uiLabel.copyWith(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.semanticWarning,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (_errorMessage != null) ...<Widget>[
+            const SizedBox(height: 6),
+            Text(
+              _errorMessage!,
+              style: type.uiLabel.copyWith(
+                fontSize: 12.5,
+                color: tokens.inkSecondary,
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          if (supportsInAppChallengeBrowser &&
+              _challengeKind != ChallengeKind.loginCaptcha) ...<Widget>[
+            SizedBox(
+              height: 36,
+              child: EditorialButton(
+                key: const Key('login_challenge_in_app'),
+                label: '在应用内完成验证',
+                icon: FLucideIcons.shieldCheck,
+                compact: true,
+                onPressed: _submitting
+                    ? null
+                    : () => unawaited(_openInAppChallenge()),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: <Widget>[
+              if (_challengeKind != ChallengeKind.loginCaptcha)
+                EditorialButton(
+                  key: const Key('login_challenge_browser'),
+                  label: '在系统浏览器打开',
+                  icon: FLucideIcons.externalLink,
+                  variant: EditorialButtonVariant.subtle,
+                  compact: true,
+                  onPressed: () => unawaited(_openExternalChallenge()),
+                ),
+              EditorialButton(
+                key: const Key('login_challenge_retry'),
+                label: '重试',
+                icon: FLucideIcons.refreshCw,
+                variant: EditorialButtonVariant.ghost,
+                compact: true,
+                onPressed: () => unawaited(_retryAfterChallenge()),
+              ),
+            ],
           ),
         ],
       ),

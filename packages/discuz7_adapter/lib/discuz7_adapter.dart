@@ -14,6 +14,7 @@ export 'src/favorites_parser.dart';
 export 'src/forum_link_parser.dart';
 export 'src/gbk.dart';
 export 'src/http_client_factory.dart';
+export 'src/login_form_parser.dart';
 export 'src/markdown_compose_compiler.dart';
 export 'src/my_activity_parser.dart';
 export 'src/page_guard.dart';
