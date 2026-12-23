@@ -6,11 +6,11 @@ import 'dart:io';
 abstract final class AppBuildInfo {
   static const _name = String.fromEnvironment(
     'FLUTTER_BUILD_NAME',
-    defaultValue: '1.3.0',
+    defaultValue: '1.3.1',
   );
   static const _code = String.fromEnvironment(
     'FLUTTER_BUILD_NUMBER',
-    defaultValue: '10300',
+    defaultValue: '10301',
   );
   static String get semanticVersion => version.split('+').first;
 
@@ -34,7 +34,7 @@ abstract final class AppBuildInfo {
     defaultValue: '',
   );
 
-  /// Compact identifier such as `v1.3.0+10300 (5d234e8 · android)`.
+  /// Compact identifier such as `v1.3.1+10301 (5d234e8 · android)`.
   static String compactLabel() {
     final os = Platform.operatingSystem;
     final platform = targetPlatform.isNotEmpty ? targetPlatform : os;
