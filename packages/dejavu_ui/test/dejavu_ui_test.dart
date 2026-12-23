@@ -2255,6 +2255,40 @@ void main() {
       expect(captured.showDesktopTitleBar, isFalse);
     });
   });
+  testWidgets(
+    'EditorialAiHairline determinateProgress renders a full-height smooth bar',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: const MediaQuery(
+            data: MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              body: SizedBox(
+                width: 360,
+                child: EditorialAiHairline(
+                  phase: EditorialAiProgressPhase.tooling,
+                  determinateProgress: 0.65,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      final fill = tester.getSize(find.byType(AnimatedFractionallySizedBox));
+      expect(fill.height, 2);
+      expect(fill.width, closeTo(360 * 0.65, 0.01));
+      final track = tester.getSize(
+        find.descendant(
+          of: find.byType(EditorialAiHairline),
+          matching: find.byType(Stack),
+        ),
+      );
+      expect(track.height, 2);
+    },
+  );
+
   group('DejavuLayoutProfile equality', () {
     test('equality and hashCode reflect size and platform', () {
       final a = DejavuLayoutProfile.fromSize(

@@ -212,6 +212,13 @@ void main() {
       expect(h.service.downloadingModels, [OcrModel.small, OcrModel.tiny]);
       expect(find.byKey(const Key('ocr_download_progress')), findsOneWidget);
       expect(find.textContaining('正在下载 Small · '), findsWidgets);
+      final downloadBar = tester.getSize(
+        find.descendant(
+          of: find.byKey(const Key('ocr_download_progress')),
+          matching: find.byType(AnimatedFractionallySizedBox),
+        ),
+      );
+      expect(downloadBar.height, 2);
       expect(find.text('队列：Small → Tiny'), findsOneWidget);
       final firstProgress = h.service.progress;
       expect(firstProgress, greaterThan(0));

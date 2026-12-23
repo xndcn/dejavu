@@ -392,8 +392,9 @@ class OcrService extends ChangeNotifier {
           final overall = totalBytes == 0
               ? 1.0
               : (completedBytes + p * model.bytes) / totalBytes;
-          if (overall - _progress >= .005 || overall >= 1) {
-            _progress = overall.clamp(0.0, 1.0);
+          final next = overall.clamp(0.0, 1.0);
+          if (next > _progress && (next - _progress >= .005 || next >= 1)) {
+            _progress = next;
             _notify();
           }
         });
