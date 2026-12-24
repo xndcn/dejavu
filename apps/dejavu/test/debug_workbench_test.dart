@@ -399,8 +399,14 @@ void main() {
         await tap(find.text('端侧 OCR 诊断'));
         expect(find.text('端侧 OCR 引擎'), findsOneWidget);
         expect(find.text('运行内置样图'), findsOneWidget);
+        await tap(find.text('Embedding 诊断'));
+        expect(find.text('Embedding 引擎与索引'), findsOneWidget);
+        expect(find.textContaining('语义搜索未启用'), findsOneWidget);
+        expect(find.text('检索解剖'), findsOneWidget);
+        expect(find.text('本机基准'), findsOneWidget);
         await tap(find.text('导出诊断包'));
         expect(find.text('脱敏诊断包 · JSON'), findsOneWidget);
+        expect(find.textContaining('"semantic"'), findsOneWidget);
         await tap(find.text('关闭'));
         await tap(find.byType(EditorialSwitch));
         await tap(find.byKey(const Key('debug_hud_capsule')));

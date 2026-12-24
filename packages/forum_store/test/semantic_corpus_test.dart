@@ -565,6 +565,19 @@ void main() {
       'post_p4',
       'post_q1',
     ]);
+    final verdicts = await semanticVerdicts(corpus, [
+      ...matches,
+      match(SemanticKind.post, 'gone'),
+    ]).toList();
+    expect(verdicts.map((v) => v.fate), [
+      SemanticFate.shown,
+      SemanticFate.shown,
+      SemanticFate.threadFull,
+      SemanticFate.shown,
+      SemanticFate.repeated,
+      SemanticFate.threadFull,
+      SemanticFate.unavailable,
+    ]);
     // A wanted row far down the ranking is still reached.
     expect(
       await ids([

@@ -91,7 +91,7 @@ void main() {
         unit([1, 0, 0, 0]),
       ])
       ..put(post('short'), 's1', const []);
-    final stale = store.outdated([
+    final (:stale, :changed) = store.outdated([
       (key: post('a'), stamp: 's1'),
       (key: post('short'), stamp: 's1'),
       (key: post('new'), stamp: 's1'),
@@ -101,7 +101,9 @@ void main() {
       'post:new',
       'note:a',
     ]);
-    expect(store.outdated([(key: post('a'), stamp: 's2')]), hasLength(1));
+    expect(changed, 0);
+    final edited = store.outdated([(key: post('a'), stamp: 's2')]);
+    expect((edited.stale.length, edited.changed), (1, 1));
     expect(store.counts(), {SemanticKind.post: 1});
   });
 
@@ -178,7 +180,7 @@ void main() {
       () => store.put(post('a'), 's2', [Float32List(3)]),
       throwsArgumentError,
     );
-    expect(store.outdated([(key: post('a'), stamp: 's1')]), isEmpty);
+    expect(store.outdated([(key: post('a'), stamp: 's1')]).stale, isEmpty);
     expect(store.search(unit([1, 0, 0, 0])), hasLength(1));
   });
 
@@ -215,5 +217,47 @@ void main() {
       kept += exact.take(10).where((i) => found.contains('$i')).length;
     }
     expect(kept / 200, greaterThan(.95));
+  });
+
+  test('a report describes the contents without any text', () {
+    expect(store.inspect().documents, isEmpty);
+    store
+      ..put(post('a'), 's', [
+        unit([1, 0, 0, 0]),
+        unit([0, 1, 0, 0]),
+      ])
+      ..put(post('b'), 's', const [])
+      ..put(
+        (kind: SemanticKind.note, ref: 'a'),
+        's',
+        [
+          unit([0, 0, 0, 1]),
+        ],
+      );
+    final report = store.inspect();
+    expect(report.identity, startsWith('m1|text$semanticTextVersion|int8x4'));
+    expect(report.documents, {SemanticKind.post: 1, SemanticKind.note: 1});
+    expect(report.skipped, {SemanticKind.post: 1, SemanticKind.note: 0});
+    expect(report.vectors, {SemanticKind.post: 2, SemanticKind.note: 1});
+    expect((report.longest, report.loaded, store.loaded), (2, 0, false));
+    expect(report.bytes, store.bytes);
+    store.load();
+    expect((store.inspect().loaded, store.loaded), (3, true));
+  });
+
+  test('space left by deleted documents is reported', () {
+    store.putAll([
+      for (var i = 0; i < 4000; i++)
+        (
+          key: post('$i'),
+          stamp: 's',
+          vectors: [
+            unit([1, 0, 0, 0]),
+          ],
+        ),
+    ]);
+    expect(store.inspect().freeBytes, 0);
+    store.retain(SemanticKind.post, {'1'});
+    expect(store.inspect().freeBytes, greaterThan(0));
   });
 }

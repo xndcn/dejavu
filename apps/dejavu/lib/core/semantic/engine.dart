@@ -8,26 +8,42 @@ import 'package:forum_store/forum_store.dart';
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 
 import '../ocr/ort.dart';
+import 'diagnostics.dart';
 import 'model.dart';
 import 'tokenizer.dart';
 
 typedef SemanticStats = ({Map<SemanticKind, int> counts, int bytes});
 
-/// The model and the vector index behind one asynchronous interface.
+/// How the model reads one text. [full] means it filled the whole window, so
+/// its end was probably cut off.
+typedef SemanticTokens = ({List<String> pieces, int unknown, bool full});
+
+typedef SemanticCostSink = void Function(SemanticCost cost);
+
+/// The model and the vector index behind one asynchronous interface. Calls
+/// report their cost once they succeed.
 abstract interface class SemanticEngine {
-  Future<List<SemanticStamp>> outdated(List<SemanticStamp> stamps);
-  Future<void> add(List<SemanticDocument> documents);
+  Future<SemanticBacklog> outdated(List<SemanticStamp> stamps);
+  Future<void> add(
+    List<SemanticDocument> documents, {
+    SemanticCostSink? onCost,
+  });
   Future<int> retain(SemanticKind kind, Set<String> refs);
   Future<SemanticStats> stats();
   Future<List<SemanticMatch>> search(
     String query, {
     Set<SemanticKind>? kinds,
     required int limit,
+    SemanticCostSink? onCost,
   });
 
   /// For each list of sentences, the index of the one closest to [query].
   Future<List<int>> closest(String query, List<List<String>> candidates);
   Future<void> clear();
+
+  /// Diagnostics for the developer workbench.
+  Future<SemanticIndexReport> inspect();
+  Future<List<SemanticTokens>> tokenize(List<String> texts);
 
   /// Releases the model and closes the index. The next call starts again.
   Future<void> close();
@@ -53,7 +69,7 @@ class IsolateSemanticEngine implements SemanticEngine {
   Timer? _idle;
   int _active = 0;
 
-  Future<T> _call<T>(_Command<T> command) async {
+  Future<T> _call<T>(_Command<T> command, [SemanticCostSink? onCost]) async {
     _idle?.cancel();
     _active++;
     try {
@@ -66,7 +82,7 @@ class IsolateSemanticEngine implements SemanticEngine {
         rethrow;
       }
       try {
-        return await worker.send(command);
+        return await worker.send(command, onCost);
       } on SemanticWorkerExit {
         if (identical(_worker, starting)) _worker = null;
         rethrow;
@@ -90,10 +106,13 @@ class IsolateSemanticEngine implements SemanticEngine {
   }
 
   @override
-  Future<List<SemanticStamp>> outdated(List<SemanticStamp> stamps) =>
+  Future<SemanticBacklog> outdated(List<SemanticStamp> stamps) =>
       _call(_Outdated(stamps));
   @override
-  Future<void> add(List<SemanticDocument> documents) => _call(_Add(documents));
+  Future<void> add(
+    List<SemanticDocument> documents, {
+    SemanticCostSink? onCost,
+  }) => _call(_Add(documents), onCost);
   @override
   Future<int> retain(SemanticKind kind, Set<String> refs) =>
       _call(_Retain(kind, refs));
@@ -104,12 +123,18 @@ class IsolateSemanticEngine implements SemanticEngine {
     String query, {
     Set<SemanticKind>? kinds,
     required int limit,
-  }) => _call(_Search(query, kinds, limit));
+    SemanticCostSink? onCost,
+  }) => _call(_Search(query, kinds, limit), onCost);
   @override
   Future<List<int>> closest(String query, List<List<String>> candidates) =>
       _call(_Closest(query, candidates));
   @override
   Future<void> clear() => _call(const _Clear());
+  @override
+  Future<SemanticIndexReport> inspect() => _call(const _Inspect());
+  @override
+  Future<List<SemanticTokens>> tokenize(List<String> texts) =>
+      _call(_Tokenize(texts));
 
   @override
   Future<void> close() async {
@@ -162,18 +187,20 @@ class _Worker {
 
   final ReceivePort _events;
   final _ready = Completer<SendPort>();
-  final _pending = <int, Completer<Object?>>{};
+  final _pending = <int, Completer<(Object?, SemanticCost)>>{};
   final _exited = Completer<void>();
   late final SendPort _commands;
   int _nextId = 0;
   String _reason = '已关闭';
 
-  Future<T> send<T>(_Command<T> command) async {
+  Future<T> send<T>(_Command<T> command, SemanticCostSink? onCost) async {
     if (_exited.isCompleted) throw SemanticWorkerExit(_reason);
     final id = _nextId++;
-    final completer = _pending[id] = Completer<Object?>();
+    final completer = _pending[id] = Completer<(Object?, SemanticCost)>();
     _commands.send((id, command));
-    return await completer.future as T;
+    final (value, cost) = await completer.future;
+    onCost?.call(cost);
+    return value as T;
   }
 
   Future<void> stop() {
@@ -185,10 +212,10 @@ class _Worker {
     switch (event) {
       case SendPort():
         _ready.complete(event);
-      case _Reply(:final id, :final value, :final error):
+      case _Reply(:final id, :final value, :final cost, :final error):
         final completer = _pending.remove(id);
         if (error == null) {
-          completer?.complete(value);
+          completer?.complete((value, cost));
         } else {
           completer?.completeError(Exception(error));
         }
@@ -219,13 +246,14 @@ class _Worker {
       final (id, command) = message;
       late final Future<void> task;
       task = () async {
+        final meter = _Meter();
         try {
-          final value = await command.run(state);
-          events.send(_Reply(id, value, null));
+          final value = await command.run(state, meter);
+          events.send(_Reply(id, value, meter.cost, null));
         } catch (error) {
           // A page can turn out broken long after the file was opened.
           if (SemanticIndexStore.isDamage(error)) state.resetIndex();
-          events.send(_Reply(id, null, '$error'));
+          events.send(_Reply(id, null, meter.cost, '$error'));
         }
       }().whenComplete(() => running.remove(task));
       running.add(task);
@@ -238,22 +266,36 @@ class _Worker {
 }
 
 class _Reply {
-  const _Reply(this.id, this.value, this.error);
+  const _Reply(this.id, this.value, this.cost, this.error);
   final int id;
   final Object? value;
+  final SemanticCost cost;
   final String? error;
+}
+
+/// Adds up the cost of one command while others may run in between.
+class _Meter {
+  SemanticCost cost = const SemanticCost();
+
+  T time<T>(SemanticCost Function(double ms) as, T Function() body) {
+    final clock = Stopwatch()..start();
+    final value = body();
+    cost += as(clock.elapsedMicroseconds / 1000);
+    return value;
+  }
 }
 
 sealed class _Command<T> {
   const _Command();
-  FutureOr<T> run(_WorkerState state);
+  FutureOr<T> run(_WorkerState state, _Meter meter);
 }
 
-class _Outdated extends _Command<List<SemanticStamp>> {
+class _Outdated extends _Command<SemanticBacklog> {
   const _Outdated(this.stamps);
   final List<SemanticStamp> stamps;
   @override
-  List<SemanticStamp> run(_WorkerState state) => state.index.outdated(stamps);
+  SemanticBacklog run(_WorkerState state, _Meter meter) =>
+      state.index.outdated(stamps);
 }
 
 class _Retain extends _Command<int> {
@@ -261,27 +303,27 @@ class _Retain extends _Command<int> {
   final SemanticKind kind;
   final Set<String> refs;
   @override
-  int run(_WorkerState state) => state.index.retain(kind, refs);
+  int run(_WorkerState state, _Meter meter) => state.index.retain(kind, refs);
 }
 
 class _Stats extends _Command<SemanticStats> {
   const _Stats();
   @override
-  SemanticStats run(_WorkerState state) =>
+  SemanticStats run(_WorkerState state, _Meter meter) =>
       (counts: state.index.counts(), bytes: state.index.bytes);
 }
 
 class _Clear extends _Command<void> {
   const _Clear();
   @override
-  void run(_WorkerState state) => state.resetIndex();
+  void run(_WorkerState state, _Meter meter) => state.resetIndex();
 }
 
 class _Add extends _Command<void> {
   const _Add(this.documents);
   final List<SemanticDocument> documents;
   @override
-  Future<void> run(_WorkerState state) async {
+  Future<void> run(_WorkerState state, _Meter meter) async {
     final ready = <SemanticVectors>[];
     for (final document in documents) {
       final vectors = <Float32List>[];
@@ -289,11 +331,12 @@ class _Add extends _Command<void> {
         await Future<void>.delayed(Duration.zero);
         // Reported as a failure: these documents are not in the index.
         if (state.stopping) throw StateError('closing');
-        vectors.add(state.embed(passage));
+        vectors.add(state.embed(passage, meter));
       }
       ready.add((key: document.key, stamp: document.stamp, vectors: vectors));
     }
-    state.index.putAll(ready);
+    final index = state.index;
+    meter.time((ms) => SemanticCost(writeMs: ms), () => index.putAll(ready));
   }
 }
 
@@ -303,8 +346,39 @@ class _Search extends _Command<List<SemanticMatch>> {
   final Set<SemanticKind>? kinds;
   final int limit;
   @override
-  List<SemanticMatch> run(_WorkerState state) =>
-      state.index.search(state.query(query), kinds: kinds, limit: limit);
+  List<SemanticMatch> run(_WorkerState state, _Meter meter) {
+    final target = state.query(query, meter);
+    final index = state.index;
+    if (!index.loaded) {
+      meter.time((ms) => SemanticCost(indexLoadMs: ms), index.load);
+    }
+    return meter.time(
+      (ms) => SemanticCost(scanMs: ms),
+      () => index.search(target, kinds: kinds, limit: limit),
+    );
+  }
+}
+
+class _Inspect extends _Command<SemanticIndexReport> {
+  const _Inspect();
+  @override
+  SemanticIndexReport run(_WorkerState state, _Meter meter) =>
+      state.index.inspect();
+}
+
+class _Tokenize extends _Command<List<SemanticTokens>> {
+  const _Tokenize(this.texts);
+  final List<String> texts;
+  @override
+  List<SemanticTokens> run(_WorkerState state, _Meter meter) => [
+    for (final text in texts)
+      if (state.tokenizer.encode(text) case final ids)
+        (
+          pieces: state.tokenizer.pieces(ids),
+          unknown: ids.where((id) => id == state.tokenizer.unknown).length,
+          full: ids.length == state.tokenizer.maxLength,
+        ),
+  ];
 }
 
 class _Closest extends _Command<List<int>> {
@@ -312,9 +386,9 @@ class _Closest extends _Command<List<int>> {
   final String query;
   final List<List<String>> candidates;
   @override
-  Future<List<int>> run(_WorkerState state) async {
+  Future<List<int>> run(_WorkerState state, _Meter meter) async {
     final turn = ++state.closestTurn;
-    final target = state.query(query);
+    final target = state.query(query, meter);
     final picks = <int>[];
     for (final sentences in candidates) {
       var best = 0;
@@ -323,7 +397,7 @@ class _Closest extends _Command<List<int>> {
         await Future<void>.delayed(Duration.zero);
         // A newer request makes this one pointless.
         if (state.stopping || turn != state.closestTurn) return picks;
-        final vector = state.embed(sentence);
+        final vector = state.embed(sentence, meter);
         var score = 0.0;
         for (var k = 0; k < vector.length; k++) {
           score += vector[k] * target[k];
@@ -364,15 +438,37 @@ class _WorkerState {
     SemanticIndexStore.deleteFiles(setup.index);
   }
 
-  Float32List embed(String text) => (_encoder ??= SemanticEncoder.open(
-    setup.model,
-    threads: setup.threads,
-  )).embed(text);
+  late final tokenizer = SemanticEncoder.readTokenizer(setup.model);
 
-  Float32List query(String text) {
+  Float32List embed(String text, _Meter meter) {
+    final encoder = _encoder ??= meter.time<SemanticEncoder>(
+      (ms) => SemanticCost(modelLoadMs: ms),
+      () => SemanticEncoder.open(
+        setup.model,
+        threads: setup.threads,
+        tokenizer: tokenizer,
+      ),
+    );
+    var tokens = 0;
+    return meter.time(
+      (ms) => SemanticCost(
+        embedMs: ms,
+        passages: 1,
+        tokens: tokens,
+        truncated: tokens == tokenizer.maxLength ? 1 : 0,
+      ),
+      () {
+        final ids = tokenizer.encode(text);
+        tokens = ids.length;
+        return encoder.embedTokens(ids);
+      },
+    );
+  }
+
+  Float32List query(String text, _Meter meter) {
     final last = _lastQuery;
     if (last != null && last.$1 == text) return last.$2;
-    final vector = embed(text);
+    final vector = embed(text, meter);
     _lastQuery = (text, vector);
     return vector;
   }
@@ -385,16 +481,17 @@ class _WorkerState {
 
 /// Tokenizer and model session. Synchronous, for worker isolates.
 class SemanticEncoder {
-  SemanticEncoder._(this._tokenizer, this._session, this._options);
+  SemanticEncoder._(this.tokenizer, this._session, this._options);
 
-  factory SemanticEncoder.open(String directory, {int threads = 2}) {
-    final tokenizer = WordPieceTokenizer.parse(
-      File('$directory/$semanticVocabularyFile').readAsStringSync(),
-    );
+  factory SemanticEncoder.open(
+    String directory, {
+    int threads = 2,
+    WordPieceTokenizer? tokenizer,
+  }) {
     final options = OcrSessionOptions(intraOpThreads: threads);
     try {
       return SemanticEncoder._(
-        tokenizer,
+        tokenizer ?? readTokenizer(directory),
         OrtTextEncoder(File('$directory/$semanticWeightsFile'), options),
         options,
       );
@@ -404,13 +501,20 @@ class SemanticEncoder {
     }
   }
 
-  final WordPieceTokenizer _tokenizer;
+  static WordPieceTokenizer readTokenizer(String directory) =>
+      WordPieceTokenizer.parse(
+        File('$directory/$semanticVocabularyFile').readAsStringSync(),
+      );
+
+  final WordPieceTokenizer tokenizer;
   final OrtTextEncoder _session;
   final OcrSessionOptions _options;
 
   /// The unit vector of [text].
-  Float32List embed(String text) {
-    final vector = _session.encode(_tokenizer.encode(text), semanticDimensions);
+  Float32List embed(String text) => embedTokens(tokenizer.encode(text));
+
+  Float32List embedTokens(List<int> ids) {
+    final vector = _session.encode(ids, semanticDimensions);
     var sum = 0.0;
     for (final value in vector) {
       sum += value * value;

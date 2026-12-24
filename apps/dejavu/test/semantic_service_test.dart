@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:dejavu/core/power_state.dart';
+import 'package:dejavu/core/semantic/diagnostics.dart';
+import 'package:dejavu/core/semantic/explain.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -18,7 +21,7 @@ void main() {
   late FakeSemanticEngine engine;
   late FakeModelStore models;
   late SharedPreferences prefs;
-  SemanticService? service;
+  SemanticService? owned;
   var charging = true;
 
   Future<void> post(String id, String text, {String hash = 'h'}) => db
@@ -53,7 +56,7 @@ void main() {
     SharedPreferences.setMockInitialValues(saved);
     prefs = await SharedPreferences.getInstance();
     models = FakeModelStore(installed: installed);
-    final created = service = SemanticService(
+    final created = owned = SemanticService(
       prefs,
       corpus: SemanticCorpus(db, 's'),
       models: models,
@@ -79,7 +82,7 @@ void main() {
   }
 
   Future<void> settled() =>
-      until(() => service!.phase == SemanticPhase.ready && service!.total > 0);
+      until(() => owned!.phase == SemanticPhase.ready && owned!.total > 0);
 
   setUp(() {
     db = DejavuDatabase(NativeDatabase.memory());
@@ -87,8 +90,8 @@ void main() {
     charging = true;
   });
   tearDown(() async {
-    service?.dispose();
-    service = null;
+    owned?.dispose();
+    owned = null;
     await db.close();
   });
 
@@ -428,5 +431,197 @@ void main() {
     expect(await linuxCharging(root), isFalse);
     await supply('AC', {'online': '1'});
     expect(await linuxCharging(root), isTrue);
+  });
+
+  group('diagnostics', () {
+    test('explain a pass and a search without keeping the words', () async {
+      await post('1', '电动车冬天续航打折严重');
+      await post('2', '好');
+      final service = await start();
+      await service.enable();
+      await settled();
+      await until(() => service.diagnostics.passes.isNotEmpty);
+      final pass = service.diagnostics.passes.last;
+      expect(pass.outcome, SemanticPassOutcome.complete);
+      expect(pass.listed, 2);
+      expect(pass.stale[SemanticKind.post], (added: 2, changed: 0));
+      expect(pass.done, 2);
+      expect(pass.cost.passages, greaterThan(0));
+
+      expect(await service.search('冬天续航'), hasLength(1));
+      final search = service.diagnostics.searches.single;
+      expect(search.queryLength, 4);
+      expect((search.matches, search.cards, search.rounds), (1, 1, 1));
+      expect(search.cost.embedMs, 2);
+      expect(jsonEncode(service.diagnostics.toJson()), isNot(contains('续航')));
+
+      await service.measureSearch('冬天续航');
+      expect(service.diagnostics.searches, hasLength(1), reason: '基准不留记录');
+      service.diagnostics.clear();
+      expect(service.diagnostics.passes, isEmpty);
+    });
+
+    test('tell new content from changed content', () async {
+      await post('1', '电动车冬天续航打折严重');
+      final service = await start();
+      await service.enable();
+      await settled();
+      await until(() => service.diagnostics.passes.isNotEmpty);
+      await db.transaction(() async {
+        await post('1', '电动车冬天续航打折严重，补充一句', hash: 'edited');
+        await post('2', '周末去郊外露营看星星');
+      });
+      await until(() => engine.documents.length == 2);
+      await until(() => service.diagnostics.passes.length > 1);
+      final pass = service.diagnostics.passes.first;
+      expect(pass.stale, {SemanticKind.post: (added: 1, changed: 1)});
+      expect(pass.staleTotal, 2);
+      expect(pass.toJson()['stale'], {
+        'post': {'added': 1, 'changed': 1},
+      });
+    });
+
+    test('record failures', () async {
+      await post('1', '电动车冬天续航打折严重');
+      final service = await start();
+      await service.enable();
+      await settled();
+      engine.failure = StateError('模型坏了');
+      await expectLater(service.search('续航'), throwsStateError);
+      expect(service.diagnostics.searches.first.error, contains('模型坏了'));
+      await post('2', '另一条足够长的正文内容');
+      await until(() => service.diagnostics.passes.first.failed);
+      expect(service.diagnostics.passes.first.error, contains('模型坏了'));
+    });
+
+    test('releasing the model lets a running pass go on later', () async {
+      for (var i = 0; i < 24; i++) {
+        await post('$i', '第 $i 条足够长的正文内容');
+      }
+      final gate = Completer<void>();
+      engine.beforeAdd = () => gate.future;
+      final service = await start();
+      unawaited(service.enable());
+      await until(() => service.phase == SemanticPhase.indexing);
+      await until(() => service.remaining == 24);
+      final released = service.releaseWorker();
+      expect(engine.closed, 0, reason: '等手上这批做完');
+      gate.complete();
+      await released;
+      expect(engine.closed, 1);
+      expect(service.error, isNull);
+      await settled();
+      expect(engine.documents, hasLength(24));
+      expect(service.diagnostics.passes.any((p) => p.failed), isFalse);
+    });
+
+    test('a pass started by hand clears an earlier failure', () async {
+      await post('1', '第一条足够长的正文内容');
+      engine.failure = StateError('broken');
+      final service = await start();
+      await service.enable();
+      await until(() => service.phase == SemanticPhase.failed);
+      engine.failure = null;
+      service.reconcileNow();
+      await settled();
+      expect(service.error, isNull);
+    });
+
+    test('a later pass by itself clears an earlier failure', () async {
+      await post('1', '第一条足够长的正文内容');
+      engine.failure = StateError('broken');
+      final service = await start();
+      await service.enable();
+      await until(() => service.phase == SemanticPhase.failed);
+      engine.failure = null;
+      await post('2', '第二条足够长的正文内容');
+      await settled();
+    });
+
+    test('nothing starts the engine again once it is off', () async {
+      await post('1', '电动车冬天续航打折严重');
+      final service = await start();
+      await service.enable();
+      await settled();
+      await service.disable();
+      await expectLater(service.measureSearch('续航'), throwsStateError);
+      expect(engine.searches, isEmpty);
+    });
+
+    test('a pass cut off by closing the service ends quietly', () async {
+      await post('1', '电动车冬天续航打折严重');
+      final gate = Completer<void>();
+      var adding = false;
+      engine.beforeAdd = () {
+        adding = true;
+        return gate.future;
+      };
+      final service = await start();
+      unawaited(service.enable());
+      await until(() => adding);
+      owned = null;
+      service.dispose();
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+
+    test('a floor below the visible list is not called shown', () async {
+      for (var i = 0; i < 6; i++) {
+        await post('$i', '冬天续航${'无关文字' * (i + 1)}结尾');
+      }
+      final service = await start();
+      await service.enable();
+      await settled();
+      final result = await service.explain('冬天续航', postId: '5', limit: 3);
+      expect(result.verdicts, hasLength(3));
+      expect(result.wanted!.presence, SemanticPresence.beyond);
+      expect((result.wanted!.rank, result.wanted!.verdict), (6, null));
+      await service.setPaused(true);
+      await (db.delete(
+        db.postCacheTable,
+      )..where((row) => row.postId.equals('5'))).go();
+      final hidden = await service.explain('冬天续航', postId: '5', limit: 3);
+      expect(hidden.wanted!.verdict!.fate, SemanticFate.unavailable);
+    });
+
+    test('keep only the latest records', () {
+      final log = SemanticDiagnosticsLog();
+      addTearDown(log.dispose);
+      for (var i = 0; i < 40; i++) {
+        log.recordSearch(
+          SemanticSearchReport(
+            time: DateTime(2026),
+            queryLength: i,
+            cost: const SemanticCost(),
+          ),
+        );
+      }
+      expect(log.searches, hasLength(SemanticDiagnosticsLog.capacity));
+      expect(log.searches.first.queryLength, 39);
+    });
+
+    test('tell where a floor ranks or why it is missing', () async {
+      await post('1', '电动车冬天续航打折严重');
+      await post('2', '周末去郊外露营看星星');
+      await post('3', '好');
+      final service = await start();
+      expect(await service.inspectIndex(), isNull);
+      await service.enable();
+      await settled();
+      Future<SemanticPlacement> place(String id) async =>
+          (await service.explain('冬天续航', postId: id)).wanted!;
+      final last = await place('2');
+      expect((last.presence, last.rank), (SemanticPresence.ranked, 2));
+      expect(last.verdict!.fate, SemanticFate.shown);
+      expect((await place('3')).presence, SemanticPresence.tooShort);
+      expect((await place('9')).presence, SemanticPresence.absent);
+      await service.setPaused(true);
+      await post('4', '暂停以后才读到的一条正文');
+      expect((await place('4')).presence, SemanticPresence.pending);
+      final result = await service.explain('冬天续航');
+      expect(result.scores, hasLength(2));
+      expect(result.wanted, isNull);
+      expect(service.diagnostics.searches, isEmpty);
+    });
   });
 }

@@ -11,7 +11,9 @@ import 'deferred_work.dart';
 import 'model_store.dart';
 import 'power_state.dart';
 import 'providers.dart';
+import 'semantic/diagnostics.dart';
 import 'semantic/engine.dart';
+import 'semantic/explain.dart';
 import 'semantic/model.dart';
 
 final semanticServiceProvider = Provider<SemanticService>((ref) {
@@ -106,6 +108,9 @@ class SemanticService extends ChangeNotifier {
   final Duration passInterval;
   late final SemanticEngine? _engine;
   late final Future<void> initialized;
+
+  /// Counts and timings of this session, for the developer workbench.
+  final diagnostics = SemanticDiagnosticsLog();
 
   StreamSubscription<Object?>? _changes;
   Timer? _timer;
@@ -387,57 +392,127 @@ class SemanticService extends ChangeNotifier {
   /// second in the database isolate, in short queries, so there is no separate
   /// incremental path that could miss an edit, a rename or an eviction.
   Future<void> _index(int run) async {
-    bool current() => run == _run && _allowed;
-    final engine = _engine!;
+    final wall = Stopwatch()..start();
+    var report = SemanticPassReport(
+      time: DateTime.now(),
+      outcome: SemanticPassOutcome.stopped,
+    );
     try {
-      // Still without a charger: do not even list the library.
-      if (_waiting && !await _powered(current)) return;
-      _dirty = false;
-      final stale = <SemanticStamp>[];
-      var total = 0;
-      for (final kind in _order) {
-        final refs = <String>{};
-        await for (final page in corpus.stamps(kind)) {
-          if (!current()) return;
-          refs.addAll([for (final entry in page) entry.key.ref]);
-          stale.addAll(await engine.outdated(page));
-        }
-        if (!current()) return;
-        await engine.retain(kind, refs);
-        total += refs.length;
-      }
-      _total = total;
-      _remaining = stale.length;
-      _unsurveyed = false;
-      if (stale.isEmpty) _waiting = false;
-      await _refreshStats();
-      _notify();
-
-      final clock = Stopwatch()..start();
-      for (var at = 0; at < stale.length; at += _batch) {
-        if (!current() || !await _powered(current)) return;
-        final end = (at + _batch).clamp(0, stale.length);
-        final batch = Stopwatch()..start();
-        await engine.add(await corpus.documents(stale.sublist(at, end)));
-        if (!current()) return;
-        _remaining = stale.length - end;
-        if (clock.elapsed > _notifyInterval) {
-          clock.reset();
-          await _refreshStats();
-          _notify();
-        }
-        // Leave half of the time to the rest of the phone.
-        if (Platform.isAndroid) await Future<void>.delayed(batch.elapsed);
-      }
-      if (stale.isNotEmpty) await _refreshStats();
-      _error = null;
-      _sincePass = Stopwatch()..start();
-    } catch (_) {
-      if (!current()) return;
+      await _reconcile(run, (update) => report = update(report));
+    } catch (error) {
+      report = report.copyWith(
+        outcome: SemanticPassOutcome.failed,
+        error: '$error',
+      );
+      if (run != _run || !_allowed) return;
       _error = '整理中断，请检查可用空间后重试';
       _failed = true;
       _sincePass = null;
+    } finally {
+      // Waiting for a charger repeats every few minutes and does nothing.
+      if (report.listed > 0 || report.failed) {
+        diagnostics.recordPass(
+          report.copyWith(wallMs: wall.elapsedMicroseconds / 1000),
+        );
+      }
     }
+  }
+
+  Future<void> _reconcile(
+    int run,
+    void Function(SemanticPassReport Function(SemanticPassReport)) note,
+  ) async {
+    bool current() => run == _run && _allowed;
+    final engine = _engine!;
+    // Still without a charger: do not even list the library.
+    if (_waiting && !await _powered(current)) return;
+    _dirty = false;
+    final clock = Stopwatch()..start();
+    double lap() {
+      final elapsed = clock.elapsedMicroseconds / 1000;
+      clock.reset();
+      return elapsed;
+    }
+
+    final stale = <SemanticStamp>[];
+    var total = 0;
+    for (final kind in _order) {
+      final refs = <String>{};
+      final before = stale.length;
+      var changed = 0;
+      await for (final page in corpus.stamps(kind)) {
+        if (!current()) return;
+        refs.addAll([for (final entry in page) entry.key.ref]);
+        final found = await engine.outdated(page);
+        stale.addAll(found.stale);
+        changed += found.changed;
+      }
+      if (!current()) return;
+      final removed = await engine.retain(kind, refs);
+      total += refs.length;
+      note(
+        (report) => report.copyWith(
+          listMs: report.listMs + lap(),
+          listed: total,
+          removed: report.removed + removed,
+          stale: {
+            ...report.stale,
+            if (stale.length > before)
+              kind: (added: stale.length - before - changed, changed: changed),
+          },
+        ),
+      );
+    }
+    _total = total;
+    _remaining = stale.length;
+    _unsurveyed = false;
+    if (stale.isEmpty) _waiting = false;
+    await _refreshStats();
+    _notify();
+
+    final sinceNotice = Stopwatch()..start();
+    for (var at = 0; at < stale.length; at += _batch) {
+      if (!current()) return;
+      if (!await _powered(current)) {
+        if (_waiting) {
+          note((r) => r.copyWith(outcome: SemanticPassOutcome.waiting));
+        }
+        return;
+      }
+      final end = (at + _batch).clamp(0, stale.length);
+      final batch = Stopwatch()..start();
+      lap();
+      final documents = await corpus.documents(stale.sublist(at, end));
+      final readMs = lap();
+      await engine.add(
+        documents,
+        onCost: (cost) => note(
+          (r) => r.copyWith(
+            readMs: r.readMs + readMs,
+            cost: r.cost + cost,
+            done: end,
+          ),
+        ),
+      );
+      if (!current()) return;
+      _remaining = stale.length - end;
+      if (sinceNotice.elapsed > _notifyInterval) {
+        sinceNotice.reset();
+        await _refreshStats();
+        _notify();
+      }
+      // Leave half of the time to the rest of the phone.
+      if (Platform.isAndroid) {
+        lap();
+        await Future<void>.delayed(batch.elapsed);
+        note((r) => r.copyWith(restMs: r.restMs + lap()));
+      }
+    }
+    if (stale.isNotEmpty) await _refreshStats();
+    _error = null;
+    _failed = false;
+    _sincePass = Stopwatch()..start();
+    note((r) => r.copyWith(outcome: SemanticPassOutcome.complete));
   }
 
   Future<void> _refreshStats() async {
@@ -477,14 +552,55 @@ class SemanticService extends ChangeNotifier {
   }) async {
     if (!enabled || query.trim().isEmpty) return const [];
     if (_dirty) _schedule(Duration.zero);
+    try {
+      final (cards, report) = await measureSearch(
+        query,
+        category: category,
+        boardIds: boardIds,
+        literal: literal,
+        limit: limit,
+      );
+      diagnostics.recordSearch(report);
+      return cards;
+    } catch (error) {
+      diagnostics.recordSearch(
+        SemanticSearchReport(
+          time: DateTime.now(),
+          queryLength: query.trim().runes.length,
+          cost: const SemanticCost(),
+          error: '$error',
+        ),
+      );
+      rethrow;
+    }
+  }
+
+  /// [search] with its timings, which are returned instead of recorded.
+  Future<(List<SemanticHit>, SemanticSearchReport)> measureSearch(
+    String query, {
+    LocalSearchCategory category = LocalSearchCategory.all,
+    Set<String>? boardIds,
+    Iterable<UnifiedLocalHit> literal = const [],
+    int limit = 20,
+  }) async {
+    // A benchmark can outlast the switch; do not start the model again.
+    if (!enabled) throw StateError('语义搜索未启用');
+    final text = query.trim();
+    final time = DateTime.now();
+    var cost = const SemanticCost();
+    var matchMs = 0.0, cardsMs = 0.0;
     // Boards are unknown to the index. When few of the best matches belong to
     // the chosen ones, look further down before giving up.
-    for (var window = semanticMatchWindow; ; window *= 8) {
+    for (var window = semanticMatchWindow, round = 1; ; window *= 8, round++) {
+      final clock = Stopwatch()..start();
       final matches = await _engine!.search(
-        query.trim(),
+        text,
         kinds: semanticKindsFor(category),
         limit: window,
+        onCost: (more) => cost += more,
       );
+      matchMs += clock.elapsedMicroseconds / 1000;
+      clock.reset();
       final cards = await semanticCards(
         corpus,
         matches,
@@ -492,7 +608,21 @@ class SemanticService extends ChangeNotifier {
         boardIds: boardIds,
         literal: literal,
       );
-      if (cards.length >= limit || matches.length < window) return cards;
+      cardsMs += clock.elapsedMicroseconds / 1000;
+      if (cards.length < limit && matches.length == window) continue;
+      return (
+        cards,
+        SemanticSearchReport(
+          time: time,
+          queryLength: text.runes.length,
+          cost: cost,
+          matchMs: matchMs,
+          cardsMs: cardsMs,
+          matches: matches.length,
+          cards: cards.length,
+          rounds: round,
+        ),
+      );
     }
   }
 
@@ -519,9 +649,54 @@ class SemanticService extends ChangeNotifier {
     };
   }
 
+  // Developer workbench ------------------------------------------------------
+
+  /// Null while the feature is off, so that looking never creates an index.
+  Future<SemanticIndexReport?> inspectIndex() async =>
+      enabled ? _engine!.inspect() : null;
+
+  /// The model files, once installed.
+  Directory? get modelDirectory =>
+      _installed ? _models?.directory(semanticModel) : null;
+
+  /// Drops the model and the vectors from memory. The next search is a cold
+  /// start. A running pass stops first and continues shortly afterwards.
+  Future<void> releaseWorker() async {
+    final pass = _pass;
+    if (pass != null) _stop(listen: true);
+    await pass;
+    await _engine?.close();
+    if (pass != null) _start(settleDelay);
+  }
+
+  /// Compares the whole library with the index now instead of after
+  /// [passInterval], also after a failure.
+  void reconcileNow() {
+    _start(Duration.zero);
+    _notify();
+  }
+
+  Future<SemanticExplanation> explain(
+    String query, {
+    Set<String>? boardIds,
+    String? postId,
+    int limit = 20,
+  }) {
+    if (!enabled) throw StateError('语义搜索未启用');
+    return explainSemanticSearch(
+      _engine!,
+      corpus,
+      query,
+      boardIds: boardIds,
+      postId: postId,
+      limit: limit,
+    );
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    diagnostics.dispose();
     cancelDownload();
     _stop();
     unawaited(_engine?.close());

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../unified_search_store.dart';
 import 'semantic_corpus.dart';
 import 'semantic_index_store.dart';
@@ -28,11 +30,66 @@ Set<SemanticKind>? semanticKindsFor(LocalSearchCategory category) =>
       LocalSearchCategory.footprint => null,
     };
 
-/// Picks up to [limit] cards from ranked [matches].
+/// Why a ranked match is or is not on screen.
+enum SemanticFate {
+  shown,
+
+  /// The same floor or thread is already listed under another kind.
+  repeated,
+
+  /// The thread already fills its [semanticHitsPerThread] places.
+  threadFull,
+
+  /// The row is gone, became shorter or belongs to a hidden board.
+  unavailable,
+}
+
+typedef SemanticVerdict = ({
+  SemanticMatch match,
+  SemanticHit? card,
+  SemanticFate fate,
+});
+
+/// Decides about ranked [matches] one by one, loading text only as far as the
+/// listener goes.
 ///
 /// A floor and the reader's note on it are one result, as are a favorite and
 /// its opening post; the better match wins. [literal] hits are already on
 /// screen and are skipped.
+Stream<SemanticVerdict> semanticVerdicts(
+  SemanticCorpus corpus,
+  List<SemanticMatch> matches, {
+  Set<String>? boardIds,
+  Iterable<UnifiedLocalHit> literal = const [],
+}) async* {
+  final seen = {for (final hit in literal) _identity(hit)};
+  final perThread = <String, int>{};
+
+  SemanticFate judge(UnifiedLocalHit hit) {
+    if (seen.contains(_identity(hit))) return SemanticFate.repeated;
+    if (hit.category == LocalSearchCategory.post) {
+      final count = perThread[hit.threadId!] ?? 0;
+      if (count >= semanticHitsPerThread) return SemanticFate.threadFull;
+      perThread[hit.threadId!] = count + 1;
+    }
+    seen.add(_identity(hit));
+    return SemanticFate.shown;
+  }
+
+  for (var at = 0; at < matches.length; at += _slice) {
+    final slice = matches.sublist(at, math.min(at + _slice, matches.length));
+    final cards = await corpus.hydrateEach(slice, boardIds: boardIds);
+    for (final (i, card) in cards.indexed) {
+      yield (
+        match: slice[i],
+        card: card,
+        fate: card == null ? SemanticFate.unavailable : judge(card.hit),
+      );
+    }
+  }
+}
+
+/// Picks up to [limit] cards from ranked [matches]; see [semanticVerdicts].
 Future<List<SemanticHit>> semanticCards(
   SemanticCorpus corpus,
   List<SemanticMatch> matches, {
@@ -40,27 +97,15 @@ Future<List<SemanticHit>> semanticCards(
   Set<String>? boardIds,
   Iterable<UnifiedLocalHit> literal = const [],
 }) async {
-  final seen = {for (final hit in literal) _identity(hit)};
-  final perThread = <String, int>{};
   final cards = <SemanticHit>[];
-  for (var at = 0; at < matches.length; at += _slice) {
-    final end = at + _slice < matches.length ? at + _slice : matches.length;
-    final slice = await corpus.hydrate(
-      matches.sublist(at, end),
-      boardIds: boardIds,
-    );
-    for (final card in slice) {
-      final hit = card.hit;
-      if (seen.contains(_identity(hit))) continue;
-      if (hit.category == LocalSearchCategory.post) {
-        final count = perThread[hit.threadId!] ?? 0;
-        if (count >= semanticHitsPerThread) continue;
-        perThread[hit.threadId!] = count + 1;
-      }
-      seen.add(_identity(hit));
-      cards.add(card);
-      if (cards.length >= limit) return cards;
-    }
+  await for (final verdict in semanticVerdicts(
+    corpus,
+    matches,
+    boardIds: boardIds,
+    literal: literal,
+  )) {
+    if (verdict.fate == SemanticFate.shown) cards.add(verdict.card!);
+    if (cards.length >= limit) break;
   }
   return cards;
 }

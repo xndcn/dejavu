@@ -10,6 +10,7 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/semantic/model.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/debug/debug_semantic_tab.dart';
 import 'package:dejavu/features/search/unified_search_sheet.dart';
 import 'package:dejavu/features/settings/device_intelligence_panel.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -327,6 +328,50 @@ void main() {
     }
     await tap(key('search_hit_post_5'));
     expect(opened?.threadId, 't5');
+
+    // The developer tab takes the same search apart and measures this device.
+    // Not constant, so that each stage starts at the top.
+    Widget workbench() => SingleChildScrollView(
+      key: UniqueKey(),
+      padding: const EdgeInsets.all(16),
+      child: const DebugSemanticTab(),
+    );
+    stage.value = (
+      page: workbench(),
+      size: phone,
+      theme: DejavuThemeTokens.xuanPaper,
+    );
+    await until(() => shown(find.text('索引标识')), 'debug');
+    await snap('12-debug-health');
+    Finder field(String name) =>
+        find.descendant(of: key(name), matching: find.byType(EditableText));
+    await tester.enterText(field('semantic_explain_query'), '给老人换个什么手机');
+    await tester.enterText(field('semantic_explain_post'), '5');
+    await settle();
+    await tap(key('semantic_explain_run'));
+    await until(() => shown(find.textContaining('楼层 5 排第')), 'explain');
+    await snap('13-debug-explain');
+    await tap(find.byKey(const ValueKey('semantic_verdict_post_5')));
+    await snap('14-debug-verdict');
+    await tap(key('semantic_benchmark_run'));
+    await until(() => shown(key('semantic_benchmark_copy')), 'benchmark');
+    await tester.ensureVisible(find.text('本机基准'));
+    await settle();
+    await snap('15-debug-benchmark');
+    await tester.ensureVisible(find.text('最近整理'));
+    await tap(find.textContaining('完成 · 更新'));
+    await snap('16-debug-logs');
+    expect(service.diagnostics.searches, isNotEmpty);
+    stage.value = (
+      page: workbench(),
+      size: const Size(960, 860),
+      theme: DejavuThemeTokens.xuanQi,
+    );
+    await until(() => shown(find.text('索引标识')), 'debug-desk');
+    await snap('17-debug-desk');
+    await tester.ensureVisible(find.text('最近检索'));
+    await settle();
+    await snap('18-debug-desk-logs');
 
     stage.value = (
       page: settings,

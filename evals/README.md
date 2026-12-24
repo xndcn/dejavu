@@ -97,4 +97,4 @@ python -m dejavu_eval.tasks --tier public --ids daily_lead_01_update,daily_lead_
 
 ## 端侧语义搜索
 
-[公开题](suites/semantic/public.json)为纯合成内容，由[应用基准](../apps/dejavu/benchmark/semantic_search_benchmark_test.dart)读取，不经过本目录的 Python 工具，也不调用远端模型。真实快照、标注与结果只放在仓库外。命令、指标和标注局限见[语义搜索评测](../docs/specs/semantic-search.md#评测)。
+[公开题](../apps/dejavu/assets/semantic/public.json)为纯合成内容，由[应用基准](../apps/dejavu/benchmark/semantic_search_benchmark_test.dart)读取，不经过本目录的 Python 工具，也不调用远端模型。真实快照、标注与结果只放在仓库外。命令、指标和标注局限见[语义搜索评测](../docs/specs/semantic-search.md#评测)。

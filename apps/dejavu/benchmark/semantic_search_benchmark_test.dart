@@ -18,6 +18,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:dejavu/core/debug/forum_snapshot/snapshot.dart';
+import 'package:dejavu/core/semantic/benchmark.dart';
 import 'package:dejavu/core/semantic/engine.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -30,10 +31,8 @@ final _env = Platform.environment;
 double _mean(Iterable<num> values) =>
     values.isEmpty ? 0 : values.fold(0.0, (a, b) => a + b) / values.length;
 
-String _ms(List<int> micros, double at) {
-  final sorted = [...micros]..sort();
-  return (sorted[((sorted.length - 1) * at).round()] / 1000).toStringAsFixed(1);
-}
+String _ms(List<double> samples, double at) =>
+    percentile(samples, at).toStringAsFixed(1);
 
 void _report(String stage, Map<String, Object> values) =>
     print('SEMANTIC BENCH ${jsonEncode({'stage': stage, ...values})}');
@@ -65,37 +64,32 @@ void main() {
   });
 
   test('public paraphrases', skip: skip, () async {
-    final suite =
-        jsonDecode(
-              File(
-                '../../evals/suites/semantic/public.json',
-              ).readAsStringSync(),
-            )
-            as Map<String, Object?>;
-    final cases = (suite['cases']! as List).cast<Map<String, Object?>>();
+    final cases = parseSemanticSuite(
+      File(semanticSuiteAsset).readAsStringSync(),
+    );
     await engine.add([
-      for (final row in cases)
+      for (final (:id, :passage, query: _) in cases)
         (
-          key: (kind: SemanticKind.post, ref: row['id']! as String),
+          key: (kind: SemanticKind.post, ref: id),
           stamp: 's',
-          passages: [row['passage']! as String],
+          passages: [passage],
         ),
     ]);
     final ranks = <int>[];
-    for (final row in cases) {
-      final hits = await engine.search(row['query']! as String, limit: 40);
-      ranks.add(hits.indexWhere((hit) => hit.key.ref == row['id']) + 1);
+    for (final (:id, :query, passage: _) in cases) {
+      final hits = await engine.search(query, limit: 40);
+      ranks.add(hits.indexWhere((hit) => hit.key.ref == id) + 1);
     }
     _report('public', {
       'queries': ranks.length,
-      'recall@1': _mean(ranks.map((r) => r == 1 ? 1 : 0)),
-      'recall@3': _mean(ranks.map((r) => r <= 3 ? 1 : 0)),
-      'mrr': _mean(ranks.map((r) => 1 / r)),
+      'recall@1': recallAt(ranks, 1),
+      'recall@3': recallAt(ranks, 3),
+      'mrr': meanReciprocalRank(ranks),
     });
     expect(ranks, everyElement(greaterThan(0)));
     // Floors just below the recorded 0.83 and 0.97.
-    expect(_mean(ranks.map((r) => r == 1 ? 1 : 0)), greaterThan(.8));
-    expect(_mean(ranks.map((r) => r <= 3 ? 1 : 0)), greaterThan(.95));
+    expect(recallAt(ranks, 1), greaterThan(.8));
+    expect(recallAt(ranks, 3), greaterThan(.95));
   });
 
   final labels = _env['DEJAVU_SEMANTIC_LABELS'];
@@ -114,7 +108,7 @@ void main() {
       final listing = Stopwatch()..start();
       final stale = <SemanticStamp>[
         await for (final page in corpus.stamps(SemanticKind.post))
-          ...await engine.outdated(page),
+          ...(await engine.outdated(page)).stale,
       ];
       listing.stop();
       final indexing = Stopwatch()..start();
@@ -137,7 +131,7 @@ void main() {
                       as Map<String, Object?>)['rows']!
                   as List)
               .cast<Map<String, Object?>>();
-      final searchTimes = <int>[], sentenceTimes = <int>[];
+      final searchTimes = <double>[], sentenceTimes = <double>[];
       final ranked = <Map<String, Object>>[];
       final threads = {
         for (final topic in forum.at(forum.lastInstant).values)
@@ -156,12 +150,12 @@ void main() {
         final clock = Stopwatch()..start();
         final matches = await engine.search(query, limit: semanticMatchWindow);
         final cards = await semanticCards(corpus, matches, limit: 20);
-        searchTimes.add(clock.elapsedMicroseconds);
+        searchTimes.add(clock.elapsedMicroseconds / 1000);
         clock.reset();
         await engine.closest(query, [
           for (final card in cards.take(8)) semanticSentences(card.passage),
         ]);
-        sentenceTimes.add(clock.elapsedMicroseconds);
+        sentenceTimes.add(clock.elapsedMicroseconds / 1000);
         final order = [for (final m in matches.take(10)) m.key.ref];
         final visible = [for (final c in cards.take(10)) c.hit.postId!];
         ranked.add({'q': query, 'ranking': order, 'cards': visible});
@@ -186,17 +180,15 @@ void main() {
           );
           ranks.add(cards.indexWhere((c) => c.hit.postId == id) + 1);
         }
-        double within(int n) =>
-            _mean(ranks.map((r) => r > 0 && r <= n ? 1 : 0));
         _report('quality/long', {
           'queries': ranks.length,
-          'recall@1': within(1).toStringAsFixed(2),
-          'recall@3': within(3).toStringAsFixed(2),
-          'recall@10': within(10).toStringAsFixed(2),
-          'mrr': _mean(ranks.map((r) => r == 0 ? 0 : 1 / r)).toStringAsFixed(3),
+          'recall@1': recallAt(ranks, 1).toStringAsFixed(2),
+          'recall@3': recallAt(ranks, 3).toStringAsFixed(2),
+          'recall@10': recallAt(ranks, 10).toStringAsFixed(2),
+          'mrr': meanReciprocalRank(ranks).toStringAsFixed(3),
         });
         // Just below the recorded 0.87.
-        expect(within(10), greaterThan(.8));
+        expect(recallAt(ranks, 10), greaterThan(.8));
       }
       if (_env['DEJAVU_SEMANTIC_RESULTS'] case final path?) {
         File(path).writeAsStringSync(jsonEncode(ranked));

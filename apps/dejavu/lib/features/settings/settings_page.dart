@@ -284,7 +284,18 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
   _SettingsSearchTarget(
     section: MeWorkspaceSection.debug,
     subTabLabel: '开发者调试',
-    keywords: <String>['调试', 'debug', 'hud', '探针', '沙盒', 'ir', 'trace', '日志'],
+    keywords: <String>[
+      '调试',
+      'debug',
+      'hud',
+      '探针',
+      '沙盒',
+      'ir',
+      'trace',
+      '日志',
+      'embedding',
+      '基准',
+    ],
   ),
 ];
 

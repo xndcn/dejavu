@@ -5,6 +5,7 @@
 // stays on this machine: only counts and timings are printed. The model comes
 // from upstream unless vocab.txt and model.onnx are served on the same port
 // and SEMANTIC_APP_LOCAL_MODEL is set.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -19,6 +20,8 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/semantic/model.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:dejavu/core/settings_state.dart';
+import 'package:dejavu/features/debug/debug_semantic_tab.dart';
+import 'package:dejavu/features/debug/debug_widgets.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:dio/dio.dart'
     show CancelToken, Dio, DioException, InterceptorsWrapper;
@@ -365,6 +368,13 @@ void main() {
     await tap(key('semantic_pause'), 'continue');
     expect(service().phase, SemanticPhase.indexing);
 
+    // The workbench can drop the model in the middle of a pass.
+    await settle(1500);
+    await service().releaseWorker();
+    expect(service().error, isNull);
+    final released = service().remaining;
+    await until(() => service().remaining < released, 'after-release');
+
     // Reading goes on while the library is indexed.
     Future<void> home() async {
       for (var i = 0; i < 4 && !shown(boards); i++) {
@@ -510,6 +520,88 @@ void main() {
         'keyboard-open',
       );
     }
+    // The developer workbench on the real library: health, one search taken
+    // apart, a cold start, the benchmark, and an export without any words.
+    await home();
+    await tap(me, 'me-debug');
+    if (Platform.isAndroid) {
+      await tester.scrollUntilVisible(
+        key('me_menu_debug'),
+        300,
+        scrollable: find.byType(Scrollable).hitTestable().first,
+      );
+      await settle();
+    }
+    await tap(key('me_menu_debug'), 'debug');
+    await tap(find.text('Embedding 诊断'), 'debug-tab');
+    await until(() => find.text('索引标识').evaluate().isNotEmpty, 'debug-health');
+    await settle();
+    await snap('13-debug-health');
+    Future<void> show(Finder finder) async {
+      await tester.ensureVisible(finder.first);
+      await settle();
+    }
+
+    Finder field(String name) =>
+        find.descendant(of: key(name), matching: find.byType(EditableText));
+    final wanted = (await service().search(_query, boardIds: {'2'})).last.hit;
+    await show(field('semantic_explain_query'));
+    await tester.enterText(field('semantic_explain_query'), _query);
+    await tester.enterText(field('semantic_explain_post'), wanted.postId!);
+    await settle();
+    final explaining = Stopwatch()..start();
+    await tap(key('semantic_explain_run'), 'explain');
+    await until(
+      () => find.textContaining('楼层 ${wanted.postId} 排第').evaluate().isNotEmpty,
+      'explained',
+    );
+    debugPrint('APP WALK explain ms=${explaining.elapsedMilliseconds}');
+    expect(find.textContaining('· 展示'), findsWidgets);
+    await show(find.textContaining('楼层 ${wanted.postId} 排第'));
+    await snap('14-debug-explain');
+
+    await tap(find.text('释放模型'), 'release');
+    await settle(1000);
+    await service().search(_query, boardIds: {'2'});
+    expect(service().diagnostics.searches.first.cold, isTrue);
+
+    final benchmark = Stopwatch()..start();
+    await tap(key('semantic_benchmark_run'), 'benchmark');
+    await until(
+      () => key('semantic_benchmark_copy').evaluate().isNotEmpty,
+      'benchmarked',
+      seconds: 400,
+    );
+    debugPrint('APP WALK benchmark seconds=${benchmark.elapsed.inSeconds}');
+    await show(key('semantic_benchmark_run'));
+    await snap('15-debug-benchmark');
+    for (final row in tester.widgetList<DebugKvLedger>(
+      find.byType(DebugKvLedger),
+    )) {
+      for (final entry in row.entries) {
+        if (entry.label.contains(' · ')) {
+          debugPrint('APP WALK bench ${entry.label}: ${entry.value}');
+        }
+      }
+    }
+    await show(find.text('最近检索'));
+    await tap(find.textContaining('冷启动'), 'cold');
+    await snap('16-debug-searches');
+    await show(find.text('最近整理'));
+    await snap('17-debug-passes');
+    await tap(find.text('导出诊断包'), 'export');
+    await until(
+      () => find.text('脱敏诊断包 · JSON').evaluate().isNotEmpty,
+      'bundle',
+    );
+    await snap('18-debug-export');
+    await tap(find.text('关闭'), 'close-export');
+    final json = jsonEncode(
+      semanticDebugJson(service(), index: await service().inspectIndex()),
+    );
+    expect(json, isNot(contains(_query)));
+    debugPrint('APP WALK diagnostics $json');
+
     // Let the last page finish its reads before the database closes.
     await settle(2000);
     // An animated smiley may still owe a frame, which the framework reports.

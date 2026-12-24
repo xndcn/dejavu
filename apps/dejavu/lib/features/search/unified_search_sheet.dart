@@ -457,19 +457,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     super.dispose();
   }
 
-  Set<String> _allowedBoardIdsForFilter(String? boardFilter) {
-    final catalog = ref.read(boardCatalogProvider);
-    final visibleRoots = ref.read(visibleRootBoardsProvider);
-    final rootsToExpand = (boardFilter != null && boardFilter.isNotEmpty)
-        ? <String>[boardFilter]
-        : <String>[for (final b in visibleRoots) b.id];
-    return <String>{
-      for (final root in rootsToExpand) ...<String>[
-        root,
-        for (final child in catalog.children(root)) child.id,
-      ],
-    };
-  }
+  Set<String> _allowedBoardIdsForFilter(String? boardFilter) => boardIdsUnder(
+    ref.read(boardCatalogProvider),
+    boardFilter != null && boardFilter.isNotEmpty
+        ? [boardFilter]
+        : ref.read(visibleRootBoardIdsProvider),
+  );
 
   List<String> _scopedBoardIdsForAi() {
     if (_boardFilter != null && _boardFilter!.isNotEmpty) {
