@@ -13,11 +13,14 @@ String formatOcrModelSize(OcrModel model) =>
     '${(model.bytes / _bytesPerMiB).toStringAsFixed(1)} MiB';
 
 /// Sum of the rounded per-model labels so `6.0 + 29.7` reads `35.7 MiB`.
-String formatOcrInstalledSize(Iterable<OcrModel> models) {
-  var tenths = 0;
-  for (final model in models) {
-    tenths += (model.bytes / _bytesPerMiB * 10).round();
-  }
+String formatOcrInstalledSize(Iterable<OcrModel> models) =>
+    formatOcrInstalledBytes(models.map((model) => model.bytes));
+
+String formatOcrInstalledBytes(Iterable<int> sizes) {
+  final tenths = sizes.fold(
+    0,
+    (sum, bytes) => sum + (bytes / _bytesPerMiB * 10).round(),
+  );
   return '${(tenths / 10).toStringAsFixed(1)} MiB';
 }
 

@@ -56,6 +56,7 @@
 | 楼层 ID → 主题与页码 | 先查 `post_cache`，再查内存 | 6 小时，256 条 | 未找到不缓存 |
 | 正文配图 | 图片文件 + SQLite 尺寸索引 | 300 MiB | 见 `storage.md`「应用侧配图缓存」 |
 | 头像 | 磁盘 | 30 天，500 MiB | 按修改时间修剪 |
+| 语义向量 | 独立 SQLite `semantic-v1/index.sqlite` | 无过期时间 | 每次对账按指纹更新，主库已无的内容随之删除，见 `semantic-search.md` |
 | 视频元数据 | 内存 + SQLite | 点播 6 小时，直播 30 秒（直播不落盘） | 见 `forum.md` |
 
 [图片索引](../../apps/dejavu/lib/core/forum_image_store.dart)与[视频缓存](../../apps/dejavu/lib/core/video_metadata_cache.dart)经 [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) 按站点写入变更行。仅有尺寸信息不能判定原图已落盘。无索引的已有图片按字节校验后复用。清空图片缓存同时清空本站尺寸索引，保留 OCR 档案。新旧版本切换无需导入 JSON。视频元数据的加载和差量提交共享同一队列，加载能看到之前排队的提交。坏行独立忽略，清理失败也能使用其余封面和标题。[视频回归](../../apps/dejavu/test/editorial_video_test.dart)

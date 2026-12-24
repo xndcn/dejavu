@@ -1,0 +1,374 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dejavu/core/power_state.dart';
+import 'package:dejavu/core/semantic_service.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:forum_core/forum_core.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_semantic_engine.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late DejavuDatabase db;
+  late FakeSemanticEngine engine;
+  late FakeModelStore models;
+  late SharedPreferences prefs;
+  SemanticService? service;
+  var charging = true;
+
+  Future<void> post(String id, String text, {String hash = 'h'}) => db
+      .into(db.postCacheTable)
+      .insertOnConflictUpdate(
+        PostCacheTableCompanion.insert(
+          siteId: 's',
+          postId: id,
+          threadId: 't$id',
+          sortKey: 1,
+          authorName: 'a',
+          authorId: '1',
+          postedAtMs: 1,
+          rawHtml: '',
+          contentJson: ContentCodec.encode(
+            Content([
+              TextBlock([TextRun(text)]),
+            ]),
+          ),
+          plainText: Value(text),
+          parserVersion: 1,
+          contentHash: hash,
+          fetchedAtMs: 1,
+        ),
+      );
+
+  Future<SemanticService> start({
+    Map<String, Object> saved = const {},
+    bool installed = false,
+  }) async {
+    SharedPreferences.setMockInitialValues(saved);
+    prefs = await SharedPreferences.getInstance();
+    models = FakeModelStore(installed: installed);
+    final created = service = SemanticService(
+      prefs,
+      corpus: SemanticCorpus(db, 's'),
+      models: models,
+      engine: engine,
+      charging: () async => charging,
+      startDelay: const Duration(milliseconds: 1),
+      settleDelay: const Duration(milliseconds: 5),
+      powerCheckInterval: const Duration(milliseconds: 10),
+    );
+    await created.initialized;
+    return created;
+  }
+
+  Future<void> until(bool Function() test, [String? reason]) async {
+    final clock = Stopwatch()..start();
+    while (!test()) {
+      if (clock.elapsed > const Duration(seconds: 5)) {
+        fail(reason ?? 'timed out');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+  }
+
+  Future<void> settled() =>
+      until(() => service!.phase == SemanticPhase.ready && service!.total > 0);
+
+  setUp(() {
+    db = DejavuDatabase(NativeDatabase.memory());
+    engine = FakeSemanticEngine();
+    charging = true;
+  });
+  tearDown(() async {
+    service?.dispose();
+    service = null;
+    await db.close();
+  });
+
+  test('nothing runs until the reader turns it on', () async {
+    await post('1', '夏天晚上总是睡不着怎么办');
+    final s = await start(installed: true);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(s.phase, SemanticPhase.off);
+    expect(engine.documents, isEmpty);
+    expect(await s.search('失眠'), isEmpty);
+    expect(engine.searches, isEmpty);
+  });
+
+  test('enabling downloads, indexes and finds content', () async {
+    await post('1', '夏天晚上总是睡不着怎么办');
+    await post('2', '显示器支架应该怎么挑选');
+    final s = await start();
+    models.gate = Completer();
+    final enabling = s.enable();
+    await until(() => s.downloading);
+    expect(s.phase, SemanticPhase.downloading);
+    expect(s.downloadProgress, .42);
+    models.gate!.complete();
+    await enabling;
+    expect(s.phase, SemanticPhase.indexing, reason: '还没清点完，不能报已就绪');
+    await settled();
+    expect(s.counts[SemanticKind.post], 2);
+    expect(prefs.getBool('semantic.enabled'), isTrue);
+    final found = await s.search('晚上睡不着', limit: 1);
+    expect(found.single.hit.postId, '1');
+  });
+
+  test('a cancelled or failed download leaves it off', () async {
+    final s = await start();
+    models.gate = Completer();
+    final enabling = s.enable();
+    await until(() => s.downloading);
+    s.cancelDownload();
+    await enabling;
+    expect((s.phase, s.error), (SemanticPhase.off, null));
+    models
+      ..gate = null
+      ..failure = const FileSystemException('full');
+    await s.enable();
+    expect(s.phase, SemanticPhase.off);
+    expect(s.error, contains('下载或校验失败'));
+  });
+
+  test('new, edited and evicted posts reach the index', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await settled();
+    await post('2', '第二条足够长的正文内容');
+    await post('1', '第一条改过以后的正文内容', hash: 'h2');
+    await until(
+      () =>
+          engine.documents.length == 2 &&
+          engine.documents.values.any((d) => d.passages.single.contains('改过')),
+    );
+    await db.delete(db.postCacheTable).go();
+    await until(() => engine.documents.isEmpty, '淘汰的帖子应离开索引');
+    expect(s.error, isNull);
+  });
+
+  test('pausing stops between batches and resuming finishes', () async {
+    for (var i = 0; i < 40; i++) {
+      await post('$i', '第 $i 条足够长的正文内容');
+    }
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    var batches = 0;
+    final reached = Completer<void>();
+    engine.beforeAdd = () async {
+      if (++batches == 2) reached.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+    };
+    await reached.future;
+    await s.setPaused(true);
+    await until(() => engine.documents.length == 16);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    expect(engine.documents, hasLength(16));
+    expect(s.phase, SemanticPhase.paused);
+    expect(s.progress, inInclusiveRange(.1, .9));
+    expect(prefs.getBool('semantic.paused'), isTrue);
+    expect(await s.search('正文'), isNotEmpty, reason: '暂停时仍可搜索已整理的部分');
+    await s.setPaused(false);
+    await until(() => engine.documents.length == 40);
+    await settled();
+  });
+
+  test('waits for a charger when asked to', () async {
+    await post('1', '第一条足够长的正文内容');
+    charging = false;
+    final s = await start(
+      saved: {'semantic.enabled': true, 'semantic.onlyCharging': true},
+      installed: true,
+    );
+    await s.setPaused(true);
+    await s.setPaused(false);
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(engine.documents, isEmpty);
+    charging = true;
+    await settled();
+    expect(engine.documents, hasLength(1));
+  });
+
+  test('turning off keeps data, removing deletes it', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await settled();
+    await s.disable();
+    expect((s.phase, s.installed), (SemanticPhase.off, true));
+    expect(engine.closed, 1);
+    expect(engine.documents, isNotEmpty);
+    await post('2', '关闭以后的新内容不再整理');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(engine.documents, hasLength(1));
+    await s.enable();
+    await until(() => engine.documents.length == 2);
+    await s.remove();
+    expect((s.installed, s.indexBytes), (false, 0));
+    expect(s.counts, isEmpty);
+  });
+
+  test('rebuilding starts over', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await settled();
+    await s.rebuild();
+    expect(engine.cleared, 1);
+    expect(s.phase, SemanticPhase.indexing);
+    await until(() => engine.documents.length == 1);
+    await settled();
+  });
+
+  test('a pause survives a restart and is never called finished', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(
+      saved: {'semantic.enabled': true, 'semantic.paused': true},
+      installed: true,
+    );
+    expect(s.phase, SemanticPhase.paused);
+    await s.setPaused(false);
+    await settled();
+    await s.setPaused(true);
+    await s.rebuild();
+    expect((s.phase, s.total), (SemanticPhase.paused, 0));
+    expect(engine.documents, isEmpty);
+  });
+
+  test('waits for power only while there is work', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(
+      saved: {'semantic.enabled': true, 'semantic.onlyCharging': true},
+      installed: true,
+    );
+    await settled();
+    charging = false;
+    await post('2', '第二条足够长的正文内容');
+    await until(() => s.phase == SemanticPhase.waiting);
+    expect((s.total, s.remaining), (2, 1));
+    await (db.delete(
+      db.postCacheTable,
+    )..where((row) => row.postId.equals('2'))).go();
+    await settled();
+    expect(charging, isFalse);
+  });
+
+  test('turning on during removal installs again', () async {
+    for (var i = 0; i < 20; i++) {
+      await post('$i', '第 $i 条足够长的正文内容');
+    }
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    final reached = Completer<void>(), hold = Completer<void>();
+    engine.beforeAdd = () async {
+      if (!reached.isCompleted) reached.complete();
+      await hold.future;
+    };
+    await reached.future;
+    final removing = s.remove();
+    await Future<void>.delayed(Duration.zero);
+    expect(s.installed, isFalse, reason: '再次启用须重新确认下载');
+    final enabling = s.enable();
+    hold.complete();
+    await Future.wait([removing, enabling]);
+    expect((s.enabled, models.installed), (true, true));
+    await until(() => engine.documents.length == 20);
+    await settled();
+  });
+
+  test('a small board is found below many better matches', () async {
+    await db.batch((batch) {
+      for (final (thread, board) in [('big', '9'), ('small', '2')]) {
+        batch.insert(
+          db.threadMetaTable,
+          ThreadMetaTableCompanion.insert(
+            siteId: 's',
+            threadId: thread,
+            boardId: board,
+            title: '',
+            authorName: 'a',
+            authorId: '1',
+            createdDateMs: 1,
+            lastPostAtMs: 1,
+            lastPosterName: 'a',
+            fetchedAtMs: 1,
+          ),
+        );
+      }
+      for (var i = 0; i <= semanticMatchWindow; i++) {
+        final text = i == 0 ? '显示器支架应该怎么挑选' : '晚上睡不着应该怎么办呢';
+        batch.insert(
+          db.postCacheTable,
+          PostCacheTableCompanion.insert(
+            siteId: 's',
+            postId: '$i',
+            threadId: i == 0 ? 'small' : 'big',
+            sortKey: i,
+            authorName: 'a',
+            authorId: '1',
+            postedAtMs: 1,
+            rawHtml: '',
+            contentJson: ContentCodec.encode(
+              Content([
+                TextBlock([TextRun(text)]),
+              ]),
+            ),
+            parserVersion: 1,
+            contentHash: 'h',
+            fetchedAtMs: 1,
+          ),
+        );
+      }
+    });
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await settled();
+    final cards = await s.search('晚上睡不着怎么办', boardIds: {'2'});
+    expect(cards.single.hit.postId, '0');
+  });
+
+  test('a failure is reported and the next change retries', () async {
+    await post('1', '第一条足够长的正文内容');
+    engine.failure = StateError('broken');
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await until(() => s.error != null);
+    engine.failure = null;
+    await post('2', '第二条足够长的正文内容');
+    await until(() => engine.documents.length == 2);
+    await until(() => s.error == null);
+  });
+
+  test('a missing model file is reported instead of failing later', () async {
+    final s = await start(saved: {'semantic.enabled': true});
+    expect(s.enabled, isFalse);
+    expect(s.error, contains('重新下载'));
+  });
+
+  test('points out the closest sentence of longer cards only', () async {
+    await post('1', '先说别的事情。晚上睡不着就少喝咖啡。');
+    await post('2', '只有一句话的回帖内容');
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    await settled();
+    final cards = await s.search('晚上睡不着');
+    expect(await s.closestSentences('晚上睡不着', cards), {'post_1': '晚上睡不着就少喝咖啡。'});
+  });
+
+  test('reads the charger state from Linux power supplies', () async {
+    final root = await Directory.systemTemp.createTemp('dejavu-power-');
+    addTearDown(() => root.delete(recursive: true));
+    Future<void> supply(String name, Map<String, String> files) async {
+      final dir = await Directory('${root.path}/$name').create();
+      for (final MapEntry(:key, :value) in files.entries) {
+        await File('${dir.path}/$key').writeAsString('$value\n');
+      }
+    }
+
+    expect(await linuxCharging(Directory('${root.path}/none')), isTrue);
+    await supply('hid', {'type': 'Battery', 'scope': 'Device'});
+    expect(await linuxCharging(root), isTrue, reason: '台式机只有鼠标电池');
+    await supply('BAT0', {'type': 'Battery'});
+    await supply('AC', {'type': 'Mains', 'online': '0'});
+    expect(await linuxCharging(root), isFalse);
+    await supply('AC', {'online': '1'});
+    expect(await linuxCharging(root), isTrue);
+  });
+}

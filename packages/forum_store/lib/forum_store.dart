@@ -1,6 +1,10 @@
 /// Drift local-first reactive storage, reconciliation, scheduling, and AI stores.
 library;
 
+export 'src/semantic/semantic_corpus.dart';
+export 'src/semantic/semantic_index_store.dart';
+export 'src/semantic/semantic_ranking.dart';
+export 'src/semantic/semantic_text.dart';
 export 'src/storage_inspector.dart';
 export 'src/agent_sql_executor.dart';
 export 'src/ai_stores.dart';

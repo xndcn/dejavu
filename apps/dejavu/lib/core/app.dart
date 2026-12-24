@@ -33,6 +33,7 @@ import 'debug/debug_hub.dart';
 import 'external_ai_handoff.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
+import 'semantic_service.dart';
 
 /// Root Dejavu application with three traditional Chinese themes
 /// (`xuanPaper`, `songYan`, `xuanQi`), `forui` theme bridge, `GoRouter`
@@ -755,6 +756,14 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     };
     editorialErrorRecoveryThreadUriBuilder = deps.adapter.threadWebUri;
     final network = deps.networkPolicy;
+    if (widget.startUpdates) {
+      // Starts background indexing for readers who enabled semantic search.
+      unawaited(
+        WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) {
+          if (mounted) ref.read(semanticServiceProvider);
+        }),
+      );
+    }
     _lifecycleListener = AppLifecycleListener(
       onResume: () {
         unawaited(network.refresh());

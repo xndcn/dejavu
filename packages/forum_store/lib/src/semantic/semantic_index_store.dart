@@ -1,0 +1,358 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:sqlite3/sqlite3.dart';
+
+import 'semantic_text.dart';
+
+/// One ranked document with its best passage.
+typedef SemanticMatch = ({SemanticKey key, int passage, double score});
+
+/// A document ready to be stored, with one unit vector per passage.
+typedef SemanticVectors = ({
+  SemanticKey key,
+  String stamp,
+  List<Float32List> vectors,
+});
+
+typedef _Slot = ({int document, int passage});
+
+/// The vector database, separate from the main Drift database so the user can
+/// delete or rebuild it without touching any reading data.
+///
+/// Every call is synchronous. Open it in a worker isolate only. It stores
+/// vectors, document keys and fingerprints, never the source text.
+class SemanticIndexStore {
+  SemanticIndexStore._(this._db, this.dimensions);
+
+  /// Opens the index at [path], discarding an existing one that was built by
+  /// another [model], text version or vector size.
+  factory SemanticIndexStore.open(
+    String path, {
+    required String model,
+    int dimensions = 512,
+  }) {
+    final identity = '$model|text$semanticTextVersion|int8x$dimensions';
+    Database open() {
+      final db = sqlite3.open(path);
+      try {
+        db
+          // A worker that is closing may still hold the file for a moment.
+          ..execute('PRAGMA busy_timeout=3000')
+          ..execute('PRAGMA journal_mode=WAL')
+          ..execute('PRAGMA synchronous=NORMAL')
+          ..execute(_schema);
+        final rows = db.select("SELECT value FROM meta WHERE key='identity'");
+        if (rows.isEmpty || rows.first.columnAt(0) != identity) {
+          db
+            ..execute('BEGIN')
+            ..execute('DELETE FROM passage')
+            ..execute('DELETE FROM document')
+            ..execute("INSERT OR REPLACE INTO meta VALUES('identity',?)", [
+              identity,
+            ])
+            ..execute('COMMIT');
+        }
+        return db;
+      } on SqliteException {
+        db.close();
+        rethrow;
+      }
+    }
+
+    try {
+      return SemanticIndexStore._(open(), dimensions);
+    } on SqliteException catch (error) {
+      // A locked file, a full disk or an I/O error says nothing about the
+      // contents. Only a damaged index is rebuilt.
+      if (!_damaged.contains(error.resultCode)) rethrow;
+      deleteFiles(path);
+      return SemanticIndexStore._(open(), dimensions);
+    }
+  }
+
+  /// SQLITE_CORRUPT and SQLITE_NOTADB.
+  static const _damaged = {11, 26};
+
+  static const _schema = '''
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS document(
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, ref TEXT NOT NULL,
+  stamp TEXT NOT NULL, passages INTEGER NOT NULL, UNIQUE(kind, ref));
+CREATE TABLE IF NOT EXISTS passage(
+  document INTEGER NOT NULL, position INTEGER NOT NULL, vector BLOB NOT NULL,
+  PRIMARY KEY(document, position)) WITHOUT ROWID;
+''';
+
+  static void deleteFiles(String path) {
+    for (final suffix in const ['', '-wal', '-shm']) {
+      final file = File('$path$suffix');
+      if (file.existsSync()) file.deleteSync();
+    }
+  }
+
+  final Database _db;
+  final int dimensions;
+  _Matrix? _matrix;
+
+  void close() => _db.close();
+
+  /// The entries of [stamps] whose document is missing or outdated.
+  List<SemanticStamp> outdated(Iterable<SemanticStamp> stamps) {
+    final find = _db.prepare(
+      'SELECT stamp FROM document WHERE kind=? AND ref=?',
+    );
+    try {
+      return [
+        for (final entry in stamps)
+          if (find
+                  .select([entry.key.kind.name, entry.key.ref])
+                  .firstOrNull
+                  ?.columnAt(0) !=
+              entry.stamp)
+            entry,
+      ];
+    } finally {
+      find.close();
+    }
+  }
+
+  /// Replaces one document. [vectors] holds one unit vector per passage.
+  void put(SemanticKey key, String stamp, List<Float32List> vectors) =>
+      putAll([(key: key, stamp: stamp, vectors: vectors)]);
+
+  /// Replaces several documents in one transaction. A commit costs about half
+  /// as much as an inference, so callers write in batches.
+  void putAll(List<SemanticVectors> documents) {
+    final added = <(SemanticKey, _Slot, Int8List)>[];
+    var replaced = false;
+    _transaction(() {
+      for (final (:key, :stamp, :vectors) in documents) {
+        replaced = _delete(key) || replaced;
+        _db.execute(
+          'INSERT INTO document(kind,ref,stamp,passages) VALUES(?,?,?,?)',
+          [key.kind.name, key.ref, stamp, vectors.length],
+        );
+        final id = _db.lastInsertRowId;
+        for (final (position, vector) in vectors.indexed) {
+          if (vector.length != dimensions) {
+            throw ArgumentError.value(vector.length, 'vector length');
+          }
+          final packed = quantizeVector(vector);
+          _db.execute('INSERT INTO passage VALUES(?,?,?)', [
+            id,
+            position,
+            Uint8List.sublistView(packed),
+          ]);
+          added.add((key, (document: id, passage: position), packed));
+        }
+      }
+    });
+    if (replaced) {
+      _matrix = null;
+    } else {
+      for (final (key, slot, vector) in added) {
+        _matrix?.add(key, slot, vector);
+      }
+    }
+  }
+
+  /// Drops every document of [kind] that is not in [refs]. Call it with the
+  /// complete list from the main database, so evicted posts leave the index.
+  int retain(SemanticKind kind, Set<String> refs) {
+    final gone = [
+      for (final row in _db.select('SELECT ref FROM document WHERE kind=?', [
+        kind.name,
+      ]))
+        if (!refs.contains(row.columnAt(0))) row.columnAt(0) as String,
+    ];
+    if (gone.isEmpty) return 0;
+    _transaction(() {
+      for (final ref in gone) {
+        _delete((kind: kind, ref: ref));
+      }
+    });
+    _matrix = null;
+    return gone.length;
+  }
+
+  /// Documents that can appear in results, per kind.
+  Map<SemanticKind, int> counts() {
+    final rows = _db.select(
+      'SELECT kind,COUNT(*) FROM document WHERE passages>0 GROUP BY kind',
+    );
+    final found = {
+      for (final row in rows) row.columnAt(0) as String: row.columnAt(1) as int,
+    };
+    return {for (final kind in SemanticKind.values) kind: ?found[kind.name]};
+  }
+
+  /// Space taken by the index, including rows still in the write-ahead log.
+  int get bytes {
+    int pragma(String name) =>
+        _db.select('PRAGMA $name').first.columnAt(0) as int;
+    return pragma('page_count') * pragma('page_size');
+  }
+
+  void clear() {
+    _matrix = null;
+    _transaction(() {
+      _db
+        ..execute('DELETE FROM passage')
+        ..execute('DELETE FROM document');
+    });
+    _db.execute('VACUUM');
+  }
+
+  /// Documents ordered by cosine similarity to the unit vector [query], each
+  /// scored by its best passage. Scores only order results: relevant and
+  /// unrelated matches overlap, so no threshold is applied.
+  List<SemanticMatch> search(
+    Float32List query, {
+    Set<SemanticKind>? kinds,
+    int limit = 100,
+  }) => (_matrix ??= _load()).search(quantizeVector(query), kinds, limit);
+
+  _Matrix _load() {
+    final matrix = _Matrix(dimensions);
+    final rows = _db.select(
+      'SELECT d.id,d.kind,d.ref,p.position,p.vector FROM document d '
+      'JOIN passage p ON p.document=d.id ORDER BY d.id,p.position',
+    );
+    final kinds = SemanticKind.values.asNameMap();
+    for (final row in rows) {
+      final kind = kinds[row.columnAt(1)];
+      final blob = row.columnAt(4) as Uint8List;
+      if (kind == null || blob.length != dimensions) continue;
+      matrix.add(
+        (kind: kind, ref: row.columnAt(2) as String),
+        (document: row.columnAt(0) as int, passage: row.columnAt(3) as int),
+        Int8List.sublistView(blob),
+      );
+    }
+    return matrix;
+  }
+
+  bool _delete(SemanticKey key) {
+    final rows = _db.select('SELECT id FROM document WHERE kind=? AND ref=?', [
+      key.kind.name,
+      key.ref,
+    ]);
+    if (rows.isEmpty) return false;
+    final id = rows.first.columnAt(0);
+    _db
+      ..execute('DELETE FROM passage WHERE document=?', [id])
+      ..execute('DELETE FROM document WHERE id=?', [id]);
+    return true;
+  }
+
+  void _transaction(void Function() body) {
+    _db.execute('BEGIN IMMEDIATE');
+    try {
+      body();
+      _db.execute('COMMIT');
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      _matrix = null;
+      rethrow;
+    }
+  }
+}
+
+/// Scales each vector by its own largest component. The lost length is
+/// restored when scoring, which keeps 98.5% of the exact top ten.
+Int8List quantizeVector(Float32List vector) {
+  var peak = 0.0;
+  for (final value in vector) {
+    peak = math.max(peak, value.abs());
+  }
+  final out = Int8List(vector.length);
+  if (peak == 0) return out;
+  final scale = 127 / peak;
+  for (var i = 0; i < out.length; i++) {
+    out[i] = (vector[i] * scale).round();
+  }
+  return out;
+}
+
+double _inverseLength(Int8List vector) {
+  var sum = 0;
+  for (final value in vector) {
+    sum += value * value;
+  }
+  return sum == 0 ? 0 : 1 / math.sqrt(sum);
+}
+
+/// All vectors in one contiguous buffer. Passages of a document are adjacent.
+class _Matrix {
+  _Matrix(this._dimensions) : _data = Int8List(_dimensions * 1024);
+
+  final int _dimensions;
+  Int8List _data;
+  final _keys = <SemanticKey>[];
+  final _slots = <_Slot>[];
+  final _inverse = <double>[];
+
+  void add(SemanticKey key, _Slot slot, Int8List vector) {
+    final offset = _keys.length * _dimensions;
+    if (offset + _dimensions > _data.length) {
+      _data = Int8List(_data.length * 2)..setAll(0, _data);
+    }
+    _data.setAll(offset, vector);
+    _keys.add(key);
+    _slots.add(slot);
+    _inverse.add(_inverseLength(vector));
+  }
+
+  List<SemanticMatch> search(
+    Int8List query,
+    Set<SemanticKind>? kinds,
+    int limit,
+  ) {
+    final length = _inverseLength(query);
+    if (limit <= 0 || length == 0) return const [];
+    // One entry per document: the row and score of its best passage.
+    final rows = <int>[];
+    final scores = <double>[];
+    int? document;
+    for (var row = 0; row < _keys.length; row++) {
+      if (kinds != null && !kinds.contains(_keys[row].kind)) continue;
+      final offset = row * _dimensions;
+      var dot = 0;
+      for (var i = 0; i < _dimensions; i++) {
+        dot += query[i] * _data[offset + i];
+      }
+      final score = dot * _inverse[row] * length;
+      if (_slots[row].document != document) {
+        document = _slots[row].document;
+        rows.add(row);
+        scores.add(score);
+      } else if (score > scores.last) {
+        rows.last = row;
+        scores.last = score;
+      }
+    }
+    var picked = List<int>.generate(rows.length, (i) => i);
+    if (limit < picked.length) {
+      final sorted = Float64List.fromList(scores)..sort();
+      final threshold = sorted[sorted.length - limit];
+      picked = [
+        for (final i in picked)
+          if (scores[i] >= threshold) i,
+      ];
+    }
+    picked.sort((a, b) {
+      final order = scores[b].compareTo(scores[a]);
+      return order == 0 ? rows[a].compareTo(rows[b]) : order;
+    });
+    return [
+      for (final i in picked.take(limit))
+        (
+          key: _keys[rows[i]],
+          passage: _slots[rows[i]].passage,
+          score: scores[i],
+        ),
+    ];
+  }
+}

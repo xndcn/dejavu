@@ -94,3 +94,7 @@ python -m dejavu_eval.tasks --tier public --ids daily_lead_01_update,daily_lead_
 [来源、回顾和显式反馈](../docs/specs/ai-evals.md#日报阅读来源) 的最小真实模型回归集使用 `--ids daily_read_01_sources,recap_read_01_protected,mem_read_01_explicit`，完整相关域用 `--feature daily,recap,memory`。工作流输出上限为 3200。先用 `cd apps/dejavu && flutter test test/eval_driver_test.dart test/eval_regression_test.dart` 离线验证。请勿在题库中存放真实论坛登录态、密钥或个人足迹。
 
 当用户指定由实现者本人审稿时，先打乱候选顺序并遮蔽版本、程序得分和判分字段，逐引用核对并锁定判决后再揭示对应关系。导入时使用 `python -m dejavu_eval.import_verdicts "$run" --author reviewer --self-review`。[导入工具](dejavu_eval/import_verdicts.py)会将这类记录标注为 masked_self_review。它保留了开发上下文，单列报告，不计作无历史独立评审。正常独立评审仍按原协议进行。
+
+## 端侧语义搜索
+
+[公开题](suites/semantic/public.json)为纯合成内容，由[应用基准](../apps/dejavu/benchmark/semantic_search_benchmark_test.dart)读取，不经过本目录的 Python 工具，也不调用远端模型。真实快照、标注与结果只放在仓库外。命令、指标和标注局限见[语义搜索评测](../docs/specs/semantic-search.md#评测)。

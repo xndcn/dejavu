@@ -13,14 +13,17 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
+import '../../core/semantic_service.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/archive_toolbar_widgets.dart';
 import '../feed/feed_row.dart';
 import '../reader/image_reading_widgets.dart';
+import '../settings/semantic_enable_sheet.dart';
 import 'ai_search_track_view.dart';
 import 'contextual_find_bar.dart';
+import 'similar_search.dart';
 
 /// Active track in the Three-Track Unified Search surface (micro-plan A3).
 /// Strict order: `local` (本地即时) | `ai` (AI 搜索) | `remote` (4D4Y 论坛).
@@ -213,6 +216,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   LlmCancelToken? _remoteCancel;
   String? _resolvingPid;
   int? _selectedLocalIdx;
+  LocalSearchMode _localMode = LocalSearchMode.exact;
+  late final SemanticService _semantic;
+  late final SimilarSearchController _similar;
+  late SemanticPhase _semanticPhase;
+  final _similarRefresh = Stopwatch()..start();
   final GlobalKey _remoteFilterBtnKey = GlobalKey();
   final GlobalKey _remoteSortBtnKey = GlobalKey();
   Map<String, ReadProgress> _remoteReadStates = const <String, ReadProgress>{};
@@ -249,6 +257,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _inputFocus.addListener(_onInputFocusChanged);
     _track = args.initialTrack;
     _localCategory = args.initialLocalCategory;
+    _semantic = ref.read(semanticServiceProvider)
+      ..addListener(_onSemanticChanged);
+    _semanticPhase = _semantic.phase;
+    _similar = SimilarSearchController(_semantic)
+      ..addListener(_onSimilarChanged);
     _imageUpdates = ref
         .read(forumRepositoryProvider)
         .db
@@ -426,6 +439,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       handle.handleEscape = null;
     }
     unawaited(_imageUpdates?.cancel());
+    _semantic.removeListener(_onSemanticChanged);
+    _similar.dispose();
     _aiDraftCtrl.removeListener(_onAiDraftChanged);
     _inputFocus.removeListener(_onInputFocusChanged);
     _localDebounce?.cancel();
@@ -544,6 +559,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           _localResult = null;
           _localLoading = false;
         });
+        _similar.clear();
       }
       return;
     }
@@ -564,9 +580,75 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         _localLoading = false;
         _selectedLocalIdx = null;
       });
+      _updateSimilar();
     } catch (_) {
       if (!mounted || gen != _localGeneration) return;
       setState(() => _localLoading = false);
+    }
+  }
+
+  void _onSemanticChanged() {
+    if (!mounted) return;
+    final phase = _semantic.phase;
+    final changed = phase != _semanticPhase;
+    _semanticPhase = phase;
+    // The same query finds more once a pass is over. During a long first pass
+    // a short list also fills in, but a full one stays still to be read.
+    final growing =
+        phase == SemanticPhase.indexing &&
+        !_similar.loading &&
+        _similar.cards.length < similarResultLimit &&
+        _similarRefresh.elapsed > similarRefreshInterval;
+    if (changed || growing) {
+      _similarRefresh.reset();
+      _updateSimilar(refresh: true);
+    }
+    if (_track == UnifiedSearchTrack.local) setState(() {});
+  }
+
+  void _onSimilarChanged() {
+    if (mounted && _track == UnifiedSearchTrack.local) setState(() {});
+  }
+
+  /// Literal hits with text of their own; thread rows and footprints would
+  /// only repeat the same titles.
+  List<UnifiedLocalHit> get _literalHits => [
+    for (final hit in _localResult?.hits ?? const <UnifiedLocalHit>[])
+      if (hit.category != LocalSearchCategory.thread &&
+          hit.category != LocalSearchCategory.footprint)
+        hit,
+  ];
+
+  /// The model runs only in similar mode or when literal search found nothing.
+  void _updateSimilar({bool refresh = false}) {
+    final result = _localResult;
+    if (result == null || result.query != _queryCtrl.text.trim()) return;
+    final similar = _localMode == LocalSearchMode.similar;
+    if (!similar && result.hits.isNotEmpty) return;
+    _similar.update(
+      query: result.query,
+      category: _localCategory,
+      boardIds: _allowedBoardIdsForFilter(_boardFilter),
+      literal: _literalHits.take(literalHitsInSimilar).toList(),
+      refresh: refresh,
+    );
+  }
+
+  void _setLocalMode(LocalSearchMode mode) {
+    if (_localMode == mode) return;
+    final resetCategory =
+        mode == LocalSearchMode.similar &&
+        (_localCategory == LocalSearchCategory.thread ||
+            _localCategory == LocalSearchCategory.footprint);
+    setState(() {
+      _localMode = mode;
+      _selectedLocalIdx = null;
+      if (resetCategory) _localCategory = LocalSearchCategory.all;
+    });
+    if (resetCategory) {
+      unawaited(_runLocalSearch(_queryCtrl.text));
+    } else {
+      _updateSimilar();
     }
   }
 
@@ -1041,6 +1123,20 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final q = _queryCtrl.text.trim();
     if (q.isEmpty) return _recentLocal;
     final allHits = _localResult?.hits ?? const <UnifiedLocalHit>[];
+    if (_localMode == LocalSearchMode.similar) {
+      if (!_semantic.enabled) return const <UnifiedLocalHit>[];
+      return [
+        ..._literalHits.take(literalHitsInSimilar),
+        if (_similar.answers(q))
+          for (final card in _similar.cards) card.hit,
+      ];
+    }
+    if (allHits.isEmpty) {
+      return [
+        if (_semantic.enabled && _similar.answers(q))
+          for (final card in _similar.cards.take(similarPreviewCount)) card.hit,
+      ];
+    }
     if (_localCategory != LocalSearchCategory.all) return allHits;
     const order = <LocalSearchCategory>[
       LocalSearchCategory.post,
@@ -1477,6 +1573,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                           _remoteError = null;
                           _remoteCooldown = null;
                         });
+                        _similar.clear();
                         _inputFocus.requestFocus();
                       },
                       borderRadius: BorderRadius.circular(
@@ -1775,7 +1872,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             active: _track == UnifiedSearchTrack.local,
             icon: FLucideIcons.database,
             label: '本地即时',
-            badge: hasQuery ? '$localCount · 0ms' : '0ms',
+            // Counts belong to literal matching, not to a ranking.
+            badge: _localMode == LocalSearchMode.similar
+                ? ''
+                : hasQuery
+                ? '$localCount · 0ms'
+                : '0ms',
             accent: tokens.accentPrimary,
             accentSoft: tokens.accentPrimarySoft,
             onTap: () => _switchTrack(UnifiedSearchTrack.local),
@@ -1932,13 +2034,14 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   Widget _buildLocalScopeBar(DejavuThemeTokens tokens, DejavuTypography type) {
-    const items = <(LocalSearchCategory, String)>[
+    final similar = _localMode == LocalSearchMode.similar;
+    final items = <(LocalSearchCategory, String)>[
       (LocalSearchCategory.all, '全部'),
       (LocalSearchCategory.post, '正文'),
-      (LocalSearchCategory.thread, '主题'),
+      if (!similar) (LocalSearchCategory.thread, '主题'),
       (LocalSearchCategory.note, '笔记'),
       (LocalSearchCategory.favorite, '收藏'),
-      (LocalSearchCategory.footprint, '足迹'),
+      if (!similar) (LocalSearchCategory.footprint, '足迹'),
       (LocalSearchCategory.ai, 'AI'),
     ];
     final hasQuery = _queryCtrl.text.trim().isNotEmpty;
@@ -1953,78 +2056,128 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             border: Border(bottom: BorderSide(color: tokens.borderSubtle)),
           ),
           height: 42,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            itemCount: items.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 6),
-            itemBuilder: (context, index) {
-              final (cat, label) = items[index];
-              final active = _localCategory == cat;
-              final isAi = cat == LocalSearchCategory.ai;
-              final count = hasQuery
-                  ? (_localResult?.countFor(cat) ?? 0)
-                  : null;
-              final activeFg = isAi ? tokens.accentAi : tokens.accentPrimary;
-              final activeBg = isAi
-                  ? tokens.accentAiSoft
-                  : tokens.accentPrimarySoft;
-              final activeBorder = isAi
-                  ? tokens.accentAiBorder
-                  : tokens.accentPrimaryBorder;
-              return Material(
-                color: active ? activeBg : tokens.bgCanvas,
-                borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-                child: InkWell(
-                  key: Key('local_scope_${cat.name}'),
-                  onTap: () {
-                    if (_localCategory == cat) return;
-                    unawaited(HapticFeedback.selectionClick());
-                    setState(() => _localCategory = cat);
-                    if (hasQuery) unawaited(_runLocalSearch(_queryCtrl.text));
-                  },
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rPill),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 6),
+                  itemBuilder: (context, index) {
+                    final (cat, label) = items[index];
+                    final active = _localCategory == cat;
+                    final isAi = cat == LocalSearchCategory.ai;
+                    // A ranking has no meaningful total.
+                    final count = hasQuery && !similar
+                        ? (_localResult?.countFor(cat) ?? 0)
+                        : null;
+                    final activeFg = isAi
+                        ? tokens.accentAi
+                        : tokens.accentPrimary;
+                    final activeBg = isAi
+                        ? tokens.accentAiSoft
+                        : tokens.accentPrimarySoft;
+                    final activeBorder = isAi
+                        ? tokens.accentAiBorder
+                        : tokens.accentPrimaryBorder;
+                    return Material(
+                      color: active ? activeBg : tokens.bgCanvas,
                       borderRadius: BorderRadius.circular(
                         DejavuThemeTokens.rPill,
                       ),
-                      border: Border.all(
-                        color: active ? activeBorder : tokens.borderSubtle,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Text(
-                          label,
-                          style: type.uiLabel.copyWith(
-                            fontSize: 11.5,
-                            fontWeight: active
-                                ? FontWeight.w700
-                                : FontWeight.w500,
-                            color: active ? activeFg : tokens.inkSecondary,
-                          ),
+                      child: InkWell(
+                        key: Key('local_scope_${cat.name}'),
+                        onTap: () {
+                          if (_localCategory == cat) return;
+                          unawaited(HapticFeedback.selectionClick());
+                          setState(() => _localCategory = cat);
+                          if (hasQuery) {
+                            unawaited(_runLocalSearch(_queryCtrl.text));
+                          }
+                        },
+                        borderRadius: BorderRadius.circular(
+                          DejavuThemeTokens.rPill,
                         ),
-                        if (count != null) ...<Widget>[
-                          const SizedBox(width: 4),
-                          Text(
-                            '$count',
-                            style: type.metaMono.copyWith(
-                              fontSize: 10.5,
-                              fontWeight: FontWeight.w600,
-                              color: active ? activeFg : tokens.inkMuted,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(
+                              DejavuThemeTokens.rPill,
+                            ),
+                            border: Border.all(
+                              color: active
+                                  ? activeBorder
+                                  : tokens.borderSubtle,
                             ),
                           ),
-                        ],
-                      ],
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                label,
+                                style: type.uiLabel.copyWith(
+                                  fontSize: 11.5,
+                                  fontWeight: active
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: active
+                                      ? activeFg
+                                      : tokens.inkSecondary,
+                                ),
+                              ),
+                              if (count != null) ...<Widget>[
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$count',
+                                  style: type.metaMono.copyWith(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: active ? activeFg : tokens.inkMuted,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              // Chips fade out here instead of being cut by the switch.
+              SizedBox(
+                width: 0,
+                child: OverflowBox(
+                  maxWidth: 20,
+                  alignment: Alignment.centerRight,
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: <Color>[
+                            tokens.bgSurface.withValues(alpha: 0),
+                            tokens.bgSurface,
+                          ],
+                        ),
+                      ),
+                      child: const SizedBox(width: 20, height: 41),
                     ),
                   ),
                 ),
-              );
-            },
+              ),
+              Padding(
+                padding: const EdgeInsets.only(right: 12),
+                child: LocalSearchModeSwitch(
+                  mode: _localMode,
+                  onChanged: _setLocalMode,
+                ),
+              ),
+            ],
           ),
         ),
       ],
@@ -2733,7 +2886,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       key: const ValueKey<String>('unified_local_results_list'),
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
       children: <Widget>[
-        if (hits.isEmpty)
+        if (_localMode == LocalSearchMode.similar)
+          ..._buildSimilarResults(tokens, type, query)
+        else if (hits.isEmpty) ...<Widget>[
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 22),
             decoration: BoxDecoration(
@@ -2758,8 +2913,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 ),
               ],
             ),
-          )
-        else if (_localCategory == LocalSearchCategory.all)
+          ),
+          ..._buildSimilarPreview(tokens, type, query),
+        ] else if (_localCategory == LocalSearchCategory.all)
           ..._buildGroupedLocalSections(tokens, type, hits, query)
         else ...<Widget>[
           _sectionHeader(
@@ -2785,6 +2941,138 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       ],
     );
   }
+
+  void _enableSemanticSearch() =>
+      unawaited(enableSemanticSearch(context, _semantic));
+
+  List<Widget> _buildSimilarResults(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    String query,
+  ) {
+    if (_semantic.downloading) {
+      return <Widget>[SimilarProgressLine(service: _semantic)];
+    }
+    if (!_semantic.enabled) {
+      return <Widget>[
+        SimilarSetupCard(service: _semantic, onEnable: _enableSemanticSearch),
+      ];
+    }
+    final literal = _literalHits;
+    final shown = literal.take(literalHitsInSimilar).toList();
+    final cards = _similar.cards;
+    return <Widget>[
+      SimilarProgressLine(service: _semantic),
+      _sectionHeader(tokens, type, '按意思接近排列，未必都相关'),
+      for (var i = 0; i < shown.length; i++)
+        _buildLocalHitCard(
+          tokens,
+          type,
+          shown[i],
+          query,
+          literalBadge: true,
+          selected: widget.isDialog && i == _selectedLocalIdx,
+        ),
+      if (literal.length > shown.length)
+        _sectionHeader(
+          tokens,
+          type,
+          '另有 ${literal.length - shown.length} 条字面命中',
+          trailingLabel: '按精确查看 →',
+          onTrailingTap: () => _setLocalMode(LocalSearchMode.exact),
+        ),
+      for (var i = 0; i < cards.length; i++)
+        // Cards of the previous query stay in place, dimmed, until replaced.
+        Opacity(
+          opacity: _similar.answers(query) ? 1 : .45,
+          child: IgnorePointer(
+            ignoring: !_similar.answers(query),
+            child: _buildLocalHitCard(
+              tokens,
+              type,
+              cards[i].hit,
+              '',
+              similar: cards[i],
+              selected:
+                  widget.isDialog && shown.length + i == _selectedLocalIdx,
+            ),
+          ),
+        ),
+      if (_similar.failed)
+        _buildSimilarNotice(tokens, type, '相似搜索没有完成', retry: true)
+      else if (!_similar.searched && _similar.loading)
+        const EditorialAiHairline(phase: EditorialAiProgressPhase.tooling)
+      else if (_semantic.phase != SemanticPhase.indexing &&
+          _similar.searched &&
+          _similar.answers(query) &&
+          cards.isEmpty &&
+          shown.isEmpty)
+        _buildSimilarNotice(tokens, type, '这一类还没有可比较的内容'),
+    ];
+  }
+
+  /// Picks up where literal search found nothing.
+  List<Widget> _buildSimilarPreview(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    String query,
+  ) {
+    if (_localLoading) return const <Widget>[];
+    if (!_semantic.enabled) {
+      return <Widget>[
+        const SizedBox(height: 10),
+        if (_semantic.downloading)
+          SimilarProgressLine(service: _semantic)
+        else
+          SimilarSetupCard(service: _semantic, onEnable: _enableSemanticSearch),
+      ];
+    }
+    final cards = _similar.cards.take(similarPreviewCount).toList();
+    if (cards.isEmpty || !_similar.answers(query)) return const <Widget>[];
+    return <Widget>[
+      const SizedBox(height: 10),
+      _sectionHeader(
+        tokens,
+        type,
+        '这几条意思相近',
+        trailingLabel: '按相似查看 →',
+        onTrailingTap: () => _setLocalMode(LocalSearchMode.similar),
+      ),
+      for (var i = 0; i < cards.length; i++)
+        _buildLocalHitCard(
+          tokens,
+          type,
+          cards[i].hit,
+          '',
+          similar: cards[i],
+          selected: widget.isDialog && i == _selectedLocalIdx,
+        ),
+    ];
+  }
+
+  Widget _buildSimilarNotice(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    String text, {
+    bool retry = false,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 14),
+    child: Column(
+      children: <Widget>[
+        Text(text, style: type.uiLabel.copyWith(color: tokens.inkMuted)),
+        if (retry) ...<Widget>[
+          const SizedBox(height: 8),
+          EditorialButton(
+            key: const Key('similar_retry'),
+            label: '重试',
+            compact: true,
+            variant: EditorialButtonVariant.subtle,
+            onPressed: _updateSimilar,
+          ),
+        ],
+      ],
+    ),
+  );
 
   List<Widget> _buildGroupedLocalSections(
     DejavuThemeTokens tokens,
@@ -3127,9 +3415,17 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     UnifiedLocalHit hit,
     String query, {
     bool selected = false,
+    bool literalBadge = false,
+    SemanticHit? similar,
   }) {
     final isAi = hit.isAiChannel;
     final isNote = hit.category == LocalSearchCategory.note;
+    final excerptStyle = type.uiLabel.copyWith(
+      fontSize: 12,
+      fontWeight: FontWeight.w400,
+      color: tokens.inkSecondary,
+      height: 1.5,
+    );
     final tagColor = isAi
         ? tokens.accentAi
         : (isNote || hit.category == LocalSearchCategory.favorite
@@ -3186,7 +3482,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                     children: <Widget>[
                       if (hit.imageKey != null)
                         Text(
-                          '${hit.metaLabel} · ${_boardLabel(hit.boardId, hit.boardName)}',
+                          '${hit.metaLabel} · ${_boardLabel(hit.boardId, hit.boardName)}${literalBadge ? ' · 字面命中' : ''}',
                           style: type.metaMono.copyWith(
                             color: isAi
                                 ? tokens.accentAi
@@ -3231,7 +3527,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                               ),
                             ),
                             Text(
-                              _formatTimestamp(hit.timestampMs),
+                              '${literalBadge ? '字面命中 · ' : ''}${_formatTimestamp(hit.timestampMs)}',
                               style: type.metaMono.copyWith(
                                 fontSize: 10.5,
                                 color: tokens.inkMuted,
@@ -3259,20 +3555,22 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                       if (hit.snippet.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 3.5),
                         RichText(
-                          maxLines: 2,
+                          maxLines: similar == null ? 2 : 3,
                           overflow: TextOverflow.ellipsis,
-                          text: buildHighlightedSearchSpan(
-                            hit.snippet,
-                            query,
-                            baseStyle: type.uiLabel.copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w400,
-                              color: tokens.inkSecondary,
-                              height: 1.5,
-                            ),
-                            tokens: tokens,
-                            isAiChannel: isAi,
-                          ),
+                          text: similar == null
+                              ? buildHighlightedSearchSpan(
+                                  hit.snippet,
+                                  query,
+                                  baseStyle: excerptStyle,
+                                  tokens: tokens,
+                                  isAiChannel: isAi,
+                                )
+                              : similarExcerptSpan(
+                                  similar,
+                                  _similar.sentenceFor(hit),
+                                  baseStyle: excerptStyle,
+                                  tokens: tokens,
+                                ),
                         ),
                       ],
                       if (hit.noteExcerpt != null &&

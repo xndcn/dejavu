@@ -1,0 +1,233 @@
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:forum_store/forum_store.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+Float32List unit(List<double> values) {
+  final length = math.sqrt(values.fold(0.0, (sum, v) => sum + v * v));
+  return Float32List.fromList([for (final v in values) v / length]);
+}
+
+SemanticKey post(String ref) => (kind: SemanticKind.post, ref: ref);
+
+void main() {
+  late Directory root;
+  late String path;
+  late SemanticIndexStore store;
+
+  SemanticIndexStore open({String model = 'm1'}) =>
+      SemanticIndexStore.open(path, model: model, dimensions: 4);
+
+  setUp(() {
+    root = Directory.systemTemp.createTempSync('dejavu-semantic-');
+    path = '${root.path}/index.sqlite';
+    store = open();
+  });
+  tearDown(() {
+    store.close();
+    root.deleteSync(recursive: true);
+  });
+
+  test('ranks a document once, by its best passage', () {
+    store
+      ..put(post('a'), 's', [
+        unit([0, 1, 0, 0]),
+        unit([1, .1, 0, 0]),
+      ])
+      ..put(post('b'), 's', [
+        unit([1, 1, 0, 0]),
+      ])
+      ..put(
+        (kind: SemanticKind.note, ref: 'a'),
+        's',
+        [
+          unit([0, 0, 0, 1]),
+        ],
+      );
+
+    final hits = store.search(unit([1, 0, 0, 0]));
+    expect(hits.map((h) => (h.key.kind.name, h.key.ref, h.passage)), [
+      ('post', 'a', 1),
+      ('post', 'b', 0),
+      ('note', 'a', 0),
+    ]);
+    expect(hits.first.score, closeTo(.995, .005));
+    expect(
+      store.search(unit([1, 0, 0, 0]), kinds: {SemanticKind.note}),
+      hasLength(1),
+    );
+    expect(store.search(unit([1, 0, 0, 0]), limit: 1).single.key.ref, 'a');
+    expect(store.search(Float32List(4)), isEmpty);
+  });
+
+  test('writes after the first search are visible, also after reopening', () {
+    store.put(post('a'), 's1', [
+      unit([1, 0, 0, 0]),
+    ]);
+    expect(store.search(unit([0, 1, 0, 0])), hasLength(1));
+    store
+      ..put(post('b'), 's1', [
+        unit([0, 1, 0, 0]),
+      ])
+      ..put(post('a'), 's2', [
+        unit([0, .9, .1, 0]),
+      ]);
+    void check() => expect(
+      store.search(unit([0, 1, 0, 0])).map((h) => h.key.ref),
+      ['b', 'a'],
+    );
+    check();
+    store.close();
+    store = open();
+    check();
+  });
+
+  test('reports only missing or changed documents, including empty ones', () {
+    store
+      ..put(post('a'), 's1', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..put(post('short'), 's1', const []);
+    final stale = store.outdated([
+      (key: post('a'), stamp: 's1'),
+      (key: post('short'), stamp: 's1'),
+      (key: post('new'), stamp: 's1'),
+      (key: (kind: SemanticKind.note, ref: 'a'), stamp: 's1'),
+    ]);
+    expect(stale.map((e) => '${e.key.kind.name}:${e.key.ref}'), [
+      'post:new',
+      'note:a',
+    ]);
+    expect(store.outdated([(key: post('a'), stamp: 's2')]), hasLength(1));
+    expect(store.counts(), {SemanticKind.post: 1});
+  });
+
+  test('retain drops what the main database no longer has', () {
+    store
+      ..put(post('keep'), 's', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..put(post('gone'), 's', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..put(
+        (kind: SemanticKind.note, ref: 'gone'),
+        's',
+        [
+          unit([1, 0, 0, 0]),
+        ],
+      );
+    expect(store.search(unit([1, 0, 0, 0])), hasLength(3));
+    expect(store.retain(SemanticKind.post, {'keep'}), 1);
+    expect(store.retain(SemanticKind.post, {'keep'}), 0);
+    expect(store.search(unit([1, 0, 0, 0])), hasLength(2));
+    expect(store.counts(), {SemanticKind.post: 1, SemanticKind.note: 1});
+  });
+
+  test('another model or a damaged file starts an empty index', () {
+    store
+      ..put(post('a'), 's', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..close();
+    store = open(model: 'm2');
+    expect(store.counts(), isEmpty);
+    store
+      ..put(post('a'), 's', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..close();
+    SemanticIndexStore.deleteFiles(path);
+    File(path).writeAsStringSync('not a database, just some text ' * 200);
+    store = open(model: 'm2');
+    expect(store.counts(), isEmpty);
+  });
+
+  test('a locked index is reported, not deleted', () {
+    final path = '${root.path}/locked.sqlite';
+    SemanticIndexStore.open(path, model: 'm', dimensions: 4)
+      ..put(
+        (kind: SemanticKind.post, ref: '1'),
+        's',
+        [
+          Float32List.fromList([1, 0, 0, 0]),
+        ],
+      )
+      ..close();
+    final other = sqlite3.open(path)
+      ..execute('PRAGMA locking_mode=EXCLUSIVE')
+      ..execute("INSERT INTO meta VALUES('held','1')");
+    expect(
+      () => SemanticIndexStore.open(path, model: 'm', dimensions: 4),
+      throwsA(isA<SqliteException>()),
+    );
+    other.close();
+    final again = SemanticIndexStore.open(path, model: 'm', dimensions: 4);
+    addTearDown(again.close);
+    expect(again.counts(), {SemanticKind.post: 1});
+  });
+
+  test('a failed write leaves the previous document in place', () {
+    store.put(post('a'), 's1', [
+      unit([1, 0, 0, 0]),
+    ]);
+    expect(
+      () => store.put(post('a'), 's2', [Float32List(3)]),
+      throwsArgumentError,
+    );
+    expect(store.outdated([(key: post('a'), stamp: 's1')]), isEmpty);
+    expect(store.search(unit([1, 0, 0, 0])), hasLength(1));
+  });
+
+  test('clear empties the index and keeps it usable', () {
+    store
+      ..put(post('a'), 's', [
+        unit([1, 0, 0, 0]),
+      ])
+      ..clear();
+    expect(store.search(unit([1, 0, 0, 0])), isEmpty);
+    expect(store.bytes, greaterThan(0));
+    store.put(post('a'), 's', [
+      unit([1, 0, 0, 0]),
+    ]);
+    expect(store.search(unit([1, 0, 0, 0])), hasLength(1));
+  });
+
+  test('quantisation keeps the nearest neighbours of random vectors', () {
+    final random = math.Random(7);
+    Float32List vector() =>
+        unit([for (var i = 0; i < 64; i++) random.nextDouble() - .5]);
+    double dot(List<double> a, List<double> b) {
+      var sum = 0.0;
+      for (var i = 0; i < a.length; i++) {
+        sum += a[i] * b[i];
+      }
+      return sum;
+    }
+
+    final wide = SemanticIndexStore.open(
+      '${root.path}/wide.sqlite',
+      model: 'm',
+      dimensions: 64,
+    );
+    addTearDown(wide.close);
+    final vectors = [for (var i = 0; i < 1500; i++) vector()];
+    for (final (i, v) in vectors.indexed) {
+      wide.put(post('$i'), 's', [v]);
+    }
+    var kept = 0;
+    for (var q = 0; q < 20; q++) {
+      final query = vector();
+      final exact = List.generate(vectors.length, (i) => i)
+        ..sort(
+          (a, b) => dot(vectors[b], query).compareTo(dot(vectors[a], query)),
+        );
+      final found = wide.search(query, limit: 10).map((h) => h.key.ref).toSet();
+      kept += exact.take(10).where((i) => found.contains('$i')).length;
+    }
+    expect(kept / 200, greaterThan(.95));
+  });
+}

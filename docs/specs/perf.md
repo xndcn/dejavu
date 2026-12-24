@@ -121,3 +121,7 @@
 [正文自动 OCR](../../apps/dejavu/lib/features/reader/reader_image_ocr.dart)在可见配图首帧后经 runWhenIdle 排队。移出视口时跳过未开始的工作，已进入推理的图片可完成索引。后台一次仅向共享队列提交一张，避免画廊等待整组图片。进度只重绘对应图片的覆盖层，命中缓存不显示识别进度。
 
 [档案编解码](../../apps/dejavu/lib/core/ocr/archive.dart)在 isolate 中完成，复用同站点、同模型版本和相同输入字节的档案。[本地检索](../../packages/forum_store/lib/src/unified_search_store.dart)不取坐标 JSON，不为 OCR 扫描文件或回读历史帖子。只有请求识别结果的画廊和工具需要恢复行框。
+
+### 端侧语义搜索
+
+[语义服务](../../apps/dejavu/lib/core/semantic_service.dart)在首帧后读取，启动 6 秒后经 runWhenIdle 开始对账。推理、向量库和检索都在[worker isolate](../../apps/dejavu/lib/core/semantic/engine.dart)中运行，主 isolate 只传递指纹与文字。精确搜索有命中时不加载模型。对账、批次与安卓让出时间的规则见[后台整理](semantic-search.md#后台整理)。
