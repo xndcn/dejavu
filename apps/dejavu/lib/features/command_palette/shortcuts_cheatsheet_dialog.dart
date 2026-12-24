@@ -82,6 +82,7 @@ class ShortcutsCheatsheetDialog extends StatelessWidget {
                                   'Ctrl+Shift+F / /',
                                   '打开全站统一搜索（本地 / AI / 4D4Y）',
                                 ),
+                                ('Alt+S', '统一搜索内切换精确 / 相似'),
                                 ('Ctrl+F', '本帖正文 / 收藏 / 足迹页内查找'),
                                 ('Ctrl+K', '打开 / 关闭命令面板'),
                                 ('?', '打开 / 关闭快捷键速查'),

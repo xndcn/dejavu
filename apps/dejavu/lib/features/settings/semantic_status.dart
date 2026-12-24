@@ -25,6 +25,7 @@ OcrStatusSummary semanticStatusSummary(SemanticService service) {
     SemanticPhase.paused when service.total == 0 => '已暂停',
     SemanticPhase.paused => '已暂停 · 已整理 ${semanticPercent(service.progress)}%',
     SemanticPhase.waiting => '等待充电',
+    SemanticPhase.failed => '整理中断',
     SemanticPhase.ready => '已就绪',
   };
   final tone = service.error != null

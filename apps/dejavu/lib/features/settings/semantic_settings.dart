@@ -232,11 +232,13 @@ class _ProgressCard extends StatelessWidget {
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
     final downloading = service.phase == SemanticPhase.downloading;
-    final counting = !downloading && service.total == 0;
+    final failed = service.phase == SemanticPhase.failed;
+    final counting = !downloading && !failed && service.total == 0;
     final title = switch (service.phase) {
       SemanticPhase.downloading => '正在下载 bge-small-zh',
       SemanticPhase.paused => '已暂停整理',
       SemanticPhase.waiting => '接上电源后继续整理',
+      SemanticPhase.failed => '整理中断',
       _ => '正在整理本机内容',
     };
     final detail = downloading
@@ -269,9 +271,17 @@ class _ProgressCard extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               EditorialButton(
-                key: Key(downloading ? 'semantic_cancel' : 'semantic_pause'),
+                key: Key(
+                  downloading
+                      ? 'semantic_cancel'
+                      : failed
+                      ? 'semantic_retry'
+                      : 'semantic_pause',
+                ),
                 label: downloading
                     ? '取消'
+                    : failed
+                    ? '重试'
                     : service.paused
                     ? '继续'
                     : '暂停',
@@ -279,6 +289,8 @@ class _ProgressCard extends StatelessWidget {
                 variant: EditorialButtonVariant.subtle,
                 onPressed: downloading
                     ? service.cancelDownload
+                    : failed
+                    ? service.retry
                     : () => unawaited(service.setPaused(!service.paused)),
               ),
             ],

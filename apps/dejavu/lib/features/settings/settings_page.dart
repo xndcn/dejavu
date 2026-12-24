@@ -1918,7 +1918,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             listenable: Listenable.merge([ocr, semantic]),
             builder: (context, _) => buildRow(
               [
-                ocrMenuSubtitle(ocr),
+                // One line unless both abilities have something to say.
+                if (semantic.phase == SemanticPhase.off ||
+                    ocr.enabled ||
+                    ocr.downloading != null)
+                  ocrMenuSubtitle(ocr),
                 if (semantic.phase != SemanticPhase.off)
                   '语义搜索${semanticStatusSummary(semantic).label}',
               ].join(' · '),

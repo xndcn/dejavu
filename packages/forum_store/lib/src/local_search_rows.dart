@@ -33,13 +33,16 @@ UnifiedLocalHit postHit(QueryRow row, LocalHitClip clip) {
   );
 }
 
+const noteHighlights =
+    '(SELECT GROUP_CONCAT(h.exact_text || CASE WHEN h.note_text != \'\' THEN \' — \' || h.note_text ELSE \'\' END, \' · \') '
+    ' FROM local_post_highlight h '
+    ' WHERE h.site_id = n.site_id AND h.post_id = n.post_id)';
+
 const noteHitColumns =
     'n.post_id, n.thread_id, n.floor, n.page, n.board_id, '
     'n.board_name, n.thread_title, n.author_name, n.plain_text, '
     'n.note_text, n.updated_at_ms, n.explicit_bookmark, '
-    '(SELECT GROUP_CONCAT(h.exact_text || CASE WHEN h.note_text != \'\' THEN \' — \' || h.note_text ELSE \'\' END, \' · \') '
-    ' FROM local_post_highlight h '
-    ' WHERE h.site_id = n.site_id AND h.post_id = n.post_id) AS hl_summary';
+    '$noteHighlights AS hl_summary';
 
 UnifiedLocalHit noteHit(QueryRow row, LocalHitClip clip) {
   final pid = row.read<String>('post_id');

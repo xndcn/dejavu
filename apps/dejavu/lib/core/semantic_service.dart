@@ -37,7 +37,15 @@ final semanticServiceProvider = Provider<SemanticService>((ref) {
 });
 
 /// What a status line should say about semantic search.
-enum SemanticPhase { off, downloading, indexing, paused, waiting, ready }
+enum SemanticPhase {
+  off,
+  downloading,
+  indexing,
+  paused,
+  waiting,
+  failed,
+  ready,
+}
 
 /// Downloads the embedding model, keeps the vector index in step with the
 /// local database and answers similarity searches.
@@ -51,6 +59,7 @@ class SemanticService extends ChangeNotifier {
     this.startDelay = const Duration(seconds: 6),
     this.settleDelay = const Duration(seconds: 10),
     this.powerCheckInterval = const Duration(minutes: 3),
+    this.passInterval = const Duration(minutes: 3),
   }) : _models = models,
        _charging = charging {
     _enabled = _prefs.getBool(_enabledKey) ?? false;
@@ -90,6 +99,11 @@ class SemanticService extends ChangeNotifier {
   final ModelStore? _models;
   final Future<bool> Function() _charging;
   final Duration startDelay, settleDelay, powerCheckInterval;
+
+  /// Least time between a complete pass and the next. Reading rewrites cached
+  /// rows all the time, and every pass lists the whole library. A search does
+  /// not wait for it.
+  final Duration passInterval;
   late final SemanticEngine? _engine;
   late final Future<void> initialized;
 
@@ -98,6 +112,7 @@ class SemanticService extends ChangeNotifier {
   IdleTask? _idle;
   CancelToken? _download;
   Future<void>? _pass, _removal;
+  Stopwatch? _sincePass;
   int _run = 0;
   bool _disposed = false,
       _ready = false,
@@ -105,7 +120,9 @@ class SemanticService extends ChangeNotifier {
       _again = false,
       _foreground = true,
       _waiting = false,
-          // Enabled or cleared, and no pass has counted the work yet.
+      _failed = false,
+      _dirty = false,
+          // No pass has counted the work since launch, enabling or clearing.
           _unsurveyed =
           false,
       _statsKnown = false;
@@ -143,6 +160,7 @@ class SemanticService extends ChangeNotifier {
     _ when !enabled => SemanticPhase.off,
     // While paused nothing is counted, so nothing can be called complete.
     _ when _paused => SemanticPhase.paused,
+    _ when _failed => SemanticPhase.failed,
     _ when _remaining == 0 && !_unsurveyed => SemanticPhase.ready,
     _ when _waiting => SemanticPhase.waiting,
     _ => SemanticPhase.indexing,
@@ -163,6 +181,7 @@ class SemanticService extends ChangeNotifier {
     }
     if (_disposed) return;
     _ready = true;
+    _unsurveyed = enabled;
     if (enabled) _start(startDelay);
     _notify();
   }
@@ -215,6 +234,7 @@ class SemanticService extends ChangeNotifier {
     cancelDownload();
     _enabled = false;
     _error = null;
+    _failed = false;
     _stop();
     _notify();
     await _save({_enabledKey: false});
@@ -249,6 +269,14 @@ class SemanticService extends ChangeNotifier {
     value ? _stop(listen: true) : _start(Duration.zero);
     _notify();
     await _save({_pausedKey: value});
+  }
+
+  /// Runs again after a failed pass.
+  void retry() {
+    if (!_failed) return;
+    _unsurveyed = true;
+    _start(Duration.zero);
+    _notify();
   }
 
   Future<void> setOnlyCharging(bool value) async {
@@ -297,11 +325,20 @@ class SemanticService extends ChangeNotifier {
   /// Listens for changes and schedules a pass after [delay].
   void _start(Duration delay) {
     if (_disposed || !enabled) return;
+    if (_failed) _error = null;
+    _failed = false;
     _changes ??= corpus.db
         .tableUpdates()
         .where((all) => all.any((e) => SemanticCorpus.tables.contains(e.table)))
-        .listen((_) => _schedule(settleDelay));
+        .listen((_) => _changed());
     _schedule(delay);
+  }
+
+  void _changed() {
+    _dirty = true;
+    final since = _sincePass?.elapsed;
+    final rest = since == null ? Duration.zero : passInterval - since;
+    _schedule(rest > settleDelay ? rest : settleDelay);
   }
 
   void _stop({bool listen = false}) {
@@ -338,7 +375,7 @@ class SemanticService extends ChangeNotifier {
             _pass = null;
             final again = _again;
             _again = false;
-            if (again) _schedule(settleDelay);
+            if (again) _changed();
             _notify();
           }),
         );
@@ -346,13 +383,16 @@ class SemanticService extends ChangeNotifier {
     });
   }
 
-  /// One complete reconciliation. Listing 50,000 posts takes about 0.2 s in
-  /// the database isolate, so there is no separate incremental path that
-  /// could miss an edit, a rename or an eviction.
+  /// One complete reconciliation. Listing 50,000 posts takes about half a
+  /// second in the database isolate, in short queries, so there is no separate
+  /// incremental path that could miss an edit, a rename or an eviction.
   Future<void> _index(int run) async {
     bool current() => run == _run && _allowed;
     final engine = _engine!;
     try {
+      // Still without a charger: do not even list the library.
+      if (_waiting && !await _powered(current)) return;
+      _dirty = false;
       final stale = <SemanticStamp>[];
       var total = 0;
       for (final kind in _order) {
@@ -383,6 +423,7 @@ class SemanticService extends ChangeNotifier {
         _remaining = stale.length - end;
         if (clock.elapsed > _notifyInterval) {
           clock.reset();
+          await _refreshStats();
           _notify();
         }
         // Leave half of the time to the rest of the phone.
@@ -390,8 +431,12 @@ class SemanticService extends ChangeNotifier {
       }
       if (stale.isNotEmpty) await _refreshStats();
       _error = null;
+      _sincePass = Stopwatch()..start();
     } catch (_) {
-      if (current()) _error = '整理中断，下次有新内容或重新打开时再试';
+      if (!current()) return;
+      _error = '整理中断，请检查可用空间后重试';
+      _failed = true;
+      _sincePass = null;
     }
   }
 
@@ -431,6 +476,7 @@ class SemanticService extends ChangeNotifier {
     int limit = 20,
   }) async {
     if (!enabled || query.trim().isEmpty) return const [];
+    if (_dirty) _schedule(Duration.zero);
     // Boards are unknown to the index. When few of the best matches belong to
     // the chosen ones, look further down before giving up.
     for (var window = semanticMatchWindow; ; window *= 8) {

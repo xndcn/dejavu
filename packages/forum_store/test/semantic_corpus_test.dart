@@ -14,6 +14,19 @@ String json(String text, {String quote = ''}) => ContentCodec.encode(
   ]),
 );
 
+class _SelectLog extends QueryInterceptor {
+  final statements = <String>[];
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) {
+    statements.add(statement);
+    return executor.runSelect(statement, args);
+  }
+}
+
 void main() {
   late DejavuDatabase db;
   late SemanticCorpus corpus;
@@ -111,6 +124,32 @@ void main() {
     await thread('t1', '新标题');
     final renamed = (await stamps(SemanticKind.post)).single;
     expect({first.stamp, edited.stamp, renamed.stamp}, hasLength(3));
+  });
+
+  test('listing walks the rowid instead of sorting the table', () async {
+    final log = _SelectLog();
+    final other = DejavuDatabase(NativeDatabase.memory().interceptWith(log));
+    addTearDown(other.close);
+    final library = SemanticCorpus(other, 's');
+    await library.stamps(SemanticKind.post).drain<void>();
+    await library.stamps(SemanticKind.image).drain<void>();
+    final paged = log.statements.where((s) => s.contains('rowid<?')).toList();
+    expect(paged, hasLength(2));
+    for (final sql in paged) {
+      final plan = await other
+          .customSelect(
+            'EXPLAIN QUERY PLAN $sql',
+            variables: [
+              Variable.withString('s'),
+              Variable.withInt(1),
+              Variable.withInt(1),
+            ],
+          )
+          .get();
+      final steps = plan.map((row) => row.read<String>('detail')).join('\n');
+      expect(steps, contains('INTEGER PRIMARY KEY (rowid<?)'));
+      expect(steps, isNot(contains('TEMP B-TREE FOR ORDER BY')));
+    }
   });
 
   test('a large cache is listed completely', () async {

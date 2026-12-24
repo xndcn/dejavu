@@ -124,4 +124,4 @@
 
 ### 端侧语义搜索
 
-[语义服务](../../apps/dejavu/lib/core/semantic_service.dart)在首帧后读取，启动 6 秒后经 runWhenIdle 开始对账。推理、向量库和检索都在[worker isolate](../../apps/dejavu/lib/core/semantic/engine.dart)中运行，主 isolate 只传递指纹与文字。精确搜索有命中时不加载模型。对账、批次与安卓让出时间的规则见[后台整理](semantic-search.md#后台整理)。
+[语义服务](../../apps/dejavu/lib/core/semantic_service.dart)在首帧后读取，启动 6 秒后经 runWhenIdle 开始对账。推理、向量库和检索都在[worker isolate](../../apps/dejavu/lib/core/semantic/engine.dart)中运行，主 isolate 只传递指纹与文字。精确搜索有命中时不加载模型。两次完整对账至少隔 3 分钟，枚举按 500 行分页沿 rowid 走，避免长时间占住唯一的数据库连接。对账、批次与安卓让出时间的规则见[后台整理](semantic-search.md#后台整理)。

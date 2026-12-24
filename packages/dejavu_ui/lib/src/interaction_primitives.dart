@@ -463,46 +463,52 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                 children: <Widget>[
                   for (final seg in segments)
                     Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () {
-                          if (seg.value != selected) {
-                            HapticFeedback.selectionClick();
-                            onChanged(seg.value);
-                          }
-                        },
-                        child: Center(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: <Widget>[
-                              if (seg.icon != null) ...<Widget>[
-                                Icon(
-                                  seg.icon,
-                                  size: compact ? 12 : 13.5,
-                                  color: seg.value == selected
-                                      ? (activeColor ?? tokens.inkPrimary)
-                                      : tokens.inkMuted,
-                                ),
-                                const SizedBox(width: 4),
-                              ],
-                              Flexible(
-                                child: Text(
-                                  seg.label,
-                                  maxLines: maxLabelLines,
-                                  textAlign: TextAlign.center,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: type.uiLabel.copyWith(
-                                    fontSize: compact ? 12 : 12.5,
-                                    fontWeight: seg.value == selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
+                      child: Semantics(
+                        container: true,
+                        button: true,
+                        inMutuallyExclusiveGroup: true,
+                        selected: seg.value == selected,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            if (seg.value != selected) {
+                              HapticFeedback.selectionClick();
+                              onChanged(seg.value);
+                            }
+                          },
+                          child: Center(
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                if (seg.icon != null) ...<Widget>[
+                                  Icon(
+                                    seg.icon,
+                                    size: compact ? 12 : 13.5,
                                     color: seg.value == selected
                                         ? (activeColor ?? tokens.inkPrimary)
-                                        : tokens.inkSecondary,
+                                        : tokens.inkMuted,
+                                  ),
+                                  const SizedBox(width: 4),
+                                ],
+                                Flexible(
+                                  child: Text(
+                                    seg.label,
+                                    maxLines: maxLabelLines,
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: type.uiLabel.copyWith(
+                                      fontSize: compact ? 12 : 12.5,
+                                      fontWeight: seg.value == selected
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: seg.value == selected
+                                          ? (activeColor ?? tokens.inkPrimary)
+                                          : tokens.inkSecondary,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),

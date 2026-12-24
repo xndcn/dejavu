@@ -18,9 +18,13 @@ const literalHitsInSimilar = 5;
 /// Cards previewed when literal search finds nothing.
 const similarPreviewCount = 3;
 
-/// Results of one search, and how often a shorter list is repeated while the
-/// index is still being built.
+/// Results of one search.
 const similarResultLimit = 20;
+
+/// Leading cards whose closest sentence is worked out.
+const similarSentenceCards = 8;
+
+/// How often a shorter list is repeated while the index is being built.
 const similarRefreshInterval = Duration(seconds: 2);
 
 /// Runs similarity searches for one search page. It keeps the previous cards
@@ -35,7 +39,9 @@ class SimilarSearchController extends ChangeNotifier {
   Timer? _timer;
   int _generation = 0;
   bool _disposed = false;
-  String _query = '', _answered = '';
+  String _query = '';
+  ({String query, LocalSearchCategory category, Set<String>? boardIds})?
+  _answered;
   LocalSearchCategory _category = LocalSearchCategory.all;
   Set<String>? _boardIds;
   List<String> _literalIds = const [];
@@ -47,8 +53,15 @@ class SimilarSearchController extends ChangeNotifier {
   bool get loading => _loading;
   bool get failed => _failed;
 
-  /// Whether [cards] belong to [query] rather than to an earlier one.
-  bool answers(String query) => query == _answered;
+  /// Whether [cards] belong to this request rather than to an earlier one.
+  bool answers(
+    String query,
+    LocalSearchCategory category,
+    Set<String>? boardIds,
+  ) =>
+      _answered?.query == query &&
+      _answered?.category == category &&
+      setEquals(_answered?.boardIds, boardIds);
 
   /// Whether [cards] answer a finished search rather than none at all.
   bool get searched => _searched;
@@ -88,7 +101,8 @@ class SimilarSearchController extends ChangeNotifier {
     if (_query.isEmpty && _cards.isEmpty) return;
     _generation++;
     _timer?.cancel();
-    _query = _answered = '';
+    _query = '';
+    _answered = null;
     _cards = const [];
     _sentences = const {};
     _loading = _failed = _searched = false;
@@ -98,6 +112,7 @@ class SimilarSearchController extends ChangeNotifier {
   Future<void> _search(int run, List<UnifiedLocalHit> literal) async {
     bool current() => run == _generation && !_disposed;
     final query = _query;
+    final request = (query: query, category: _category, boardIds: _boardIds);
     try {
       final cards = await _service.search(
         query,
@@ -107,25 +122,36 @@ class SimilarSearchController extends ChangeNotifier {
         limit: similarResultLimit,
       );
       if (!current()) return;
+      // A repeated search leaves the emphasis of unchanged cards alone.
+      final shown = _answered?.query == query
+          ? {for (final card in _cards) card.hit.id: card.passage}
+          : const <String, String>{};
+      _sentences = {
+        for (final card in cards)
+          if (shown[card.hit.id] == card.passage)
+            card.hit.id: ?_sentences[card.hit.id],
+      };
       _cards = cards;
-      _answered = query;
-      _sentences = const {};
+      _answered = request;
       _loading = _failed = false;
       _searched = true;
       _notify();
     } catch (_) {
       if (!current()) return;
       _cards = const [];
-      _answered = query;
+      _answered = request;
       _loading = false;
       _failed = _searched = true;
       _notify();
       return;
     }
     try {
-      final sentences = await _service.closestSentences(query, _cards);
+      final sentences = await _service.closestSentences(query, [
+        for (final card in _cards.take(similarSentenceCards))
+          if (!_sentences.containsKey(card.hit.id)) card,
+      ]);
       if (!current() || sentences.isEmpty) return;
-      _sentences = sentences;
+      _sentences = {..._sentences, ...sentences};
       _notify();
     } catch (_) {
       // The cards are complete without an emphasised sentence.
@@ -229,8 +255,11 @@ class SimilarSetupCard extends StatelessWidget {
 
 /// Says why similar results may still be incomplete. Empty when they are not.
 class SimilarProgressLine extends StatelessWidget {
-  const SimilarProgressLine({required this.service, super.key});
+  const SimilarProgressLine({required this.service, this.onRefresh, super.key});
   final SemanticService service;
+
+  /// Set when the list below is full and so no longer follows the progress.
+  final VoidCallback? onRefresh;
 
   @override
   Widget build(BuildContext context) {
@@ -241,10 +270,14 @@ class SimilarProgressLine extends StatelessWidget {
         service.downloadProgress,
       ),
       SemanticPhase.indexing when service.total == 0 => ('正在清点本机内容', null),
-      SemanticPhase.indexing => ('已整理 $done%，相似结果会继续补全', service.progress),
+      SemanticPhase.indexing => (
+        onRefresh == null ? '已整理 $done%，相似结果会继续补全' : '已整理 $done%，可能有更接近的内容',
+        service.progress,
+      ),
       SemanticPhase.paused when service.total == 0 => ('整理已暂停，新内容暂时搜不到', 0),
       SemanticPhase.paused => ('整理已暂停，只比较已整理的 $done%', service.progress),
       SemanticPhase.waiting => ('接上电源后继续整理，目前已整理 $done%', service.progress),
+      SemanticPhase.failed => (service.error, null),
       SemanticPhase.off || SemanticPhase.ready => (null, null),
     };
     if (text == null) return const SizedBox.shrink();
@@ -256,18 +289,52 @@ class SimilarProgressLine extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            text,
-            style: type.uiLabel.copyWith(
-              fontSize: 11.5,
-              color: tokens.inkSecondary,
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  text,
+                  style: type.uiLabel.copyWith(
+                    fontSize: 11.5,
+                    color: tokens.inkSecondary,
+                  ),
+                ),
+              ),
+              if (service.phase == SemanticPhase.indexing && onRefresh != null)
+                InkWell(
+                  key: const Key('similar_refresh'),
+                  onTap: onRefresh,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 2, 6),
+                    child: Text(
+                      '更新结果',
+                      style: type.uiLabel.copyWith(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.accentPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 6),
-          EditorialAiHairline(
-            phase: EditorialAiProgressPhase.tooling,
-            determinateProgress: progress,
-          ),
+          if (service.phase == SemanticPhase.failed)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: EditorialButton(
+                key: const Key('similar_index_retry'),
+                label: '重试',
+                compact: true,
+                variant: EditorialButtonVariant.subtle,
+                onPressed: service.retry,
+              ),
+            )
+          else
+            EditorialAiHairline(
+              phase: EditorialAiProgressPhase.tooling,
+              determinateProgress: progress,
+            ),
         ],
       ),
     );

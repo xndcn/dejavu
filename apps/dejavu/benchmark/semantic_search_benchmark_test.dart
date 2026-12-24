@@ -17,11 +17,11 @@ import 'dart:math' as math;
 
 import 'package:dejavu/core/debug/forum_snapshot/snapshot.dart';
 import 'package:dejavu/core/semantic/engine.dart';
-import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
+
+import '../test/support/snapshot_library.dart';
 
 final _env = Platform.environment;
 
@@ -106,7 +106,7 @@ void main() {
       final db = DejavuDatabase(NativeDatabase.memory());
       addTearDown(db.close);
       final forum = await ForumSnapshot.read(File(snapshot!));
-      await _load(db, forum);
+      await cacheSnapshot(db, forum);
       final corpus = SemanticCorpus(db, '4d4y');
 
       final listing = Stopwatch()..start();
@@ -243,48 +243,3 @@ class _Quality {
     'unjudged@10': _mean(_unjudged).toStringAsFixed(2),
   };
 }
-
-Future<void> _load(DejavuDatabase db, ForumSnapshot forum) => db.batch((batch) {
-  final latest = <String, Post>{};
-  for (final topic in forum.at(forum.lastInstant).values) {
-    final summary = topic.summary;
-    batch.insert(
-      db.threadMetaTable,
-      ThreadMetaTableCompanion.insert(
-        siteId: '4d4y',
-        threadId: summary.id,
-        boardId: summary.boardId,
-        title: summary.title,
-        authorName: summary.authorName,
-        authorId: summary.authorId,
-        createdDateMs: summary.createdDate.millisecondsSinceEpoch,
-        lastPostAtMs: summary.lastPostAt.millisecondsSinceEpoch,
-        lastPosterName: summary.lastPosterName,
-        fetchedAtMs: 1,
-      ),
-    );
-    for (final post in topic.posts) {
-      if (latest.containsKey(post.id)) continue;
-      latest[post.id] = post;
-      batch.insert(
-        db.postCacheTable,
-        PostCacheTableCompanion.insert(
-          siteId: '4d4y',
-          postId: post.id,
-          threadId: summary.id,
-          sortKey: post.sortKey,
-          floor: Value(post.floor),
-          authorName: post.authorName,
-          authorId: post.authorId,
-          postedAtMs: post.postedAt.millisecondsSinceEpoch,
-          rawHtml: '',
-          contentJson: ContentCodec.encode(post.content),
-          plainText: Value(post.content.plainText()),
-          parserVersion: 1,
-          contentHash: post.id,
-          fetchedAtMs: 1,
-        ),
-      );
-    }
-  }
-});
