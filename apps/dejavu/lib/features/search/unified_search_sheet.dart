@@ -3557,10 +3557,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                           ],
                         ),
                       const SizedBox(height: 4),
-                      RichText(
+                      EditorialRuledText(
                         maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        text: buildHighlightedSearchSpan(
+                        buildHighlightedSearchSpan(
                           hit.title,
                           query,
                           baseStyle: type.uiLabel.copyWith(
@@ -3575,10 +3574,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                       ),
                       if (hit.snippet.isNotEmpty) ...<Widget>[
                         const SizedBox(height: 3.5),
-                        RichText(
+                        EditorialRuledText(
                           maxLines: similar == null ? 2 : 3,
-                          overflow: TextOverflow.ellipsis,
-                          text: similar == null
+                          similar == null
                               ? buildHighlightedSearchSpan(
                                   hit.snippet,
                                   query,
@@ -3612,10 +3610,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                               ),
                             ),
                           ),
-                          child: RichText(
+                          child: EditorialRuledText(
                             maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            text: buildHighlightedSearchSpan(
+                            buildHighlightedSearchSpan(
                               '批注：${hit.noteExcerpt!}',
                               query,
                               baseStyle: type.uiLabel.copyWith(
@@ -3775,10 +3772,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                RichText(
+                EditorialRuledText(
                   maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  text: buildHighlightedSearchSpan(
+                  buildHighlightedSearchSpan(
                     hit.title,
                     query,
                     baseStyle: type.uiLabel.copyWith(
@@ -3792,10 +3788,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 ),
                 if (hit.snippet.isNotEmpty) ...<Widget>[
                   const SizedBox(height: 3.5),
-                  RichText(
+                  EditorialRuledText(
                     maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    text: buildHighlightedSearchSpan(
+                    buildHighlightedSearchSpan(
                       hit.snippet,
                       query,
                       baseStyle: type.uiLabel.copyWith(

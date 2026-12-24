@@ -361,18 +361,14 @@ TextSpan similarExcerptSpan(
     style: baseStyle,
     children: [
       TextSpan(text: '${start > 0 ? '…' : ''}${text.substring(start, at)}'),
-      TextSpan(
-        text: target,
-        style: baseStyle.copyWith(
-          color: tokens.inkPrimary,
-          decoration: TextDecoration.underline,
-          decorationColor: card.hit.isAiChannel
-              ? tokens.accentAi
-              : tokens.accentPrimary,
-          decorationThickness: 1,
+      RuledTextSpan(
+        text: target!,
+        style: baseStyle.copyWith(color: tokens.inkPrimary),
+        rule: EditorialTextRule(
+          color: card.hit.isAiChannel ? tokens.accentAi : tokens.accentPrimary,
         ),
       ),
-      TextSpan(text: text.substring(at + target!.length)),
+      TextSpan(text: text.substring(at + target.length)),
     ],
   );
 }

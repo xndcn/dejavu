@@ -286,8 +286,7 @@ void main() {
         .map((text) => text.text)
         .whereType<TextSpan>()
         .expand((span) => span.children ?? const <InlineSpan>[])
-        .whereType<TextSpan>()
-        .where((span) => span.style?.decoration == TextDecoration.underline);
+        .whereType<RuledTextSpan>();
     expect(excerpt.single.text, '晚上总是醒着，后来停了咖啡。');
     await tester.tap(hit('1'));
     await tester.pump();

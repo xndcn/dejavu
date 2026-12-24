@@ -18,7 +18,8 @@
 | 出版级核心原语（Surface/Skeleton/Empty/Banner/Button/Citation[含悬浮引文预览]/KeyCap/主题微混 MonogramAvatar/Hairline） | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | `dejavu_ui_test.dart` |
 | 阅读进度线 `ReadingProgressHairline` 从左缘按阅读进度插值，实际着色区域保持 2px 高，默认使用 `accentPrimary`。题头收起后进度线仍可见。 | [`primitives.dart`](../../packages/dejavu_ui/lib/src/primitives.dart) | [三主题填充尺寸与颜色](../../packages/dejavu_ui/test/dejavu_ui_test.dart)、[题头收展](../../apps/dejavu/test/scroll_perf_and_anchor_test.dart) |
 | 光学精密纯图标书签原语（`EditorialBookmarkGlyph` 1.5px Lucide 描边/实心朱砂/带批注右下角墨点切口 + `EditorialBookmarkIconButton` 支持紧凑 `visualSize` 与外扩 `≥ 40dp` 命中盒的零可见文字图标触发器） | [`bookmark_glyph.dart`](../../packages/dejavu_ui/lib/src/bookmark_glyph.dart) | `dejavu_ui_test.dart` |
-| 多色朱批划线原语（`EditorialHighlightSlot` / `EditorialHighlightStyle` 严格复用 15-Token 4 支纯色画笔并守护三主题 WCAG 2.2 AAA `>= 11:1` 柔底对比度；纯划线采用 `1.8px` 单实线下划线，手写批注采用 `1.35px` 原生双下划线，AI 批注采用 `1.6px` 花青虚线，同一基线零下沉） | [`highlight_primitives.dart`](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
+| 多色朱批划线原语（`EditorialHighlightSlot` / `EditorialHighlightStyle` 严格复用 15-Token 4 支纯色画笔并守护三主题 WCAG 2.2 AAA `>= 11:1` 柔底对比度；纯划线采用 `1.8px` 单实线下划线，手写批注采用 `1.35px` 双下划线，AI 批注采用 `1.6px` 花青虚线） | [`highlight_primitives.dart`](../../packages/dejavu_ui/lib/src/highlight_primitives.dart) | `packages/dejavu_ui/test/dejavu_ui_test.dart` |
+| 文字划线绘制（`EditorialTextRules` + `RuledTextSpan` / `EditorialTextRule`）：下划线与底色按行绘制，不随字体变化，正文划线、原文链接、行内代码底色与搜索命中共用 | [`text_rules.dart`](../../packages/dejavu_ui/lib/src/text_rules.dart) | [真实字体回归](../../apps/dejavu/test/text_rules_test.dart) |
 | 论坛高亮标题的逐行圆角底色 `ForumTitleWash` 与三主题取色 `resolve` | [`forum_title_wash.dart`](../../packages/dejavu_ui/lib/src/forum_title_wash.dart) | [8 色对比度](../../packages/dejavu_ui/test/dejavu_ui_test.dart)、[列表行几何](../../apps/dejavu/test/feed_test.dart) |
 | 桌面共享锚定轻弹层原语（`showEditorialAnchoredPopover` / `editorialAnchorRectFromContext`：透明遮罩 + 暗色 `borderStrong` 与顶边 `1px` 微高光 + 亮色 `borderSubtle` 与纸面落影 + `Esc` 关闭，供 `Aa` 排印、批注编辑、阅读器视角筛选与收藏筛选下拉复用） | [`anchored_popover.dart`](../../packages/dejavu_ui/lib/src/anchored_popover.dart) | `apps/dejavu/test/reader_test.dart`、`collections_test.dart` |
 | 触感交互、四卡印章色卡选择器（`EditorialThemeSwatchRow`）、对角双色圆形印章色点（`EditorialThemeSwatchDot`）、建筑风控件与 `showEditorialAdaptiveSheet`（桌面居中浮层卡 / 移动底部抽屉自适应） | [`interaction_primitives.dart`](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) | `dejavu_ui_test.dart`、`apps/dejavu/test/shell_test.dart` |
@@ -67,6 +68,16 @@
 ## 论坛高亮底色
 
 [ForumTitleWash](../../packages/dejavu_ui/lib/src/forum_title_wash.dart) 按标题的每个可见行各画一条圆角底色，只绘制，不改变文字排版。底色以基线定位，高 1.26 倍字号，左右各外扩 0.2 倍字号，圆角 0.28 倍字号，在 1.42 行高下两行之间留出纸面。末行省略时延伸到文字区右缘。素宣取论坛原色 18%，暗色主题先经 `adaptForumColor` 提亮再取 30%，`muted` 时乘 0.55。底色不带下划线，与读者划线（7.5% 淡底加下划线）区分。[8 种论坛颜色在四级表面上的 4.5:1 对比度](../../packages/dejavu_ui/test/dejavu_ui_test.dart)
+
+## 文字划线
+
+`TextDecoration` 与 `backgroundColor` 按每种字体自己的度量绘制，Inter 与中文回退字体相接处会错开，粗细也不同。可能中英混排的下划线和文字底色改用 [EditorialTextRules](../../packages/dejavu_ui/lib/src/text_rules.dart)：
+
+- 用 `RuledTextSpan` 标出文字，段落外包 `EditorialTextRules`，并把 `strutStyle` 设为 `EditorialTextRules.strut`。普通摘要直接用 `EditorialRuledText`。这个支柱只有 0.1px，不改变排版，用来取得每行的基线。
+- 线宽是真实的逻辑像素，线位在基线下 0.14em。双线间隔 1.5px，虚线 4.5px 画、2.5px 空。
+- `RuledTextSpan` 的样式不能带 `backgroundColor`。段落会在线之后画背景，把线盖住，底色一律写在 `EditorialTextRule.wash`，调试时有断言。
+- 位置只在排版或文字变化后重算一次，滚动和拖选重绘时复用。
+- 相邻且线型相同的文字连成一条线，中间的粗体或搜索命中不会打断它。换行处的空格不画线。
 
 ## 划线解读
 

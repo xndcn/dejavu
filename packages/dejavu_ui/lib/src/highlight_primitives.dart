@@ -23,8 +23,8 @@ abstract final class EditorialHighlightStyle {
   static const double underlineThickness = 1.8;
 
   /// Annotated highlight (with note): crisp double-underline stroke thickness
-  /// (`1.35px` per line so the two parallel rules stay refined and strictly on
-  /// the native text baseline without any vertical displacement).
+  /// (`1.35px` per line). [EditorialTextRules] draws it, so both strokes keep
+  /// one height across fonts.
   static const double annotatedUnderlineThickness = 1.35;
 
   /// Builds the exact [TextDecorationStyle] and thickness for a highlight span:

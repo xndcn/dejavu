@@ -557,6 +557,7 @@ class EditorialActiveFilterReminderStrip extends StatelessWidget {
 
 /// Builds a highlighted [TextSpan] coloring every case-insensitive match of
 /// [query] terms in `accentPrimary` (or `accentAi` when [isAiChannel] is true).
+/// Show it in an [EditorialRuledText].
 TextSpan buildHighlightedSearchSpan(
   String text,
   String query, {
@@ -579,7 +580,6 @@ TextSpan buildHighlightedSearchSpan(
   final hlBg = isAiChannel ? tokens.accentAiSoft : tokens.accentPrimarySoft;
   final hlStyle = baseStyle.copyWith(
     color: hlColor,
-    backgroundColor: hlBg,
     fontWeight: FontWeight.w700,
   );
 
@@ -607,9 +607,10 @@ TextSpan buildHighlightedSearchSpan(
       );
     }
     spans.add(
-      TextSpan(
+      RuledTextSpan(
         text: text.substring(bestIdx, bestIdx + bestLen),
         style: hlStyle,
+        rule: EditorialTextRule(wash: hlBg),
       ),
     );
     cursor = bestIdx + bestLen;

@@ -1104,9 +1104,9 @@ void main() {
       var foundHighlightedSpan = false;
       for (final rt in richTexts) {
         rt.textSpan!.visitChildren((span) {
-          if (span is TextSpan &&
+          if (span is RuledTextSpan &&
               span.text == 'HomeKit' &&
-              span.style?.backgroundColor != null) {
+              span.rule.wash != null) {
             foundHighlightedSpan = true;
           }
           return true;

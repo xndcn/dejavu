@@ -1535,11 +1535,14 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         : _buildHighlightedSpansWithMap(tokens, type, searchTerms);
     _renderSegments = built.segments;
 
-    Widget richText = Text.rich(
-      TextSpan(style: widget.baseStyle, children: built.spans),
-      textAlign: widget.textAlign,
-      maxLines: widget.singleLine ? 1 : null,
-      overflow: widget.singleLine ? TextOverflow.ellipsis : null,
+    Widget richText = EditorialTextRules(
+      child: Text.rich(
+        TextSpan(style: widget.baseStyle, children: built.spans),
+        strutStyle: EditorialTextRules.strut,
+        textAlign: widget.textAlign,
+        maxLines: widget.singleLine ? 1 : null,
+        overflow: widget.singleLine ? TextOverflow.ellipsis : null,
+      ),
     );
 
     if (_selectionNotifier != null &&
@@ -1585,9 +1588,10 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           renderCursor += inlineForumLink.lead.length;
         }
         spans.add(
-          TextSpan(
-            text: inlineForumLink.label,
-            style: parts.style,
+          _span(
+            inlineForumLink.label,
+            parts.style,
+            parts.rule,
             recognizer: _newTap(inlineForumLink.onTap),
             mouseCursor: SystemMouseCursors.click,
           ),
@@ -1696,9 +1700,10 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
             renderCursor += inlineForumLink.lead.length;
           }
           spans.add(
-            TextSpan(
-              text: inlineForumLink.label,
-              style: base.style,
+            _span(
+              inlineForumLink.label,
+              base.style,
+              base.rule,
               recognizer: _newTap(inlineForumLink.onTap),
               mouseCursor: SystemMouseCursors.click,
             ),
@@ -1731,9 +1736,10 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         final isSearchHit = _isCoveredBySearch(searchRanges, segStart, segEnd);
         if (covering == null && !isSearchHit) {
           spans.add(
-            TextSpan(
-              text: segText,
-              style: base.style,
+            _span(
+              segText,
+              base.style,
+              base.rule,
               recognizer: base.onTap == null ? null : _newTap(base.onTap!),
               mouseCursor: base.mouseCursor,
             ),
@@ -1752,15 +1758,18 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
             color: widget.isActiveSearchMatchFloor
                 ? tokens.inkOnAccent
                 : tokens.accentPrimary,
-            backgroundColor: widget.isActiveSearchMatchFloor
-                ? tokens.accentPrimary
-                : tokens.accentPrimarySoft,
             fontWeight: FontWeight.w700,
           );
           spans.add(
-            TextSpan(
-              text: segText,
-              style: searchStyle,
+            _span(
+              segText,
+              searchStyle,
+              EditorialTextRule(
+                color: base.rule?.color,
+                wash: widget.isActiveSearchMatchFloor
+                    ? tokens.accentPrimary
+                    : tokens.accentPrimarySoft,
+              ),
               recognizer: base.onTap == null ? null : _newTap(base.onTap!),
               mouseCursor: base.mouseCursor,
             ),
@@ -1801,21 +1810,22 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           color: isSearchHit && widget.isActiveSearchMatchFloor
               ? tokens.inkOnAccent
               : (isSearchHit ? tokens.accentPrimary : ink),
-          backgroundColor: isSearchHit
-              ? (widget.isActiveSearchMatchFloor
-                    ? tokens.accentPrimary
-                    : tokens.accentPrimarySoft)
-              : washColor,
           fontWeight: isSearchHit ? FontWeight.w700 : base.style.fontWeight,
-          decoration: TextDecoration.underline,
-          decorationStyle: underline.style,
-          decorationColor: brushColor,
-          decorationThickness: underline.thickness,
         );
 
         spans.add(
-          TextSpan(
+          RuledTextSpan(
             text: segText,
+            rule: EditorialTextRule(
+              color: brushColor,
+              style: underline.style,
+              thickness: underline.thickness,
+              wash: isSearchHit
+                  ? (widget.isActiveSearchMatchFloor
+                        ? tokens.accentPrimary
+                        : tokens.accentPrimarySoft)
+                  : washColor,
+            ),
             style: hlStyle,
             recognizer: onTap == null ? null : _newTap(onTap),
             mouseCursor: onTap == null ? null : SystemMouseCursors.click,
@@ -1928,7 +1938,33 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
     }
   }
 
-  ({TextStyle style, VoidCallback? onTap, MouseCursor? mouseCursor})
+  static TextSpan _span(
+    String text,
+    TextStyle style,
+    EditorialTextRule? rule, {
+    GestureRecognizer? recognizer,
+    MouseCursor? mouseCursor,
+  }) => rule == null
+      ? TextSpan(
+          text: text,
+          style: style,
+          recognizer: recognizer,
+          mouseCursor: mouseCursor,
+        )
+      : RuledTextSpan(
+          text: text,
+          style: style,
+          rule: rule,
+          recognizer: recognizer,
+          mouseCursor: mouseCursor,
+        );
+
+  ({
+    TextStyle style,
+    EditorialTextRule? rule,
+    VoidCallback? onTap,
+    MouseCursor? mouseCursor,
+  })
   _buildStyledTextSpanParts(
     Inline inline,
     DejavuThemeTokens tokens,
@@ -1949,10 +1985,6 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         final hasStrike = (inline.marks & Marks.strike) != 0;
         final hasCode = (inline.marks & Marks.code) != 0;
         final hasSupOrSub = (inline.marks & (Marks.sup | Marks.sub)) != 0;
-        final decorations = <TextDecoration>[
-          if (hasUnderline || isLink) TextDecoration.underline,
-          if (hasStrike) TextDecoration.lineThrough,
-        ];
         final fontScale = switch (inline.size) {
           TextSize.small => 0.86,
           TextSize.normal => 1.0,
@@ -1980,15 +2012,22 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
                     ? FontWeight.w500
                     : baseStyle.fontWeight),
           fontStyle: hasItalic ? FontStyle.italic : baseStyle.fontStyle,
-          decoration: decorations.isEmpty
-              ? null
-              : TextDecoration.combine(decorations),
+          decoration: hasStrike ? TextDecoration.lineThrough : null,
           decorationColor: color?.withValues(alpha: 0.65),
           color: color,
-          backgroundColor: hasCode ? tokens.bgSubtle : null,
         );
         return (
           style: style,
+          rule: hasUnderline || isLink || hasCode
+              ? EditorialTextRule(
+                  color: hasUnderline || isLink
+                      ? (style.color ?? tokens.inkPrimary).withValues(
+                          alpha: color == null ? 1 : 0.65,
+                        )
+                      : null,
+                  wash: hasCode ? tokens.bgSubtle : null,
+                )
+              : null,
           onTap: inlineForumLink != null
               ? inlineForumLink.onTap
               : (inline.href == null
@@ -2003,6 +2042,7 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
             color: tokens.accentPrimary,
             fontWeight: FontWeight.w600,
           ),
+          rule: null,
           onTap: onTap,
           mouseCursor: onTap == null ? null : SystemMouseCursors.click,
         );
@@ -2012,20 +2052,19 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
             color: tokens.accentPrimary,
             fontWeight: FontWeight.w500,
           ),
+          rule: null,
           onTap: null,
           mouseCursor: null,
         );
       case FallbackInline():
         return (
-          style: type.metaMono.copyWith(
-            color: tokens.inkSecondary,
-            backgroundColor: tokens.bgSubtle,
-          ),
+          style: type.metaMono.copyWith(color: tokens.inkSecondary),
+          rule: EditorialTextRule(wash: tokens.bgSubtle),
           onTap: null,
           mouseCursor: null,
         );
       case EmojiInline():
-        return (style: baseStyle, onTap: null, mouseCursor: null);
+        return (style: baseStyle, rule: null, onTap: null, mouseCursor: null);
     }
   }
 
@@ -2039,9 +2078,10 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
       case TextRun():
         final parts = _buildStyledTextSpanParts(inline, tokens, type);
         final recognizer = parts.onTap == null ? null : _newTap(parts.onTap!);
-        return TextSpan(
-          text: inline.text,
-          style: parts.style,
+        return _span(
+          inline.text,
+          parts.style,
+          parts.rule,
           recognizer: recognizer,
           mouseCursor: parts.mouseCursor,
         );
@@ -2116,13 +2156,8 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
         );
 
       case FallbackInline():
-        return TextSpan(
-          text: inline.text,
-          style: type.metaMono.copyWith(
-            color: tokens.inkSecondary,
-            backgroundColor: tokens.bgSubtle,
-          ),
-        );
+        final parts = _buildStyledTextSpanParts(inline, tokens, type);
+        return _span(inline.text, parts.style, parts.rule);
     }
   }
 }
