@@ -22,13 +22,15 @@ typedef SemanticDocument = ({
 
 /// Bump when cleaning, splitting or the title prefix changes. Existing
 /// indexes are then rebuilt.
-const semanticTextVersion = 1;
+const semanticTextVersion = 2;
 
 /// Replies shorter than this carry too little meaning to rank. Literal search
 /// still finds them.
 const semanticMinimumRunes = 8;
 const _passageRunes = 220;
-const _maximumPassages = 8;
+
+/// About 28,000 characters. Only pasted books are longer.
+const _maximumPassages = 128;
 
 final _link = RegExp(r'https?://[^\s\u3000-\u9fff]+');
 final _spaces = RegExp(r'[ \t\u00a0\u3000]+');
@@ -113,10 +115,29 @@ List<String> semanticSentences(String passage) {
   return sentences;
 }
 
-/// What the model reads. The title roughly doubled the share of directly
-/// useful results in the labelled set (docs/specs/semantic-search.md).
-String semanticModelText(String title, String passage) =>
-    passage.isEmpty ? title : '$title\n$passage';
+/// Text of several passages is embedded twice, with and without the title. The
+/// title settles what a short reply is about, but hides the details deep in a
+/// long post (docs/specs/semantic-search.md).
+bool _paired(String title, List<String> passages) =>
+    passages.length > 1 && title.trim().isNotEmpty;
+
+/// What the model reads for [passages], in the order the vectors are stored.
+List<String> semanticModelTexts(String title, List<String> passages) => [
+  for (final passage in passages) ...[
+    if (passage.isEmpty)
+      title
+    else if (title.trim().isEmpty)
+      passage
+    else
+      '$title\n$passage',
+    if (_paired(title, passages)) passage,
+  ],
+];
+
+/// The passage behind the vector at position [vector], or null when the text
+/// became shorter after it was indexed.
+String? semanticPassageOf(String title, List<String> passages, int vector) =>
+    passages.elementAtOrNull(_paired(title, passages) ? vector ~/ 2 : vector);
 
 /// 64-bit FNV-1a over UTF-16 units. `String.hashCode` may differ between
 /// releases, which would silently rebuild every index.

@@ -30,9 +30,31 @@ void main() {
     final passages = semanticPassages(sentence * 5);
     expect(passages.map((p) => p.length), [200, 200, 100]);
     expect(passages.every((p) => p.endsWith('。')), isTrue);
-    expect(semanticPassages('长' * 5000), hasLength(8));
+    // Far beyond any ordinary post; only pasted books reach the limit.
+    expect(semanticPassages('长' * 24000).join(), '长' * 24000);
+    expect(semanticPassages('长' * 50000), hasLength(128));
     // No split may cut a surrogate pair.
     expect(semanticPassages('😀' * 230).join(), '😀' * 230);
+  });
+
+  test('long text is embedded with and without its title', () {
+    expect(semanticModelTexts('标题', ['一段']), ['标题\n一段']);
+    expect(semanticModelTexts('标题', ['']), ['标题']);
+    expect(semanticModelTexts('标题', ['甲', '乙']), ['标题\n甲', '甲', '标题\n乙', '乙']);
+    expect(semanticModelTexts(' ', ['甲', '乙']), ['甲', '乙']);
+
+    for (final (title, passages) in [
+      ('标题', ['甲']),
+      ('标题', ['甲', '乙', '丙']),
+      ('', ['甲', '乙']),
+    ]) {
+      final texts = semanticModelTexts(title, passages);
+      for (final (vector, text) in texts.indexed) {
+        final passage = semanticPassageOf(title, passages, vector);
+        expect(text, endsWith(passage!));
+      }
+      expect(semanticPassageOf(title, passages, texts.length), isNull);
+    }
   });
 
   test('sentences cover the passage in order', () {

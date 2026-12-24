@@ -166,10 +166,7 @@ class SemanticCorpus {
           (
             key: entry.key,
             stamp: entry.stamp,
-            passages: [
-              for (final passage in source.passages)
-                semanticModelText(source.title, passage),
-            ],
+            passages: semanticModelTexts(source.title, source.passages),
           ),
     ];
   }
@@ -186,8 +183,13 @@ class SemanticCorpus {
     final hits = <SemanticHit>[];
     for (final match in matches) {
       final source = sources[match.key];
-      if (source == null || match.passage >= source.passages.length) continue;
-      final passage = source.passages[match.passage];
+      if (source == null) continue;
+      final passage = semanticPassageOf(
+        source.title,
+        source.passages,
+        match.passage,
+      );
+      if (passage == null) continue;
       final hit = source.card(passage);
       if (localHitVisible(hit, boardIds)) {
         hits.add((hit: hit, passage: passage));

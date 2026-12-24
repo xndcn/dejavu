@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:ai_core/ai_core.dart';
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
@@ -329,6 +332,172 @@ void main() {
     expect(cards.first.passage, '增值税电子普通发票 合计 128 元');
     expect(cards[1].hit.artifactId, 'daily:x');
   });
+
+  test('a long post shows the passage behind either of its vectors', () async {
+    await thread('t1', '读书笔记');
+    await post('p1', '${'甲' * 219}。${'乙' * 219}。');
+    final texts = (await documents(SemanticKind.post)).single.passages;
+    expect(texts, hasLength(4));
+    final cards = await corpus.hydrate([
+      for (var i = 0; i < 5; i++) match(SemanticKind.post, 'p1', i),
+    ]);
+    expect(cards.map((c) => c.passage[0]), ['甲', '甲', '乙', '乙']);
+  });
+
+  test('a daily is indexed with everything the reader sees in it', () async {
+    CatchupEdition edition(String id, CatchupBriefEdition brief) =>
+        CatchupEdition(
+          id: id,
+          fromMs: 1,
+          toMs: 2,
+          createdAtMs: 2,
+          kind: 'brief',
+          brief: brief,
+        );
+    final payload = LivingArtifactPayload(
+      catchup: DailyCatchupPayload(
+        editions: [
+          const CatchupEdition(
+            id: '旧',
+            fromMs: 1,
+            toMs: 2,
+            createdAtMs: 2,
+            kind: 'cards',
+            topics: [
+              CatchupTopic(
+                id: 'x',
+                headline: '供暖',
+                reason: '多地降温',
+                threadIds: ['9'],
+              ),
+            ],
+            cards: [
+              CatchupCard(
+                id: 'c',
+                threadId: '9',
+                boardId: '2',
+                title: '暖气不热',
+                fromFloor: 1,
+                toFloor: 2,
+                windowReplies: 2,
+                gist: '先放气再报修',
+                points: [
+                  CardPoint(text: '物业上门免费', floors: [2]),
+                ],
+              ),
+            ],
+          ),
+          edition('早', const CatchupBriefEdition(pulse: '早间都在聊寒潮')),
+          edition(
+            '晚',
+            const CatchupBriefEdition(
+              pulse: '晚间转向年货',
+              followUpdates: [
+                BriefFollowUpdate(
+                  ref: 'T1',
+                  threadId: '1',
+                  boardId: '2',
+                  title: '路由器选购',
+                  update: '楼主换了新固件',
+                  jumpFloor: 3,
+                ),
+              ],
+              leadStories: [
+                BriefLeadStory(
+                  headline: '返程票难抢',
+                  tag: '出行',
+                  threadRefs: ['T2'],
+                  threadIds: ['2'],
+                  prose: '有人改坐夜车[T2#5楼]。',
+                  takeaway: '提前两周候补',
+                  sides: [BriefLeadSide(label: '自驾派', view: '高速免费更划算')],
+                ),
+              ],
+            ),
+          ),
+        ],
+        recap: const DayRecap(
+          dayLine: '忙碌的一天',
+          journalProse: '下午读完了露营装备帖[R1#2]',
+          generatedAtMs: 1,
+        ),
+      ),
+    );
+    await db
+        .into(db.aiLivingArtifactTable)
+        .insert(
+          AiLivingArtifactTableCompanion.insert(
+            siteId: 's',
+            id: 'daily:2026-12-10',
+            kind: 'daily',
+            title: '2026-12-10 日报',
+            brief: const Value('忙碌的一天'),
+            payloadJson: Value(jsonEncode(payload.toJson())),
+            createdAtMs: 1,
+            updatedAtMs: 1,
+          ),
+        );
+    final text = (await documents(SemanticKind.ai)).single.passages.single;
+    expect(text.split('\n'), [
+      '2026-12-10 日报',
+      '忙碌的一天',
+      '晚间转向年货',
+      '路由器选购 楼主换了新固件',
+      '返程票难抢 有人改坐夜车。 提前两周候补 自驾派 高速免费更划算',
+      '早间都在聊寒潮',
+      '供暖 多地降温',
+      '暖气不热 先放气再报修 物业上门免费',
+      '下午读完了露营装备帖',
+    ]);
+    // Literal search quotes the matching part instead of the one-line brief.
+    final found = await UnifiedLocalSearchStore(
+      db,
+      siteId: 's',
+    ).searchAll('夜车');
+    expect(found.hits.single.snippet, contains('有人改坐夜车'));
+  });
+
+  test(
+    'older daily payloads keep all windows, damaged ones the brief',
+    () async {
+      for (final (id, payload) in [
+        (
+          'a',
+          '{"timelineEntries":[{"markdown":"## 午间\\n降价"},{"markdown":"晚间补货"}]}',
+        ),
+        ('b', '{"summaryMd":"结论","minorityMd":"也有人反对"}'),
+        ('c', '{broken'),
+        ('d', '{"catchup":{"editions":"x"}}'),
+      ]) {
+        await db
+            .into(db.aiLivingArtifactTable)
+            .insert(
+              AiLivingArtifactTableCompanion.insert(
+                siteId: 's',
+                id: id,
+                kind: 'daily',
+                title: '日报',
+                brief: const Value('一句话概括当天内容'),
+                payloadJson: Value(payload),
+                createdAtMs: 1,
+                updatedAtMs: 1,
+              ),
+            );
+      }
+      expect(
+        {
+          for (final d in await documents(SemanticKind.ai))
+            d.key.ref: d.passages.single,
+        },
+        {
+          'art:a': '日报\n一句话概括当天内容\n午间\n降价\n晚间补货',
+          'art:b': '日报\n一句话概括当天内容\n结论\n也有人反对',
+          'art:c': '日报\n一句话概括当天内容',
+          'art:d': '日报\n一句话概括当天内容',
+        },
+      );
+    },
+  );
 
   test('cards keep the ranking and drop hidden or missing rows', () async {
     await thread('t1', '可见');

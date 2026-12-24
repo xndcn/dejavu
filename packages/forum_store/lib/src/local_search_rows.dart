@@ -1,7 +1,6 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 
+import 'artifact_text.dart';
 import 'unified_search_store.dart';
 
 /// Turns source text into the excerpt shown on a result card.
@@ -179,27 +178,9 @@ UnifiedLocalHit artifactHit(QueryRow row, LocalHitClip clip) {
   );
 }
 
-/// The readable text of an artifact: its brief and latest generated body.
-String artifactBody(QueryRow row) {
-  final brief = row.read<String>('brief');
-  try {
-    final decoded = jsonDecode(row.read<String>('payload_json'));
-    if (decoded is Map) {
-      final summary = decoded['summaryMd']?.toString() ?? '';
-      if (summary.isNotEmpty) return '$brief $summary';
-      final entries = decoded['timelineEntries'];
-      if (entries is List && entries.isNotEmpty) {
-        final first = entries.first;
-        if (first is Map && first['markdown'] is String) {
-          return '$brief ${first['markdown']}';
-        }
-      }
-    }
-  } on FormatException {
-    // A damaged payload still has a title and a brief.
-  }
-  return brief;
-}
+/// The readable text of an artifact row.
+String artifactBody(QueryRow row) =>
+    artifactText(row.read<String>('brief'), row.read<String>('payload_json'));
 
 /// Whether [hit] may be shown while only [boardIds] are visible. Items without
 /// a board stay visible unless a daily id names a hidden one.
