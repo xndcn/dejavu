@@ -6,6 +6,8 @@
 //   DEJAVU_SEMANTIC_MODEL   directory with vocab.txt and model.onnx
 //   DEJAVU_SEMANTIC_LABELS  private relevance labels (optional)
 //   DEJAVU_SEMANTIC_SNAPSHOT  private forum snapshot (optional)
+//   DEJAVU_SEMANTIC_LONG    private questions about details inside long posts,
+//                            as [[postId, query], ...] (optional)
 //   DEJAVU_SEMANTIC_RESULTS  file for ranked post ids, to extend the labels
 //                            (optional, keep it outside the repository)
 //
@@ -172,6 +174,29 @@ void main() {
           category: LocalSearchCategory.post,
         );
         literal.add([for (final h in hits.hits) h.postId!], grades);
+      }
+      if (_env['DEJAVU_SEMANTIC_LONG'] case final path?) {
+        final ranks = <int>[];
+        for (final row in jsonDecode(File(path).readAsStringSync()) as List) {
+          final [id as String, query as String] = row as List;
+          final cards = await semanticCards(
+            corpus,
+            await engine.search(query, limit: semanticMatchWindow),
+            limit: 100,
+          );
+          ranks.add(cards.indexWhere((c) => c.hit.postId == id) + 1);
+        }
+        double within(int n) =>
+            _mean(ranks.map((r) => r > 0 && r <= n ? 1 : 0));
+        _report('quality/long', {
+          'queries': ranks.length,
+          'recall@1': within(1).toStringAsFixed(2),
+          'recall@3': within(3).toStringAsFixed(2),
+          'recall@10': within(10).toStringAsFixed(2),
+          'mrr': _mean(ranks.map((r) => r == 0 ? 0 : 1 / r)).toStringAsFixed(3),
+        });
+        // Just below the recorded 0.87.
+        expect(within(10), greaterThan(.8));
       }
       if (_env['DEJAVU_SEMANTIC_RESULTS'] case final path?) {
         File(path).writeAsStringSync(jsonEncode(ranked));

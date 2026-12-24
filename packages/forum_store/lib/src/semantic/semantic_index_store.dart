@@ -6,7 +6,8 @@ import 'package:sqlite3/sqlite3.dart';
 
 import 'semantic_text.dart';
 
-/// One ranked document with its best passage.
+/// One ranked document. [passage] is the position of its best vector; see
+/// [semanticPassageOf].
 typedef SemanticMatch = ({SemanticKey key, int passage, double score});
 
 /// A document ready to be stored, with one unit vector per passage.
