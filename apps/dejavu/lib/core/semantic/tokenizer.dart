@@ -39,6 +39,17 @@ class WordPieceTokenizer {
     return [...ids.take(room), _end];
   }
 
+  int get unknown => _unknown;
+
+  late final _pieces = {
+    for (final entry in _ids.entries) entry.value: entry.key,
+  };
+
+  /// The vocabulary entries behind [ids], to look at a split.
+  List<String> pieces(Iterable<int> ids) => [
+    for (final id in ids) _pieces[id] ?? '?',
+  ];
+
   static bool _ideograph(int c) =>
       (c >= 0x4e00 && c <= 0x9fff) ||
       (c >= 0x3400 && c <= 0x4dbf) ||

@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dejavu/core/semantic/diagnostics.dart';
 import 'package:dejavu/core/semantic/engine.dart';
 import 'package:dejavu/core/semantic/model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -47,7 +48,9 @@ void main() {
   test('a worker that stopped comes back with the same index', () async {
     fill(3);
     engine = open(idle: const Duration(milliseconds: 20));
-    expect(await engine.outdated([stamp('1'), stamp('9')]), [stamp('9')]);
+    final found = await engine.outdated([stamp('1'), stamp('9')]);
+    expect(found.stale, [stamp('9')]);
+    expect(found.changed, 0);
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expect((await engine.stats()).counts, {SemanticKind.post: 3});
     final closing = engine.close();
@@ -88,6 +91,33 @@ void main() {
       throwsA(isA<Exception>()),
     );
     expect((await engine.stats()).counts, isEmpty);
-    expect(await engine.outdated([stamp('1')]), hasLength(1));
+    expect((await engine.outdated([stamp('1')])).stale, hasLength(1));
+  });
+
+  test('reports what a call cost and what the file holds', () async {
+    fill(4);
+    final costs = <SemanticCost>[];
+    await engine.add([
+      (key: stamp('short').key, stamp: 's', passages: const []),
+    ], onCost: costs.add);
+    expect(costs.single.passages, 0);
+    expect(costs.single.modelLoadMs, 0, reason: '没有正文就不启动模型');
+    final report = await engine.inspect();
+    expect(report.identity, contains(semanticModelId));
+    expect(report.documents[SemanticKind.post], 4);
+    expect(report.skipped[SemanticKind.post], 1);
+    expect(report.vectors[SemanticKind.post], 4);
+    expect(report.loaded, 0, reason: '检查索引不把向量读进内存');
+  });
+
+  test('shows how a query was split without a session', () async {
+    File('${root.path}/none/vocab.txt')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('[PAD]\n[UNK]\n[CLS]\n[SEP]\n空\n调\n');
+    final [known, long] = await engine.tokenize(['空调坏', '空' * 400]);
+    expect(known.pieces, ['[CLS]', '空', '调', '[UNK]', '[SEP]']);
+    expect(known.unknown, 1);
+    expect(known.full, isFalse);
+    expect(long.full, isTrue);
   });
 }

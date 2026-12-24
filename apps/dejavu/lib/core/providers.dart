@@ -467,6 +467,14 @@ final visibleRootBoardIdsProvider = Provider<List<String>>(
       .toList(growable: false),
 );
 
+/// The boards named [roots] together with their subforums.
+Set<String> boardIdsUnder(BoardCatalog catalog, Iterable<String> roots) => {
+  for (final root in roots) ...[
+    root,
+    for (final child in catalog.children(root)) child.id,
+  ],
+};
+
 /// Returns whether [boardId] (including subforums mapped via `catalog.rootOf`)
 /// belongs to the user's currently visible root boards.
 bool isBoardIdVisible(

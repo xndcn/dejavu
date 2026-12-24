@@ -10,11 +10,13 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/ocr_service.dart';
 import '../../core/providers.dart';
+import '../../core/semantic_service.dart';
 import 'debug_ai_lab_tab.dart';
 import 'debug_cache_ir_tab.dart';
 import 'debug_network_probe_tab.dart';
 import 'debug_ocr_tab.dart';
 import 'debug_overview_tab.dart';
+import 'debug_semantic_tab.dart';
 import 'debug_talker_stream_tab.dart';
 import 'debug_widgets.dart';
 
@@ -39,6 +41,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
     (label: 'AI 追踪与沙盒', icon: FLucideIcons.sparkles, tone: DebugTone.ai),
     (label: 'Talker / 状态流', icon: FLucideIcons.activity, tone: DebugTone.ai),
     (label: '端侧 OCR 诊断', icon: FLucideIcons.scanText, tone: DebugTone.ai),
+    (label: 'Embedding 诊断', icon: FLucideIcons.textSearch, tone: DebugTone.ai),
   ];
 
   Future<void> export() async {
@@ -47,6 +50,9 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
       final env = await environmentInfo(d, context);
       final stats = await d.storageInspector.listTableStats();
       final ocr = ref.read(ocrServiceProvider);
+      final semantic = ref.read(semanticServiceProvider);
+      // A broken index must not cost the reader the rest of the bundle.
+      final index = await semantic.inspectIndex().catchError((_) => null);
       final json = d.debugHub.buildDiagnosticBundle(
         environment: env,
         scheduler: schedulerInfo(d.scheduler.snapshot),
@@ -62,6 +68,7 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
           'config': ocr.engineConfig.toJson(),
           'diagnostics': ocr.diagnostics.toJson(),
         },
+        semantic: semanticDebugJson(semantic, index: index),
       );
       if (mounted) {
         await showDebugText(
@@ -236,6 +243,12 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                       }
                       return;
                     }
+                    if (tab == 6) {
+                      if (await confirmDebug(c, '清空 Embedding 诊断记录')) {
+                        ref.read(semanticServiceProvider).diagnostics.clear();
+                      }
+                      return;
+                    }
                     final tag = switch (tab) {
                       2 => 'HTTP',
                       3 => 'LLM',
@@ -355,7 +368,8 @@ class _Workbench extends ConsumerState<DebugWorkbenchPage> {
                   2 => const DebugNetworkProbeTab(),
                   3 => const DebugAiLabTab(),
                   4 => const DebugTalkerStreamTab(),
-                  _ => const DebugOcrTab(),
+                  5 => const DebugOcrTab(),
+                  _ => const DebugSemanticTab(),
                 },
               ),
             ),

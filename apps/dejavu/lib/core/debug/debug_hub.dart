@@ -716,6 +716,7 @@ class DebugHub
     Map<String, Object?>? feedback,
     Map<String, Object?>? irSkeleton,
     Map<String, Object?>? ocr,
+    Map<String, Object?>? semantic,
   }) {
     final data = <String, Object?>{
       'build': AppBuildInfo.toJson(),
@@ -723,6 +724,7 @@ class DebugHub
       'feedback': ?feedback,
       'irSkeleton': ?irSkeleton,
       'ocr': ?ocr,
+      'semantic': ?semantic,
       'environment': environment,
       'tables': tables,
       'scheduler': scheduler,

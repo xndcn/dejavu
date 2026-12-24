@@ -1,6 +1,6 @@
 # 端侧语义搜索
 
-> 状态：生效（2026-12-24）。桌面与安卓模拟器已用真实模型走查。真机上的整理速度、耗电与内存还没有实测，见[尚未验证](#尚未验证)。
+> 状态：生效（2026-12-24）。桌面与安卓模拟器已用真实模型走查，安卓真机跑过一次本机基准。真机上长时间整理的速度、耗电与内存还没有实测，见[尚未验证](#尚未验证)。
 
 用自己的话搜索本机缓存的帖子、笔记和批注，说法不同也能找到。模型、向量和查询都留在本机。
 
@@ -15,6 +15,9 @@
 | 结果折叠与去重 | [semantic_ranking.dart](../../packages/forum_store/lib/src/semantic/semantic_ranking.dart) | 语料测试 |
 | 模型清单、分词、推理 isolate | [model.dart](../../apps/dejavu/lib/core/semantic/model.dart)、[tokenizer.dart](../../apps/dejavu/lib/core/semantic/tokenizer.dart)、[engine.dart](../../apps/dejavu/lib/core/semantic/engine.dart) | [worker](../../apps/dejavu/test/semantic_engine_test.dart)、[分词](../../apps/dejavu/test/semantic_tokenizer_test.dart)、[基准](../../apps/dejavu/benchmark/semantic_search_benchmark_test.dart) |
 | 下载、后台整理、暂停、充电限制 | [semantic_service.dart](../../apps/dejavu/lib/core/semantic_service.dart)、[model_store.dart](../../apps/dejavu/lib/core/model_store.dart)、[power_state.dart](../../apps/dejavu/lib/core/power_state.dart) | [服务](../../apps/dejavu/test/semantic_service_test.dart) |
+| 检索与整理的计量、检索解剖 | [diagnostics.dart](../../apps/dejavu/lib/core/semantic/diagnostics.dart)、[explain.dart](../../apps/dejavu/lib/core/semantic/explain.dart) | 服务测试 |
+| 应用内与命令行共用的基准 | [benchmark.dart](../../apps/dejavu/lib/core/semantic/benchmark.dart) | [基准逻辑](../../apps/dejavu/test/semantic_benchmark_test.dart)、[引擎基准](../../apps/dejavu/benchmark/semantic_engine_benchmark_test.dart) |
+| 开发者工作台「Embedding 诊断」 | [debug_semantic_tab.dart](../../apps/dejavu/lib/features/debug/debug_semantic_tab.dart)、[解剖](../../apps/dejavu/lib/features/debug/debug_semantic_explain.dart)、[记录](../../apps/dejavu/lib/features/debug/debug_semantic_log.dart)、[基准](../../apps/dejavu/lib/features/debug/debug_semantic_benchmark.dart) | [页签](../../apps/dejavu/test/debug_semantic_test.dart) |
 | 「精确 / 相似」与零命中预览 | [similar_search.dart](../../apps/dejavu/lib/features/search/similar_search.dart)、[unified_search_sheet.dart](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart) |
 | 设置页 | [semantic_settings.dart](../../apps/dejavu/lib/features/settings/semantic_settings.dart)、[启用弹层](../../apps/dejavu/lib/features/settings/semantic_enable_sheet.dart)、[端侧智能面板](../../apps/dejavu/lib/features/settings/device_intelligence_panel.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart)、[设置](../../apps/dejavu/test/on_device_settings_test.dart) |
 
@@ -79,11 +82,29 @@
 
 本期不与 AI 搜索、日报或相关推荐结合。
 
+## 诊断
+
+「我的 → 开发者调试 → Embedding 诊断」按开发时最常问的五个问题组织：
+
+| 问题 | 看哪里 |
+|---|---|
+| 索引是否完整、有多大 | 各类内容的收录数、向量数、跳过的短内容、单条最多向量数、文件体积与可复用空间、常驻内存的向量 |
+| 某条为什么搜不到，或为什么靠前 | 检索解剖 |
+| 一次搜索慢在哪 | 最近检索：载入模型、读入向量、推理、扫描、等待 worker、读主库并取卡 |
+| 为什么又在整理 | 最近整理：各类待更新数（新增、有变化）、清除数、结束原因，以及清点、读正文、推理、写入和让出各占多久 |
+| 这台设备有多快 | 本机基准 |
+
+- **检索解剖**列出查询的 token（含首尾标记）和未登录词、全库最高分、第 10 名与中位分，再按名次往下看，直到凑满相似列表的 20 条，逐条说明命中第几个向量、哪一段，以及是展示、与前面重复、同帖已满，还是已删除或版块隐藏。页面最多列 60 名。填入楼层 ID 可查它排第几；名次在列表之外时明说没有排进，没有参与排序时说明是太短不收录、尚未收录，还是主库里没有。它只复现按意思的排序，不含相似模式置顶的字面命中。
+- **不留原文**：检索与整理各留最近 30 次，只在内存里，只记数量、耗时和错误信息。查询只记字数。复制的 JSON 与导出的诊断包都不含查询和正文。解剖结果只显示在当前页。
+- 「释放模型」让 worker 退出，下一次检索就是冷启动；正在整理时先做完手上一批，稍后再接着整理。「立即整理」跳过 3 分钟间隔，也能从失败中恢复，暂停或整理中不可点。功能未启用时打开页签不会创建索引。
+- 「新增」是索引里还没有的内容，通常来自看帖和预取。「有变化」是索引里有但指纹对不上的，例如编辑、改标题或解析方式升级。没有这些操作却反复出现「有变化」，说明有内容在被无谓地重算。
+- 「等待 worker」是主 isolate 等到结果的时间减去 worker 实际做事的时间，通常是排在一次整理推理之后。
+
 ## 评测
 
 两套数据都只比较排序，不调用任何远端模型。
 
-- **公开集**：[public.json](../../evals/suites/semantic/public.json)，36 道纯合成题，查询与对应段落没有共同关键词，可以入库。
+- **公开集**：[public.json](../../apps/dejavu/assets/semantic/public.json)，36 道纯合成题，查询与对应段落没有共同关键词，可以入库。它随应用打包，手机上也能跑。
 - **私有集**：13 小时真实论坛快照（9,223 条楼层）和 40 个手写查询。1,096 条相关性由 Claude 标注，272 条直接有用，222 条同题但帮助有限。原文、标注和结果仅保存在仓库外。
 
 ```bash
@@ -95,6 +116,58 @@ flutter test benchmark/semantic_search_benchmark_test.dart
 ```
 
 省略后两个变量时只跑公开集。另设 `DEJAVU_SEMANTIC_LONG=long.json` 时加跑长文查询。输出只有汇总数字，不含原文。
+
+### 速度基准
+
+同一套代码有两个入口，都只用合成内容：
+
+- **应用内**：Embedding 诊断 → 本机基准。未安装模型时只测向量库。语义搜索启用时，再用 36 道公开题的查询计时本机资料库，不留检索记录。结果可复制为 JSON，带系统、构建模式和处理器数。停止时等当前阶段做完。
+- **命令行**：另加 20 万条向量，以及 5 万楼合成主库的枚举、读正文与取卡。
+
+```bash
+# 在 apps/dejavu 下运行，不设模型时跳过推理和公开题。
+LD_LIBRARY_PATH=build/linux/x64/debug/bundle/lib DEJAVU_SEMANTIC_MODEL=模型目录 \
+flutter test benchmark/semantic_engine_benchmark_test.dart
+```
+
+2026-12-24，桌面 Linux x64，命令行（JIT）。全程约 40 秒：
+
+| 推理，p50 | 16 token | 64 | 128 | 256 |
+|---|---|---|---|---|
+| 1 线程 | 1.6 ms | 5.6 ms | 11.7 ms | 24.5 ms |
+| 2 线程（现用） | 1.2 ms | 3.5 ms | 6.9 ms | 14.5 ms |
+| 4 线程 | 1.0 ms | 2.5 ms | 4.7 ms | 8.8 ms |
+
+| 向量库 | 1 万条 | 5 万条 | 20 万条 |
+|---|---|---|---|
+| 检索 p50 | 9.5 ms | 47 ms | 185 ms |
+| 首次读入内存 | 52 ms | 222 ms | 839 ms |
+| 文件体积 | 6 MiB | 30 MiB | 120 MiB |
+
+5 万楼主库：枚举全部指纹 163 ms，最慢一页 17 ms；读 8 条正文 0.5 ms；取 20 张卡片 2.2 ms。
+
+- 最先跑的一档线程还要加载原生库、读冷文件，它的载入耗时不能与后面几档比较。
+- 随机向量只反映速度，不反映排序质量。JIT 的扫描比 AOT 慢，两种构建的数字不要混比。
+
+#### 安卓真机
+
+2026-12-24，用户的 8 核手机（Android 16 系统，机型未记录），发布版 1.3.1，没有同时整理：
+
+| 推理，p50 | 16 token | 64 | 128 | 256 |
+|---|---|---|---|---|
+| 1 线程 | 1.0 ms | 3.9 ms | 8.3 ms | 20.4 ms |
+| 2 线程（现用） | 0.7 ms | 2.6 ms | 5.7 ms | 12.0 ms |
+| 4 线程 | 1.0 ms | 3.3 ms | 6.6 ms | 15.5 ms |
+
+| 项目 | 结果 |
+|---|---|
+| 公开题 | 首位命中 .83，前三命中 .97，MRR .907，与桌面相同 |
+| 1 万条检索 p50 / 首次读入 | 8.3 ms / 80 ms |
+| 5 万条检索 p50 / 首次读入 | 55 ms / 454 ms |
+| 本机资料库完整检索 | p50 9.2 ms，p95 12.9 ms；推理 1.6 ms，扫描 4.1 ms，取卡 3.6 ms |
+
+- **线程数保持 2。** 4 线程在每个长度上都更慢，2 线程比 1 线程快 1.5 到 1.7 倍。
+- 按这组数字推算，私有快照的 8,251 段约需 21 秒推理，加上每批之后的等待约 45 秒。这是短时间满速的推算，没有计入发热降频。
 
 ### 2026-12-24 结果
 
@@ -134,7 +207,21 @@ flutter test benchmark/semantic_search_benchmark_test.dart
 - int8 与浮点的前十名重合 98%，nDCG 没有下降。int4 和截短维度排序变差。只用 1 bit 时 nDCG 降到 .68，再用 int8 复核则与 int8 相同。
 - 桌面 AOT 下整次检索 5 万条约 36 ms，20 万条约 141 ms。远小于这个规模时不需要 1 bit 粗筛。点积循环展开只省约两成，没有采用。
 
-候选模型的初步对照用 2,079 段子集，只计已标注的帖子：现用模型 nDCG .767，bge-base-zh-v1.5 为 .820（103 MB，单条计算约慢 6 倍），EmbeddingGemma-300M q4 为 .856（197 MB，约慢 16 倍）。候选池主要由现用模型选出，对其他模型略不利。是否更换取决于真机数据。
+#### 候选模型
+
+同一批子集上的对照，每组都与现用模型逐题配对，方括号是差值的 95% 自助法区间。私有集只计已标注的帖子。合成题是另一组更难的题，把目标混进约 2,000 段真实内容，与公开集不同。
+
+| 模型 | 权重 | 私有集 nDCG（40 题） | 合成题 MRR（36 题） | 长文 MRR（39 题） | 单段耗时 |
+|---|---|---|---|---|---|
+| 现用 bge-small int8 | 24 MB | .767 | .421 | .787 | 1 |
+| Dmeta-zh-small int8 | 74 MB | .823 [+.015, +.099] | .502 [−.025, +.191] | .823 [−.040, +.119] | 约 3 到 4 倍 |
+| Dmeta-zh-small int4 | 53 MB | .825 [+.018, +.099] | .588 [+.056, +.282] | .858 [−.002, +.155] | 约 6 到 9 倍 |
+
+- [Dmeta-embedding-zh-small](https://huggingface.co/DMetaSoul/Dmeta-embedding-zh-small) 为 Apache-2.0，768 维，向量体积与扫描量是现在的 1.5 倍。两种量化由我们自己导出，上游没有现成文件，采用时要另找地方托管。
+- 倍数在桌面 Python 上测得，当时机器有其他负载，只取各轮最小值。安卓对 int4 的加速不同，须在真机上重测。
+- bge-base-zh-v1.5 int4 与 Dmeta int4 接近，但更慢；EmbeddingGemma-300M q4 为 .856，197 MB，约慢 16 倍。
+- 候选池主要由现用模型选出，对其他模型略不利。
+- 真机数据表明速度不是障碍。换模型的代价是下载增至两到三倍、全部内容重新整理一次，以及文件托管。目前没有更换。
 
 ### 标注的局限
 
@@ -145,7 +232,7 @@ flutter test benchmark/semantic_search_benchmark_test.dart
 
 ## 端到端走查
 
-[走查](../../apps/dejavu/integration_test/semantic_search_walkthrough_test.dart)用合成内容和真实模型，依次覆盖未启用、下载、整理、零命中预览、相似列表、三个主题、设置与移除。
+[走查](../../apps/dejavu/integration_test/semantic_search_walkthrough_test.dart)用合成内容和真实模型，依次覆盖未启用、下载、整理、零命中预览、相似列表、三个主题、Embedding 诊断（解剖一次检索并跑完本机基准）、设置与移除。
 
 ```bash
 flutter test -d linux integration_test/semantic_search_walkthrough_test.dart
@@ -155,7 +242,7 @@ flutter test -d linux integration_test/semantic_search_walkthrough_test.dart
 
 安卓把设备改为模拟器或真机编号，回环服务先用 `adb reverse` 映射。2026-12-24 在 Linux x64 与 API 36 模拟器（x86_64，Debug 构建）上全程通过。走查同时打印充电状态，模拟器断电和接电后分别得到 false 和 true。
 
-[完整应用走查](../../apps/dejavu/integration_test/semantic_app_walkthrough_test.dart)启动整个应用，用正式的服务装配和磁盘数据库，灌入私有快照的 9,223 条楼层。它覆盖启用、整理进度、暂停与继续、整理时滑动列表和搜索、安卓进出后台、从结果打开正文、重启后沿用索引，Linux 另走一遍纯键盘。只输出数量和耗时，不输出原文。
+[完整应用走查](../../apps/dejavu/integration_test/semantic_app_walkthrough_test.dart)启动整个应用，用正式的服务装配和磁盘数据库，灌入私有快照的 9,223 条楼层。它覆盖启用、整理进度、暂停与继续、整理时滑动列表和搜索、安卓进出后台、从结果打开正文、重启后沿用索引，Linux 另走一遍纯键盘。最后从设置进入 Embedding 诊断，解剖一次检索、释放模型后冷启动、跑完本机基准并导出诊断包。只输出数量和耗时，不输出原文。
 
 ```bash
 # 端口上需要 snapshot.json.gz；加 SEMANTIC_APP_LOCAL_MODEL=true 时还要 vocab.txt 和 model.onnx。
@@ -173,7 +260,9 @@ flutter test -d linux --dart-define=SEMANTIC_APP_PORT=端口 \
 | 四次搜索 | 15–22 ms | 17–85 ms，首次最慢 |
 | 重启后待整理 | 0 | 0 |
 
+同日加入 Embedding 诊断后两端又各走一遍，整理途中释放模型也能接着做完。同一台模拟器上，本机基准的 256 token 推理 p50 两次分别为 1 线程 129 / 137 ms、2 线程 69 / 72 ms、4 线程 50 / 66 ms，5 万条向量检索 95 / 100 ms。这些仍是 Debug 构建在桌面处理器上的数字，不代表手机。
+
 ## 尚未验证
 
 - 日报正文进入索引由行为测试守护，还没有用真实日报评测排序。
-- 没有安卓真机。手机上的整理速度、搜索延迟、内存、发热和耗电都未测量，桌面与模拟器的数字不能外推。
+- 安卓真机只跑过一分钟左右的基准。首次整理的实际耗时、内存、发热和耗电都还没有测量。

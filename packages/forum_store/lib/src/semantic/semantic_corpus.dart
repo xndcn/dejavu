@@ -176,26 +176,32 @@ class SemanticCorpus {
   Future<List<SemanticHit>> hydrate(
     List<SemanticMatch> matches, {
     Set<String>? boardIds,
+  }) async => [...(await hydrateEach(matches, boardIds: boardIds)).nonNulls];
+
+  /// Like [hydrate], with null in place of every skipped match.
+  Future<List<SemanticHit?>> hydrateEach(
+    List<SemanticMatch> matches, {
+    Set<String>? boardIds,
   }) async {
     final sources = await _load([
       for (final match in matches) match.key,
     ], boardIds);
-    final hits = <SemanticHit>[];
-    for (final match in matches) {
+    SemanticHit? card(SemanticMatch match) {
       final source = sources[match.key];
-      if (source == null) continue;
+      if (source == null) return null;
       final passage = semanticPassageOf(
         source.title,
         source.passages,
         match.passage,
       );
-      if (passage == null) continue;
+      if (passage == null) return null;
       final hit = source.card(passage);
-      if (localHitVisible(hit, boardIds)) {
-        hits.add((hit: hit, passage: passage));
-      }
+      return localHitVisible(hit, boardIds)
+          ? (hit: hit, passage: passage)
+          : null;
     }
-    return hits;
+
+    return [for (final match in matches) card(match)];
   }
 
   Future<Map<SemanticKey, _Source>> _load(

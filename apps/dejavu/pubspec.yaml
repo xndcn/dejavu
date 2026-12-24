@@ -73,6 +73,7 @@ flutter:
   assets:
     - assets/images/print_sample.png
     - assets/images/ocr_sample.png
+    - assets/semantic/public.json
   fonts:
     - family: DejavuSans
       fonts:

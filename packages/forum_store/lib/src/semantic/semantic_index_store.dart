@@ -17,6 +17,32 @@ typedef SemanticVectors = ({
   List<Float32List> vectors,
 });
 
+/// Documents to embed, in the order given, and how many of them replace an
+/// older version. The others are not in the index yet.
+typedef SemanticBacklog = ({List<SemanticStamp> stale, int changed});
+
+/// What the index holds, for diagnostics. Never contains text.
+typedef SemanticIndexReport = ({
+  String identity,
+
+  /// Documents with at least one vector.
+  Map<SemanticKind, int> documents,
+
+  /// Documents considered but too short or empty to embed.
+  Map<SemanticKind, int> skipped,
+  Map<SemanticKind, int> vectors,
+
+  /// Vectors of the document with the most of them.
+  int longest,
+  int bytes,
+
+  /// Part of [bytes] left behind by deleted rows. New rows reuse it.
+  int freeBytes,
+
+  /// Vectors held in memory, or 0 before the first search.
+  int loaded,
+});
+
 typedef _Slot = ({int document, int passage});
 
 /// The vector database, separate from the main Drift database so the user can
@@ -102,20 +128,23 @@ CREATE TABLE IF NOT EXISTS passage(
   void close() => _db.close();
 
   /// The entries of [stamps] whose document is missing or outdated.
-  List<SemanticStamp> outdated(Iterable<SemanticStamp> stamps) {
+  SemanticBacklog outdated(Iterable<SemanticStamp> stamps) {
     final find = _db.prepare(
       'SELECT stamp FROM document WHERE kind=? AND ref=?',
     );
+    final stale = <SemanticStamp>[];
+    var changed = 0;
     try {
-      return [
-        for (final entry in stamps)
-          if (find
-                  .select([entry.key.kind.name, entry.key.ref])
-                  .firstOrNull
-                  ?.columnAt(0) !=
-              entry.stamp)
-            entry,
-      ];
+      for (final entry in stamps) {
+        final known = find
+            .select([entry.key.kind.name, entry.key.ref])
+            .firstOrNull
+            ?.columnAt(0);
+        if (known == entry.stamp) continue;
+        stale.add(entry);
+        if (known != null) changed++;
+      }
+      return (stale: stale, changed: changed);
     } finally {
       find.close();
     }
@@ -192,11 +221,49 @@ CREATE TABLE IF NOT EXISTS passage(
   }
 
   /// Space taken by the index, including rows still in the write-ahead log.
-  int get bytes {
-    int pragma(String name) =>
-        _db.select('PRAGMA $name').first.columnAt(0) as int;
-    return pragma('page_count') * pragma('page_size');
+  int get bytes => _pragma('page_count') * _pragma('page_size');
+
+  int _pragma(String name) =>
+      _db.select('PRAGMA $name').first.columnAt(0) as int;
+
+  SemanticIndexReport inspect() {
+    final kinds = SemanticKind.values.asNameMap();
+    final documents = <SemanticKind, int>{};
+    final skipped = <SemanticKind, int>{};
+    final vectors = <SemanticKind, int>{};
+    var longest = 0;
+    for (final row in _db.select(
+      'SELECT kind,SUM(passages>0),SUM(passages=0),SUM(passages),'
+      'MAX(passages) FROM document GROUP BY kind',
+    )) {
+      final kind = kinds[row.columnAt(0)];
+      if (kind == null) continue;
+      documents[kind] = row.columnAt(1) as int;
+      skipped[kind] = row.columnAt(2) as int;
+      vectors[kind] = row.columnAt(3) as int;
+      longest = math.max(longest, row.columnAt(4) as int);
+    }
+    return (
+      identity:
+          _db
+                  .select("SELECT value FROM meta WHERE key='identity'")
+                  .firstOrNull
+                  ?.columnAt(0)
+              as String? ??
+          '',
+      documents: documents,
+      skipped: skipped,
+      vectors: vectors,
+      longest: longest,
+      bytes: bytes,
+      freeBytes: _pragma('freelist_count') * _pragma('page_size'),
+      loaded: _matrix?.length ?? 0,
+    );
   }
+
+  /// Reads every vector into memory. The first search does it when needed.
+  void load() => _matrix ??= _load();
+  bool get loaded => _matrix != null;
 
   /// Documents ordered by cosine similarity to the unit vector [query], each
   /// scored by its best passage. Scores only order results: relevant and
@@ -286,6 +353,8 @@ class _Matrix {
   final _keys = <SemanticKey>[];
   final _slots = <_Slot>[];
   final _inverse = <double>[];
+
+  int get length => _keys.length;
 
   void add(SemanticKey key, _Slot slot, Int8List vector) {
     final offset = _keys.length * _dimensions;

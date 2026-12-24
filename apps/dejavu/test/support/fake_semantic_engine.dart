@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dejavu/core/model_store.dart';
+import 'package:dejavu/core/semantic/diagnostics.dart';
 import 'package:dejavu/core/semantic/engine.dart';
 import 'package:dio/dio.dart' show CancelToken;
 import 'package:forum_store/forum_store.dart';
@@ -23,18 +24,28 @@ class FakeSemanticEngine implements SemanticEngine {
   Future<void> Function()? beforeAdd;
 
   @override
-  Future<List<SemanticStamp>> outdated(List<SemanticStamp> stamps) async => [
-    for (final entry in stamps)
-      if (documents[entry.key]?.stamp != entry.stamp) entry,
-  ];
+  Future<SemanticBacklog> outdated(List<SemanticStamp> stamps) async {
+    final stale = [
+      for (final entry in stamps)
+        if (documents[entry.key]?.stamp != entry.stamp) entry,
+    ];
+    return (
+      stale: stale,
+      changed: stale.where((e) => documents.containsKey(e.key)).length,
+    );
+  }
 
   @override
-  Future<void> add(List<SemanticDocument> added) async {
+  Future<void> add(
+    List<SemanticDocument> added, {
+    SemanticCostSink? onCost,
+  }) async {
     await beforeAdd?.call();
     if (failure case final error?) throw error;
     for (final document in added) {
       documents[document.key] = document;
     }
+    onCost?.call(SemanticCost(embedMs: 1, passages: added.length));
   }
 
   @override
@@ -65,6 +76,7 @@ class FakeSemanticEngine implements SemanticEngine {
     String query, {
     Set<SemanticKind>? kinds,
     required int limit,
+    SemanticCostSink? onCost,
   }) async {
     searches.add(query);
     await hold?.future;
@@ -79,6 +91,7 @@ class FakeSemanticEngine implements SemanticEngine {
             score: _score(query, document.passages.first),
           ),
     ]..sort((a, b) => b.score.compareTo(a.score));
+    onCost?.call(const SemanticCost(embedMs: 2, scanMs: 1, passages: 1));
     return found.take(limit).toList();
   }
 
@@ -99,6 +112,31 @@ class FakeSemanticEngine implements SemanticEngine {
     cleared++;
     documents.clear();
   }
+
+  @override
+  Future<SemanticIndexReport> inspect() async {
+    Map<SemanticKind, int> count(bool Function(SemanticDocument) test) => {
+      for (final kind in SemanticKind.values)
+        kind: documents.values
+            .where((d) => d.key.kind == kind && test(d))
+            .length,
+    };
+    return (
+      identity: 'fake|text0|int8x512',
+      documents: count((d) => d.passages.isNotEmpty),
+      skipped: count((d) => d.passages.isEmpty),
+      vectors: count((d) => d.passages.isNotEmpty),
+      longest: 1,
+      bytes: documents.length * 512,
+      freeBytes: 0,
+      loaded: 0,
+    );
+  }
+
+  @override
+  Future<List<SemanticTokens>> tokenize(List<String> texts) async => [
+    for (final text in texts) (pieces: text.split(''), unknown: 0, full: false),
+  ];
 
   @override
   Future<void> close() async => closed++;
