@@ -391,21 +391,19 @@ void main() {
         return true;
       });
       expect(leafSpans.whereType<WidgetSpan>(), isEmpty);
-      final pureSpan = leafSpans.whereType<TextSpan>().firstWhere(
+      final pureSpan = leafSpans.whereType<RuledTextSpan>().firstWhere(
         (s) => s.text == '纯划线片段',
       );
-      final noteSpan = leafSpans.whereType<TextSpan>().firstWhere(
+      final noteSpan = leafSpans.whereType<RuledTextSpan>().firstWhere(
         (s) => s.text == '核心结论双划线',
       );
-      expect(pureSpan.style?.decoration, TextDecoration.underline);
-      expect(pureSpan.style?.decorationStyle, TextDecorationStyle.solid);
-      expect(noteSpan.style?.decoration, TextDecoration.underline);
-      expect(noteSpan.style?.decorationStyle, TextDecorationStyle.double);
-      final aiSpan = leafSpans.whereType<TextSpan>().firstWhere(
+      expect(pureSpan.rule.style, TextDecorationStyle.solid);
+      expect(noteSpan.rule.style, TextDecorationStyle.double);
+      final aiSpan = leafSpans.whereType<RuledTextSpan>().firstWhere(
         (s) => s.text == '前置正文',
       );
-      expect(aiSpan.style?.decorationStyle, TextDecorationStyle.dashed);
-      expect(aiSpan.style?.decorationColor, noteSpan.style?.decorationColor);
+      expect(aiSpan.rule.style, TextDecorationStyle.dashed);
+      expect(aiSpan.rule.color, noteSpan.rule.color);
 
       // 2. N5 peek mode: single-line hairline preview strip appears beneath paragraph.
       await tester.pumpWidget(

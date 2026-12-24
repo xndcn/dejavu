@@ -15,6 +15,7 @@ export 'src/interaction_primitives.dart';
 export 'src/layout_profile.dart';
 export 'src/markdown_highlight_controller.dart';
 export 'src/primitives.dart';
+export 'src/text_rules.dart';
 export 'src/theme_bridge.dart';
 export 'src/tokens.dart';
 export 'src/typography.dart';
