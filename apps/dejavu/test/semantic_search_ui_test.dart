@@ -4,6 +4,7 @@ import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/core/avatar_cache.dart';
+import 'package:dejavu/features/search/similar_search.dart';
 import 'package:dejavu/features/search/unified_search_sheet.dart';
 import 'package:dejavu/features/settings/device_intelligence_panel.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -46,6 +47,7 @@ void main() {
     bool dialog = false,
     double textScale = 1,
     Size size = const Size(360, 800),
+    int more = 0,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -62,6 +64,8 @@ void main() {
         ('1', '凌晨两三点还瞪着天花板', '说点别的。晚上总是醒着，后来停了咖啡。最近好多了。'),
         ('2', '换了遮光窗帘', '夜里终于能踏实睡到天亮了。'),
         ('3', '出一台红米手机', '成色很新，配件都在。'),
+        for (var i = 0; i < more; i++)
+          ('${i + 10}', '第 $i 个话题', '第 $i 段和查询毫不相干的文字。'),
       ];
       for (final (id, title, text) in posts) {
         await db
@@ -146,7 +150,7 @@ void main() {
         opened: <ThreadSelection>[],
       );
       if (enabled) {
-        while (engine.documents.length < 3 || service.remaining > 0) {
+        while (engine.documents.length < 3 + more || service.remaining > 0) {
           await Future<void>.delayed(const Duration(milliseconds: 5));
         }
       }
@@ -203,6 +207,18 @@ void main() {
       );
     }
     await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  /// Timers run on the test clock, the database and the engine on the real one.
+  Future<void> until(WidgetTester tester, bool Function() ready) async {
+    for (var i = 0; i < 100; i++) {
+      if (ready()) return settle(tester);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    fail('timed out');
   }
 
   Future<void> search(WidgetTester tester, String query) async {
@@ -362,29 +378,149 @@ void main() {
   });
 
   testWidgets('a short list fills in while the index grows', (tester) async {
+    final h = await harness(tester, dialog: true, size: const Size(900, 800));
+    await search(tester, '晚上睡不着');
+    await tester.tap(find.text('相似'));
+    await settle(tester);
+    // Everything but the second post is taken out, then comes back in steps.
+    final hold = Completer<void>();
+    final all = Map.of(h.engine.documents);
+    h.engine.beforeAdd = () async {
+      h.engine.documents.addEntries(
+        all.entries.where((entry) => entry.key.ref == '2'),
+      );
+      await hold.future;
+    };
+    await tester.runAsync(h.service.rebuild);
+    await until(tester, () => h.engine.documents.isNotEmpty);
+    await tester.runAsync(
+      () => Future<void>.delayed(similarRefreshInterval * 1.1),
+    );
+    await h.service.setOnlyCharging(true);
+    await settle(tester);
+    expect(h.service.phase, SemanticPhase.indexing);
+    expect((hit('1').evaluate().length, hit('2').evaluate().length), (0, 1));
+    await tester.tap(find.text('精确'));
+    await settle(tester);
+    expect(find.text('内容还没整理完，目前这几条最接近'), findsOneWidget);
+    await tester.tap(find.text('相似'));
+    await settle(tester);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    hold.complete();
+    await until(tester, () => hit('1').evaluate().isNotEmpty);
+    expect(h.service.phase, SemanticPhase.ready);
+    expect(
+      tester.getTopLeft(hit('1')).dy,
+      lessThan(tester.getTopLeft(hit('2')).dy),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(h.opened.single.threadId, 't2', reason: '选中的仍是原来那张卡片');
+  });
+
+  testWidgets('a full list changes only when the reader asks', (tester) async {
+    final h = await harness(tester, more: similarResultLimit);
+    final best = h.engine.documents.remove(
+      h.engine.documents.keys.singleWhere((key) => key.ref == '1'),
+    )!;
+    await search(tester, '晚上睡不着');
+    await tester.tap(find.text('相似'));
+    await settle(tester);
+    expect(find.byKey(const Key('similar_refresh')), findsNothing);
+
+    // A new pass is held at its first write.
+    final hold = Completer<void>();
+    addTearDown(() {
+      if (!hold.isCompleted) hold.complete();
+    });
+    final all = Map.of(h.engine.documents);
+    h.engine.beforeAdd = () async {
+      h.engine.documents.addAll(all);
+      await hold.future;
+    };
+    await tester.runAsync(h.service.rebuild);
+    await until(tester, () => h.engine.documents.isNotEmpty);
+    expect(h.service.phase, SemanticPhase.indexing);
+    Future<void> report({required bool charging}) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(similarRefreshInterval * 1.1),
+      );
+      await h.service.setOnlyCharging(charging);
+      await settle(tester);
+    }
+
+    await report(charging: true);
+    h.engine.documents[best.key] = best;
+    await report(charging: false);
+    expect(hit('1'), findsNothing);
+    await tester.tap(find.byKey(const Key('similar_refresh')));
+    await settle(tester);
+    expect(hit('1'), findsOneWidget);
+    hold.complete();
+    await until(tester, () => h.service.phase == SemanticPhase.ready);
+  });
+
+  testWidgets('another category never shows the previous cards as its own', (
+    tester,
+  ) async {
     final h = await harness(tester);
     await search(tester, '晚上睡不着');
     await tester.tap(find.text('相似'));
     await settle(tester);
-    final before = h.engine.searches.length;
-    final hold = Completer<void>();
-    h.engine.beforeAdd = () => hold.future;
-    await tester.runAsync(() async {
-      await h.service.rebuild();
-      while (h.service.total == 0) {
-        await Future<void>.delayed(const Duration(milliseconds: 5));
-      }
-      // Longer than the interval between two refreshes.
-      await Future<void>.delayed(const Duration(milliseconds: 2100));
-    });
-    expect(h.service.phase, SemanticPhase.indexing);
-    final started = h.engine.searches.length;
-    await h.service.setOnlyCharging(true);
+    h.engine.hold = Completer();
+    await tester.tap(find.byKey(const Key('local_scope_note')));
     await settle(tester);
-    expect(started, greaterThanOrEqualTo(before));
-    expect(h.engine.searches.length, greaterThan(started));
-    await tester.runAsync(() async => hold.complete());
+    await tester.tap(hit('1'), warnIfMissed: false);
+    expect(h.opened, isEmpty);
+    h.engine.hold!.complete();
     await settle(tester);
+    expect(hit('1'), findsNothing);
+    expect(find.text('这一类还没有可比较的内容'), findsOneWidget);
+  });
+
+  testWidgets('a failed pass says so and can be retried', (tester) async {
+    final h = await harness(tester, textScale: 1.5, size: const Size(320, 760));
+    await search(tester, '晚上睡不着');
+    await tester.tap(find.text('相似'));
+    await settle(tester);
+    h.engine.failure = StateError('disk');
+    await tester.runAsync(h.service.rebuild);
+    await until(tester, () => h.service.phase == SemanticPhase.failed);
+    expect(find.textContaining('整理中断'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    h.engine.failure = null;
+    await tester.tap(find.byKey(const Key('similar_index_retry')));
+    await until(tester, () => h.service.phase == SemanticPhase.ready);
+    await until(tester, () => hit('1').evaluate().isNotEmpty);
+    expect(find.textContaining('整理中断'), findsNothing);
+    expect(hit('1'), findsOneWidget);
+  });
+
+  testWidgets('the switch works by keyboard and names its state', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    await harness(
+      tester,
+      dialog: true,
+      textScale: 1.5,
+      size: const Size(720, 800),
+    );
+    await search(tester, '晚上睡不着');
+    Finder segment(String label) => find.bySemanticsLabel(label);
+    expect(tester.getSemantics(segment('精确')), isSemantics(isSelected: true));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.alt);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.alt);
+    await settle(tester);
+    expect(find.text('按意思接近排列，未必都相关'), findsOneWidget);
+    expect(
+      tester.getSemantics(segment('相似')),
+      isSemantics(isSelected: true, isButton: true, hasTapAction: true),
+    );
+    semantics.dispose();
   });
 
   testWidgets('settings show contents, pause, and remove after confirmation', (

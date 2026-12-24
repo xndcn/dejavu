@@ -223,6 +223,8 @@ class _Worker {
           final value = await command.run(state);
           events.send(_Reply(id, value, null));
         } catch (error) {
+          // A page can turn out broken long after the file was opened.
+          if (SemanticIndexStore.isDamage(error)) state.resetIndex();
           events.send(_Reply(id, null, '$error'));
         }
       }().whenComplete(() => running.remove(task));
@@ -272,7 +274,7 @@ class _Stats extends _Command<SemanticStats> {
 class _Clear extends _Command<void> {
   const _Clear();
   @override
-  void run(_WorkerState state) => state.index.clear();
+  void run(_WorkerState state) => state.resetIndex();
 }
 
 class _Add extends _Command<void> {
@@ -311,6 +313,7 @@ class _Closest extends _Command<List<int>> {
   final List<List<String>> candidates;
   @override
   Future<List<int>> run(_WorkerState state) async {
+    final turn = ++state.closestTurn;
     final target = state.query(query);
     final picks = <int>[];
     for (final sentences in candidates) {
@@ -318,7 +321,8 @@ class _Closest extends _Command<List<int>> {
       var top = double.negativeInfinity;
       for (final (i, sentence) in sentences.indexed) {
         await Future<void>.delayed(Duration.zero);
-        if (state.stopping) return picks;
+        // A newer request makes this one pointless.
+        if (state.stopping || turn != state.closestTurn) return picks;
         final vector = state.embed(sentence);
         var score = 0.0;
         for (var k = 0; k < vector.length; k++) {
@@ -342,7 +346,9 @@ class _WorkerState {
   final _Setup setup;
   bool stopping = false;
 
-  late final index = _index = SemanticIndexStore.open(
+  int closestTurn = 0;
+
+  SemanticIndexStore get index => _index ??= SemanticIndexStore.open(
     setup.index,
     model: semanticModelId,
     dimensions: semanticDimensions,
@@ -350,6 +356,13 @@ class _WorkerState {
   SemanticIndexStore? _index;
   SemanticEncoder? _encoder;
   (String, Float32List)? _lastQuery;
+
+  /// Starts again with an empty file, which also works for a broken one.
+  void resetIndex() {
+    _index?.close();
+    _index = null;
+    SemanticIndexStore.deleteFiles(setup.index);
+  }
 
   Float32List embed(String text) => (_encoder ??= SemanticEncoder.open(
     setup.model,

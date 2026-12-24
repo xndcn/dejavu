@@ -182,20 +182,6 @@ void main() {
     expect(store.search(unit([1, 0, 0, 0])), hasLength(1));
   });
 
-  test('clear empties the index and keeps it usable', () {
-    store
-      ..put(post('a'), 's', [
-        unit([1, 0, 0, 0]),
-      ])
-      ..clear();
-    expect(store.search(unit([1, 0, 0, 0])), isEmpty);
-    expect(store.bytes, greaterThan(0));
-    store.put(post('a'), 's', [
-      unit([1, 0, 0, 0]),
-    ]);
-    expect(store.search(unit([1, 0, 0, 0])), hasLength(1));
-  });
-
   test('quantisation keeps the nearest neighbours of random vectors', () {
     final random = math.Random(7);
     Float32List vector() =>

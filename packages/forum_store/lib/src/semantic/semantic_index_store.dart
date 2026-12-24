@@ -66,14 +66,16 @@ class SemanticIndexStore {
     } on SqliteException catch (error) {
       // A locked file, a full disk or an I/O error says nothing about the
       // contents. Only a damaged index is rebuilt.
-      if (!_damaged.contains(error.resultCode)) rethrow;
+      if (!isDamage(error)) rethrow;
       deleteFiles(path);
       return SemanticIndexStore._(open(), dimensions);
     }
   }
 
-  /// SQLITE_CORRUPT and SQLITE_NOTADB.
-  static const _damaged = {11, 26};
+  /// Whether [error] means the file itself is broken: SQLITE_CORRUPT or
+  /// SQLITE_NOTADB.
+  static bool isDamage(Object error) =>
+      error is SqliteException && const {11, 26}.contains(error.resultCode);
 
   static const _schema = '''
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -193,16 +195,6 @@ CREATE TABLE IF NOT EXISTS passage(
     int pragma(String name) =>
         _db.select('PRAGMA $name').first.columnAt(0) as int;
     return pragma('page_count') * pragma('page_size');
-  }
-
-  void clear() {
-    _matrix = null;
-    _transaction(() {
-      _db
-        ..execute('DELETE FROM passage')
-        ..execute('DELETE FROM document');
-    });
-    _db.execute('VACUUM');
   }
 
   /// Documents ordered by cosine similarity to the unit vector [query], each

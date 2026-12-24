@@ -48,6 +48,7 @@ void main() {
   Future<SemanticService> start({
     Map<String, Object> saved = const {},
     bool installed = false,
+    Duration passInterval = Duration.zero,
   }) async {
     SharedPreferences.setMockInitialValues(saved);
     prefs = await SharedPreferences.getInstance();
@@ -61,6 +62,7 @@ void main() {
       startDelay: const Duration(milliseconds: 1),
       settleDelay: const Duration(milliseconds: 5),
       powerCheckInterval: const Duration(milliseconds: 10),
+      passInterval: passInterval,
     );
     await created.initialized;
     return created;
@@ -160,9 +162,13 @@ void main() {
     final reached = Completer<void>();
     engine.beforeAdd = () async {
       if (++batches == 2) reached.complete();
-      await Future<void>.delayed(const Duration(milliseconds: 3));
+      // The first batch outlasts the interval between progress reports.
+      await Future<void>.delayed(
+        Duration(milliseconds: batches == 1 ? 260 : 3),
+      );
     };
     await reached.future;
+    expect(s.counts[SemanticKind.post], 8, reason: '整理途中计数也要跟上');
     await s.setPaused(true);
     await until(() => engine.documents.length == 16);
     await Future<void>.delayed(const Duration(milliseconds: 40));
@@ -247,11 +253,11 @@ void main() {
     await post('2', '第二条足够长的正文内容');
     await until(() => s.phase == SemanticPhase.waiting);
     expect((s.total, s.remaining), (2, 1));
-    await (db.delete(
-      db.postCacheTable,
-    )..where((row) => row.postId.equals('2'))).go();
-    await settled();
-    expect(charging, isFalse);
+    final listed = engine.listings;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(engine.listings, listed, reason: '等电源时不再反复清点');
+    charging = true;
+    await until(() => engine.documents.length == 2);
   });
 
   test('turning on during removal installs again', () async {
@@ -331,10 +337,62 @@ void main() {
     engine.failure = StateError('broken');
     final s = await start(saved: {'semantic.enabled': true}, installed: true);
     await until(() => s.error != null);
+    expect(s.phase, SemanticPhase.failed);
+    engine.failure = null;
+    s.retry();
+    await settled();
+    expect(s.error, isNull);
+    engine.failure = StateError('broken');
+    await post('3', '第三条足够长的正文内容');
+    await until(() => s.phase == SemanticPhase.failed);
     engine.failure = null;
     await post('2', '第二条足够长的正文内容');
-    await until(() => engine.documents.length == 2);
+    await until(() => engine.documents.length == 3);
     await until(() => s.error == null);
+  });
+
+  test(
+    'reading does not repeat the pass, a search brings it forward',
+    () async {
+      await post('1', '第一条足够长的正文内容');
+      final s = await start(
+        saved: {'semantic.enabled': true},
+        installed: true,
+        passInterval: const Duration(minutes: 1),
+      );
+      expect(s.phase, SemanticPhase.indexing, reason: '清点之前不能说已就绪');
+      await settled();
+      final listed = engine.listings;
+      for (var i = 2; i < 6; i++) {
+        await post('$i', '第 $i 条足够长的正文内容');
+        await Future<void>.delayed(const Duration(milliseconds: 15));
+      }
+      expect(engine.listings, listed);
+      await s.search('正文');
+      await until(() => engine.documents.length == 5);
+    },
+  );
+
+  test('a hidden app stops indexing and a shown one goes on', () async {
+    for (var i = 0; i < 40; i++) {
+      await post('$i', '第 $i 条足够长的正文内容');
+    }
+    final s = await start(saved: {'semantic.enabled': true}, installed: true);
+    final reached = Completer<void>();
+    engine.beforeAdd = () async {
+      if (!reached.isCompleted) reached.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+    };
+    await reached.future;
+    s.foreground = false;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    final held = engine.documents.length;
+    expect(held, lessThan(40));
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(engine.documents, hasLength(held));
+    s.foreground = true;
+    await until(() => engine.documents.length == 40);
+    await settled();
   });
 
   test('a missing model file is reported instead of failing later', () async {

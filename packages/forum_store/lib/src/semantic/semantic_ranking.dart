@@ -10,7 +10,10 @@ const semanticHitsPerThread = 2;
 /// afterwards, so this is far larger than any visible list. A search inside a
 /// small board may still need more; see `SemanticService.search`.
 const semanticMatchWindow = 1200;
-const _slice = 120;
+
+/// Matches turned into cards at once, each decoding a post on the caller's
+/// isolate. One slice usually fills a page.
+const _slice = 40;
 
 /// The index content behind a result filter. Threads and reading footprints
 /// have no text of their own and fall back to everything.

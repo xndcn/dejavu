@@ -216,6 +216,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   LlmCancelToken? _remoteCancel;
   String? _resolvingPid;
   int? _selectedLocalIdx;
+  String? _selectedHitId;
   LocalSearchMode _localMode = LocalSearchMode.exact;
   late final SemanticService _semantic;
   late final SimilarSearchController _similar;
@@ -596,6 +597,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     // a short list also fills in, but a full one stays still to be read.
     final growing =
         phase == SemanticPhase.indexing &&
+        _semantic.total > 0 &&
         !_similar.loading &&
         _similar.cards.length < similarResultLimit &&
         _similarRefresh.elapsed > similarRefreshInterval;
@@ -607,8 +609,20 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _onSimilarChanged() {
-    if (mounted && _track == UnifiedSearchTrack.local) setState(() {});
+    if (!mounted) return;
+    if (_selectedLocalIdx != null) {
+      // Better matches may arrive above the selected card.
+      final at = _visibleLocalHits().indexWhere((h) => h.id == _selectedHitId);
+      _selectedLocalIdx = at < 0 ? null : at;
+    }
+    if (_track == UnifiedSearchTrack.local) setState(() {});
   }
+
+  bool _similarAnswers(String query) => _similar.answers(
+    query,
+    _localCategory,
+    _allowedBoardIdsForFilter(_boardFilter),
+  );
 
   /// Literal hits with text of their own; thread rows and footprints would
   /// only repeat the same titles.
@@ -1127,13 +1141,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       if (!_semantic.enabled) return const <UnifiedLocalHit>[];
       return [
         ..._literalHits.take(literalHitsInSimilar),
-        if (_similar.answers(q))
+        if (_similarAnswers(q))
           for (final card in _similar.cards) card.hit,
       ];
     }
     if (allHits.isEmpty) {
       return [
-        if (_semantic.enabled && _similar.answers(q))
+        if (_semantic.enabled && _similarAnswers(q))
           for (final card in _similar.cards.take(similarPreviewCount)) card.hit,
       ];
     }
@@ -1167,6 +1181,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       } else {
         _selectedLocalIdx = (cur + delta).clamp(0, items.length - 1);
       }
+      _selectedHitId = items[_selectedLocalIdx!].id;
     });
   }
 
@@ -1237,6 +1252,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         if (!_inputFocus.hasFocus && _selectedLocalIdx != null)
           const SingleActivator(LogicalKeyboardKey.enter):
               _activateSelectedLocalHit,
+        if (_track == UnifiedSearchTrack.local)
+          const SingleActivator(LogicalKeyboardKey.keyS, alt: true): () =>
+              _setLocalMode(
+                _localMode == LocalSearchMode.exact
+                    ? LocalSearchMode.similar
+                    : LocalSearchMode.exact,
+              ),
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscapeKey,
       },
       child: Focus(
@@ -2962,7 +2984,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     final shown = literal.take(literalHitsInSimilar).toList();
     final cards = _similar.cards;
     return <Widget>[
-      SimilarProgressLine(service: _semantic),
+      SimilarProgressLine(
+        service: _semantic,
+        onRefresh: cards.length < similarResultLimit
+            ? null
+            : () => _updateSimilar(refresh: true),
+      ),
       _sectionHeader(tokens, type, '按意思接近排列，未必都相关'),
       for (var i = 0; i < shown.length; i++)
         _buildLocalHitCard(
@@ -2984,9 +3011,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       for (var i = 0; i < cards.length; i++)
         // Cards of the previous query stay in place, dimmed, until replaced.
         Opacity(
-          opacity: _similar.answers(query) ? 1 : .45,
+          opacity: _similarAnswers(query) ? 1 : .45,
           child: IgnorePointer(
-            ignoring: !_similar.answers(query),
+            ignoring: !_similarAnswers(query),
             child: _buildLocalHitCard(
               tokens,
               type,
@@ -3004,7 +3031,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         const EditorialAiHairline(phase: EditorialAiProgressPhase.tooling)
       else if (_semantic.phase != SemanticPhase.indexing &&
           _similar.searched &&
-          _similar.answers(query) &&
+          _similarAnswers(query) &&
           cards.isEmpty &&
           shown.isEmpty)
         _buildSimilarNotice(tokens, type, '这一类还没有可比较的内容'),
@@ -3028,13 +3055,14 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       ];
     }
     final cards = _similar.cards.take(similarPreviewCount).toList();
-    if (cards.isEmpty || !_similar.answers(query)) return const <Widget>[];
+    if (cards.isEmpty || !_similarAnswers(query)) return const <Widget>[];
     return <Widget>[
       const SizedBox(height: 10),
       _sectionHeader(
         tokens,
         type,
-        '这几条意思相近',
+        // Early on the best of what is there may still be far off.
+        _semantic.remaining > 0 ? '内容还没整理完，目前这几条最接近' : '这几条意思相近',
         trailingLabel: '按相似查看 →',
         onTrailingTap: () => _setLocalMode(LocalSearchMode.similar),
       ),
@@ -4019,6 +4047,18 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               color: tokens.inkMuted,
             ),
           ),
+          if (_track == UnifiedSearchTrack.local) ...<Widget>[
+            const SizedBox(width: 10),
+            const KeyCapBadge('Alt+S'),
+            const SizedBox(width: 5),
+            Text(
+              '精确 / 相似',
+              style: type.metaMono.copyWith(
+                fontSize: 10.5,
+                color: tokens.inkMuted,
+              ),
+            ),
+          ],
           const SizedBox(width: 10),
           const KeyCapBadge('Enter'),
           const SizedBox(width: 5),

@@ -20,7 +20,9 @@ class SemanticCorpus {
   final DejavuDatabase db;
   final String siteId;
 
-  static const _pageSize = 2000;
+  /// Rows per query. The app has one database connection, so a page must be
+  /// short enough not to delay the thread the reader is opening.
+  static const _pageSize = 500;
 
   /// Main-database tables whose changes can make the index stale.
   static const tables = {
@@ -56,7 +58,7 @@ class SemanticCorpus {
           'p.parser_version AS b, m.title AS c, p.floor AS d FROM post_cache p '
           'LEFT JOIN thread_meta m '
           '  ON m.site_id=p.site_id AND m.thread_id=p.thread_id '
-          'WHERE p.site_id=? AND p.is_deleted=0 AND p.rowid<? '
+          'WHERE +p.site_id=? AND p.is_deleted=0 AND p.rowid<? '
           'ORDER BY p.rowid DESC LIMIT ?',
           kind,
         );
@@ -65,22 +67,18 @@ class SemanticCorpus {
           "SELECT i.rowid AS seq, i.post_id||'|'||i.image_key AS ref, "
           "a.revision AS a, a.model AS b, m.title AS c, '' AS d "
           'FROM $_imageTables '
-          'WHERE i.site_id=? AND COALESCE(p.is_deleted,0)=0 AND i.rowid<? '
+          'WHERE +i.site_id=? AND COALESCE(p.is_deleted,0)=0 AND i.rowid<? '
           'ORDER BY i.rowid DESC LIMIT ?',
           kind,
         );
       case SemanticKind.note:
         final rows = await _select(
-          'SELECT $noteHitColumns, n.content_json FROM local_post_note n WHERE n.site_id=?',
+          'SELECT n.post_id AS ref, n.thread_title AS a, n.note_text AS b, '
+          '$noteHighlights AS c, n.content_hash AS d '
+          'FROM local_post_note n WHERE n.site_id=?',
           [siteId],
         );
-        yield [
-          for (final row in rows)
-            _stamp(kind, row.read('post_id'), [
-              row.read('thread_title'),
-              _noteBody(row),
-            ]),
-        ];
+        yield [for (final row in rows) _columnStamp(kind, row, 'abcd')];
       case SemanticKind.favorite:
         final rows = await _select(
           'SELECT thread_id, title FROM forum_favorite_thread WHERE site_id=?',
@@ -113,6 +111,8 @@ class SemanticCorpus {
       'LEFT JOIN post_cache p '
       '  ON p.site_id=i.site_id AND p.post_id=i.post_id';
 
+  /// The unary plus in the callers keeps SQLite on the rowid. With the index
+  /// on the site it would sort the whole table again for every page.
   Stream<List<SemanticStamp>> _paged(String sql, SemanticKind kind) async* {
     var before = 0x7fffffffffffffff;
     while (true) {

@@ -13,6 +13,9 @@ class FakeSemanticEngine implements SemanticEngine {
 
   /// Searches wait for this, to look at the page meanwhile.
   Completer<void>? hold;
+
+  /// Kinds listed so far, five per pass.
+  int listings = 0;
   int closed = 0, cleared = 0;
   Object? failure;
 
@@ -36,6 +39,7 @@ class FakeSemanticEngine implements SemanticEngine {
 
   @override
   Future<int> retain(SemanticKind kind, Set<String> refs) async {
+    listings++;
     final before = documents.length;
     documents.removeWhere((k, _) => k.kind == kind && !refs.contains(k.ref));
     return before - documents.length;
