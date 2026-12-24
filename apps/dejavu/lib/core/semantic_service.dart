@@ -1,0 +1,485 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:forum_store/forum_store.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'deferred_work.dart';
+import 'model_store.dart';
+import 'power_state.dart';
+import 'providers.dart';
+import 'semantic/engine.dart';
+import 'semantic/model.dart';
+
+final semanticServiceProvider = Provider<SemanticService>((ref) {
+  final deps = ref.watch(appDependenciesProvider);
+  final root = deps.supportDirPath;
+  final service = SemanticService(
+    deps.prefs,
+    corpus: SemanticCorpus(deps.database, deps.adapter.siteId),
+    models: root == null ? null : ModelStore(Directory('$root/semantic-v1')),
+  );
+  // Android may freeze the process at any moment once it is hidden.
+  final lifecycle = Platform.isAndroid
+      ? AppLifecycleListener(
+          onHide: () => service.foreground = false,
+          onShow: () => service.foreground = true,
+        )
+      : null;
+  ref.onDispose(() {
+    lifecycle?.dispose();
+    service.dispose();
+  });
+  return service;
+});
+
+/// What a status line should say about semantic search.
+enum SemanticPhase { off, downloading, indexing, paused, waiting, ready }
+
+/// Downloads the embedding model, keeps the vector index in step with the
+/// local database and answers similarity searches.
+class SemanticService extends ChangeNotifier {
+  SemanticService(
+    this._prefs, {
+    required this.corpus,
+    ModelStore? models,
+    SemanticEngine? engine,
+    Future<bool> Function() charging = deviceCharging,
+    this.startDelay = const Duration(seconds: 6),
+    this.settleDelay = const Duration(seconds: 10),
+    this.powerCheckInterval = const Duration(minutes: 3),
+  }) : _models = models,
+       _charging = charging {
+    _enabled = _prefs.getBool(_enabledKey) ?? false;
+    _paused = _prefs.getBool(_pausedKey) ?? false;
+    _onlyCharging = _prefs.getBool(_chargingKey) ?? false;
+    _engine =
+        engine ??
+        (models == null
+            ? null
+            : IsolateSemanticEngine(
+                modelDirectory: models.directory(semanticModel).path,
+                indexPath: _indexPath!,
+              ));
+    initialized = _init();
+  }
+
+  static const _enabledKey = 'semantic.enabled';
+  static const _pausedKey = 'semantic.paused';
+  static const _chargingKey = 'semantic.onlyCharging';
+
+  /// Documents per round trip. Small enough that a pause takes effect at once.
+  static const _batch = 8;
+  static const _sentenceCards = 8;
+  static const _notifyInterval = Duration(milliseconds: 250);
+
+  /// Notes and titles are few and personal, so they become searchable first.
+  static const _order = [
+    SemanticKind.note,
+    SemanticKind.favorite,
+    SemanticKind.ai,
+    SemanticKind.post,
+    SemanticKind.image,
+  ];
+
+  final SharedPreferences _prefs;
+  final SemanticCorpus corpus;
+  final ModelStore? _models;
+  final Future<bool> Function() _charging;
+  final Duration startDelay, settleDelay, powerCheckInterval;
+  late final SemanticEngine? _engine;
+  late final Future<void> initialized;
+
+  StreamSubscription<Object?>? _changes;
+  Timer? _timer;
+  IdleTask? _idle;
+  CancelToken? _download;
+  Future<void>? _pass, _removal;
+  int _run = 0;
+  bool _disposed = false,
+      _ready = false,
+      _installed = false,
+      _again = false,
+      _foreground = true,
+      _waiting = false,
+          // Enabled or cleared, and no pass has counted the work yet.
+          _unsurveyed =
+          false,
+      _statsKnown = false;
+  late bool _enabled, _paused, _onlyCharging;
+  double _downloadProgress = 0;
+  int _total = 0, _remaining = 0, _bytes = 0;
+  Map<SemanticKind, int> _counts = const {};
+  String? _error;
+
+  String? get _indexPath =>
+      _models == null ? null : '${_models.root.path}/index.sqlite';
+
+  bool get ready => _ready;
+  bool get installed => _installed;
+  bool get enabled => _enabled && _installed;
+  bool get downloading => _download != null;
+  double get downloadProgress => _downloadProgress;
+  bool get paused => _paused;
+  bool get onlyCharging => _onlyCharging;
+  String? get error => _error;
+  int get modelBytes => semanticModel.bytes;
+  int get indexBytes => _bytes;
+  Map<SemanticKind, int> get counts => _counts;
+
+  /// False until the first pass after launch has opened the index.
+  bool get statsKnown => _statsKnown;
+
+  /// Documents examined and still to do in the current or last pass.
+  int get total => _total;
+  int get remaining => _remaining;
+  double get progress => _total == 0 ? 0 : (_total - _remaining) / _total;
+
+  SemanticPhase get phase => switch (this) {
+    _ when downloading => SemanticPhase.downloading,
+    _ when !enabled => SemanticPhase.off,
+    // While paused nothing is counted, so nothing can be called complete.
+    _ when _paused => SemanticPhase.paused,
+    _ when _remaining == 0 && !_unsurveyed => SemanticPhase.ready,
+    _ when _waiting => SemanticPhase.waiting,
+    _ => SemanticPhase.indexing,
+  };
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> _init() async {
+    try {
+      _installed = await _models?.present(semanticModel) ?? false;
+      if (_enabled && !_installed && _models != null) {
+        _error = '模型文件缺失，请重新下载';
+      }
+    } on FileSystemException {
+      _error = '读取模型失败，请重新下载';
+    }
+    if (_disposed) return;
+    _ready = true;
+    if (enabled) _start(startDelay);
+    _notify();
+  }
+
+  // Settings -----------------------------------------------------------------
+
+  /// Turns the feature on, downloading the model first when needed.
+  Future<void> enable() async {
+    await initialized;
+    await _removal;
+    final models = _models;
+    if (_disposed || downloading) return;
+    if (models == null) {
+      _error = '本机存储目录不可用';
+      return _notify();
+    }
+    _error = null;
+    if (!_installed) {
+      final token = _download = CancelToken();
+      _downloadProgress = 0;
+      _notify();
+      try {
+        await models.install(semanticModel, token, (value) {
+          if (value - _downloadProgress < .005 && value < 1) return;
+          _downloadProgress = value;
+          _notify();
+        });
+        _installed = !token.isCancelled;
+      } catch (_) {
+        if (!token.isCancelled) _error = '下载或校验失败，请检查网络和可用空间后重试';
+      } finally {
+        _download = null;
+      }
+      if (_disposed) return;
+      if (!_installed) return _notify();
+    }
+    _enabled = true;
+    _paused = false;
+    _unsurveyed = true;
+    _start(Duration.zero);
+    _notify();
+    await _save({_enabledKey: true, _pausedKey: false});
+  }
+
+  void cancelDownload() => _download?.cancel();
+
+  /// Stops all work but keeps the model and the index.
+  Future<void> disable() async {
+    await initialized;
+    cancelDownload();
+    _enabled = false;
+    _error = null;
+    _stop();
+    _notify();
+    await _save({_enabledKey: false});
+    await _pass;
+    if (!_enabled) await _engine?.close();
+  }
+
+  /// Turns the feature off and deletes everything it stored.
+  Future<void> remove() =>
+      _removal ??= _remove().whenComplete(() => _removal = null);
+
+  Future<void> _remove() async {
+    await initialized;
+    // Turning it on again from here is a new installation, after this ends.
+    _installed = false;
+    await disable();
+    try {
+      await _models?.remove(semanticModel);
+      if (_indexPath case final path?) SemanticIndexStore.deleteFiles(path);
+      _counts = const {};
+      _total = _remaining = _bytes = 0;
+    } on FileSystemException {
+      _error = '未能完全移除，请重试';
+      _installed = await _models?.present(semanticModel) ?? false;
+    }
+    _notify();
+  }
+
+  Future<void> setPaused(bool value) async {
+    if (_paused == value) return;
+    _paused = value;
+    value ? _stop(listen: true) : _start(Duration.zero);
+    _notify();
+    await _save({_pausedKey: value});
+  }
+
+  Future<void> setOnlyCharging(bool value) async {
+    if (_onlyCharging == value) return;
+    _onlyCharging = value;
+    if (enabled && !_paused) _start(Duration.zero);
+    _notify();
+    await _save({_chargingKey: value});
+  }
+
+  /// Discards every vector and embeds the whole library again.
+  Future<void> rebuild() async {
+    if (!enabled) return;
+    _stop(listen: true);
+    await _pass;
+    try {
+      await _engine!.clear();
+      _counts = const {};
+      _total = _remaining = 0;
+      _unsurveyed = true;
+      _error = null;
+    } catch (_) {
+      _error = '未能清空索引，请重试';
+    }
+    _start(Duration.zero);
+    _notify();
+  }
+
+  Future<void> _save(Map<String, bool> values) async {
+    for (final MapEntry(:key, :value) in values.entries) {
+      if (await _prefs.setBool(key, value)) continue;
+      _error = '未能保存设置';
+      _notify();
+    }
+  }
+
+  set foreground(bool value) {
+    if (_foreground == value) return;
+    _foreground = value;
+    if (!enabled || _paused) return;
+    value ? _start(startDelay) : _stop(listen: true);
+  }
+
+  // Indexing -----------------------------------------------------------------
+
+  /// Listens for changes and schedules a pass after [delay].
+  void _start(Duration delay) {
+    if (_disposed || !enabled) return;
+    _changes ??= corpus.db
+        .tableUpdates()
+        .where((all) => all.any((e) => SemanticCorpus.tables.contains(e.table)))
+        .listen((_) => _schedule(settleDelay));
+    _schedule(delay);
+  }
+
+  void _stop({bool listen = false}) {
+    _run++;
+    _again = false;
+    _waiting = false;
+    _timer?.cancel();
+    _timer = null;
+    _idle?.cancel();
+    if (listen) return;
+    unawaited(_changes?.cancel());
+    _changes = null;
+  }
+
+  bool get _allowed => !_disposed && enabled && !_paused && _foreground;
+
+  /// The first change in a burst sets the time. Later ones do not push it
+  /// back, so continuous reading cannot postpone indexing for ever.
+  void _schedule(Duration delay) {
+    if (!_allowed) return;
+    if (_pass != null) {
+      _again = true;
+      return;
+    }
+    if (_timer != null && delay > Duration.zero) return;
+    _timer?.cancel();
+    _timer = Timer(delay, () {
+      _timer = null;
+      _idle = runWhenIdle(() {
+        if (!_allowed || _pass != null) return;
+        final pass = _pass = _index(++_run);
+        unawaited(
+          pass.whenComplete(() {
+            _pass = null;
+            final again = _again;
+            _again = false;
+            if (again) _schedule(settleDelay);
+            _notify();
+          }),
+        );
+      }, debugLabel: 'semantic index');
+    });
+  }
+
+  /// One complete reconciliation. Listing 50,000 posts takes about 0.2 s in
+  /// the database isolate, so there is no separate incremental path that
+  /// could miss an edit, a rename or an eviction.
+  Future<void> _index(int run) async {
+    bool current() => run == _run && _allowed;
+    final engine = _engine!;
+    try {
+      final stale = <SemanticStamp>[];
+      var total = 0;
+      for (final kind in _order) {
+        final refs = <String>{};
+        await for (final page in corpus.stamps(kind)) {
+          if (!current()) return;
+          refs.addAll([for (final entry in page) entry.key.ref]);
+          stale.addAll(await engine.outdated(page));
+        }
+        if (!current()) return;
+        await engine.retain(kind, refs);
+        total += refs.length;
+      }
+      _total = total;
+      _remaining = stale.length;
+      _unsurveyed = false;
+      if (stale.isEmpty) _waiting = false;
+      await _refreshStats();
+      _notify();
+
+      final clock = Stopwatch()..start();
+      for (var at = 0; at < stale.length; at += _batch) {
+        if (!current() || !await _powered(current)) return;
+        final end = (at + _batch).clamp(0, stale.length);
+        final batch = Stopwatch()..start();
+        await engine.add(await corpus.documents(stale.sublist(at, end)));
+        if (!current()) return;
+        _remaining = stale.length - end;
+        if (clock.elapsed > _notifyInterval) {
+          clock.reset();
+          _notify();
+        }
+        // Leave half of the time to the rest of the phone.
+        if (Platform.isAndroid) await Future<void>.delayed(batch.elapsed);
+      }
+      if (stale.isNotEmpty) await _refreshStats();
+      _error = null;
+    } catch (_) {
+      if (current()) _error = '整理中断，下次有新内容或重新打开时再试';
+    }
+  }
+
+  Future<void> _refreshStats() async {
+    final stats = await _engine!.stats();
+    _counts = stats.counts;
+    _bytes = stats.bytes;
+    _statsKnown = true;
+  }
+
+  Future<bool> _powered(bool Function() current) async {
+    final charged = !_onlyCharging || await _charging();
+    if (!current()) return false;
+    if (_waiting == charged) {
+      _waiting = !charged;
+      _notify();
+    }
+    if (!charged) {
+      _again = false;
+      _timer?.cancel();
+      _timer = Timer(powerCheckInterval, () {
+        _timer = null;
+        _schedule(Duration.zero);
+      });
+    }
+    return charged;
+  }
+
+  // Search -------------------------------------------------------------------
+
+  /// Items closest in meaning to [query]. [literal] hits are left out.
+  Future<List<SemanticHit>> search(
+    String query, {
+    LocalSearchCategory category = LocalSearchCategory.all,
+    Set<String>? boardIds,
+    Iterable<UnifiedLocalHit> literal = const [],
+    int limit = 20,
+  }) async {
+    if (!enabled || query.trim().isEmpty) return const [];
+    // Boards are unknown to the index. When few of the best matches belong to
+    // the chosen ones, look further down before giving up.
+    for (var window = semanticMatchWindow; ; window *= 8) {
+      final matches = await _engine!.search(
+        query.trim(),
+        kinds: semanticKindsFor(category),
+        limit: window,
+      );
+      final cards = await semanticCards(
+        corpus,
+        matches,
+        limit: limit,
+        boardIds: boardIds,
+        literal: literal,
+      );
+      if (cards.length >= limit || matches.length < window) return cards;
+    }
+  }
+
+  /// The sentence closest to [query] for the leading [cards], by hit id.
+  /// Slower than the search itself, so callers show the cards first.
+  Future<Map<String, String>> closestSentences(
+    String query,
+    List<SemanticHit> cards,
+  ) async {
+    final candidates = {
+      for (final card in cards.take(_sentenceCards))
+        if (semanticSentences(card.passage) case final sentences
+            when sentences.length > 1)
+          card.hit.id: sentences,
+    };
+    if (!enabled || candidates.isEmpty) return const {};
+    final picks = await _engine!.closest(
+      query.trim(),
+      candidates.values.toList(),
+    );
+    return {
+      for (final (i, MapEntry(:key, :value)) in candidates.entries.indexed)
+        if (i < picks.length) key: value[picks[i]],
+    };
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    cancelDownload();
+    _stop();
+    unawaited(_engine?.close());
+    _models?.close();
+    super.dispose();
+  }
+}

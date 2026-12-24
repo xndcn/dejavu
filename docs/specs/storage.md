@@ -12,6 +12,8 @@
 
 **开发者确认的例外**　公共模型价格目录由 [ModelPriceCatalogFile](../../apps/dejavu/lib/core/model_price_catalog_file.dart) 存在应用支持目录 `models.dev.json`，供离线切换模型查价。上限 24 MiB，只存公共报价、提供方主机映射、同步时间和可选镜像时间，禁止写入用户端点配置、凭证或论坛内容。手动更新时在同一文件系统暂存、刷盘后重命名替换，仅保留一份当前目录。失败或取消时清理暂存文件并保留旧版本。缺失、损坏或超限时仍可使用已保存的单价，用户可再次手动更新。无旧缓存导入。[目录回归](../../apps/dejavu/test/model_price_catalog_file_test.dart)
 
+**开发者确认的例外**　语义搜索的向量存在应用支持目录 `semantic-v1/index.sqlite`，与主库分开，便于单独删除和重建。它只存向量、内容标识和指纹，不存原文。清理和重建规则见[向量库](semantic-search.md#向量库)。
+
 ## 实现锚点
 
 | 行为 | 源码 | 验证 |

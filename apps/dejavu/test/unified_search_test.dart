@@ -906,20 +906,28 @@ void main() {
       // Verify local scope order & 2-char short labels: 正文 / 主题 / 笔记 / 收藏 / 足迹 / AI.
       await tester.tap(find.byKey(const Key('unified_track_local')));
       await tester.pump();
+      // The mode switch stays in view; the chips scroll beneath it.
+      expect(find.byKey(const Key('local_search_mode')), findsOneWidget);
       final postX = tester
-          .getTopLeft(find.byKey(const Key('local_scope_post')))
+          .getTopLeft(
+            find.byKey(const Key('local_scope_post'), skipOffstage: false),
+          )
           .dx;
       final threadX = tester
-          .getTopLeft(find.byKey(const Key('local_scope_thread')))
+          .getTopLeft(
+            find.byKey(const Key('local_scope_thread'), skipOffstage: false),
+          )
           .dx;
       final noteX = tester
-          .getTopLeft(find.byKey(const Key('local_scope_note')))
+          .getTopLeft(
+            find.byKey(const Key('local_scope_note'), skipOffstage: false),
+          )
           .dx;
       expect(postX, lessThan(threadX));
       expect(threadX, lessThan(noteX));
-      expect(find.text('正文'), findsWidgets);
-      expect(find.text('主题'), findsWidgets);
-      expect(find.text('笔记'), findsWidgets);
+      expect(find.text('正文', skipOffstage: false), findsWidgets);
+      expect(find.text('主题', skipOffstage: false), findsWidgets);
+      expect(find.text('笔记', skipOffstage: false), findsWidgets);
 
       // Enter in local search box runs local search & unfocuses without jumping to a hit.
       await tester.testTextInput.receiveAction(TextInputAction.search);

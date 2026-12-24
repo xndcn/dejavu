@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:drift/drift.dart';
 import 'package:forum_core/forum_core.dart';
 
 import 'database.dart';
+import 'local_search_rows.dart';
 
 /// Unified local search source categories (6 asset types + `all`).
 enum LocalSearchCategory { all, post, thread, note, favorite, footprint, ai }
@@ -240,27 +239,8 @@ class UnifiedLocalSearchStore {
       ],
     );
 
-    final effectiveAllowed =
-        (allowedBoardIds != null && allowedBoardIds.isNotEmpty)
-        ? allowedBoardIds
-        : null;
-
-    bool hitAllowed(UnifiedLocalHit hit) {
-      if (effectiveAllowed == null) return true;
-      if (hit.boardId.isEmpty) {
-        // Non-board-scoped AI artifacts (e.g. adHocQa or legacy daily) remain
-        // visible unless explicitly tied to a hidden board.
-        if (hit.artifactId != null && hit.artifactId!.startsWith('daily:')) {
-          final marker = hit.artifactId!.indexOf(':b:');
-          if (marker >= 0) {
-            final bid = hit.artifactId!.substring(marker + 3).trim();
-            if (bid.isNotEmpty) return effectiveAllowed.contains(bid);
-          }
-        }
-        return true;
-      }
-      return effectiveAllowed.contains(hit.boardId);
-    }
+    bool hitAllowed(UnifiedLocalHit hit) =>
+        localHitVisible(hit, allowedBoardIds);
 
     final posts = [
       ...results[0].where(hitAllowed),
@@ -535,8 +515,7 @@ class UnifiedLocalSearchStore {
 
     final rows = await db
         .customSelect(
-          'SELECT p.post_id, p.thread_id, p.floor, p.author_name, p.posted_at_ms, '
-          'p.plain_text, m.title AS thread_title, m.board_id AS board_id '
+          'SELECT $postHitColumns '
           '$fromSql '
           'WHERE ${where.join(' AND ')} '
           'ORDER BY p.posted_at_ms DESC '
@@ -545,28 +524,7 @@ class UnifiedLocalSearchStore {
         )
         .get();
 
-    return rows
-        .map((row) {
-          final tid = row.read<String>('thread_id');
-          final pid = row.read<String>('post_id');
-          final floor = row.readNullable<int>('floor');
-          final plain = row.read<String>('plain_text');
-          final title = row.readNullable<String>('thread_title');
-          return UnifiedLocalHit(
-            id: 'post_$pid',
-            category: LocalSearchCategory.post,
-            title: (title != null && title.isNotEmpty) ? title : '帖子 #$tid',
-            snippet: buildContextSnippet(plain, terms),
-            authorName: row.read<String>('author_name'),
-            boardId: row.readNullable<String>('board_id') ?? '',
-            timestampMs: row.read<int>('posted_at_ms'),
-            threadId: tid,
-            postId: pid,
-            floor: floor,
-            metaLabel: floor != null ? '#$floor · 本地缓存正文' : '本地缓存正文',
-          );
-        })
-        .toList(growable: false);
+    return [for (final row in rows) postHit(row, _clip(terms))];
   }
 
   Future<List<UnifiedLocalHit>> _searchThreads(
@@ -657,12 +615,7 @@ class UnifiedLocalSearchStore {
 
     final rows = await db
         .customSelect(
-          'SELECT n.post_id, n.thread_id, n.floor, n.page, n.board_id, '
-          'n.board_name, n.thread_title, n.author_name, n.plain_text, '
-          'n.note_text, n.updated_at_ms, n.explicit_bookmark, '
-          '(SELECT GROUP_CONCAT(h.exact_text || CASE WHEN h.note_text != \'\' THEN \' — \' || h.note_text ELSE \'\' END, \' · \') '
-          ' FROM local_post_highlight h '
-          ' WHERE h.site_id = n.site_id AND h.post_id = n.post_id) AS hl_summary '
+          'SELECT $noteHitColumns '
           'FROM local_post_note n '
           'WHERE ${where.join(' AND ')} '
           'ORDER BY n.updated_at_ms DESC '
@@ -671,36 +624,7 @@ class UnifiedLocalSearchStore {
         )
         .get();
 
-    return rows
-        .map((row) {
-          final pid = row.read<String>('post_id');
-          final tid = row.read<String>('thread_id');
-          final floor = row.readNullable<int>('floor');
-          final plain = row.read<String>('plain_text');
-          final noteText = row.read<String>('note_text').trim();
-          final hlSummary =
-              row.readNullable<String>('hl_summary')?.trim() ?? '';
-          final snippetSource = hlSummary.isNotEmpty ? hlSummary : plain;
-          return UnifiedLocalHit(
-            id: 'note_$pid',
-            category: LocalSearchCategory.note,
-            title: row.read<String>('thread_title'),
-            snippet: buildContextSnippet(snippetSource, terms),
-            noteExcerpt: noteText.isNotEmpty
-                ? buildContextSnippet(noteText, terms, maxChars: 110)
-                : null,
-            authorName: row.read<String>('author_name'),
-            boardId: row.read<String>('board_id'),
-            boardName: row.read<String>('board_name'),
-            timestampMs: row.read<int>('updated_at_ms'),
-            threadId: tid,
-            postId: pid,
-            floor: floor,
-            page: row.readNullable<int>('page'),
-            metaLabel: hlSummary.isNotEmpty ? '朱批划线 · 本机永久快照' : '楼层笔记 · 本机永久快照',
-          );
-        })
-        .toList(growable: false);
+    return [for (final row in rows) noteHit(row, _clip(terms))];
   }
 
   Future<List<UnifiedLocalHit>> _searchFavorites(
@@ -729,9 +653,7 @@ class UnifiedLocalSearchStore {
 
     final rows = await db
         .customSelect(
-          'SELECT f.thread_id, f.title, f.board_id, f.board_name, '
-          'f.reply_count, f.last_post_at_ms, f.synced_at_ms, '
-          'COALESCE(m.author_name, f.last_poster, \'\') AS author_name '
+          'SELECT $favoriteHitColumns '
           'FROM forum_favorite_thread f '
           'LEFT JOIN thread_meta m '
           '  ON m.site_id = f.site_id AND m.thread_id = f.thread_id '
@@ -742,27 +664,7 @@ class UnifiedLocalSearchStore {
         )
         .get();
 
-    return rows
-        .map((row) {
-          final tid = row.read<String>('thread_id');
-          final replies = row.read<int>('reply_count');
-          final ts =
-              row.readNullable<int>('last_post_at_ms') ??
-              row.read<int>('synced_at_ms');
-          return UnifiedLocalHit(
-            id: 'fav_$tid',
-            category: LocalSearchCategory.favorite,
-            title: row.read<String>('title'),
-            snippet: '$replies 条回复 · 4D4Y 同步主题收藏',
-            authorName: row.read<String>('author_name'),
-            boardId: row.read<String>('board_id'),
-            boardName: row.read<String>('board_name'),
-            timestampMs: ts,
-            threadId: tid,
-            metaLabel: '主题收藏',
-          );
-        })
-        .toList(growable: false);
+    return [for (final row in rows) favoriteHit(row)];
   }
 
   Future<List<UnifiedLocalHit>> _searchFootprint(
@@ -922,32 +824,7 @@ class UnifiedLocalSearchStore {
           variables: [...vars, Variable.withInt(limit)],
         )
         .get();
-    return rows.map((row) {
-      final floor = row.readNullable<int>('floor'),
-          idx = row.read<int>('image_index');
-      final key = row.read<String>('image_key');
-      return UnifiedLocalHit(
-        id: local ? 'ocr_${row.read<String>("post_id")}_$key' : 'img_$key',
-        category: local ? LocalSearchCategory.post : LocalSearchCategory.ai,
-        isAiChannel: !local,
-        title:
-            row.readNullable<String>('title') ??
-            (local ? '图片文字' : row.read<String>('short_label')),
-        snippet: buildContextSnippet(row.read<String>('body'), terms),
-        authorName: row.readNullable<String>('author_name') ?? '',
-        boardId: row.readNullable<String>('board_id') ?? '',
-        timestampMs: row.read<int>('updated_at_ms'),
-        threadId: row.read<String>('thread_id'),
-        postId: row.read<String>('post_id'),
-        floor: floor,
-        imageUrl: row.read<String>('image_url'),
-        imageKey: key,
-        imageIndex: idx,
-        sortKey: row.readNullable<int>('sort_key'),
-        metaLabel:
-            '${local ? "图片文字" : "✦ 图证"} · ${floor == null ? '' : '#$floor 楼'}图 $idx',
-      );
-    }).toList();
+    return [for (final row in rows) imageHit(row, _clip(terms), local: local)];
   }
 
   Future<List<UnifiedLocalHit>> _searchAi(
@@ -976,8 +853,7 @@ class UnifiedLocalSearchStore {
 
     final summaryRows = await db
         .customSelect(
-          'SELECT s.thread_id, s.summary_md, s.created_at_ms, s.mode, '
-          'm.title AS thread_title, m.board_id AS board_id, m.author_name AS author_name '
+          'SELECT $summaryHitColumns '
           'FROM ai_summary s '
           'LEFT JOIN thread_meta m '
           '  ON m.site_id = s.site_id AND m.thread_id = s.thread_id '
@@ -988,30 +864,11 @@ class UnifiedLocalSearchStore {
         )
         .get();
 
-    for (final row in summaryRows) {
-      final tid = row.read<String>('thread_id');
-      final mode = row.readNullable<String>('mode') ?? 'standard';
-      final title = row.readNullable<String>('thread_title');
-      final md = row.read<String>('summary_md');
-      hits.add(
-        UnifiedLocalHit(
-          id: 'ai_sum_${tid}_$mode',
-          category: LocalSearchCategory.ai,
-          title: (title != null && title.isNotEmpty) ? title : '帖子 #$tid 摘要',
-          snippet: buildContextSnippet(md, terms),
-          authorName: row.readNullable<String>('author_name') ?? 'AI 摘要',
-          boardId: row.readNullable<String>('board_id') ?? '',
-          timestampMs: row.read<int>('created_at_ms'),
-          threadId: tid,
-          metaLabel: '单帖 AI 摘要 · 零 Token',
-          isAiChannel: true,
-        ),
-      );
-    }
+    hits.addAll([for (final row in summaryRows) summaryHit(row, _clip(terms))]);
 
     // 2. AI Living Artifacts (daily chronicles & AI search sessions; excludes legacy dossier rows)
     if (boardId == null && hits.length < limit) {
-      final artWhere = <String>['site_id = ?', "kind IN ('daily', 'adHocQa')"];
+      final artWhere = <String>['site_id = ?', artifactHitKinds];
       final artVars = <Variable<Object>>[Variable.withString(siteId)];
       for (final term in terms) {
         artWhere.add(
@@ -1026,7 +883,7 @@ class UnifiedLocalSearchStore {
 
       final artRows = await db
           .customSelect(
-            'SELECT id, kind, title, brief, payload_json, updated_at_ms '
+            'SELECT $artifactHitColumns '
             'FROM ai_living_artifact '
             'WHERE ${artWhere.join(' AND ')} '
             'ORDER BY updated_at_ms DESC '
@@ -1035,56 +892,16 @@ class UnifiedLocalSearchStore {
           )
           .get();
 
-      for (final row in artRows) {
-        final artId = row.read<String>('id');
-        final kind = row.read<String>('kind');
-        final brief = row.read<String>('brief');
-        var bodyText = brief;
-        try {
-          final decoded = jsonDecode(row.read<String>('payload_json'));
-          if (decoded is Map) {
-            final summary = decoded['summaryMd']?.toString() ?? '';
-            if (summary.isNotEmpty) {
-              bodyText = '$brief $summary';
-            } else if (decoded['timelineEntries'] is List &&
-                (decoded['timelineEntries'] as List).isNotEmpty) {
-              final first = (decoded['timelineEntries'] as List).first;
-              if (first is Map && first['markdown'] is String) {
-                bodyText = '$brief ${first['markdown']}';
-              }
-            }
-          }
-        } catch (_) {}
-        hits.add(
-          UnifiedLocalHit(
-            id: 'ai_art_$artId',
-            category: LocalSearchCategory.ai,
-            title: row.read<String>('title'),
-            snippet: buildContextSnippet(bodyText, terms),
-            authorName: switch (kind) {
-              'daily' => 'AI 日报',
-              'readerMemory' => '阅读记忆',
-              _ => 'AI 搜索',
-            },
-            boardId: '',
-            boardName: 'AI 情报',
-            timestampMs: row.read<int>('updated_at_ms'),
-            artifactId: artId,
-            artifactKind: kind,
-            metaLabel: switch (kind) {
-              'daily' => '活版日报',
-              'readerMemory' => '阅读记忆档案',
-              _ => 'AI 搜索历史',
-            },
-            isAiChannel: true,
-          ),
-        );
-      }
+      hits.addAll([for (final row in artRows) artifactHit(row, _clip(terms))]);
     }
 
     hits.sort((a, b) => b.timestampMs.compareTo(a.timestampMs));
     return hits.take(limit).toList(growable: false);
   }
+
+  static LocalHitClip _clip(List<String> terms) =>
+      (text, {maxChars = 140}) =>
+          buildContextSnippet(text, terms, maxChars: maxChars);
 
   static List<String> _splitTerms(String query) {
     return query

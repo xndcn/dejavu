@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/ocr_service.dart';
+import '../../core/semantic_service.dart';
 import '../../core/providers.dart';
 import '../../core/app_update/app_update.dart';
 import 'update_widgets.dart';
@@ -26,6 +27,7 @@ import '../profile/profile_widgets.dart';
 import '../search/contextual_find_bar.dart';
 import 'device_intelligence_panel.dart';
 import 'ocr_plan.dart';
+import 'semantic_status.dart';
 import 'on_device_guide_sheet.dart';
 import 'reminder_marker.dart';
 import 'settings_subpages.dart';
@@ -179,6 +181,10 @@ const List<_SettingsSearchTarget> _kSearchTargets = <_SettingsSearchTarget>[
       '图片',
       '识字',
       '选字',
+      '语义搜索',
+      '相似',
+      '向量',
+      'embedding',
       '文字提取',
       'tiny',
       'small',
@@ -650,10 +656,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Widget _buildOnDeviceMobile() {
     final page = ref.watch(devicePageProvider);
-    final detail = page == DevicePage.ocr;
+    final detail = page != DevicePage.hub;
     return EditorialSettingsSubpageScaffold(
-      kicker: detail ? 'ON DEVICE · 图片识字' : 'ON DEVICE',
-      title: detail ? '图片识字' : '端侧智能',
+      kicker: detail ? 'ON DEVICE · ${page.title}' : 'ON DEVICE',
+      title: page.title,
       onBack: () {
         if (detail) {
           ref.read(devicePageProvider.notifier).set(DevicePage.hub);
@@ -1872,6 +1878,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
     final items = <Widget>[];
     final ocr = ref.read(ocrServiceProvider);
+    final semantic = ref.read(semanticServiceProvider);
     void addEntry({
       required Key key,
       required MeWorkspaceSection section,
@@ -1908,10 +1915,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (section == MeWorkspaceSection.onDevice) {
         items.add(
           ListenableBuilder(
-            listenable: ocr,
+            listenable: Listenable.merge([ocr, semantic]),
             builder: (context, _) => buildRow(
-              ocrMenuSubtitle(ocr),
-              progress: ocr.downloading == null ? null : ocr.progress,
+              [
+                ocrMenuSubtitle(ocr),
+                if (semantic.phase != SemanticPhase.off)
+                  '语义搜索${semanticStatusSummary(semantic).label}',
+              ].join(' · '),
+              progress: ocr.downloading != null
+                  ? ocr.progress
+                  : semantic.downloading
+                  ? semantic.downloadProgress
+                  : null,
             ),
           ),
         );
@@ -1999,7 +2014,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       iconColor: tokens.accentAi,
       iconBg: tokens.accentAiSoft,
       title: '端侧智能',
-      subtitle: '离线文字识别 · OCR 模型与测试',
+      subtitle: '图片识字 · 语义搜索 · 全程本机推理',
     );
     addEntry(
       key: const Key('me_menu_ai'),

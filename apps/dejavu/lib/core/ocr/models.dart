@@ -1,8 +1,8 @@
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
+
+import '../model_store.dart';
 
 enum OcrModel {
   tiny('Tiny', [
@@ -69,126 +69,32 @@ class ModelAsset {
   String mirror(OcrModel model) =>
       'https://modelscope.cn/models/PaddlePaddle/PP-OCRv6_${model.name}_${role}_onnx/resolve/master/inference.$ext';
   File file(Directory dir) => File('${dir.path}/$role.$ext');
-  Future<bool> valid(File file) async {
-    if (!await file.exists() || await file.length() != bytes) return false;
-    return Isolate.run(
-      () async =>
-          (await sha256.bind(file.openRead()).first).toString() == digest,
-    );
-  }
 }
 
-/// Use an independent client. Model hosts must never receive forum cookies,
-/// forum referers or credentials configured for a language model.
+/// Recognition models, stored and downloaded by the shared [ModelStore].
 class OcrModelStore {
-  OcrModelStore(this.root, {Dio? client})
-    : _client =
-          client ??
-          Dio(
-            BaseOptions(
-              connectTimeout: const Duration(seconds: 20),
-              receiveTimeout: const Duration(seconds: 60),
-            ),
-          );
-  final Directory root;
-  final Dio _client;
-  void close() => _client.close(force: true);
-  Directory directory(OcrModel model) =>
-      Directory('${root.path}/${model.name}');
-  Future<bool> verified(OcrModel model) async {
-    final dir = directory(model);
-    for (final a in model.assets) {
-      if (!await a.valid(a.file(dir))) return false;
-    }
-    return true;
-  }
+  OcrModelStore(Directory root, {Dio? client})
+    : _store = ModelStore(root, client: client);
+  final ModelStore _store;
 
-  Future<void> _fetch(
-    String url,
-    File file,
-    int expected,
-    CancelToken token,
-    void Function(int) report,
-  ) async {
-    final response = await _client.get<ResponseBody>(
-      url,
-      options: Options(
-        responseType: ResponseType.stream,
-        receiveDataWhenStatusError: false,
+  static ModelBundle _bundle(OcrModel model) => ModelBundle(model.name, [
+    for (final asset in model.assets)
+      ModelFile(
+        name: '${asset.role}.${asset.ext}',
+        url: asset.url(model),
+        mirror: asset.mirror(model),
+        bytes: asset.bytes,
+        digest: asset.digest,
       ),
-      cancelToken: token,
-    );
-    var received = 0;
-    final sink = file.openWrite();
-    try {
-      await sink.addStream(
-        response.data!.stream.map((chunk) {
-          received += chunk.length;
-          if (received > expected) throw const FormatException('模型体积异常');
-          report(received);
-          return chunk;
-        }),
-      );
-    } finally {
-      await sink.close();
-    }
-    if (received < expected) throw const HttpException('模型下载中断');
-  }
+  ]);
 
+  void close() => _store.close();
+  Directory directory(OcrModel model) => _store.directory(_bundle(model));
+  Future<bool> verified(OcrModel model) => _store.verified(_bundle(model));
   Future<void> install(
     OcrModel model,
     CancelToken token,
     void Function(double) onProgress,
-  ) async {
-    final dir = directory(model);
-    final stage = Directory('${dir.path}.download');
-    await stage.create(recursive: true);
-    try {
-      var done = 0;
-      for (final a in model.assets) {
-        if (token.isCancelled) return;
-        final f = a.file(stage);
-        if (!await a.valid(f)) {
-          void report(int n) => onProgress((done + n) / model.bytes);
-          try {
-            try {
-              await _fetch(a.url(model), f, a.bytes, token, report);
-            } on Exception catch (e) {
-              // A streamed response can still fail after the headers arrived.
-              // Only retry transport errors, never disk or integrity errors.
-              final interrupted =
-                  e is DioException ||
-                  e is SocketException ||
-                  e is HttpException ||
-                  e is TlsException;
-              if (token.isCancelled || !interrupted) rethrow;
-              await _fetch(a.mirror(model), f, a.bytes, token, report);
-            }
-            if (!await a.valid(f)) throw const FormatException('模型文件未通过校验');
-          } on Exception {
-            // Do not strand an inaccessible partial file after cancellation.
-            if (await f.exists()) await f.delete();
-            if (token.isCancelled) return;
-            rethrow;
-          }
-        }
-        done += a.bytes;
-        onProgress(done / model.bytes);
-      }
-      if (token.isCancelled) return;
-      if (await dir.exists()) await dir.delete(recursive: true);
-      await stage.rename(dir.path);
-    } finally {
-      if (token.isCancelled && await stage.exists()) {
-        await stage.delete(recursive: true);
-      }
-    }
-  }
-
-  Future<void> remove(OcrModel model) async {
-    final dir = directory(model);
-    for (final d in [dir, Directory('${dir.path}.download')]) {
-      if (await d.exists()) await d.delete(recursive: true);
-    }
-  }
+  ) => _store.install(_bundle(model), token, onProgress);
+  Future<void> remove(OcrModel model) => _store.remove(_bundle(model));
 }

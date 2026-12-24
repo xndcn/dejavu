@@ -19,7 +19,7 @@
 | `forum_core` | [`packages/forum_core/lib/forum_core.dart`](../../packages/forum_core/lib/forum_core.dart) | 纯 Dart，零外部依赖 |
 | `discuz7_adapter` | [`packages/discuz7_adapter/lib/discuz7_adapter.dart`](../../packages/discuz7_adapter/lib/discuz7_adapter.dart) | 依赖 `forum_core`，以纯 Dart `http2` 实现双端共用的[只读多路复用](forum.md#http-连接计时) |
 | `ai_core` | [`packages/ai_core/lib/ai_core.dart`](../../packages/ai_core/lib/ai_core.dart) | 依赖 `forum_core`（不依赖 Drift 或 Flutter） |
-| `forum_store` | [`packages/forum_store/lib/forum_store.dart`](../../packages/forum_store/lib/forum_store.dart) | 依赖 `forum_core`、`ai_core`、`drift` |
+| `forum_store` | [`packages/forum_store/lib/forum_store.dart`](../../packages/forum_store/lib/forum_store.dart) | 依赖 `forum_core`、`ai_core`、`drift`、`sqlite3` |
 | `dejavu_ui` | [`packages/dejavu_ui/lib/dejavu_ui.dart`](../../packages/dejavu_ui/lib/dejavu_ui.dart) | 依赖 `flutter`、`forui`、`flutter_animate` |
 | `linux_secret_store` | [`packages/linux_secret_store/lib/flutter_secure_storage_linux.dart`](../../packages/linux_secret_store/lib/flutter_secure_storage_linux.dart) | 纯 Dart Linux Secret Service (`secret-tool`) 联邦实现，免 `libsecret-1-dev` 编译依赖 |
 | `apps/dejavu` | [`apps/dejavu/pubspec.yaml`](../../apps/dejavu/pubspec.yaml) | 组合根，装配所有包，支持 Android + Linux |
@@ -95,11 +95,13 @@ age -d -i "$SYMBOLS_IDENTITY" "$SYMBOLS_ARCHIVE" |
 ORT 1.23.2 只判断 CPU 有无 SME 就调用 SME2 内核。骁龙 8 Elite Gen 5（SM8850）等只有 SME1 的芯片因此触发 `SIGILL`（上游 [#26377](https://github.com/microsoft/onnxruntime/issues/26377)、[#27282](https://github.com/microsoft/onnxruntime/issues/27282)）。原生信号不经过 Dart 的异常处理。防护分三层：
 
 1. **运行时版本**：Android 严格锁定 1.28.0。该版本含 SME1 与 SME2 分派修复，以及 1.24–1.27 在 SME 芯片上运行 PP-OCR 检测模型变慢的修复（[#28571](https://github.com/microsoft/onnxruntime/pull/28571)）。1.29 起的 AAR 会合入遥测 `ContentProvider` 与微软上报端点，与本项目的本机隐私承诺冲突。升级前须检查 AAR 的清单与端点。
-2. **不走 SME 路径**：`OcrSessionOptions` 对 det、rec、TopK 会话统一写入 `mlas.disable_kleidiai=1`，使用通用 NEON 内核，不依赖上游对芯片的识别。新增 ORT 会话须沿用此类。
+2. **不走 SME 路径**：`OcrSessionOptions` 对 det、rec、TopK 与语义搜索的文本编码会话统一写入 `mlas.disable_kleidiai=1`，使用通用 NEON 内核，不依赖上游对芯片的识别。新增 ORT 会话须沿用此类。
 3. **崩溃标记**：[OcrCrashGuard](../../apps/dejavu/lib/core/ocr/crash_guard.dart) 在每个模型的首次推理（含开启后的自动预热）进入原生代码前，把 `ocr.probe.<model>` 写为 `run|应用版本|系统版本`，返回后改为 `ok|…`，此后不再写入。下次启动仍见到当前环境的 `run|…`，就关闭识字并在设置页说明，用户可重新开启重试。应用或系统更新后重新验证。首次推理期间被用户结束进程也会误判为崩溃，代价仅是重新开启一次。Dart 异常会清除标记，不算崩溃。首次推理成功后才出现的原生崩溃不在此保护范围内。
 
 见[崩溃标记回归](../../apps/dejavu/test/ocr_crash_guard_test.dart)与 [TopK 及会话选项回归](../../apps/dejavu/test/ocr_topk_test.dart)。正文 OCR 走查会执行真实预热，并核对 Android 运行时版本。
 
 [模型清单](../../apps/dejavu/lib/core/ocr/models.dart) 固定 PaddlePaddle 发布的 [PP-OCRv6](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html) Tiny 或 Small 两个 ONNX 文件和识别字典配置的字节数、SHA-256 与上游修订。模型不入库、不随 APK 分发，使用独立的 HTTPS 客户端访问 Hugging Face，连接失败、收流中断或长度不足时可回退同一发布方的魔搭仓库。两边使用同一校验值。取消、超量或完整文件哈希不符时不换源。清除未完成的文件，重试复用已校验的完整文件。全部校验成功才发布模型目录。见[传输异常与取消回归](../../apps/dejavu/test/ocr_models_test.dart)。内置测试图为[合成活动通知](../../apps/dejavu/assets/images/ocr_sample.png)。[原生冒烟测试](../../apps/dejavu/integration_test/ocr_smoke_test.dart) 需要显式联网开关，可在 apps/dejavu 运行 `flutter test -d linux --dart-define=DEJAVU_LIVE_OCR=true integration_test/ocr_smoke_test.dart`，也可指定 Android 设备 ID。默认门禁只使用离线用例。
+
+[语义搜索](semantic-search.md)复用同一 ORT 运行时，由 [OrtTextEncoder](../../apps/dejavu/lib/core/ocr/ort.dart) 接收整数张量。两类模型的下载、校验和换源共用 [ModelStore](../../apps/dejavu/lib/core/model_store.dart)。`forum_store` 因独立向量库直接依赖 `sqlite3`，仍为纯 Dart。
 
 [正文 OCR 双端走查](../../apps/dejavu/integration_test/reader_ocr_walkthrough_test.dart)使用内置样图及其缩略图、合成论坛、真实 ONNX 推理与 SQLite。用本机只读 HTTP 服务在回环地址提供 tiny 和 small 两个目录，每个目录包含清单对应的 det.onnx、rec.onnx、rec.yml，客户端仍校验完整性。在 apps/dejavu 运行 `flutter test -d linux --dart-define=OCR_WALK_PORT=18237 integration_test/reader_ocr_walkthrough_test.dart`，端口改为实际服务端口。Android 先用 `adb -s 设备ID reverse tcp:18237 tcp:18237` 映射服务，再替换设备参数串行运行。可选 `--dart-define=OCR_WALK_OUT=路径` 写入设备可写目录。覆盖只装 Small 后补装 Tiny、正文进度、帖内查找和全局搜索、画廊原图升级、重复打开与原图 Tiny 缓存复用。

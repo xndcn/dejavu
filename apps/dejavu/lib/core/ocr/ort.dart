@@ -73,7 +73,8 @@ typedef _NewBytesSessionFn =
       Pointer<Pointer<c.OrtSession>> session,
     );
 
-/// Options for every OCR session, and the only way to open one.
+/// Options for every session, OCR and text embedding alike, and the only way
+/// to open one.
 ///
 /// KleidiAI is off because its Arm kernels use SME instructions chosen by
 /// runtime CPU detection. ORT 1.23.2 picked SME2 kernels on SME1-only chips
@@ -171,6 +172,103 @@ class OcrSessionOptions {
 
   void release() => OrtEnv.instance.ortApiPtr.ref.ReleaseSessionOptions
       .asFunction<void Function(Pointer<c.OrtSessionOptions>)>()(_ptr);
+}
+
+/// A BERT encoder that returns the hidden state of its first token.
+class OrtTextEncoder {
+  OrtTextEncoder(File file, OcrSessionOptions options)
+    : _session = options.openFile(file) {
+    final api = OrtEnv.instance.ortApiPtr.ref;
+    _sessionPtr = Pointer<c.OrtSession>.fromAddress(_session.address);
+    _createTensor = api.CreateTensorAsOrtValue.asFunction<_CreateTensorFn>();
+    _tensorData = api.GetTensorMutableData.asFunction<_TensorDataFn>();
+    _releaseValue = api.ReleaseValue.asFunction<_ReleaseValueFn>();
+    _run = api.Run.asFunction<_RunFn>();
+    _names = calloc<Pointer<Char>>(_tensorNames.length);
+    for (final (i, name) in _tensorNames.indexed) {
+      _names[i] = name.toNativeUtf8(allocator: malloc).cast<Char>();
+    }
+  }
+
+  static const _tensorNames = [
+    'input_ids',
+    'attention_mask',
+    'token_type_ids',
+    'last_hidden_state',
+  ];
+  static const _inputs = 3;
+
+  final OrtSession _session;
+  late final Pointer<c.OrtSession> _sessionPtr;
+  late final _CreateTensorFn _createTensor;
+  late final _TensorDataFn _tensorData;
+  late final _ReleaseValueFn _releaseValue;
+  late final _RunFn _run;
+  late final Pointer<Pointer<Char>> _names;
+  bool _closed = false;
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    await _session.release();
+    for (var i = 0; i < _tensorNames.length; i++) {
+      malloc.free(_names[i]);
+    }
+    calloc.free(_names);
+  }
+
+  /// Encodes one sequence. Dynamic quantisation picks its scale per batch, so
+  /// batching would make a vector depend on its neighbours.
+  Float32List encode(List<int> ids, int dimensions) => using((arena) {
+    final dims = arena<Int64>(2)..asTypedList(2).setAll(0, [1, ids.length]);
+    final inputs = arena<_Value>(_inputs), output = arena<_Value>();
+    final data = arena<Pointer<Void>>();
+    for (var i = 0; i < _inputs; i++) {
+      inputs[i] = nullptr;
+    }
+    output.value = nullptr;
+    try {
+      for (var i = 0; i < _inputs; i++) {
+        OrtStatus.checkOrtStatus(
+          _createTensor(
+            OrtAllocator.instance.ptr,
+            dims,
+            2,
+            ONNXTensorElementDataType.int64.value,
+            inputs + i,
+          ),
+        );
+        OrtStatus.checkOrtStatus(_tensorData(inputs[i], data));
+        final view = data.value.cast<Int64>().asTypedList(ids.length);
+        if (i == 0) {
+          view.setAll(0, ids);
+        } else {
+          view.fillRange(0, ids.length, i == 1 ? 1 : 0);
+        }
+      }
+      OrtStatus.checkOrtStatus(
+        _run(
+          _sessionPtr,
+          nullptr,
+          _names,
+          inputs,
+          _inputs,
+          _names + _inputs,
+          1,
+          output,
+        ),
+      );
+      OrtStatus.checkOrtStatus(_tensorData(output.value, data));
+      return Float32List.fromList(
+        data.value.cast<Float>().asTypedList(dimensions),
+      );
+    } finally {
+      if (output.value != nullptr) _releaseValue(output.value);
+      for (var i = 0; i < _inputs; i++) {
+        if (inputs[i] != nullptr) _releaseValue(inputs[i]);
+      }
+    }
+  });
 }
 
 /// One float input and one float output. All native views are consumed within

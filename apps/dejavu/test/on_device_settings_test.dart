@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu/core/ocr/models.dart' show OcrModelStore;
 import 'package:dejavu/core/ocr_service.dart';
+import 'package:dejavu/core/semantic_service.dart';
 import 'package:dejavu/features/settings/device_intelligence_panel.dart';
 import 'package:dejavu/features/settings/on_device_settings.dart';
 import 'package:dejavu/features/settings/settings_subpages.dart';
@@ -16,6 +17,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'support/fake_semantic_engine.dart';
 
 /// Only replace the network transfer and native inference. Use the production
 /// controller, preference writes, cancellation and document type.
@@ -103,15 +106,26 @@ Future<_Harness> _harness({
     models: store,
     runner: store.run,
   );
+  final semantic = SemanticService(
+    shared,
+    corpus: SemanticCorpus(db, '4d4y'),
+    engine: FakeSemanticEngine(),
+    models: FakeModelStore(),
+  );
   final container = ProviderContainer(
-    overrides: [ocrServiceProvider.overrideWithValue(service)],
+    overrides: [
+      ocrServiceProvider.overrideWithValue(service),
+      semanticServiceProvider.overrideWithValue(semantic),
+    ],
   );
   addTearDown(() {
     container.dispose();
     service.dispose();
+    semantic.dispose();
     db.close();
   });
   await service.initialized;
+  await semantic.initialized;
   return (container: container, service: service, store: store, prefs: shared);
 }
 
@@ -543,7 +557,7 @@ void main() {
       final h = await _harness();
       await _pumpHub(tester, h, narrow: true);
       expect(find.byKey(const Key('device_hub')), findsOneWidget);
-      expect(find.text('未启用'), findsOneWidget);
+      expect(find.text('未启用'), findsNWidgets(2), reason: '图片识字与语义搜索');
       expect(find.text('已支持能力'), findsOneWidget);
       expect(
         tester.getSize(find.byKey(const Key('device_status_badge'))).width,
