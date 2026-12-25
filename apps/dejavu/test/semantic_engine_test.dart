@@ -88,7 +88,7 @@ void main() {
       ..closeSync();
     await expectLater(
       engine.retain(SemanticKind.post, {}),
-      throwsA(isA<Exception>()),
+      throwsA(isA<SemanticIndexReset>()),
     );
     expect((await engine.stats()).counts, isEmpty);
     expect((await engine.outdated([stamp('1')])).stale, hasLength(1));

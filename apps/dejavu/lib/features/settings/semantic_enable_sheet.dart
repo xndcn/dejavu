@@ -1,49 +1,47 @@
 import 'dart:async';
 
-import 'package:dejavu_ui/dejavu_ui.dart';
-import 'package:forui/forui.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/widgets.dart';
 
 import '../../core/semantic_service.dart';
-import 'semantic_status.dart';
+import 'on_device_guide_sheet.dart';
 
-/// Turns semantic search on, asking first only when a download is needed.
+/// How long a tap waits for the number of cached floors. While the database is
+/// busy the card opens without it.
+const _countPatience = Duration(milliseconds: 300);
+
+/// Services with a card on its way, so that a second tap adds none.
+final _opening = Expando<bool>();
+
+/// Turns semantic search on. When a download is needed it first shows the same
+/// card as the first-run guide, which then does not come up by itself again.
 Future<void> enableSemanticSearch(
   BuildContext context,
   SemanticService service,
 ) async {
-  await service.initialized;
-  if (!context.mounted) return;
+  if (_opening[service] ?? false) return;
+  _opening[service] = true;
+  int? floors;
+  try {
+    await service.initialized;
+    if (!service.installed) {
+      floors = await service.cachedFloors().timeout(
+        _countPatience,
+        onTimeout: () => null,
+      );
+    }
+  } finally {
+    _opening[service] = null;
+  }
   if (!service.installed) {
-    final confirmed = await showEditorialAdaptiveSheet<bool>(
+    if (!context.mounted) return;
+    unawaited(service.markGuidePromptSeen());
+    final choice = await showOnDeviceGuideSheet(
       context: context,
-      builder: (dialog, isDialog) => EditorialSheetContainer(
-        isDialog: isDialog,
-        title: '启用语义搜索',
-        subtitle:
-            '需要下载 ${formatMiB(service.modelBytes)} 的中文模型。之后会在空闲时整理本机已缓存的帖子、笔记和批注，内容不会上传。',
-        child: Wrap(
-          alignment: WrapAlignment.end,
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            EditorialButton(
-              label: '取消',
-              variant: EditorialButtonVariant.ghost,
-              onPressed: () => Navigator.pop(dialog),
-            ),
-            EditorialButton(
-              key: const Key('semantic_confirm_enable'),
-              label: '下载并启用',
-              icon: FLucideIcons.download,
-              variant: EditorialButtonVariant.ai,
-              onPressed: () => Navigator.pop(dialog, true),
-            ),
-          ],
-        ),
-      ),
+      offer: (ocr: false, semantic: true),
+      cachedFloors: floors,
+      showSettingsLink: false,
     );
-    if (confirmed != true) return;
+    if (choice == null || !choice.semantic) return;
   }
   unawaited(service.enable());
 }

@@ -124,6 +124,7 @@ void main() {
       'session_site_id': '4d4y',
       'dejavu.ai.notif_permission_requested': true,
       'ocr.guidePromptSeen': true,
+      'semantic.guidePromptSeen': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final db = forum.db;

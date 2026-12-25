@@ -93,7 +93,7 @@ void main() {
       await tap(key('semantic_switch'), 'switch');
       if (!semanticAppLocalModel) {
         await snap('04-sheet');
-        await tap(key('semantic_confirm_enable'), 'confirm');
+        await tap(key('on_device_guide_start'), 'confirm');
         await until(
           () => service().enabled || service().error != null,
           'download',

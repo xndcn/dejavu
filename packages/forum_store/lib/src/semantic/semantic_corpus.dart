@@ -111,6 +111,14 @@ class SemanticCorpus {
     }
   }
 
+  /// Floors in the cache, including the few marked deleted or too short to be
+  /// indexed. Excluding them would mean reading every row; this reads only an
+  /// index.
+  Future<int> cachedFloors() async => (await _select(
+    'SELECT COUNT(*) AS n FROM post_cache WHERE site_id=?',
+    [siteId],
+  )).single.read<int>('n');
+
   static const _postStampColumns =
       'p.post_id AS ref, p.content_hash AS a, p.parser_version AS b, '
       'm.title AS c, p.floor AS d';

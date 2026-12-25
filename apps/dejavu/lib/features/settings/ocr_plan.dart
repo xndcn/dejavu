@@ -39,6 +39,11 @@ extension OcrPlanInfo on OcrPlan {
   OcrModel get galleryModel =>
       this == OcrPlan.lite ? OcrModel.tiny : OcrModel.small;
 
+  /// Everything the plan downloads.
+  List<OcrModel> get models => this == OcrPlan.lite
+      ? const [OcrModel.tiny]
+      : const [OcrModel.small, OcrModel.tiny];
+
   String get title => this == OcrPlan.lite ? '轻巧标准' : '高精增强';
 
   String sizeLabel({required bool autoOcr}) => switch (this) {
@@ -66,7 +71,7 @@ String ocrMenuSubtitle(OcrService service) {
     if (OcrModel.values.any(service.installed)) {
       return '图片识字已关闭 · 保留 ${formatOcrInstalledSizeFor(service)}';
     }
-    return '离线图片选字与搜图 · 全程本机推理';
+    return '离线图片选字、按意思搜索 · 全程本机推理';
   }
   final selected = service.selected;
   if (selected == OcrModel.small) {

@@ -2163,6 +2163,7 @@ void main() {
         SharedPreferences.setMockInitialValues(<String, Object>{
           'enabledRootBoardsBySite': '{"4d4y":["2","6"]}',
           'ocr.guidePromptSeen': true,
+          'semantic.guidePromptSeen': true,
         });
         final prefs = await SharedPreferences.getInstance();
         final db = DejavuDatabase(NativeDatabase.memory());

@@ -132,15 +132,14 @@ class _OcrSettingsState extends State<_OcrSettings> {
       return;
     }
     unawaited(service.markGuidePromptSeen());
-    final action = await showOnDeviceGuideSheet(
+    final choice = await showOnDeviceGuideSheet(
       context: context,
+      offer: (ocr: true, semantic: false),
       showSettingsLink: false,
     );
-    if (!mounted || action == null) return;
-    if (action == OnDeviceGuideAction.lite) {
-      await _startPlan(OcrPlan.lite, forceReader: true);
-    } else if (action == OnDeviceGuideAction.high) {
-      await _startPlan(OcrPlan.high, forceReader: true);
+    if (!mounted) return;
+    if (choice?.ocr case final plan?) {
+      await _startPlan(plan, forceReader: true);
     }
   }
 

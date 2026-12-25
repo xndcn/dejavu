@@ -342,8 +342,8 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('similar_enable')));
     await settle(tester);
-    expect(find.textContaining('内容不会上传'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('semantic_confirm_enable')));
+    expect(find.text('本机离线 · 不上传内容'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('on_device_guide_start')));
     await settle(tester);
     expect(find.text('正在下载模型 42%'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -626,7 +626,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byKey(const Key('similar_enable')));
     await settle(tester);
-    await tester.tap(find.byKey(const Key('semantic_confirm_enable')));
+    await tester.tap(find.byKey(const Key('on_device_guide_start')));
     await until(tester, () => hit('2').evaluate().isNotEmpty);
     expect(hit('1'), findsNothing);
   });

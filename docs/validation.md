@@ -374,3 +374,25 @@ Review 修复：
 - Android 16 / API 36 模拟器（x86_64）：`reader_ocr_walkthrough_test.dart` 单独运行时连续两次通过，覆盖 Small 与 Tiny 真实预热、正文、搜索和画廊，运行时为 1.28.0。另有一次与其他测试并行时，Small 画廊识别超过 35 秒而失败，当时磁盘 I/O 停顿约 30%；随后 Tiny 与 Small 交替识别 12 次均正常，未再复现。
 - Linux 桌面（ORT 1.22.0）：同一走查通过。
 - **未验证**：SM8850 或其他带 SME 的真机。模拟器为 x86_64，无法覆盖该指令路径。发布前需在此类设备上走一遍开启、样图测试、画廊识别与重启。
+
+### 端侧智能合并引导双端走查（2026-12-25）
+
+图片识字与语义搜索合并为一张首次引导卡后，在 Linux 原生桌面与 Android 16 / API 36 模拟器（`Medium_Phone_API_36.0`，x86_64）运行 `integration_test/on_device_settings_walkthrough_test.dart`，仅模型传输用门闩替身。两端均走完 `01-guide` 至 `12-sample` 共 14 个状态（新增 `01-guide-ocr-only`、`02-started`），并复核引导卡两项全选、取消语义搜索、下载提示条与 Hub 截图。
+
+Linux 另用本地回环模型服务运行 `semantic_search_walkthrough_test.dart`：搜索页点「启用语义搜索」弹出同一张卡（只含语义搜索），真实模型下载、整理与两种搜索均通过，18 张截图。
+
+走查环境说明：模拟器两次安装 debug 包报 `INSTALL_FAILED_INSUFFICIENT_STORAGE` 或无法启动，后一次 `/data` 只剩 569 MiB；只读重启并断网后通过。带 `ON_DEVICE_WALK_B64` 的一次虽显示通过，日志却只有 `01-guide` 一个标记（原因未查明），不计入结果；改用 `ON_DEVICE_WALK_HOLD` 直接取出 14 张截图核对。
+
+### 合并引导 review 与完整应用双端走查（2026-12-25）
+
+新增 `integration_test/device_guide_walkthrough_test.dart`：启动整个应用，灌入 9,223 条楼层的私有快照，用上游真实下载走过升级用户引导、「稍后」后不再弹出、两项合并引导、在帖子里点「查看进度」、取消下载和两项一起开启。Linux 与 API 36 模拟器（x86_64）均通过，7 张截图逐张看过。安卓另以真实模型跑通 `semantic_search_walkthrough_test.dart`，并用最终代码重跑 `on_device_settings_walkthrough_test.dart`；Linux 重跑 `semantic_app_walkthrough_test.dart`。
+
+修复，前四项先有失败的测试：
+
+1. 离开「我的」后点提示条的「查看进度」没有反应，因为设置页已随标签销毁。
+2. 数据库繁忙时连点语义搜索开关会叠出两张引导卡。现在只开一张，最多等 0.3 秒。
+3. 整理途中暂停后马上继续，可能要再等到 3 分钟间隔结束才接着整理。
+4. 检索时发现索引损坏并清空后，没有安排重建，仍显示已就绪。
+5. 示例从「精确」切到「相似」时两段文字短暂重叠，改为先淡出再淡入。
+
+模拟器联网后应用商店会自动更新并占满 `/data`，走查前先停用；开机时的 System UI 无响应弹窗需先关掉，否则会挡住截图。

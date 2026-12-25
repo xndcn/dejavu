@@ -484,6 +484,7 @@ void main() {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'themePreference': 'xuanPaper',
       'ocr.guidePromptSeen': true,
+      'semantic.guidePromptSeen': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final tmp = Directory.systemTemp.createTempSync('dejavu_act_wt_');

@@ -68,6 +68,10 @@ class SemanticService extends ChangeNotifier {
     _enabled = _prefs.getBool(_enabledKey) ?? false;
     _paused = _prefs.getBool(_pausedKey) ?? false;
     _onlyCharging = _prefs.getBool(_chargingKey) ?? false;
+    // A stored switch, even an off one, means the reader already decided.
+    _guidePromptSeen =
+        (_prefs.getBool(_guidePromptSeenKey) ?? false) ||
+        _prefs.containsKey(_enabledKey);
     _engine =
         engine ??
         (models == null
@@ -82,6 +86,7 @@ class SemanticService extends ChangeNotifier {
   static const _enabledKey = 'semantic.enabled';
   static const _pausedKey = 'semantic.paused';
   static const _chargingKey = 'semantic.onlyCharging';
+  static const _guidePromptSeenKey = 'semantic.guidePromptSeen';
 
   /// Documents per round trip. Small enough that a pause takes effect at once.
   static const _batch = 8;
@@ -122,6 +127,9 @@ class SemanticService extends ChangeNotifier {
   CancelToken? _download;
   Future<void>? _pass, _removal;
   Stopwatch? _sincePass;
+
+  /// The delay asked for while a pass was still ending.
+  Duration? _next;
   int _run = 0;
   bool _disposed = false,
       _ready = false,
@@ -135,7 +143,7 @@ class SemanticService extends ChangeNotifier {
           _unsurveyed =
           false,
       _statsKnown = false;
-  late bool _enabled, _paused, _onlyCharging;
+  late bool _enabled, _paused, _onlyCharging, _guidePromptSeen;
   double _downloadProgress = 0;
   int _total = 0, _remaining = 0, _bytes = 0;
   Map<SemanticKind, int> _counts = const {};
@@ -152,6 +160,29 @@ class SemanticService extends ChangeNotifier {
   bool get paused => _paused;
   bool get onlyCharging => _onlyCharging;
   String? get error => _error;
+
+  /// Whether the first-run guide should introduce semantic search. False until
+  /// the model on disk was looked for, so the navigation dot never flashes.
+  bool get shouldShowGuidePrompt =>
+      _ready && !_guidePromptSeen && !_installed && _models != null;
+
+  Future<void> markGuidePromptSeen() async {
+    if (_disposed || _guidePromptSeen) return;
+    _guidePromptSeen = true;
+    _notify();
+    await _save({_guidePromptSeenKey: true});
+  }
+
+  /// Floors in the local cache, or null when they cannot be counted. Only the
+  /// guide uses it, and it reads as well without the number.
+  Future<int?> cachedFloors() async {
+    try {
+      return await corpus.cachedFloors();
+    } on Exception {
+      return null;
+    }
+  }
+
   int get modelBytes => semanticModel.bytes;
   int get indexBytes => _bytes;
   Map<SemanticKind, int> get counts => _counts;
@@ -203,6 +234,7 @@ class SemanticService extends ChangeNotifier {
     await _removal;
     final models = _models;
     if (_disposed || downloading) return;
+    unawaited(markGuidePromptSeen());
     if (models == null) {
       _error = '本机存储目录不可用';
       return _notify();
@@ -241,6 +273,7 @@ class SemanticService extends ChangeNotifier {
   Future<void> disable() async {
     await initialized;
     cancelDownload();
+    unawaited(markGuidePromptSeen());
     _enabled = false;
     _error = null;
     _failed = false;
@@ -345,6 +378,10 @@ class SemanticService extends ChangeNotifier {
 
   void _changed() {
     _dirty = true;
+    if (_pass != null) {
+      _again = true;
+      return;
+    }
     final since = _sincePass?.elapsed;
     final rest = since == null ? Duration.zero : passInterval - since;
     _schedule(rest > settleDelay ? rest : settleDelay);
@@ -353,6 +390,7 @@ class SemanticService extends ChangeNotifier {
   void _stop({bool listen = false}) {
     _run++;
     _again = false;
+    _next = null;
     _waiting = false;
     _timer?.cancel();
     _timer = null;
@@ -369,7 +407,8 @@ class SemanticService extends ChangeNotifier {
   void _schedule(Duration delay) {
     if (!_allowed) return;
     if (_pass != null) {
-      _again = true;
+      if (_next case final next? when next <= delay) return;
+      _next = delay;
       return;
     }
     if (_timer != null && delay > Duration.zero) return;
@@ -382,9 +421,15 @@ class SemanticService extends ChangeNotifier {
         unawaited(
           pass.whenComplete(() {
             _pass = null;
-            final again = _again;
+            final again = _again, next = _next;
             _again = false;
-            if (again) _changed();
+            _next = null;
+            // Resuming, enabling or searching does not wait like a change.
+            if (next != null) {
+              _schedule(next);
+            } else if (again) {
+              _changed();
+            }
             _notify();
           }),
         );
@@ -535,6 +580,7 @@ class SemanticService extends ChangeNotifier {
     }
     if (!charged) {
       _again = false;
+      _next = null;
       _timer?.cancel();
       _timer = Timer(powerCheckInterval, () {
         _timer = null;
@@ -586,8 +632,18 @@ class SemanticService extends ChangeNotifier {
           error: '$error',
         ),
       );
+      if (error is SemanticIndexReset) _startOver();
       rethrow;
     }
+  }
+
+  /// The index was found damaged and is empty now.
+  void _startOver() {
+    _counts = const {};
+    _total = _remaining = 0;
+    _unsurveyed = true;
+    _start(Duration.zero);
+    _notify();
   }
 
   /// [search] with its timings, which are returned instead of recorded.

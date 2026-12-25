@@ -178,6 +178,15 @@ class SemanticWorkerExit implements Exception {
   String toString() => '语义搜索线程已退出：$reason';
 }
 
+/// The index turned out damaged and was emptied. Everything has to be embedded
+/// again.
+class SemanticIndexReset implements Exception {
+  const SemanticIndexReset(this.reason);
+  final String reason;
+  @override
+  String toString() => '语义搜索索引已损坏并清空：$reason';
+}
+
 typedef _Setup = ({String model, String index, int threads});
 
 class _Worker {
@@ -235,7 +244,9 @@ class _Worker {
         if (error == null) {
           completer?.complete((value, cost));
         } else {
-          completer?.completeError(Exception(error));
+          completer?.completeError(
+            event.reset ? SemanticIndexReset(error) : Exception(error),
+          );
         }
       case [final Object? error, _]:
         _reason = '$error';
@@ -270,8 +281,9 @@ class _Worker {
           events.send(_Reply(id, value, meter.cost, null));
         } catch (error) {
           // A page can turn out broken long after the file was opened.
-          if (SemanticIndexStore.isDamage(error)) state.resetIndex();
-          events.send(_Reply(id, null, meter.cost, '$error'));
+          final damaged = SemanticIndexStore.isDamage(error);
+          if (damaged) state.resetIndex();
+          events.send(_Reply(id, null, meter.cost, '$error', reset: damaged));
         }
       }().whenComplete(() => running.remove(task));
       running.add(task);
@@ -284,11 +296,18 @@ class _Worker {
 }
 
 class _Reply {
-  const _Reply(this.id, this.value, this.cost, this.error);
+  const _Reply(
+    this.id,
+    this.value,
+    this.cost,
+    this.error, {
+    this.reset = false,
+  });
   final int id;
   final Object? value;
   final SemanticCost cost;
   final String? error;
+  final bool reset;
 }
 
 /// Adds up the cost of one command while others may run in between.

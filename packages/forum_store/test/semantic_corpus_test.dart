@@ -178,6 +178,23 @@ void main() {
     });
     final all = await stamps(SemanticKind.post);
     expect(all.map((s) => s.key.ref).toSet(), hasLength(4100));
+    expect(await corpus.cachedFloors(), 4100);
+    expect(await SemanticCorpus(db, 'other').cachedFloors(), 0);
+  });
+
+  test('counting the cache reads an index, not the floors', () async {
+    final log = _SelectLog();
+    final other = DejavuDatabase(NativeDatabase.memory().interceptWith(log));
+    addTearDown(other.close);
+    await SemanticCorpus(other, 's').cachedFloors();
+    final plan = await other
+        .customSelect(
+          'EXPLAIN QUERY PLAN '
+          '${log.statements.singleWhere((s) => s.contains('COUNT(*)'))}',
+          variables: [Variable.withString('s')],
+        )
+        .get();
+    expect(plan.single.read<String>('detail'), contains('COVERING INDEX'));
   });
 
   test('notes use the reader\'s own words before the saved floor', () async {
