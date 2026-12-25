@@ -42,6 +42,9 @@ class InboxState extends ChangeNotifier {
       _messages = prefs?.getInt('$account:messageCount') ?? 0;
       _replyHint = prefs?.getInt('$account:replyCount') ?? 0;
       _localReplies = prefs?.getInt('$account:localReplies') ?? 0;
+      _systemHint = prefs?.getInt('$account:systemCount') ?? 0;
+      _localSystems = prefs?.getInt('$account:localSystems') ?? 0;
+      _systemSynced = prefs?.getBool('$account:systemSynced') ?? false;
       privacy = prefs?.getBool('$account:privacy') ?? false;
       _observe(source.latestInboxHint);
       _subscription = source.inboxHints.listen(_observe);
@@ -68,28 +71,30 @@ class InboxState extends ChangeNotifier {
   int _replyHint = 0;
   int _localReplies = 0;
   int get replies => _replyHint > _localReplies ? _replyHint : _localReplies;
-  int get messageCount => _messages > unread.length ? _messages : unread.length;
+  int get _chats => _messages > unread.length ? _messages : unread.length;
+  int get messageCount => _chats + systems;
   int get total => messageCount + replies;
   String get description => [
-    if (messageCount > 0)
-      unread.length == messageCount
-          ? '$messageCount 个未读会话'
-          : '$messageCount 条消息提醒',
+    if (_chats > 0) unread.length == _chats ? '$_chats 个未读会话' : '$_chats 条消息提醒',
+    if (systems > 0) '$systems 条系统消息',
     if (replies > 0) '$replies 条帖子提醒',
   ].join('，');
   String get summary => total == 0
       ? '消息与回复'
       : replies > 0 && messageCount > 0
       ? '消息 $messageCount · 回复 $replies'
+      : _chats > 0 && systems > 0
+      ? '私信 $_chats · 系统 $systems'
       : description;
   void _observe(InboxHint? hint) {
     if (disposed || hint == null || hint.owner != owner) return;
-    final before = (messageCount, _replyHint);
+    final before = (messageCount, _replyHint, _systemHint);
     // A menu can reset merely by listing messages. Only the explicit list
     // and a successfully displayed conversation retire the corresponding flag.
     if (hint.messages > 0) _messages = hint.messages;
     if (hint.replies > 0) _replyHint = hint.replies;
-    if (before != (messageCount, _replyHint)) touch();
+    if (hint.systems > 0) _systemHint = hint.systems;
+    if (before != (messageCount, _replyHint, _systemHint)) touch();
   }
 
   bool privacy = false;
@@ -105,8 +110,14 @@ class InboxState extends ChangeNotifier {
     final settings = prefs;
     if (settings != null && available) {
       // Counts survive a menu reset and restart, without persisting the sender list.
-      if (settings.getInt('$account:messageCount') != messageCount) {
-        settings.setInt('$account:messageCount', messageCount).ignore();
+      if (settings.getInt('$account:messageCount') != _chats) {
+        settings.setInt('$account:messageCount', _chats).ignore();
+      }
+      if (settings.getInt('$account:systemCount') != _systemHint) {
+        settings.setInt('$account:systemCount', _systemHint).ignore();
+      }
+      if (settings.getInt('$account:localSystems') != _localSystems) {
+        settings.setInt('$account:localSystems', _localSystems).ignore();
       }
       if (settings.getInt('$account:replyCount') != _replyHint) {
         settings.setInt('$account:replyCount', _replyHint).ignore();
@@ -247,6 +258,73 @@ class InboxState extends ChangeNotifier {
     }
   }
 
+  // Forum notices behave as one more conversation, kept in the database.
+  static const Object systemKey = #system;
+  List<SystemNoticeEntry> systemNotices = const [];
+  int _systemHint = 0;
+  int _localSystems = 0;
+  bool _systemSynced = false;
+  bool resumeSystem = false;
+  int get systems => _systemHint > _localSystems ? _systemHint : _localSystems;
+  bool get hasSystem => available && (systemNotices.isNotEmpty || systems > 0);
+
+  /// Nothing fetched since launch, or the menu reports something newer.
+  bool get systemStale => !_pages.containsKey(systemKey) || _systemHint > 0;
+
+  int get systemPending => _systemHint;
+
+  Future<void> _readSystem() async {
+    final rows = await repo.cachedSystemNotices(owner);
+    if (disposed) return;
+    systemNotices = rows;
+    _localSystems = rows.where((e) => e.isNew).length;
+    touch();
+  }
+
+  Future<void> loadSystem({bool next = false}) async {
+    if (!available || disposed || !loading.add(systemKey)) return;
+    failed.remove(systemKey);
+    touch();
+    final page = next ? (_pages[systemKey] ?? 0) + 1 : 1;
+    try {
+      if (!next) await _readSystem();
+      if (disposed) return;
+      final response = await repo.loadSystemNotices(
+        owner,
+        page: page,
+        refresh: true,
+        cancellation: _cancel,
+      );
+      if (disposed) return;
+      // Only the count tells which rows are new. The page may know more than the
+      // last menu. Keep it if saving fails, the forum returns the rows again.
+      if (response.unread > _systemHint) _systemHint = response.unread;
+      final count = next ? 0 : _systemHint;
+      await repo.saveSystemNotices(owner, response.items, unread: count);
+      if (disposed) return;
+      if (!next && _systemHint == count) _systemHint = 0;
+      _systemSynced = true;
+      prefs?.setBool('$account:systemSynced', true).ignore();
+      _page(systemKey, page, response.hasMore);
+      await _readSystem();
+    } catch (_) {
+      failed.add(systemKey);
+    } finally {
+      loading.remove(systemKey);
+      touch();
+    }
+  }
+
+  Future<void> systemDisplayed() async {
+    if (_localSystems == 0 || disposed) return;
+    try {
+      await repo.acknowledgeSystemNotices(owner);
+      if (!disposed) await _readSystem();
+    } catch (_) {
+      // Keep the unread marks when the database rejects the change.
+    }
+  }
+
   final threads = <String, List<PrivateMessage>>{};
   final _targets = <String, PrivateReplyTarget>{};
   final pending = <String>{};
@@ -262,7 +340,10 @@ class InboxState extends ChangeNotifier {
     final page = next ? (_pages[pm] ?? 0) + 1 : 1;
     if (pm || !next || !_moreLocal) failed.remove(pm);
     if (pm) _readSinceList.clear();
-    if (pm && !next) unawaited(_restoreDraftList());
+    if (pm && !next) {
+      unawaited(_restoreDraftList());
+      unawaited(_readSystem().catchError((_) {}));
+    }
     touch();
     try {
       if (pm) {
@@ -343,6 +424,14 @@ class InboxState extends ChangeNotifier {
     } finally {
       loading.remove(pm);
       touch();
+    }
+    // The page just read carried a current menu count. Ask for system notices
+    // only when it reports some, plus once per account for existing history.
+    if (pm &&
+        !next &&
+        !failed.contains(pm) &&
+        (_systemHint > 0 || !_systemSynced)) {
+      await loadSystem();
     }
   }
 

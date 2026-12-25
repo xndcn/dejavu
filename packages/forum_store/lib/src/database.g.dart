@@ -23875,6 +23875,706 @@ class AiTaskDraftTableCompanion extends UpdateCompanion<AiTaskDraftRow> {
   }
 }
 
+class $SystemNoticeTableTable extends SystemNoticeTable
+    with TableInfo<$SystemNoticeTableTable, SystemNoticeRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SystemNoticeTableTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _siteIdMeta = const VerificationMeta('siteId');
+  @override
+  late final GeneratedColumn<String> siteId = GeneratedColumn<String>(
+    'site_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _ownerMeta = const VerificationMeta('owner');
+  @override
+  late final GeneratedColumn<String> owner = GeneratedColumn<String>(
+    'owner',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noticeKeyMeta = const VerificationMeta(
+    'noticeKey',
+  );
+  @override
+  late final GeneratedColumn<String> noticeKey = GeneratedColumn<String>(
+    'notice_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _messageMeta = const VerificationMeta(
+    'message',
+  );
+  @override
+  late final GeneratedColumn<String> message = GeneratedColumn<String>(
+    'message',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _titleMeta = const VerificationMeta('title');
+  @override
+  late final GeneratedColumn<String> title = GeneratedColumn<String>(
+    'title',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _threadIdMeta = const VerificationMeta(
+    'threadId',
+  );
+  @override
+  late final GeneratedColumn<String> threadId = GeneratedColumn<String>(
+    'thread_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _actorMeta = const VerificationMeta('actor');
+  @override
+  late final GeneratedColumn<String> actor = GeneratedColumn<String>(
+    'actor',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _actionMeta = const VerificationMeta('action');
+  @override
+  late final GeneratedColumn<String> action = GeneratedColumn<String>(
+    'action',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _timeLabelMeta = const VerificationMeta(
+    'timeLabel',
+  );
+  @override
+  late final GeneratedColumn<String> timeLabel = GeneratedColumn<String>(
+    'time_label',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _isNewMeta = const VerificationMeta('isNew');
+  @override
+  late final GeneratedColumn<bool> isNew = GeneratedColumn<bool>(
+    'is_new',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_new" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _sortKeyMeta = const VerificationMeta(
+    'sortKey',
+  );
+  @override
+  late final GeneratedColumn<int> sortKey = GeneratedColumn<int>(
+    'sort_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    siteId,
+    owner,
+    noticeKey,
+    message,
+    title,
+    threadId,
+    actor,
+    action,
+    reason,
+    timeLabel,
+    isNew,
+    sortKey,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'system_notice';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SystemNoticeRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('site_id')) {
+      context.handle(
+        _siteIdMeta,
+        siteId.isAcceptableOrUnknown(data['site_id']!, _siteIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_siteIdMeta);
+    }
+    if (data.containsKey('owner')) {
+      context.handle(
+        _ownerMeta,
+        owner.isAcceptableOrUnknown(data['owner']!, _ownerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_ownerMeta);
+    }
+    if (data.containsKey('notice_key')) {
+      context.handle(
+        _noticeKeyMeta,
+        noticeKey.isAcceptableOrUnknown(data['notice_key']!, _noticeKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_noticeKeyMeta);
+    }
+    if (data.containsKey('message')) {
+      context.handle(
+        _messageMeta,
+        message.isAcceptableOrUnknown(data['message']!, _messageMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageMeta);
+    }
+    if (data.containsKey('title')) {
+      context.handle(
+        _titleMeta,
+        title.isAcceptableOrUnknown(data['title']!, _titleMeta),
+      );
+    }
+    if (data.containsKey('thread_id')) {
+      context.handle(
+        _threadIdMeta,
+        threadId.isAcceptableOrUnknown(data['thread_id']!, _threadIdMeta),
+      );
+    }
+    if (data.containsKey('actor')) {
+      context.handle(
+        _actorMeta,
+        actor.isAcceptableOrUnknown(data['actor']!, _actorMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actorMeta);
+    }
+    if (data.containsKey('action')) {
+      context.handle(
+        _actionMeta,
+        action.isAcceptableOrUnknown(data['action']!, _actionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_actionMeta);
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_reasonMeta);
+    }
+    if (data.containsKey('time_label')) {
+      context.handle(
+        _timeLabelMeta,
+        timeLabel.isAcceptableOrUnknown(data['time_label']!, _timeLabelMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_timeLabelMeta);
+    }
+    if (data.containsKey('is_new')) {
+      context.handle(
+        _isNewMeta,
+        isNew.isAcceptableOrUnknown(data['is_new']!, _isNewMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_isNewMeta);
+    }
+    if (data.containsKey('sort_key')) {
+      context.handle(
+        _sortKeyMeta,
+        sortKey.isAcceptableOrUnknown(data['sort_key']!, _sortKeyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sortKeyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {siteId, owner, noticeKey};
+  @override
+  SystemNoticeRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SystemNoticeRow(
+      siteId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}site_id'],
+      )!,
+      owner: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}owner'],
+      )!,
+      noticeKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}notice_key'],
+      )!,
+      message: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message'],
+      )!,
+      title: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title'],
+      ),
+      threadId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}thread_id'],
+      ),
+      actor: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}actor'],
+      )!,
+      action: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}action'],
+      )!,
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      )!,
+      timeLabel: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}time_label'],
+      )!,
+      isNew: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_new'],
+      )!,
+      sortKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sort_key'],
+      )!,
+    );
+  }
+
+  @override
+  $SystemNoticeTableTable createAlias(String alias) {
+    return $SystemNoticeTableTable(attachedDatabase, alias);
+  }
+}
+
+class SystemNoticeRow extends DataClass implements Insertable<SystemNoticeRow> {
+  final String siteId;
+  final String owner;
+  final String noticeKey;
+  final String message;
+  final String? title;
+  final String? threadId;
+  final String actor;
+  final String action;
+  final String reason;
+  final String timeLabel;
+  final bool isNew;
+  final int sortKey;
+  const SystemNoticeRow({
+    required this.siteId,
+    required this.owner,
+    required this.noticeKey,
+    required this.message,
+    this.title,
+    this.threadId,
+    required this.actor,
+    required this.action,
+    required this.reason,
+    required this.timeLabel,
+    required this.isNew,
+    required this.sortKey,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['site_id'] = Variable<String>(siteId);
+    map['owner'] = Variable<String>(owner);
+    map['notice_key'] = Variable<String>(noticeKey);
+    map['message'] = Variable<String>(message);
+    if (!nullToAbsent || title != null) {
+      map['title'] = Variable<String>(title);
+    }
+    if (!nullToAbsent || threadId != null) {
+      map['thread_id'] = Variable<String>(threadId);
+    }
+    map['actor'] = Variable<String>(actor);
+    map['action'] = Variable<String>(action);
+    map['reason'] = Variable<String>(reason);
+    map['time_label'] = Variable<String>(timeLabel);
+    map['is_new'] = Variable<bool>(isNew);
+    map['sort_key'] = Variable<int>(sortKey);
+    return map;
+  }
+
+  SystemNoticeTableCompanion toCompanion(bool nullToAbsent) {
+    return SystemNoticeTableCompanion(
+      siteId: Value(siteId),
+      owner: Value(owner),
+      noticeKey: Value(noticeKey),
+      message: Value(message),
+      title: title == null && nullToAbsent
+          ? const Value.absent()
+          : Value(title),
+      threadId: threadId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(threadId),
+      actor: Value(actor),
+      action: Value(action),
+      reason: Value(reason),
+      timeLabel: Value(timeLabel),
+      isNew: Value(isNew),
+      sortKey: Value(sortKey),
+    );
+  }
+
+  factory SystemNoticeRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SystemNoticeRow(
+      siteId: serializer.fromJson<String>(json['siteId']),
+      owner: serializer.fromJson<String>(json['owner']),
+      noticeKey: serializer.fromJson<String>(json['noticeKey']),
+      message: serializer.fromJson<String>(json['message']),
+      title: serializer.fromJson<String?>(json['title']),
+      threadId: serializer.fromJson<String?>(json['threadId']),
+      actor: serializer.fromJson<String>(json['actor']),
+      action: serializer.fromJson<String>(json['action']),
+      reason: serializer.fromJson<String>(json['reason']),
+      timeLabel: serializer.fromJson<String>(json['timeLabel']),
+      isNew: serializer.fromJson<bool>(json['isNew']),
+      sortKey: serializer.fromJson<int>(json['sortKey']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'siteId': serializer.toJson<String>(siteId),
+      'owner': serializer.toJson<String>(owner),
+      'noticeKey': serializer.toJson<String>(noticeKey),
+      'message': serializer.toJson<String>(message),
+      'title': serializer.toJson<String?>(title),
+      'threadId': serializer.toJson<String?>(threadId),
+      'actor': serializer.toJson<String>(actor),
+      'action': serializer.toJson<String>(action),
+      'reason': serializer.toJson<String>(reason),
+      'timeLabel': serializer.toJson<String>(timeLabel),
+      'isNew': serializer.toJson<bool>(isNew),
+      'sortKey': serializer.toJson<int>(sortKey),
+    };
+  }
+
+  SystemNoticeRow copyWith({
+    String? siteId,
+    String? owner,
+    String? noticeKey,
+    String? message,
+    Value<String?> title = const Value.absent(),
+    Value<String?> threadId = const Value.absent(),
+    String? actor,
+    String? action,
+    String? reason,
+    String? timeLabel,
+    bool? isNew,
+    int? sortKey,
+  }) => SystemNoticeRow(
+    siteId: siteId ?? this.siteId,
+    owner: owner ?? this.owner,
+    noticeKey: noticeKey ?? this.noticeKey,
+    message: message ?? this.message,
+    title: title.present ? title.value : this.title,
+    threadId: threadId.present ? threadId.value : this.threadId,
+    actor: actor ?? this.actor,
+    action: action ?? this.action,
+    reason: reason ?? this.reason,
+    timeLabel: timeLabel ?? this.timeLabel,
+    isNew: isNew ?? this.isNew,
+    sortKey: sortKey ?? this.sortKey,
+  );
+  SystemNoticeRow copyWithCompanion(SystemNoticeTableCompanion data) {
+    return SystemNoticeRow(
+      siteId: data.siteId.present ? data.siteId.value : this.siteId,
+      owner: data.owner.present ? data.owner.value : this.owner,
+      noticeKey: data.noticeKey.present ? data.noticeKey.value : this.noticeKey,
+      message: data.message.present ? data.message.value : this.message,
+      title: data.title.present ? data.title.value : this.title,
+      threadId: data.threadId.present ? data.threadId.value : this.threadId,
+      actor: data.actor.present ? data.actor.value : this.actor,
+      action: data.action.present ? data.action.value : this.action,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      timeLabel: data.timeLabel.present ? data.timeLabel.value : this.timeLabel,
+      isNew: data.isNew.present ? data.isNew.value : this.isNew,
+      sortKey: data.sortKey.present ? data.sortKey.value : this.sortKey,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SystemNoticeRow(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('noticeKey: $noticeKey, ')
+          ..write('message: $message, ')
+          ..write('title: $title, ')
+          ..write('threadId: $threadId, ')
+          ..write('actor: $actor, ')
+          ..write('action: $action, ')
+          ..write('reason: $reason, ')
+          ..write('timeLabel: $timeLabel, ')
+          ..write('isNew: $isNew, ')
+          ..write('sortKey: $sortKey')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    siteId,
+    owner,
+    noticeKey,
+    message,
+    title,
+    threadId,
+    actor,
+    action,
+    reason,
+    timeLabel,
+    isNew,
+    sortKey,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SystemNoticeRow &&
+          other.siteId == this.siteId &&
+          other.owner == this.owner &&
+          other.noticeKey == this.noticeKey &&
+          other.message == this.message &&
+          other.title == this.title &&
+          other.threadId == this.threadId &&
+          other.actor == this.actor &&
+          other.action == this.action &&
+          other.reason == this.reason &&
+          other.timeLabel == this.timeLabel &&
+          other.isNew == this.isNew &&
+          other.sortKey == this.sortKey);
+}
+
+class SystemNoticeTableCompanion extends UpdateCompanion<SystemNoticeRow> {
+  final Value<String> siteId;
+  final Value<String> owner;
+  final Value<String> noticeKey;
+  final Value<String> message;
+  final Value<String?> title;
+  final Value<String?> threadId;
+  final Value<String> actor;
+  final Value<String> action;
+  final Value<String> reason;
+  final Value<String> timeLabel;
+  final Value<bool> isNew;
+  final Value<int> sortKey;
+  final Value<int> rowid;
+  const SystemNoticeTableCompanion({
+    this.siteId = const Value.absent(),
+    this.owner = const Value.absent(),
+    this.noticeKey = const Value.absent(),
+    this.message = const Value.absent(),
+    this.title = const Value.absent(),
+    this.threadId = const Value.absent(),
+    this.actor = const Value.absent(),
+    this.action = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.timeLabel = const Value.absent(),
+    this.isNew = const Value.absent(),
+    this.sortKey = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SystemNoticeTableCompanion.insert({
+    required String siteId,
+    required String owner,
+    required String noticeKey,
+    required String message,
+    this.title = const Value.absent(),
+    this.threadId = const Value.absent(),
+    required String actor,
+    required String action,
+    required String reason,
+    required String timeLabel,
+    required bool isNew,
+    required int sortKey,
+    this.rowid = const Value.absent(),
+  }) : siteId = Value(siteId),
+       owner = Value(owner),
+       noticeKey = Value(noticeKey),
+       message = Value(message),
+       actor = Value(actor),
+       action = Value(action),
+       reason = Value(reason),
+       timeLabel = Value(timeLabel),
+       isNew = Value(isNew),
+       sortKey = Value(sortKey);
+  static Insertable<SystemNoticeRow> custom({
+    Expression<String>? siteId,
+    Expression<String>? owner,
+    Expression<String>? noticeKey,
+    Expression<String>? message,
+    Expression<String>? title,
+    Expression<String>? threadId,
+    Expression<String>? actor,
+    Expression<String>? action,
+    Expression<String>? reason,
+    Expression<String>? timeLabel,
+    Expression<bool>? isNew,
+    Expression<int>? sortKey,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (siteId != null) 'site_id': siteId,
+      if (owner != null) 'owner': owner,
+      if (noticeKey != null) 'notice_key': noticeKey,
+      if (message != null) 'message': message,
+      if (title != null) 'title': title,
+      if (threadId != null) 'thread_id': threadId,
+      if (actor != null) 'actor': actor,
+      if (action != null) 'action': action,
+      if (reason != null) 'reason': reason,
+      if (timeLabel != null) 'time_label': timeLabel,
+      if (isNew != null) 'is_new': isNew,
+      if (sortKey != null) 'sort_key': sortKey,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SystemNoticeTableCompanion copyWith({
+    Value<String>? siteId,
+    Value<String>? owner,
+    Value<String>? noticeKey,
+    Value<String>? message,
+    Value<String?>? title,
+    Value<String?>? threadId,
+    Value<String>? actor,
+    Value<String>? action,
+    Value<String>? reason,
+    Value<String>? timeLabel,
+    Value<bool>? isNew,
+    Value<int>? sortKey,
+    Value<int>? rowid,
+  }) {
+    return SystemNoticeTableCompanion(
+      siteId: siteId ?? this.siteId,
+      owner: owner ?? this.owner,
+      noticeKey: noticeKey ?? this.noticeKey,
+      message: message ?? this.message,
+      title: title ?? this.title,
+      threadId: threadId ?? this.threadId,
+      actor: actor ?? this.actor,
+      action: action ?? this.action,
+      reason: reason ?? this.reason,
+      timeLabel: timeLabel ?? this.timeLabel,
+      isNew: isNew ?? this.isNew,
+      sortKey: sortKey ?? this.sortKey,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (siteId.present) {
+      map['site_id'] = Variable<String>(siteId.value);
+    }
+    if (owner.present) {
+      map['owner'] = Variable<String>(owner.value);
+    }
+    if (noticeKey.present) {
+      map['notice_key'] = Variable<String>(noticeKey.value);
+    }
+    if (message.present) {
+      map['message'] = Variable<String>(message.value);
+    }
+    if (title.present) {
+      map['title'] = Variable<String>(title.value);
+    }
+    if (threadId.present) {
+      map['thread_id'] = Variable<String>(threadId.value);
+    }
+    if (actor.present) {
+      map['actor'] = Variable<String>(actor.value);
+    }
+    if (action.present) {
+      map['action'] = Variable<String>(action.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (timeLabel.present) {
+      map['time_label'] = Variable<String>(timeLabel.value);
+    }
+    if (isNew.present) {
+      map['is_new'] = Variable<bool>(isNew.value);
+    }
+    if (sortKey.present) {
+      map['sort_key'] = Variable<int>(sortKey.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SystemNoticeTableCompanion(')
+          ..write('siteId: $siteId, ')
+          ..write('owner: $owner, ')
+          ..write('noticeKey: $noticeKey, ')
+          ..write('message: $message, ')
+          ..write('title: $title, ')
+          ..write('threadId: $threadId, ')
+          ..write('actor: $actor, ')
+          ..write('action: $action, ')
+          ..write('reason: $reason, ')
+          ..write('timeLabel: $timeLabel, ')
+          ..write('isNew: $isNew, ')
+          ..write('sortKey: $sortKey, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$DejavuDatabase extends GeneratedDatabase {
   _$DejavuDatabase(QueryExecutor e) : super(e);
   $DejavuDatabaseManager get managers => $DejavuDatabaseManager(this);
@@ -23955,6 +24655,8 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
   late final $AiTaskDraftTableTable aiTaskDraftTable = $AiTaskDraftTableTable(
     this,
   );
+  late final $SystemNoticeTableTable systemNoticeTable =
+      $SystemNoticeTableTable(this);
   late final Index postCacheThreadIdx = Index(
     'post_cache_thread_idx',
     'CREATE INDEX post_cache_thread_idx ON post_cache (site_id, thread_id, sort_key)',
@@ -24093,6 +24795,7 @@ abstract class _$DejavuDatabase extends GeneratedDatabase {
     imageIndexTable,
     videoMetadataTable,
     aiTaskDraftTable,
+    systemNoticeTable,
     postCacheThreadIdx,
     postCacheAuthorIdx,
     aiHotRadarLookupIdx,
@@ -36546,6 +37249,361 @@ typedef $$AiTaskDraftTableTableProcessedTableManager =
       AiTaskDraftRow,
       PrefetchHooks Function()
     >;
+typedef $$SystemNoticeTableTableCreateCompanionBuilder =
+    SystemNoticeTableCompanion Function({
+      required String siteId,
+      required String owner,
+      required String noticeKey,
+      required String message,
+      Value<String?> title,
+      Value<String?> threadId,
+      required String actor,
+      required String action,
+      required String reason,
+      required String timeLabel,
+      required bool isNew,
+      required int sortKey,
+      Value<int> rowid,
+    });
+typedef $$SystemNoticeTableTableUpdateCompanionBuilder =
+    SystemNoticeTableCompanion Function({
+      Value<String> siteId,
+      Value<String> owner,
+      Value<String> noticeKey,
+      Value<String> message,
+      Value<String?> title,
+      Value<String?> threadId,
+      Value<String> actor,
+      Value<String> action,
+      Value<String> reason,
+      Value<String> timeLabel,
+      Value<bool> isNew,
+      Value<int> sortKey,
+      Value<int> rowid,
+    });
+
+class $$SystemNoticeTableTableFilterComposer
+    extends Composer<_$DejavuDatabase, $SystemNoticeTableTable> {
+  $$SystemNoticeTableTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get noticeKey => $composableBuilder(
+    column: $table.noticeKey,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get message => $composableBuilder(
+    column: $table.message,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get actor => $composableBuilder(
+    column: $table.actor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get timeLabel => $composableBuilder(
+    column: $table.timeLabel,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isNew => $composableBuilder(
+    column: $table.isNew,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sortKey => $composableBuilder(
+    column: $table.sortKey,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SystemNoticeTableTableOrderingComposer
+    extends Composer<_$DejavuDatabase, $SystemNoticeTableTable> {
+  $$SystemNoticeTableTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get siteId => $composableBuilder(
+    column: $table.siteId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get owner => $composableBuilder(
+    column: $table.owner,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get noticeKey => $composableBuilder(
+    column: $table.noticeKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get message => $composableBuilder(
+    column: $table.message,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get title => $composableBuilder(
+    column: $table.title,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get threadId => $composableBuilder(
+    column: $table.threadId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get actor => $composableBuilder(
+    column: $table.actor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get action => $composableBuilder(
+    column: $table.action,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get timeLabel => $composableBuilder(
+    column: $table.timeLabel,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get isNew => $composableBuilder(
+    column: $table.isNew,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sortKey => $composableBuilder(
+    column: $table.sortKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SystemNoticeTableTableAnnotationComposer
+    extends Composer<_$DejavuDatabase, $SystemNoticeTableTable> {
+  $$SystemNoticeTableTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get siteId =>
+      $composableBuilder(column: $table.siteId, builder: (column) => column);
+
+  GeneratedColumn<String> get owner =>
+      $composableBuilder(column: $table.owner, builder: (column) => column);
+
+  GeneratedColumn<String> get noticeKey =>
+      $composableBuilder(column: $table.noticeKey, builder: (column) => column);
+
+  GeneratedColumn<String> get message =>
+      $composableBuilder(column: $table.message, builder: (column) => column);
+
+  GeneratedColumn<String> get title =>
+      $composableBuilder(column: $table.title, builder: (column) => column);
+
+  GeneratedColumn<String> get threadId =>
+      $composableBuilder(column: $table.threadId, builder: (column) => column);
+
+  GeneratedColumn<String> get actor =>
+      $composableBuilder(column: $table.actor, builder: (column) => column);
+
+  GeneratedColumn<String> get action =>
+      $composableBuilder(column: $table.action, builder: (column) => column);
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get timeLabel =>
+      $composableBuilder(column: $table.timeLabel, builder: (column) => column);
+
+  GeneratedColumn<bool> get isNew =>
+      $composableBuilder(column: $table.isNew, builder: (column) => column);
+
+  GeneratedColumn<int> get sortKey =>
+      $composableBuilder(column: $table.sortKey, builder: (column) => column);
+}
+
+class $$SystemNoticeTableTableTableManager
+    extends
+        RootTableManager<
+          _$DejavuDatabase,
+          $SystemNoticeTableTable,
+          SystemNoticeRow,
+          $$SystemNoticeTableTableFilterComposer,
+          $$SystemNoticeTableTableOrderingComposer,
+          $$SystemNoticeTableTableAnnotationComposer,
+          $$SystemNoticeTableTableCreateCompanionBuilder,
+          $$SystemNoticeTableTableUpdateCompanionBuilder,
+          (
+            SystemNoticeRow,
+            BaseReferences<
+              _$DejavuDatabase,
+              $SystemNoticeTableTable,
+              SystemNoticeRow
+            >,
+          ),
+          SystemNoticeRow,
+          PrefetchHooks Function()
+        > {
+  $$SystemNoticeTableTableTableManager(
+    _$DejavuDatabase db,
+    $SystemNoticeTableTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SystemNoticeTableTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SystemNoticeTableTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SystemNoticeTableTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> siteId = const Value.absent(),
+                Value<String> owner = const Value.absent(),
+                Value<String> noticeKey = const Value.absent(),
+                Value<String> message = const Value.absent(),
+                Value<String?> title = const Value.absent(),
+                Value<String?> threadId = const Value.absent(),
+                Value<String> actor = const Value.absent(),
+                Value<String> action = const Value.absent(),
+                Value<String> reason = const Value.absent(),
+                Value<String> timeLabel = const Value.absent(),
+                Value<bool> isNew = const Value.absent(),
+                Value<int> sortKey = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SystemNoticeTableCompanion(
+                siteId: siteId,
+                owner: owner,
+                noticeKey: noticeKey,
+                message: message,
+                title: title,
+                threadId: threadId,
+                actor: actor,
+                action: action,
+                reason: reason,
+                timeLabel: timeLabel,
+                isNew: isNew,
+                sortKey: sortKey,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String siteId,
+                required String owner,
+                required String noticeKey,
+                required String message,
+                Value<String?> title = const Value.absent(),
+                Value<String?> threadId = const Value.absent(),
+                required String actor,
+                required String action,
+                required String reason,
+                required String timeLabel,
+                required bool isNew,
+                required int sortKey,
+                Value<int> rowid = const Value.absent(),
+              }) => SystemNoticeTableCompanion.insert(
+                siteId: siteId,
+                owner: owner,
+                noticeKey: noticeKey,
+                message: message,
+                title: title,
+                threadId: threadId,
+                actor: actor,
+                action: action,
+                reason: reason,
+                timeLabel: timeLabel,
+                isNew: isNew,
+                sortKey: sortKey,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$SystemNoticeTableTable, SystemNoticeRow>(table),
+                  BaseReferences<
+                    _$DejavuDatabase,
+                    $SystemNoticeTableTable,
+                    SystemNoticeRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SystemNoticeTableTableProcessedTableManager =
+    ProcessedTableManager<
+      _$DejavuDatabase,
+      $SystemNoticeTableTable,
+      SystemNoticeRow,
+      $$SystemNoticeTableTableFilterComposer,
+      $$SystemNoticeTableTableOrderingComposer,
+      $$SystemNoticeTableTableAnnotationComposer,
+      $$SystemNoticeTableTableCreateCompanionBuilder,
+      $$SystemNoticeTableTableUpdateCompanionBuilder,
+      (
+        SystemNoticeRow,
+        BaseReferences<
+          _$DejavuDatabase,
+          $SystemNoticeTableTable,
+          SystemNoticeRow
+        >,
+      ),
+      SystemNoticeRow,
+      PrefetchHooks Function()
+    >;
 
 class $DejavuDatabaseManager {
   final _$DejavuDatabase _db;
@@ -36648,4 +37706,6 @@ class $DejavuDatabaseManager {
       $$VideoMetadataTableTableTableManager(_db, _db.videoMetadataTable);
   $$AiTaskDraftTableTableTableManager get aiTaskDraftTable =>
       $$AiTaskDraftTableTableTableManager(_db, _db.aiTaskDraftTable);
+  $$SystemNoticeTableTableTableManager get systemNoticeTable =>
+      $$SystemNoticeTableTableTableManager(_db, _db.systemNoticeTable);
 }

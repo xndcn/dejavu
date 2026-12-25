@@ -28,7 +28,8 @@ class NoticeFixture implements InboxForumAdapter {
   @override
   String get siteId => '4d4y';
   @override
-  InboxHint get latestInboxHint => (owner: '1', messages: 0, replies: unread);
+  InboxHint get latestInboxHint =>
+      (owner: '1', messages: 0, replies: unread, systems: 0);
   @override
   Stream<InboxHint> get inboxHints => const Stream.empty();
   @override

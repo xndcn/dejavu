@@ -3,7 +3,7 @@ import 'forum_adapter.dart';
 
 /// Counters observed on an ordinary authenticated page. These are hints,
 /// independent of the NEW flags in the conversation list.
-typedef InboxHint = ({String owner, int messages, int replies});
+typedef InboxHint = ({String owner, int messages, int replies, int systems});
 typedef ConversationSummary = ({
   String uid,
   String name,
@@ -41,6 +41,34 @@ extension ThreadNoticeIdentity on ThreadNotice {
   String? get duplicateKey => postId == null ? null : _topicKey;
 }
 
+/// A moderation or account notice. Only highlighting has been captured, so
+/// [message] keeps the forum's full wording and the other parts are optional.
+/// The forum shows no NEW marker on these rows. Unread state has to come from
+/// [InboxHint.systems] or [SystemNoticePage.unread].
+typedef SystemNotice = ({
+  String message,
+  String? title,
+  String? threadId,
+  String actor,
+  String action,
+  String reason,
+  String time,
+  int? postedAtMs,
+});
+
+/// [unread] is the count printed on the page itself. Fetching it already
+/// cleared that count on the forum, so it is reported only here.
+typedef SystemNoticePage = ({
+  List<SystemNotice> items,
+  bool hasMore,
+  int unread,
+});
+
+extension SystemNoticeIdentity on SystemNotice {
+  // The wording is frozen when the event happens, including the old title.
+  String get noticeKey => '$time:$message';
+}
+
 typedef PrivateMessage = ({
   String id,
   String time,
@@ -72,6 +100,11 @@ abstract interface class InboxForumAdapter implements ForumAdapter {
     ForumCancellation? cancellation,
   });
   Future<InboxPage<ThreadNotice>> fetchThreadNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  });
+  Future<SystemNoticePage> fetchSystemNotices(
     String owner, {
     int page = 1,
     ForumCancellation? cancellation,

@@ -123,6 +123,7 @@ void main() {
       'session_username': '读者',
       'session_site_id': '4d4y',
       'dejavu.ai.notif_permission_requested': true,
+      'ocr.guidePromptSeen': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final db = forum.db;

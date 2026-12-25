@@ -720,6 +720,29 @@ class ThreadNoticeTable extends Table {
   Set<Column<Object>> get primaryKey => {siteId, owner, noticeKey};
 }
 
+/// Forum notices about the account, in the forum's own words. Same scope and
+/// protection as [ThreadNoticeTable].
+@DataClassName('SystemNoticeRow')
+class SystemNoticeTable extends Table {
+  @override
+  String get tableName => 'system_notice';
+  TextColumn get siteId => text()();
+  TextColumn get owner => text()();
+  TextColumn get noticeKey => text()();
+  TextColumn get message => text()();
+  TextColumn get title => text().nullable()();
+  TextColumn get threadId => text().nullable()();
+  TextColumn get actor => text()();
+  TextColumn get action => text()();
+  TextColumn get reason => text()();
+  TextColumn get timeLabel => text()();
+  BoolColumn get isNew => boolean()();
+  IntColumn get sortKey => integer()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {siteId, owner, noticeKey};
+}
+
 /// Visits while the forum menu has an unresolved count but no target IDs yet.
 @DataClassName('PendingNoticeVisit')
 class PendingNoticeVisitTable extends Table {

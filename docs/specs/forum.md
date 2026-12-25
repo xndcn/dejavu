@@ -133,7 +133,9 @@
 
 首次 GET 仍显示旧计数，未跟随回帖链接时下一次首页即归零，[再次打开](../../packages/discuz7_adapter/test/fixtures/d-notice-threads-read.html) 仍返回同一条，NEW 已消失。[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 只在成功校验身份和解析后将该页的回复提示归零，避免异步旧提示重新点亮入口。保留时长、多页及其他通知类型尚无实测结论。[离线顺序回放](../../packages/discuz7_adapter/test/inbox_test.dart) · [历史保存](storage.md#schema-v28--回复提醒历史)
 
-### 本人帖子的答复
+### 系统消息与本人帖子的答复
+
+[InboxHint](../../packages/forum_core/lib/src/inbox.dart) 的 `systems` 读取菜单 `#prompt_systempm`。[fetchSystemNotices](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 请求 `notice.php?filter=systempm`，解析成功后只清零该计数。页面自身仍显示打开前的数字，随结果以 `unread` 返回，避免菜单尚未上报时丢失未读。[InboxParser.systemNotices](../../packages/discuz7_adapter/lib/src/inbox_parser.dart) 保留整句原文，主题、操作者、动作和理由能识别才填写，没有主题链接的行也保留。实测的[首次响应](../../packages/discuz7_adapter/test/fixtures/d-notice-system-new.html)没有 NEW 图标，未读只能依据菜单计数，见[本机推断](storage.md#schema-v34--系统消息)和[会话入口](app-shell.md#我的--系统消息)。
 
 [“全部”页样本](../../packages/discuz7_adapter/test/fixtures/d-notice-all.html)中，答复与引用本人帖子的行是 `.f_reply` 与 `.f_quote`。标题链接只有 tid，pid 在行尾“查看”链接。`InboxParser.notices` 按行合并为一条，和 `.f_thread` 同页时都保留，跳过 `.f_manage`。[回放](../../packages/discuz7_adapter/test/inbox_test.dart) · [旧重复行清理](storage.md#schema-v29--本机回复未读)
 

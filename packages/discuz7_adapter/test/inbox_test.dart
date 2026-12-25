@@ -77,7 +77,12 @@ void main() {
     () async {
       reply('prompt-home-reply');
       await forum.restoreSession();
-      expect(forum.latestInboxHint, (owner: '1', messages: 0, replies: 1));
+      expect(forum.latestInboxHint, (
+        owner: '1',
+        messages: 0,
+        replies: 1,
+        systems: 0,
+      ));
       reply('notice-threads-new');
       final first = (await forum.fetchThreadNotices('1')).items.single;
       expect(first.author, 'river');
@@ -102,6 +107,67 @@ void main() {
       expect(observer.traces, hasLength(2));
     },
   );
+
+  test('system notice count is passive until the list is opened', () async {
+    reply('prompt-fid2-system');
+    await forum.restoreSession();
+    expect(forum.latestInboxHint, (
+      owner: '1',
+      messages: 0,
+      replies: 0,
+      systems: 1,
+    ));
+    expect(http.requests, hasLength(1));
+    reply('notice-system-new');
+    final page = await forum.fetchSystemNotices('1');
+    expect(page.unread, 1);
+    final notice = page.items.single;
+    expect(http.requests.last.uri.queryParameters['filter'], 'systempm');
+    expect(notice.message, '您的主题 周末带一台小相机去散步 被 harbor 设置高亮');
+    expect(notice.title, '周末带一台小相机去散步');
+    expect(notice.threadId, '42');
+    expect(notice.actor, 'harbor');
+    expect(notice.action, '设置高亮');
+    expect(notice.reason, isEmpty);
+    expect(
+      notice.postedAtMs,
+      DateTime.utc(2026, 12, 23, 11, 8).millisecondsSinceEpoch,
+    );
+    // The page still renders the count from before this GET.
+    expect(forum.latestInboxHint?.systems, 0);
+    expect(observer.traces, hasLength(1));
+  });
+
+  test('system notices keep reasons and rows without a thread link', () async {
+    replies.add(
+      gbkCodec.encode(
+        _fixtureHtml('d-notice-system-new.html')
+            .replaceFirst('<ins></ins>', '<ins>内容不错</ins>')
+            .replaceFirst(
+              '<ul class="feed">',
+              '<ul class="feed"><li class="s_clear"><div class="f_other">'
+                  '您的积分已调整 <em>2026-12-24 08:00</em></div></li>',
+            ),
+      ),
+    );
+    final items = (await forum.fetchSystemNotices('1')).items;
+    expect(items, hasLength(2));
+    expect(items.first.message, '您的积分已调整');
+    expect(items.first.threadId, isNull);
+    expect(items.last.reason, '内容不错');
+    reply('notice-threads-empty');
+    expect((await forum.fetchSystemNotices('1')).items, isEmpty);
+    reply('prompt-home-new');
+    await expectLater(
+      forum.fetchSystemNotices('1'),
+      throwsA(isA<ParseException>()),
+    );
+    reply('notice-system-new');
+    await expectLater(
+      forum.fetchSystemNotices('7'),
+      throwsA(isA<AuthRequiredException>()),
+    );
+  });
 
   test('a reply or quote of my post is one notice with its own pid', () async {
     reply('notice-all');
@@ -135,7 +201,7 @@ void main() {
       reply('prompt-home-new');
       final hint = forum.inboxHints.first;
       await forum.restoreSession();
-      expect(await hint, (owner: '1', messages: 2, replies: 0));
+      expect(await hint, (owner: '1', messages: 2, replies: 0, systems: 0));
       expect(http.requests, hasLength(1));
       reply('pm-private');
       final rows = await forum.fetchConversations('1');

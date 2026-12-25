@@ -1,6 +1,6 @@
 # 本地存储与响应式同步（`forum_store`）
 
-> 状态：Schema v33（正文 OCR 来源质量，v32 媒体缓存与 AI 中断任务，v31 图片文字档案，v30 端侧图片文字检索，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v32 数据库升级）
+> 状态：Schema v34（系统消息，v33 正文 OCR 来源质量，v32 媒体缓存与 AI 中断任务，v31 图片文字档案，v30 端侧图片文字检索，v29 回复提醒未读持久化，v28 回复提醒历史，v27 历史未读标记，v26 阅读来源、分来源完整阅读计时和撤销版本，v25 保存上次已知末页与末楼，v24 划线增加来源与解读模式，v23 新增列表微摘要，v22 新增 AI 读图档案，v21 新增 `board_list_page_cache` 持久化冻结版块「最新」分页快照，配合 `watchThreadList(..., deferRevalidationCommit)` 与 `commitThreadListPage` 彻底隔离后台 SWR 复核、AI 情报同步与增速采样对「最新」列表的跨重启污染；支持 v1–v32 数据库升级）
 > 核对日期：2026-12-18
 > 上游设计：[`docs/architecture.md`](../architecture.md) 第 6 节
 
@@ -16,7 +16,7 @@
 
 | 行为 | 源码 | 验证 |
 |---|---|---|
-| Drift 37 表定义与数据库（Schema v33，支持 v1–v32 数据库升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
+| Drift 38 表定义与数据库（Schema v34，支持 v1–v33 数据库升级） | [`tables.dart`](../../packages/forum_store/lib/src/tables.dart)、[`database.dart`](../../packages/forum_store/lib/src/database.dart) | `packages/forum_store/test/forum_store_test.dart`、`intelligence_stores_test.dart`、`collections_store_test.dart`、`profile_stats_store_test.dart`、`ai_stores_test.dart` |
 | 图片尺寸、缩略图角色和视频元数据 | [MediaCacheStore](../../packages/forum_store/lib/src/media_cache_store.dart) | [数据库重开与隔离](../../packages/forum_store/test/runtime_storage_test.dart)、[图片](../../apps/dejavu/test/forum_image_store_test.dart)、[视频](../../apps/dejavu/test/editorial_video_test.dart) |
 | AI 中断任务 | [AiRuntimeStore](../../packages/forum_store/lib/src/ai_runtime_store.dart) | [事务和失败恢复](../../packages/forum_store/test/runtime_storage_test.dart)、[任务生命周期](../../apps/dejavu/test/ai_task_lifecycle_test.dart)、[价格与偏好](../../apps/dejavu/test/settings_test.dart) |
 | 主题收藏镜像、本机楼层永久快照与多色划线存储（`CollectionsStore`） | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) | `packages/forum_store/test/collections_store_test.dart` |
@@ -272,3 +272,9 @@
 复用 [阅读记忆档案](../../packages/ai_core/lib/src/reader_memory.dart) 的 JSON 与 `editMemory` 事务，持久化 `revision`、`excludedTopics`、`recentFavoriteAtMs` 和 `lastAutoAttemptDay`，无需迁表。读取旧档案时忽略未确认的 `pendingDreams`。最近一次[整理快照](../../packages/ai_core/lib/src/memory_revision.dart)只保存整理前的概括和四类记忆，不嵌套旧快照或覆盖显式反馈。[收藏存储](../../packages/forum_store/lib/src/collections_store.dart) 只在本机首次主动收藏主题成功后登记时间，最多保留最近 40 个主题。取消收藏成功或清理远端镜像时清除相应登记。同步和失败的乐观写入不计数。[楼层笔记投影](../../packages/forum_store/lib/src/agent_sql_executor.dart) 提供更新时间供本地资格检查，保留原始保存时间。[收藏回归](../../packages/forum_store/test/collections_store_test.dart)
 
 [手账提议事务](../../packages/ai_core/lib/src/living_artifact.dart)将提议状态保存在对应的 `DayRecap.dreamProposals` 中。按站点、归档 ID、生成时间和待处理提议 ID 核实后，在同一 [Drift 事务](../../packages/forum_store/lib/src/ai_stores.dart)中从最新记忆执行选择并保存回顾状态。旧页面和重复点击不覆盖新结果。手动记住不改整理时间和撤销快照，档案没有提议队列。[管线回归](../../packages/ai_core/test/daily_catchup_pipeline_test.dart) · [交互回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
+
+## Schema v34 · 系统消息
+
+[表定义](../../packages/forum_store/lib/src/tables.dart)与[迁移](../../packages/forum_store/lib/src/database.dart)新增 `system_notice`，以站点、登录 UID 和 [noticeKey](../../packages/forum_core/lib/src/inbox.dart)（时间标签加原文）为主键，保存原文、主题、操作者、动作、理由、时间和本机未读。正文清理、历史修剪、存储检查器与 Agent 查询均不触及此表。
+
+[SystemNoticeHistory](../../packages/forum_store/lib/src/system_notices.dart) 由菜单计数与页面自身计数中的较大值推断未读：论坛返回的列表从新到旧，本机未见过的前 N 条记为未读，其余视为已读。已有记录不改写，重复返回既不清除也不重新点亮。确认已读按账号一次清除。[升级、重启、隔离与权限回归](../../packages/forum_store/test/system_notice_test.dart)

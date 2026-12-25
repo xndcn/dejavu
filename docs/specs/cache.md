@@ -50,6 +50,7 @@
 | 成员资料 | Drift `user_profile_cache` | 15 分钟 | `force` 刷新 |
 | 远端主题收藏 | Drift `forum_favorite_thread` | 收藏页自动同步间隔 5 分钟 | 手动同步；分页抓取经调度器 |
 | 我的主题 / 回帖镜像 | Drift 镜像表 + 会话游标 | 本会话 5 分钟（`MyActivityStore.mirrorTtl`） | 之后本机发帖、手动同步或重启 |
+| 系统消息 | Drift `system_notice` | 按站点和登录 UID 长期保留 | 菜单计数大于 0、首次同步或打开系统消息时合并，远端消失不删除 |
 | 回复提醒历史 | Drift `thread_notice` | 按站点和登录 UID 长期保留 | 打开回复页或主动刷新合并，远端消失不删除 |
 | 远端搜索结果 | 内存 `ExpiringMemoryCache` | 3 分钟，32 条 | 失败不缓存；搜索按钮（`force`）总是重新请求 |
 | 楼层 ID → 主题与页码 | 先查 `post_cache`，再查内存 | 6 小时，256 条 | 未找到不缓存 |
@@ -124,6 +125,8 @@
 [InboxState](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 按站点与登录 UID 隔离，已有列表与历史先展示，网络失败保留原记录。快速关闭再打开同一联系人会等待原请求，展示成功才移除对应会话的未读，完整列表返回时用 NEW 校准。只在内存合并已确认回执，避免短时漏行导致重复发送。切换账号销毁订阅并取消该作用域请求。[请求次数与故障回归](../../apps/dejavu/test/inbox_controller_test.dart) · [调度门禁](../../apps/dejavu/test/network_access_rules_test.dart)。
 
 [回复提醒](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 首次打开及刷新时先读本机主题概览，初始最多 50 个主题，再复用 [loadThreadNotices](../../packages/forum_store/lib/src/forum_repository.dart) 单飞请求。回读同一楼更新记录，空响应、失败和重启不清历史。成功取到远端列表后只清论坛菜单提示，保留本机 NEW。入口显示菜单提示与本机未读数的较大值，避免重复计数。两者分别按账号保存到偏好，本机条数在读库、同步或打开正文时依数据库校准。加载更多先按 50 个主题增加本机列表上限，本机主题全部可见后才按用户请求继续远端分页。单帖历史按 20 条独立翻页，不消耗远端页码。本机写失败保留内存行并在下次成功取数时重试。被动菜单观察不访问 notice.php。私信不进入回复历史。[离线、请求次数、重试回归](../../apps/dejavu/test/inbox_controller_test.dart)
+
+[loadSystem](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 在会话列表返回后执行，该页菜单已带最新计数。计数大于 0，或该账号从未成功同步过时才请求 `notice.php?filter=systempm`，平时打开「消息」只有一次请求，会话列表失败时不再追加请求。打开系统消息时，本次启动尚未取过或计数大于 0 才再取一页，手动刷新始终请求。计数与本机未读按账号存入偏好，写库失败时保留计数，下次重取。[请求次数、重启与写入失败回归](../../apps/dejavu/test/inbox_controller_test.dart)
 
 [threadDisplayed](../../apps/dejavu/lib/features/profile/inbox_controller.dart) 只由正式阅读器挂入正文后触发。打开提醒列表、点刷新、回看本地历史和预取均不消除 NEW。直接进帖且只有菜单数字时，不提前请求会改变论坛读态的提醒页，等首次读到目标 ID 后再按[本机打开时间](storage.md#schema-v29--本机回复未读)核对。此时菜单提示可能暂时保留。[跨重启、先读后同步与二次来信回归](../../apps/dejavu/test/inbox_controller_test.dart)
 

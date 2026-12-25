@@ -9,6 +9,10 @@ import 'forum_fixture.dart';
 
 // Message and notice fixtures must contain reviewed synthetic text only.
 const _messageDigests = <String, String>{
+  'd-prompt-fid2-system.html':
+      'a6bfb4664247f5a6cd266e61fc767f6496251995b281dd4f637e135e5fa14a20',
+  'd-notice-system-new.html':
+      'a60437ad37ad1397a847abef754fa6556d922663bf785a79afe815bf814ba4e2',
   'd-notice-all.html':
       'd73818c860df68125a680c93f75220a52d40adce1003847bd1a8813ea658ed1d',
   'd-notice-threads-new.html':
