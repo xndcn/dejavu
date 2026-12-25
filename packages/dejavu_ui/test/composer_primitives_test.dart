@@ -172,6 +172,47 @@ void main() {
       },
     );
 
+    testWidgets('attachment strip names each state and follows the upload', (
+      tester,
+    ) async {
+      Widget strip(int active, double progress) => _wrap(
+        EditorialAttachmentStrip(
+          items: [
+            for (var i = 0; i < 6; i++)
+              EditorialAttachmentItem(
+                localId: '$i',
+                filePath: '/nonexistent/$i.jpg',
+                filename: '$i.jpg',
+                sizeLabel: '1 MB',
+                insertedInBody: false,
+                uploaded: i < active,
+                uploading: i == active,
+                queued: i > active,
+                progress: i == active ? progress : 0,
+              ),
+          ],
+          optimizeEnabled: true,
+          onToggleOptimize: (_) {},
+          onInsertOrRemoveInline: (_) {},
+          onRemove: (_) {},
+        ),
+        tokens: DejavuThemeTokens.xuanPaper,
+        width: 420,
+      );
+      await tester.pumpWidget(strip(0, .999));
+      expect(find.text('上传中 99%'), findsOneWidget);
+      expect(find.text('排队中'), findsWidgets);
+      await tester.pumpWidget(strip(0, 1));
+      expect(find.text('等论坛处理'), findsOneWidget);
+
+      await tester.pumpWidget(strip(4, .2));
+      await tester.pumpAndSettle();
+      expect(find.text('已上传'), findsWidgets);
+      final tile = tester.getRect(find.text('上传中 20%'));
+      expect(tile.left, greaterThanOrEqualTo(0));
+      expect(tile.right, lessThanOrEqualTo(420));
+    });
+
     testWidgets(
       'EditorialComposerToolbar and EditorialAttachmentStrip have zero overflow at 320dp 1.5x',
       (tester) async {

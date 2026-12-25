@@ -19,6 +19,7 @@ import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../compose/editorial_composer.dart';
+import '../compose/post_delivery.dart';
 import '../feedback/quick_feedback_popover.dart';
 import '../search/contextual_find_bar.dart';
 import 'feed_row.dart';
@@ -375,10 +376,22 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
     if (ref.read(forumAdapterProvider) is! WritableForumAdapter) return;
     final boardId = _effectiveBoardId;
     final boardName = ref.read(boardCatalogProvider).label(boardId);
+    // Normally this starts empty. A thread that may already be on the forum
+    // comes back with its warning instead of being written twice.
+    final pending = ref
+        .read(postDeliveriesProvider)
+        .newThread(ref.read(forumAdapterProvider).siteId, boardId);
+    final unsettled = pending == null
+        ? null
+        : await ref
+              .read(composeDraftStoreProvider)
+              .getDraft(pending.sent.draft.id);
+    if (!mounted) return;
     final result = await openNewThreadComposerModal(
       context,
       boardId: boardId,
       boardName: boardName,
+      initialDraft: unsettled,
     );
     if (result == null || !mounted) return;
     final targetBoardId = result.boardId ?? boardId;

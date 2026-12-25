@@ -158,6 +158,22 @@
 - 等待同一握手时标记 `joinedHandshake`，共享失败保留握手中止阶段且不重复统计拨号次数，从连接池取得已建立的连接时 `connectionReused` 为 true，不生成 DNS、TCP、TLS 耗时。数字地址跳过 DNS，代理、自定义传输层按可观测范围提供字段。显式多跳开连接的明细按顺序保存在 `connections`，SDK 内部自动跟随的跳转计入等待响应。
 - [连接失败、双栈回退、取消和复用回归](../../packages/discuz7_adapter/test/http_timing_test.dart) · [论坛抓包与探针](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart) · [私信排除](../../packages/discuz7_adapter/test/inbox_test.dart)
 
+### 带正文请求的计时
+
+[TimedHttpAdapter](../../packages/discuz7_adapter/lib/src/timed_http_adapter.dart) 对发帖、回帖、私信与上传等带正文的请求分阶段计时，不套用 GET 的响应头预算，也不按线路历史缩短。
+
+| 阶段 | 上限 | `timeoutKind` |
+|---|---|---|
+| 建立连接 | Dio 的 `connectTimeout` | `connect` |
+| 发送正文 | 表单连续 20 秒、图片连续 30 秒没有数据离开本机。只要还在前进就不中断 | `sendStall` |
+| 正文发完后等响应头 | 表单 20 秒，图片 40 秒，另按 24 KB/s 给仍在排队的字节加时 | `responseHeaders` |
+| 整次请求 | 表单 60 秒（`RequestTimeouts.write`），图片 6 分钟（`RequestTimeouts.upload`） | `overall` |
+
+- 图片按 16 KB 分块读取。Linux 与 Android 的直连套接字限制内核发送缓冲（`limitSendBuffer`，实际最多约 256 KiB），否则整张图会立即进入缓冲，进度停在 99%。经代理时，本机代理可能一次收下整张图再慢慢转发，进度会偏快，所以把整个正文都算作排队字节，相应延长等待。
+- 正文已有字节发出后失败，或收到 5xx，抛出 [NetworkException.unconfirmed](../../packages/forum_core/lib/src/exceptions.dart)，`mayHaveSucceeded` 为真。论坛可能已经收下内容，调用方须先核对再决定是否重发，适配器不自动重试。正文发出前失败时该值为假，可以直接重发。
+
+[慢速上传、发送停顿、等待响应与未确认判定](../../packages/discuz7_adapter/test/write_requests_test.dart)
+
 ### HTTP/2 连接健康与诊断
 
 - 超时按阶段拆分并记录 `timeoutKind`：连接/握手用 3–5 秒自适应预算；响应头等待由 [TransportRoutes](../../packages/discuz7_adapter/lib/src/transport_routes.dart) 按首字节或握手 EWMA 计算 4–15 秒（无历史时上限 8 秒，且不超过调用方接收超时）；响应头后首块与正文停顿共用空闲预算，分别记为 `firstChunk` 与 `bodyStall`：图片按历史首字节/握手 EWMA 取 2–5 秒；页面响应由 `RequestTimeouts.page.bodyIdleFloor` 保证至少 8 秒，仍不超过调用方接收超时；持续低速由滑动窗口 `lowSpeed` 保护；整次请求由 [RequestTimeouts](../../packages/discuz7_adapter/lib/src/request_timeouts.dart) 的整体 deadline 兜底（缩略图 20 秒、原图 120 秒、页面 45 秒），从发起连接前计时。消费端本地暂停不暂停整体 deadline，也不计网络停顿。首次连接、响应头、首块、正文停顿、低速与整体超时分别写入 `HttpTiming.timeoutKind` 与图片 `attempts[].timeoutKind`。

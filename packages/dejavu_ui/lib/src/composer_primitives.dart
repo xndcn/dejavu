@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:forui/forui.dart';
@@ -744,6 +745,7 @@ final class EditorialAttachmentItem {
     required this.insertedInBody,
     this.optimized = false,
     this.exifStripped = false,
+    this.queued = false,
     this.uploading = false,
     this.uploaded = false,
     this.failed = false,
@@ -758,6 +760,9 @@ final class EditorialAttachmentItem {
   final bool insertedInBody;
   final bool optimized;
   final bool exifStripped;
+
+  /// Waiting for an earlier image of the same submission.
+  final bool queued;
   final bool uploading;
   final bool uploaded;
   final bool failed;
@@ -768,7 +773,7 @@ final class EditorialAttachmentItem {
 /// Horizontal staged image attachment strip with 2px `accentPrimary` progress
 /// hairlines, EXIF/compression badges, inline insert toggle, and a restrained
 /// `压缩·去EXIF` ⇄ `原图直传` preprocessing switch.
-class EditorialAttachmentStrip extends StatelessWidget {
+class EditorialAttachmentStrip extends StatefulWidget {
   const EditorialAttachmentStrip({
     required this.items,
     required this.optimizeEnabled,
@@ -789,7 +794,60 @@ class EditorialAttachmentStrip extends StatelessWidget {
   final bool dimInDarkMode;
 
   @override
+  State<EditorialAttachmentStrip> createState() =>
+      _EditorialAttachmentStripState();
+}
+
+class _EditorialAttachmentStripState extends State<EditorialAttachmentStrip> {
+  static const double _tileExtent = 176 + 8;
+
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(EditorialAttachmentStrip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    int active(List<EditorialAttachmentItem> items) =>
+        items.indexWhere((item) => item.uploading || item.failed);
+    final index = active(widget.items);
+    if (index < 0 || index == active(oldWidget.items)) return;
+    // Bring the image being sent (or the one that failed) into view.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final target = (index * _tileExtent - 48).clamp(
+        0.0,
+        _scroll.position.maxScrollExtent,
+      );
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _scroll.jumpTo(target);
+      } else {
+        unawaited(
+          _scroll.animateTo(
+            target,
+            duration: DejavuMotion.standard(context),
+            curve: DejavuMotion.standardCurve,
+          ),
+        );
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final EditorialAttachmentStrip(
+      :items,
+      :optimizeEnabled,
+      :onToggleOptimize,
+      :onInsertOrRemoveInline,
+      :onRemove,
+      :onRetryUpload,
+      :dimInDarkMode,
+    ) = widget;
     final tokens = DejavuThemeTokens.of(context);
     final type = DejavuTypography.of(context);
 
@@ -872,6 +930,7 @@ class EditorialAttachmentStrip extends StatelessWidget {
           SizedBox(
             height: 86,
             child: ListView.separated(
+              controller: _scroll,
               scrollDirection: Axis.horizontal,
               itemCount: items.length,
               separatorBuilder: (_, _) => const SizedBox(width: 8),
@@ -883,7 +942,7 @@ class EditorialAttachmentStrip extends StatelessWidget {
                 onRemove: () => onRemove(items[index].localId),
                 onRetry: onRetryUpload == null
                     ? null
-                    : () => onRetryUpload!(items[index].localId),
+                    : () => onRetryUpload(items[index].localId),
               ),
             ),
           ),
@@ -997,7 +1056,14 @@ class _AttachmentTile extends StatelessWidget {
                           item.failed
                               ? (item.errorText ?? '上传失败')
                               : item.uploading
-                              ? '上传中 ${(item.progress * 100).round()}%'
+                              // Fully sent, but the forum has not answered.
+                              ? item.progress >= 1
+                                    ? '等论坛处理'
+                                    : '上传中 ${(item.progress * 100).floor()}%'
+                              : item.uploaded
+                              ? '已上传'
+                              : item.queued
+                              ? '排队中'
                               : item.exifStripped
                               ? '去EXIF${item.optimized ? '·已压缩' : ''}'
                               : '原图',

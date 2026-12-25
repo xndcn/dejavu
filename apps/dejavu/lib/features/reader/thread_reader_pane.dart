@@ -29,6 +29,7 @@ import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
 import '../collections/post_note_sheets.dart';
 import '../compose/editorial_composer.dart';
+import '../compose/post_delivery.dart';
 import '../feedback/editorial_error_recovery.dart';
 import '../feedback/quick_feedback_popover.dart';
 import '../gallery/image_gallery_page.dart';
@@ -418,6 +419,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
   double _desktopDockHeight = 320;
   ComposeDraft? _threadDraft;
   StreamSubscription<ComposeDraft?>? _threadDraftSub;
+  StreamSubscription<Object?>? _unattendedReplySub;
   ComposeTarget? _pendingReplyTarget;
   ReplyTargetMode _pendingReplyMode = ReplyTargetMode.reply;
   final GlobalKey<EditorialComposerWorkspaceState> _composerKey =
@@ -1166,6 +1168,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     _watchThreadNotes();
     _watchThreadHighlights();
     _watchThreadDraft();
+    _unattendedReplySub = ref
+        .read(postDeliveriesProvider)
+        .unattended
+        .listen(_onUnattendedReply);
     // Only the toolbar star depends on favorites, which never moves layout.
     _favoritesWatchTask = runWhenIdle(
       _watchFavoriteThreadIds,
@@ -1688,6 +1694,40 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         });
   }
 
+  /// Reports a reply whose composer was closed before the forum answered.
+  void _onUnattendedReply(
+    ({PostDelivery delivery, PostOutcome outcome}) event,
+  ) {
+    final draft = event.delivery.sent.draft;
+    if (!mounted ||
+        draft.kind != ComposeDraftKind.reply ||
+        draft.threadId != widget.selection.threadId) {
+      return;
+    }
+    switch (event.outcome) {
+      case PostConfirmed(:final result):
+        _showBookmarkToast(
+          message: result.moderated
+              ? result.message ?? '回复已提交，等待审核后显示'
+              : '回复已发送',
+          primaryLabel: result.moderated ? null : '查看',
+          onPrimary: result.moderated
+              ? null
+              : () => unawaited(_handleReplySubmitted(result)),
+        );
+      case PostUnconfirmed():
+      case PostFailed():
+        _showBookmarkToast(
+          message: '回复没有确认发出，草稿还在',
+          primaryLabel: '查看',
+          onPrimary: () {
+            setState(() => _bookmarkToast = null);
+            _openReplyComposer();
+          },
+        );
+    }
+  }
+
   bool get _supportsPosting =>
       ref.read(forumAdapterProvider) is WritableForumAdapter;
 
@@ -1840,7 +1880,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
         onDraftSaved: (saved) {
           if (mounted) _threadDraft = saved;
         },
-        onSubmitted: (r) => Navigator.of(dialogCtx).pop(r),
+        onSubmitted: (r) => closeComposerRoute(dialogCtx, r),
         onClose: () => Navigator.of(dialogCtx).pop(),
       ),
     );
@@ -2289,6 +2329,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
     unawaited(_threadNotesSub?.cancel());
     unawaited(_threadHighlightsSub?.cancel());
     unawaited(_threadDraftSub?.cancel());
+    unawaited(_unattendedReplySub?.cancel());
     unawaited(_favIdsSub?.cancel());
     unawaited(_flushReadProgress(pauseSession: true));
     _readFlusher.unregister(_flushReadProgress);
@@ -6689,6 +6730,10 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                     ),
                     onToggleExpand: () {
                       if (isExpanded) {
+                        // The modal is a new composer: an upload would end.
+                        if (_composerKey.currentState?.isUploading ?? false) {
+                          return;
+                        }
                         unawaited(_openReplyFullModal());
                       } else {
                         setState(() => _replyDockMode = ReplyDockMode.expanded);

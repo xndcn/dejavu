@@ -82,6 +82,8 @@
 
 [AiCitationChip](../../packages/dejavu_ui/lib/src/primitives.dart) 的 muted 使用 bgSubtle、borderSubtle、inkMuted，不判断业务读态。[日报回归](../../apps/dejavu/test/daily_catchup_hub_test.dart)
 
+`EditorialAttachmentStrip` 的图片卡分别显示「排队中」「上传中 N%」「等论坛处理」「已上传」和失败。字节发完但论坛尚未应答时显示「等论坛处理」，不停在 99%。上传换到下一张或某张失败时，图片条自动滚到那张。
+
 ## 预算和单价
 
 [EditorialSegmentedControl](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 可通过 activeColor 指定选中项文字与图标颜色，未传沿用 inkPrimary。[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 与[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的 AI 分段选中态使用 accentAi，金额和互译使用 metaMono，三格表单按可用宽度和文字缩放换行。

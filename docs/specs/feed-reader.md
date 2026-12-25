@@ -154,6 +154,17 @@
 - **楼层回复定位与列表草稿微标直达**：阅读画布任意楼层点击回复/引用打开书写坞时，通过稳定外层 `Column(Expanded(canvasStack), if (showDock) composer)` 保持 `Scrollable` 子树不被重建，并在下一帧平滑滚动至目标楼层（绝不跳回第 1 楼）；版块列表行（与足迹列表行）点击「草稿」微标直接以 `openComposerOnEnter: true` 打开帖子并弹出书写坞，若草稿包含回复/引用目标楼层则同步按 `ContainingPost` 定位并高亮该楼层（草稿流晚于挂载到达时由 `EditorialComposerWorkspace.didUpdateWidget` 延迟回填）。回归见 [`compose_test.dart`](../../apps/dejavu/test/compose_test.dart)。
 
 - **Plan C「发言」工作台与复用全幅编辑坞**：[MyActivityPage](../../apps/dejavu/lib/features/profile/my_activity_page.dart) 在「我的」Tab 中与「收藏」「足迹」并列三资产（移动端 `≥400dp` 三列并排、`260–399dp` 自动 2+1 精装网格、`<260dp` 或大字号自动三卡纵列零溢出；桌面端左栏并列导航并响应式监听发言/草稿计数），聚合「已发主题 (`4D4Y 同步`)」「已发回帖 (`4D4Y 同步`)」与「本地草稿 (`永不淘汰`)」三段 Tab（[FootprintPage](../../apps/dejavu/lib/features/profile/footprint_page.dart) 回归纯粹阅读足迹），全链路支持卸载取消与系统返回键逐层收起页内查找条。编辑统一走 [openEditPostComposerModal](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 复用 `EditorialComposerWorkspace`（桌面居中全幅分栏预览 / 移动 92% 带标题抽屉），支持双轨源码保护（命中本机 `authored_post_source` 且服务端哈希一致时自动进 Markdown 无损模式，网页旧帖自动进 BBCode 无损保护模式并可手动切换）、删减既有附件 (`attachdel[]`) + 新增附图、`delete=1` 二次确认删除与独立的「放弃编辑草稿」按钮分离防误删，以及未提交修改自动保存为 `editPost` 草稿。版块列表与读帖正文均不展示内联编辑按钮，仅在对应本人主题/楼层的右键菜单或长按抽屉中提供「编辑主题 / 编辑此主题 / 编辑此楼」入口（应用冷启动由 [DejavuApp](../../apps/dejavu/lib/core/app.dart) 自动回填 `currentSessionProvider` 确保菜单即时生效）。[单测与窄屏回归](../../apps/dejavu/test/compose_test.dart) · [双端走查验收](../../apps/dejavu/integration_test/my_activity_edit_walkthrough_test.dart)
+
+### 发送进度与结果核对
+
+- **底栏显示当前步骤**：发送期间，[ComposerSendStatus](../../apps/dejavu/lib/features/compose/composer_send_status.dart) 在底栏显示准备、上传第几张图、发布、核对或删除，等待较久时附秒数。底栏顶边的发丝线显示图片上传总进度，使用 `accentPrimary`。右侧按钮改为「取消发送」或「停止等待」。
+- **发送前先存草稿**，发送期间锁定正文、格式、配图和回复目标，不收起键盘。取消、失败或应用退出都能从草稿恢复，已传完的图不重传。
+- **没收到结果时自动核对**：遇到 `mayHaveSucceeded` 或无法识别的应答，用 [SubmissionChecker](cache.md#发帖结果核对) 查证。论坛已有则按成功收尾。没查到时提供「重新发送」或「重新发布」，点击后先再查一次，查到就不重发；这次查询若无法完成，先提示一次再由用户决定。无法核对时说明情况，并提供「再核对一次」。重发失败或取消后仍记得上一次未确认的帖子，直到论坛确认或文字改动。
+- 编辑帖子和私信不走列表核对。编辑提示再保存一次不会重复。
+- **在途帖子不属于某个编辑器**：[PostDelivery](../../apps/dejavu/lib/features/compose/post_delivery.dart) 从请求发出起负责等待、核对和清理草稿，按草稿 ID 登记在 `postDeliveriesProvider`。关闭书写坞或切换帖子不中断它。重新打开同一份草稿时接上原来的状态，正文保持锁定，不能再发一次。未确认的结果保留到文字改动或丢弃草稿为止，下次打开仍会提示；版块页的「发新主题」平时从空白开始，该版块有未确认的新主题时则恢复它。编辑器已关闭时，阅读页弹出「回复已发送」或「回复没有确认发出，草稿还在」，点「查看」跳到新回复或重新打开书写坞。登记只在内存中，应用退出后失效，草稿仍在。准备和上传阶段关闭则取消。
+
+[发送、核对、取消与关闭回归](../../apps/dejavu/test/compose_send_test.dart) · 双端走查：[慢速上传与应答丢失](../../apps/dejavu/integration_test/compose_send_walkthrough_test.dart)、[完整应用中的离开与返回](../../apps/dejavu/integration_test/compose_send_app_walkthrough_test.dart)
+
 ## 按需页内查找条与全站搜升维（正文 / 收藏 / 足迹同构）
 
 - [contextual_find_bar.dart](../../apps/dejavu/lib/features/search/contextual_find_bar.dart) 提供共享 `EditorialSearchAnchorButton`、`EditorialContextualFindBar`（支持 `Shift+Enter` 上一处 / `Enter` 下一处、`320dp + 1.5×` 自动折行零溢出与 `全站搜 ↗` 一键带词升维至统一搜索）与 `EditorialActiveFilterReminderStrip`（收起后若仍有筛选词自动留细条提示防迷失）。
