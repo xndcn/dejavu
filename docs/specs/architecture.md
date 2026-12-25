@@ -96,9 +96,19 @@ ORT 1.23.2 只判断 CPU 有无 SME 就调用 SME2 内核。骁龙 8 Elite Gen 5
 
 1. **运行时版本**：Android 严格锁定 1.28.0。该版本含 SME1 与 SME2 分派修复，以及 1.24–1.27 在 SME 芯片上运行 PP-OCR 检测模型变慢的修复（[#28571](https://github.com/microsoft/onnxruntime/pull/28571)）。1.29 起的 AAR 会合入遥测 `ContentProvider` 与微软上报端点，与本项目的本机隐私承诺冲突。升级前须检查 AAR 的清单与端点。
 2. **不走 SME 路径**：`OcrSessionOptions` 对 det、rec、TopK 与语义搜索的文本编码会话统一写入 `mlas.disable_kleidiai=1`，使用通用 NEON 内核，不依赖上游对芯片的识别。新增 ORT 会话须沿用此类。
-3. **崩溃标记**：[OcrCrashGuard](../../apps/dejavu/lib/core/ocr/crash_guard.dart) 在每个模型的首次推理（含开启后的自动预热）进入原生代码前，把 `ocr.probe.<model>` 写为 `run|应用版本|系统版本`，返回后改为 `ok|…`，此后不再写入。下次启动仍见到当前环境的 `run|…`，就关闭识字并在设置页说明，用户可重新开启重试。应用或系统更新后重新验证。首次推理期间被用户结束进程也会误判为崩溃，代价仅是重新开启一次。Dart 异常会清除标记，不算崩溃。首次推理成功后才出现的原生崩溃不在此保护范围内。
+3. **崩溃标记**：[InferenceCrashGuard](../../apps/dejavu/lib/core/inference_crash_guard.dart) 由图片识字与语义搜索共用。每个模型的首次推理进入原生代码前，把 `<功能>.probe.<模型>`（`ocr` 或 `semantic`）写为 `run|应用版本|系统版本|进程号|此前未明次数`，返回后改为 `ok|…`，此后不再写入。识字包住首次识别或开启后的自动预热；语义搜索包住一次专门的[模型自检](semantic-search.md#闪退后自动关闭)。应用或系统更新后重新验证。Dart 异常不算崩溃。首次推理成功后才出现的原生崩溃不在此保护范围内。新增端侧推理功能须沿用此类。
 
-见[崩溃标记回归](../../apps/dejavu/test/ocr_crash_guard_test.dart)与 [TopK 及会话选项回归](../../apps/dejavu/test/ocr_topk_test.dart)。正文 OCR 走查会执行真实预热，并核对 Android 运行时版本。
+下次启动仍见到当前环境的 `run|…`，说明进程在推理途中结束，也可能只是用户划掉了应用。[process_exit.dart](../../apps/dejavu/lib/core/process_exit.dart) 经 [ProcessExitChannel](../../apps/dejavu/android/app/src/main/kotlin/io/dejavu/reader/ProcessExitChannel.kt) 按标记里的进程号查询 Android 11 起提供的 [ApplicationExitInfo](https://developer.android.com/reference/android/app/ApplicationExitInfo)：
+
+| 系统记录 | 处理 |
+|---|---|
+| `CRASH_NATIVE`，或因 SIGILL、SIGSEGV 等故障信号结束 | 判为崩溃，立即关闭该功能并说明，用户可重新开启重试 |
+| 用户划掉或强行停止、应用自行退出、更新、权限变化等 | 与推理无关，照常重试，不计次数 |
+| 没有记录（Android 10 及以下、Linux），或 SIGKILL、内存不足、ANR 等两可的原因 | 第一次照常重试，连续第二次才判为崩溃。中间推理成功一次即清零 |
+
+尚未验证过的模型在各功能之间也逐个运行，崩溃时只有正在运行的那一个被关闭。Firefox 的 [DriverCrashGuard](https://searchfox.org/mozilla-central/source/gfx/src/DriverCrashGuard.h) 用同样的标记保护显卡驱动初始化，但不区分用户主动结束。
+
+见[崩溃标记回归](../../apps/dejavu/test/inference_crash_guard_test.dart)、[语义搜索服务回归](../../apps/dejavu/test/semantic_service_test.dart)与 [TopK 及会话选项回归](../../apps/dejavu/test/ocr_topk_test.dart)。正文 OCR 走查会执行真实预热，并核对 Android 运行时版本。
 
 [模型清单](../../apps/dejavu/lib/core/ocr/models.dart) 固定 PaddlePaddle 发布的 [PP-OCRv6](https://www.paddleocr.ai/latest/en/version3.x/algorithm/PP-OCRv6/PP-OCRv6.html) Tiny 或 Small 两个 ONNX 文件和识别字典配置的字节数、SHA-256 与上游修订。模型不入库、不随 APK 分发，使用独立的 HTTPS 客户端访问 Hugging Face，连接失败、收流中断或长度不足时可回退同一发布方的魔搭仓库。两边使用同一校验值。取消、超量或完整文件哈希不符时不换源。清除未完成的文件，重试复用已校验的完整文件。全部校验成功才发布模型目录。见[传输异常与取消回归](../../apps/dejavu/test/ocr_models_test.dart)。内置测试图为[合成活动通知](../../apps/dejavu/assets/images/ocr_sample.png)。[原生冒烟测试](../../apps/dejavu/integration_test/ocr_smoke_test.dart) 需要显式联网开关，可在 apps/dejavu 运行 `flutter test -d linux --dart-define=DEJAVU_LIVE_OCR=true integration_test/ocr_smoke_test.dart`，也可指定 Android 设备 ID。默认门禁只使用离线用例。
 

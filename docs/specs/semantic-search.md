@@ -15,6 +15,7 @@
 | 结果折叠与去重 | [semantic_ranking.dart](../../packages/forum_store/lib/src/semantic/semantic_ranking.dart) | 语料测试 |
 | 模型清单、分词、推理 isolate | [model.dart](../../apps/dejavu/lib/core/semantic/model.dart)、[tokenizer.dart](../../apps/dejavu/lib/core/semantic/tokenizer.dart)、[engine.dart](../../apps/dejavu/lib/core/semantic/engine.dart) | [worker](../../apps/dejavu/test/semantic_engine_test.dart)、[分词](../../apps/dejavu/test/semantic_tokenizer_test.dart)、[基准](../../apps/dejavu/benchmark/semantic_search_benchmark_test.dart) |
 | 下载、后台整理、暂停、充电限制 | [semantic_service.dart](../../apps/dejavu/lib/core/semantic_service.dart)、[model_store.dart](../../apps/dejavu/lib/core/model_store.dart)、[power_state.dart](../../apps/dejavu/lib/core/power_state.dart) | [服务](../../apps/dejavu/test/semantic_service_test.dart) |
+| 闪退后自动关闭 | [inference_crash_guard.dart](../../apps/dejavu/lib/core/inference_crash_guard.dart)、[semantic_service.dart](../../apps/dejavu/lib/core/semantic_service.dart) 的 `_model` | [标记](../../apps/dejavu/test/inference_crash_guard_test.dart)、[服务](../../apps/dejavu/test/semantic_service_test.dart) |
 | 检索与整理的计量、检索解剖 | [diagnostics.dart](../../apps/dejavu/lib/core/semantic/diagnostics.dart)、[explain.dart](../../apps/dejavu/lib/core/semantic/explain.dart) | 服务测试 |
 | 应用内与命令行共用的基准 | [benchmark.dart](../../apps/dejavu/lib/core/semantic/benchmark.dart) | [基准逻辑](../../apps/dejavu/test/semantic_benchmark_test.dart)、[引擎基准](../../apps/dejavu/benchmark/semantic_engine_benchmark_test.dart) |
 | 开发者工作台「Embedding 诊断」 | [debug_semantic_tab.dart](../../apps/dejavu/lib/features/debug/debug_semantic_tab.dart)、[解剖](../../apps/dejavu/lib/features/debug/debug_semantic_explain.dart)、[记录](../../apps/dejavu/lib/features/debug/debug_semantic_log.dart)、[基准](../../apps/dejavu/lib/features/debug/debug_semantic_benchmark.dart) | [页签](../../apps/dejavu/test/debug_semantic_test.dart) |
@@ -72,6 +73,17 @@
 - 整理途中暂停、关闭或进后台，手上一批做完才停。期间又继续或重新启用的，这一批一结束就接着整理，不等 3 分钟间隔。
 - 一次整理失败后，设置页和相似列表都显示原因和「重试」。下次内容变化时也会再试。
 - 启动后第一次清点完成之前显示“正在清点”，不显示已就绪。
+
+### 闪退后自动关闭
+
+原生代码崩溃会直接结束进程。整理在启动后自动进行，没有保护就会每次启动都闪退。做法与图片识字相同，见[端侧推理原生崩溃防护](architecture.md#端侧推理原生崩溃防护)。
+
+- 整理、搜索、找相似、标句子和诊断里的检索解剖第一次用到模型之前，先做一次自检：载入模型，各推理一段短文字和一段占满窗口的文字。标记只包住自检，不包住整批整理。图片识字的首次推理还没结束时，自检排在它后面。
+- 自检通过后，同一应用与系统版本内不再自检。没有正文的内容不启动模型，也不触发自检。
+- 自检时划掉应用不算闪退，下次启动照常重试。判断方法见上面的链接。
+- 判为闪退后，启动即为关闭状态，设置页、端侧智能总览和相似结果的启用卡片都显示「上次运行模型时应用意外退出，已自动关闭，可重新开启重试」。模型与索引保留，重新开启不需要下载。
+- 自检抛出普通错误不算闪退，按整理或搜索失败处理。
+- 自检通过之后才出现的原生崩溃不在保护范围内。开发者工作台的本机基准自行打开模型，也不经过自检，但它只由手动触发。
 
 ## 搜索与界面
 
@@ -319,7 +331,7 @@ flutter test benchmark/semantic_engine_benchmark_test.dart
 
 ## 端到端走查
 
-[走查](../../apps/dejavu/integration_test/semantic_search_walkthrough_test.dart)用合成内容和真实模型，依次覆盖未启用、下载、整理、零命中预览、相似列表、三个主题、Embedding 诊断（解剖一次检索并跑完本机基准）、设置与移除。
+[走查](../../apps/dejavu/integration_test/semantic_search_walkthrough_test.dart)用合成内容和真实模型，依次覆盖未启用、下载、整理、零命中预览、相似列表、三个主题、Embedding 诊断（解剖一次检索并跑完本机基准）、设置、闪退后自动关闭与重新开启、移除。
 
 ```bash
 flutter test -d linux integration_test/semantic_search_walkthrough_test.dart
@@ -357,8 +369,11 @@ flutter test -d linux --dart-define=SEMANTIC_APP_PORT=端口 \
 
 2026-12-25 两个走查都在 Linux x64 与 API 36 模拟器（Debug 构建）上全程通过，三套主题在 Linux 上各走过一遍。模拟器另以 320×640、1.5 倍字号走过相似主题走查。常规屏幕与字号下，每次展开都是标题行和 3 条结果同时可见。矮屏大字号时列表高过一屏，标题行停在顶部，页数与楼层号换行显示，不截断。从点按到出结果，Linux 约 0.5–0.9 秒，模拟器约 0.5–1.0 秒，首次最慢，因为要把向量读进内存。这些时间含走查自身的等待和 Debug 开销，不代表发布版。
 
+2026-12-25 加入闪退保护后，合成内容走查在 Linux x64 与 API 36 模拟器上再次通过：真实模型通过自检；把标记改回未返回的状态后重启服务，功能自动关闭并显示说明，重新开启后恢复搜索。走查里的进程死亡由改写标记模拟。另用临时程序在同一模拟器上走过真实的保护类：推理途中两次从最近任务清除应用，都照常重试；worker isolate 里触发一次 SIGSEGV 后，下次启动判为崩溃。
+
 ## 尚未验证
 
+- 闪退保护没有在真正会崩溃的机型上走过，各厂商系统划掉应用时记录的原因也只在官方模拟器上核对过。记录异常时按“连续两次”处理。
 - 找相似的界面只在桌面和模拟器上走过，没有真机耗时。相关标注只有 Claude 一人的判断。
 - 日报正文进入索引由行为测试守护，还没有用真实日报评测排序。
 - 安卓真机只跑过一分钟左右的基准。首次整理的实际耗时、内存、发热和耗电都还没有测量。

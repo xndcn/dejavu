@@ -8,8 +8,10 @@ import 'package:forum_store/forum_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'deferred_work.dart';
+import 'inference_crash_guard.dart';
 import 'model_store.dart';
 import 'power_state.dart';
+import 'process_exit.dart';
 import 'providers.dart';
 import 'semantic/diagnostics.dart';
 import 'semantic/engine.dart';
@@ -59,12 +61,14 @@ class SemanticService extends ChangeNotifier {
     ModelStore? models,
     SemanticEngine? engine,
     Future<bool> Function() charging = deviceCharging,
+    ProcessExitLookup previousExit = previousProcessExit,
     this.startDelay = const Duration(seconds: 6),
     this.settleDelay = const Duration(seconds: 10),
     this.powerCheckInterval = const Duration(minutes: 3),
     this.passInterval = const Duration(minutes: 3),
   }) : _models = models,
-       _charging = charging {
+       _charging = charging,
+       _guard = InferenceCrashGuard(_prefs, 'semantic', exit: previousExit) {
     _enabled = _prefs.getBool(_enabledKey) ?? false;
     _paused = _prefs.getBool(_pausedKey) ?? false;
     _onlyCharging = _prefs.getBool(_chargingKey) ?? false;
@@ -115,6 +119,7 @@ class SemanticService extends ChangeNotifier {
   /// rows all the time, and every pass lists the whole library. A search does
   /// not wait for it.
   final Duration passInterval;
+  final InferenceCrashGuard _guard;
   late final SemanticEngine? _engine;
   late final Future<void> initialized;
 
@@ -211,6 +216,20 @@ class SemanticService extends ChangeNotifier {
   }
 
   Future<void> _init() async {
+    // Before the model is looked for: until then nothing can reach it.
+    try {
+      if (await _guard.crashed()) {
+        // The switch first: without the marker a stored "on" would try again.
+        if (_enabled) {
+          _enabled = false;
+          _error = '上次运行模型时应用意外退出，已自动关闭，可重新开启重试';
+          await _save({_enabledKey: false});
+        }
+        await _guard.clear();
+      }
+    } on Exception {
+      // The marker stays, so the next launch looks at it again.
+    }
     try {
       _installed = await _models?.present(semanticModel) ?? false;
       if (_enabled && !_installed && _models != null) {
@@ -224,6 +243,31 @@ class SemanticService extends ChangeNotifier {
     _unsurveyed = enabled;
     if (enabled) _start(startDelay);
     _notify();
+  }
+
+  /// Switching off closes the worker; another call would start it again.
+  SemanticEngine get _open => enabled ? _engine! : throw StateError('语义搜索未启用');
+
+  /// The engine, once its model is known to run on this device. The check and
+  /// not the real work is guarded, so that the reader closing the app is
+  /// mistaken for a crash as rarely as possible.
+  Future<SemanticEngine> _model([SemanticCostSink? onCost]) async {
+    if (!_guard.trusts(semanticModelId)) {
+      await _guard.run(semanticModelId, () => _open.verify(onCost: onCost));
+    }
+    return _open;
+  }
+
+  /// Indexes [documents], and starts the model only if they have any text.
+  Future<void> _add(
+    List<SemanticDocument> documents,
+    SemanticCostSink onCost,
+  ) async {
+    var checking = const SemanticCost();
+    final engine = documents.any((d) => d.passages.isNotEmpty)
+        ? await _model((cost) => checking += cost)
+        : _open;
+    await engine.add(documents, onCost: (cost) => onCost(checking + cost));
   }
 
   // Settings -----------------------------------------------------------------
@@ -533,9 +577,10 @@ class SemanticService extends ChangeNotifier {
       lap();
       final documents = await corpus.documents(stale.sublist(at, end));
       final readMs = lap();
-      await engine.add(
+      if (!current()) return;
+      await _add(
         documents,
-        onCost: (cost) => note(
+        (cost) => note(
           (r) => r.copyWith(
             readMs: r.readMs + readMs,
             cost: r.cost + cost,
@@ -660,7 +705,7 @@ class SemanticService extends ChangeNotifier {
     final text = query.trim();
     return _measure(
       text,
-      (window, onCost) => _engine!.search(
+      (window, onCost) async => (await _model(onCost)).search(
         text,
         kinds: semanticKindsFor(category),
         limit: window,
@@ -776,18 +821,16 @@ class SemanticService extends ChangeNotifier {
     required Set<String>? boardIds,
     required int limit,
   }) async {
-    // Switching off closes the worker; another call would start it again.
-    SemanticEngine engine() => enabled ? _engine! : throw StateError('语义搜索未启用');
     var indexing = const SemanticCost();
     final clock = Stopwatch()..start();
     // The thread on screen was cached moments ago, and the next pass may be
     // minutes away.
-    final missing = (await engine().outdated(thread.stamps)).stale;
+    final missing = (await _open.outdated(thread.stamps)).stale;
     if (missing.isNotEmpty) {
       final documents = await corpus.documents(
         missing.take(_seedFloors).toList(),
       );
-      await engine().add(documents, onCost: (cost) => indexing += cost);
+      await _add(documents, (cost) => indexing += cost);
     }
     final indexMs = clock.elapsedMicroseconds / 1000;
     clock.reset();
@@ -795,7 +838,7 @@ class SemanticService extends ChangeNotifier {
     final readMs = clock.elapsedMicroseconds / 1000;
     final (cards, report) = await _measure(
       thread.text,
-      (window, onCost) => engine().related(
+      (window, onCost) async => (await _model(onCost)).related(
         thread.title,
         thread.group,
         groups,
@@ -850,7 +893,8 @@ class SemanticService extends ChangeNotifier {
           card.hit.id: sentences,
     };
     if (!enabled || candidates.isEmpty) return const {};
-    final picks = await _engine!.closest(
+    final engine = await _model();
+    final picks = await engine.closest(
       query.trim(),
       candidates.values.toList(),
     );
@@ -892,10 +936,9 @@ class SemanticService extends ChangeNotifier {
     Set<String>? boardIds,
     String? postId,
     int limit = 20,
-  }) {
-    if (!enabled) throw StateError('语义搜索未启用');
+  }) async {
     return explainSemanticSearch(
-      _engine!,
+      await _model(),
       corpus,
       query,
       boardIds: boardIds,

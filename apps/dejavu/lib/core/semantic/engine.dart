@@ -23,6 +23,9 @@ typedef SemanticCostSink = void Function(SemanticCost cost);
 /// The model and the vector index behind one asynchronous interface. Calls
 /// report their cost once they succeed.
 abstract interface class SemanticEngine {
+  /// Loads the model and runs it on a short and on a full window, to find out
+  /// whether this processor can run it at all.
+  Future<void> verify({SemanticCostSink? onCost});
   Future<SemanticBacklog> outdated(List<SemanticStamp> stamps);
   Future<void> add(
     List<SemanticDocument> documents, {
@@ -115,6 +118,9 @@ class IsolateSemanticEngine implements SemanticEngine {
     ));
   }
 
+  @override
+  Future<void> verify({SemanticCostSink? onCost}) =>
+      _call(const _Verify(), onCost);
   @override
   Future<SemanticBacklog> outdated(List<SemanticStamp> stamps) =>
       _call(_Outdated(stamps));
@@ -325,6 +331,15 @@ class _Meter {
 sealed class _Command<T> {
   const _Command();
   FutureOr<T> run(_WorkerState state, _Meter meter);
+}
+
+class _Verify extends _Command<void> {
+  const _Verify();
+  @override
+  void run(_WorkerState state, _Meter meter) {
+    state.embed('自检', meter);
+    state.embed('自检' * state.tokenizer.maxLength, meter);
+  }
 }
 
 class _Outdated extends _Command<SemanticBacklog> {

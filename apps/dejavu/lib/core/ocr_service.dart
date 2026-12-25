@@ -11,12 +11,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'deferred_work.dart';
 import 'forum_image_store.dart';
+import 'inference_crash_guard.dart';
 import 'ocr/archive.dart';
-import 'ocr/crash_guard.dart';
 import 'ocr/diagnostics.dart';
 import 'ocr/document.dart';
 import 'ocr/engine.dart';
 import 'ocr/models.dart';
+import 'process_exit.dart';
 import 'providers.dart';
 
 export 'package:forum_store/forum_store.dart' show OcrOrigin;
@@ -69,10 +70,11 @@ class OcrService extends ChangeNotifier {
     required this.archive,
     OcrRunner? runner,
     OcrPrewarm? prewarm,
+    ProcessExitLookup previousExit = previousProcessExit,
     this.engineConfig = OcrEngineConfig.defaults,
   }) : _models = models ?? (root == null ? null : OcrModelStore(root)),
        _ownsWorker = runner == null,
-       _guard = OcrCrashGuard(_prefs),
+       _guard = InferenceCrashGuard(_prefs, 'ocr', exit: previousExit),
        _prewarm =
            prewarm ??
            (runner == null
@@ -158,7 +160,7 @@ class OcrService extends ChangeNotifier {
   final OcrModelStore? _models;
   final OcrRunner _runner;
   final bool _ownsWorker;
-  final OcrCrashGuard _guard;
+  final InferenceCrashGuard _guard;
   final OcrPrewarm? _prewarm;
   final OcrEngineConfig engineConfig;
   final OcrDiagnosticsLog diagnostics = OcrDiagnosticsLog();
@@ -209,7 +211,7 @@ class OcrService extends ChangeNotifier {
     LlmCancelToken token, {
     OcrEngineConfig? config,
   }) {
-    return _guard.run(model, () {
+    return _guard.run(model.name, () {
       if (config != null && _ownsWorker) {
         return runOcr(
           directory,
@@ -270,7 +272,7 @@ class OcrService extends ChangeNotifier {
       final requested =
           _prefs.getString(_choiceKey)?.startsWith('on:') ??
           (_prefs.getBool('ocr.enabled') == true);
-      final crashed = _guard.crashed;
+      final crashed = await _guard.crashed();
       _enabled = _installed.contains(_selected) && requested && !crashed;
       if (crashed) {
         if (requested) {
@@ -314,7 +316,7 @@ class OcrService extends ChangeNotifier {
       if (_disposed || !_enabled || _selected != model) return;
       unawaited(
         _guard
-            .run(model, () => prewarm(store.directory(model), model))
+            .run(model.name, () => prewarm(store.directory(model), model))
             .catchError((Object _) {}),
       );
     }, debugLabel: 'ocr prewarm');

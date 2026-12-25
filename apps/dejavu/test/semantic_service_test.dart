@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dejavu/core/power_state.dart';
+import 'package:dejavu/core/process_exit.dart';
 import 'package:dejavu/core/semantic/diagnostics.dart';
 import 'package:dejavu/core/semantic/engine.dart';
 import 'package:dejavu/core/semantic/explain.dart';
+import 'package:dejavu/core/semantic/model.dart';
 import 'package:dejavu/core/semantic/seed.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:drift/drift.dart' show Value;
@@ -61,6 +63,7 @@ void main() {
     Map<String, Object> saved = const {},
     bool installed = false,
     Duration passInterval = Duration.zero,
+    ProcessExit exit = ProcessExit.crash,
   }) async {
     SharedPreferences.setMockInitialValues(saved);
     prefs = await SharedPreferences.getInstance();
@@ -71,6 +74,7 @@ void main() {
       models: models,
       engine: engine,
       charging: () async => charging,
+      previousExit: (_) async => exit,
       startDelay: const Duration(milliseconds: 1),
       settleDelay: const Duration(milliseconds: 5),
       powerCheckInterval: const Duration(milliseconds: 10),
@@ -491,6 +495,159 @@ void main() {
     final s = await start(saved: {'semantic.enabled': true});
     expect(s.enabled, isFalse);
     expect(s.error, contains('重新下载'));
+  });
+
+  group('a native crash', () {
+    const marker = 'semantic.probe.$semanticModelId';
+    const on = {'semantic.enabled': true};
+    Map<String, Object> stored() => {
+      for (final key in prefs.getKeys()) key: prefs.get(key)!,
+    };
+
+    /// The process dies in the check; only preferences survive.
+    Future<Map<String, Object>> crash({
+      Map<String, Object> saved = on,
+      ProcessExit exit = ProcessExit.crash,
+    }) async {
+      engine.verifying = () => Completer<void>().future;
+      final s = await start(saved: saved, installed: true, exit: exit);
+      if (saved['semantic.paused'] == true) {
+        unawaited(s.search('睡不着'));
+      }
+      await until(() => engine.verified == 1);
+      final left = stored();
+      expect(left[marker], startsWith('run|'));
+      s.dispose();
+      engine = FakeSemanticEngine();
+      return left;
+    }
+
+    test('while indexing turns the feature off on the next launch', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final left = await crash();
+      final s = await start(saved: left, installed: true);
+      expect(s.phase, SemanticPhase.off);
+      expect(s.installed, isTrue);
+      expect(s.error, contains('已自动关闭'));
+      expect(prefs.getBool('semantic.enabled'), isFalse);
+      expect(prefs.getString(marker), isNull);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(await s.search('失眠'), isEmpty);
+      expect(engine.verified, 0);
+
+      // Turning it back on is an explicit retry.
+      await s.enable();
+      expect(s.error, isNull);
+      await settled();
+      expect(engine.verified, 1);
+      expect(prefs.getString(marker), startsWith('ok|'));
+    });
+
+    test('is told apart from swiping the app away', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final left = await crash();
+      final s = await start(
+        saved: left,
+        installed: true,
+        exit: ProcessExit.harmless,
+      );
+      expect(s.error, isNull);
+      await settled();
+      expect(engine.verified, 1);
+      expect(prefs.getString(marker), startsWith('ok|'));
+    });
+
+    test('without a record is assumed the second time', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      var left = await crash();
+      left = await crash(saved: left, exit: ProcessExit.unknown);
+      final s = await start(
+        saved: left,
+        installed: true,
+        exit: ProcessExit.unknown,
+      );
+      expect(s.phase, SemanticPhase.off);
+      expect(s.error, contains('已自动关闭'));
+    });
+
+    test('while searching counts as well', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final left = await crash(saved: {...on, 'semantic.paused': true});
+      final s = await start(saved: left, installed: true);
+      expect(s.phase, SemanticPhase.off);
+      expect(s.error, contains('已自动关闭'));
+    });
+
+    test('says nothing when the reader had switched it off since', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final left = await crash();
+      final s = await start(
+        saved: {...left, 'semantic.enabled': false},
+        installed: true,
+      );
+      expect(s.error, isNull);
+      expect(prefs.getString(marker), isNull);
+    });
+
+    test('is no longer expected after one success', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final s = await start(saved: on, installed: true);
+      await settled();
+      await s.search('失眠');
+      expect(engine.verified, 1);
+      final left = stored();
+      s.dispose();
+      engine = FakeSemanticEngine();
+      final next = await start(saved: left, installed: true);
+      await settled();
+      expect(next.error, isNull);
+      expect(engine.verified, 0);
+    });
+
+    test('is not assumed after an ordinary error', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      engine.verifying = () async => throw StateError('damaged model');
+      final s = await start(saved: on, installed: true);
+      await until(() => s.phase == SemanticPhase.failed);
+      expect(engine.documents, isEmpty);
+      expect(prefs.getString(marker), isNull);
+      expect(prefs.getBool('semantic.enabled'), isTrue);
+    });
+
+    test('is checked before threads are compared', () async {
+      await post('1', '夏天晚上总是睡不着怎么办。换了枕头也没有用处。', thread: 't');
+      final s = await start(
+        saved: {...on, 'semantic.paused': true},
+        installed: true,
+      );
+      await s.related(const ThreadSeed(threadId: 't', title: '睡不着'));
+      expect(engine.verified, 1);
+      expect(prefs.getString(marker), startsWith('ok|'));
+    });
+
+    test('is not ruled out by content without any text', () async {
+      await post('1', '好');
+      await start(saved: on, installed: true);
+      await settled();
+      expect(engine.documents, hasLength(1));
+      expect(engine.verified, 0);
+      expect(prefs.getString(marker), isNull);
+    });
+
+    test('switching off during the check leaves the engine alone', () async {
+      await post('1', '夏天晚上总是睡不着怎么办');
+      final gate = Completer<void>();
+      engine.verifying = () => gate.future;
+      final s = await start(saved: on, installed: true);
+      await until(() => engine.verified == 1);
+      final search = expectLater(s.search('失眠'), throwsStateError);
+      final off = s.disable();
+      gate.complete();
+      await (off, search).wait;
+      expect(engine.documents, isEmpty);
+      expect(engine.searches, isEmpty);
+      expect(s.error, isNull);
+    });
   });
 
   test('points out the closest sentence of longer cards only', () async {
