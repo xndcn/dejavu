@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dejavu/core/power_state.dart';
 import 'package:dejavu/core/semantic/diagnostics.dart';
+import 'package:dejavu/core/semantic/engine.dart';
 import 'package:dejavu/core/semantic/explain.dart';
 import 'package:dejavu/core/semantic/seed.dart';
 import 'package:dejavu/core/semantic_service.dart';
@@ -113,6 +114,43 @@ void main() {
     expect(engine.searches, isEmpty);
   });
 
+  test('the guide is offered once, and not after a decision', () async {
+    final fresh = await start();
+    expect(fresh.shouldShowGuidePrompt, isTrue);
+    await fresh.markGuidePromptSeen();
+    expect(fresh.shouldShowGuidePrompt, isFalse);
+    expect(prefs.getBool('semantic.guidePromptSeen'), isTrue);
+    fresh.dispose();
+
+    for (final (saved, installed) in [
+      (<String, Object>{'semantic.guidePromptSeen': true}, false),
+      (<String, Object>{'semantic.enabled': false}, false),
+      (<String, Object>{'semantic.enabled': true}, false),
+      (<String, Object>{}, true),
+    ]) {
+      final s = await start(saved: saved, installed: installed);
+      expect(s.shouldShowGuidePrompt, isFalse, reason: '$saved $installed');
+      s.dispose();
+    }
+
+    // Also when the download was started elsewhere and then given up.
+    final elsewhere = await start();
+    models.gate = Completer();
+    final enabling = elsewhere.enable();
+    await until(() => elsewhere.downloading);
+    elsewhere.cancelDownload();
+    await enabling;
+    expect(elsewhere.shouldShowGuidePrompt, isFalse);
+  });
+
+  test('cached floors are counted, or left out when that fails', () async {
+    await post('1', '夏天晚上总是睡不着怎么办');
+    final s = await start();
+    expect(await s.cachedFloors(), 1);
+    await db.customStatement('DROP TABLE post_cache');
+    expect(await s.cachedFloors(), isNull);
+  });
+
   test('enabling downloads, indexes and finds content', () async {
     await post('1', '夏天晚上总是睡不着怎么办');
     await post('2', '显示器支架应该怎么挑选');
@@ -191,6 +229,49 @@ void main() {
     await s.setPaused(false);
     await until(() => engine.documents.length == 40);
     await settled();
+  });
+
+  test('resuming in the middle of a batch does not wait its turn', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(
+      saved: {'semantic.enabled': true},
+      installed: true,
+      passInterval: const Duration(minutes: 1),
+    );
+    await settled();
+    final reached = Completer<void>(), batch = Completer<void>();
+    engine.beforeAdd = () async {
+      if (reached.isCompleted) return;
+      reached.complete();
+      await batch.future;
+    };
+    for (var i = 2; i < 12; i++) {
+      await post('$i', '第 $i 条足够长的正文内容');
+    }
+    await s.search('正文');
+    await reached.future;
+    await s.setPaused(true);
+    await s.setPaused(false);
+    batch.complete();
+    await until(() => engine.documents.length == 11);
+    await settled();
+  });
+
+  test('a search that finds the index damaged has it built again', () async {
+    await post('1', '第一条足够长的正文内容');
+    final s = await start(
+      saved: {'semantic.enabled': true},
+      installed: true,
+      passInterval: const Duration(minutes: 1),
+    );
+    await settled();
+    engine.documents.clear();
+    engine.failure = const SemanticIndexReset('malformed');
+    await expectLater(s.search('正文'), throwsA(isA<SemanticIndexReset>()));
+    expect(s.phase, isNot(SemanticPhase.ready), reason: '索引已清空，不能说已就绪');
+    engine.failure = null;
+    await settled();
+    expect(await s.search('正文'), isNotEmpty);
   });
 
   test('waits for a charger when asked to', () async {

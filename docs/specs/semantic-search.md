@@ -22,7 +22,8 @@
 | 找相似：主题比较与枢纽校正 | [semantic_index_store.dart](../../packages/forum_store/lib/src/semantic/semantic_index_store.dart) 的 `related`、[seed.dart](../../apps/dejavu/lib/core/semantic/seed.dart)、[semantic_service.dart](../../apps/dejavu/lib/core/semantic_service.dart) 的 `related` | 向量库、语料、worker 与服务测试、[找相似基准](../../apps/dejavu/benchmark/related_threads_benchmark_test.dart) |
 | 文末「相似主题」 | [similar_threads_footer.dart](../../apps/dejavu/lib/features/reader/similar_threads_footer.dart)、[similar_threads.dart](../../apps/dejavu/lib/features/search/similar_threads.dart) | [界面](../../apps/dejavu/test/similar_threads_test.dart) |
 | 以帖搜帖 | [similar_search.dart](../../apps/dejavu/lib/features/search/similar_search.dart) 的 `SimilarSeedChip`、[unified_search_sheet.dart](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [搜索界面](../../apps/dejavu/test/semantic_search_ui_test.dart) |
-| 设置页 | [semantic_settings.dart](../../apps/dejavu/lib/features/settings/semantic_settings.dart)、[启用弹层](../../apps/dejavu/lib/features/settings/semantic_enable_sheet.dart)、[端侧智能面板](../../apps/dejavu/lib/features/settings/device_intelligence_panel.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart)、[设置](../../apps/dejavu/test/on_device_settings_test.dart) |
+| 设置页 | [semantic_settings.dart](../../apps/dejavu/lib/features/settings/semantic_settings.dart)、[手动启用](../../apps/dejavu/lib/features/settings/semantic_enable_sheet.dart)、[端侧智能面板](../../apps/dejavu/lib/features/settings/device_intelligence_panel.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart)、[设置](../../apps/dejavu/test/on_device_settings_test.dart) |
+| 初次引导 | [device_guide.dart](../../apps/dejavu/lib/core/device_guide.dart)、[引导卡](../../apps/dejavu/lib/features/settings/on_device_guide_sheet.dart)、[卡内部件](../../apps/dejavu/lib/features/settings/on_device_guide_parts.dart) | [引导](../../apps/dejavu/test/on_device_guide_test.dart)、服务测试 |
 
 ## 模型
 
@@ -54,7 +55,7 @@
 
 - 只保存向量、内容标识和指纹，不保存原文。结果文字每次从主库读取，已删除或屏蔽版块的内容因此不会出现。
 - 每段是 512 个 int8，按各自最大值缩放。检索时把向量读成一块连续内存，逐条求点积。没有引入 sqlite-vec，当前规模下全量扫描已经够快，也少一个原生依赖。
-- 只有文件损坏、模型或版本不符时才清空重建，打开之后才发现的损坏也一样。重建索引会换一个新文件。文件被占用、磁盘已满等错误只报告，不删除索引。用户移除模型时，整个索引一并删除。
+- 只有文件损坏、模型或版本不符时才清空重建，打开之后才发现的损坏也一样。检索时发现损坏，本次检索报错，状态随即改回整理中并立即重新整理。重建索引会换一个新文件。文件被占用、磁盘已满等错误只报告，不删除索引。用户移除模型时，整个索引一并删除。
 - 前一个 worker 退出后才启动下一个，两者不会同时打开索引。
 - 索引不知道内容属于哪个版块。每次先取最接近的 1,200 条，再从主库按版块过滤；凑不满一页时逐次放大到 8 倍，直到查完。
 - 关闭功能会保留模型和索引，并停止对账。关闭期间清理的帖子，其向量要到重新启用或移除时才会删掉。
@@ -68,6 +69,7 @@
 - 推理和向量库都在常驻 worker isolate 中运行，90 秒没有调用就退出并释放模型内存。
 - 每批 8 条，写入同一事务。整理途中每 250 毫秒更新一次进度和收录数量。安卓每批之后等待同样长的时间，进入后台即停止。
 - 用户可以暂停，重启后仍保持暂停。也可以限定只在充电时整理：清点后发现有内容要计算才等待电源，等待期间每 3 分钟只查一次电源，不再清点。
+- 整理途中暂停、关闭或进后台，手上一批做完才停。期间又继续或重新启用的，这一批一结束就接着整理，不等 3 分钟间隔。
 - 一次整理失败后，设置页和相似列表都显示原因和「重试」。下次内容变化时也会再试。
 - 启动后第一次清点完成之前显示“正在清点”，不显示已就绪。
 
@@ -84,6 +86,22 @@
 - 换了查询词、分类或版块、新结果还没出来时，相似列表中的旧卡片变淡且不可点，零命中预览则先隐藏。
 
 本期不与 AI 搜索或日报结合。
+
+## 初次引导
+
+2026-12-25 由用户在三个可交互方案中选定：与图片识字合并成一张卡，只打扰一次，没见过哪项就介绍哪项。触发时机、导航圆点和卡片外形见[端侧智能](ai-studio.md#端侧智能与内置测试图)，这里只列与语义搜索有关的规则。
+
+| 用户 | 看到的卡 |
+|---|---|
+| 两项都没见过：全新安装，或从没有引导的旧版升级 | 两项合并，默认都勾选，合计 58.7 MiB |
+| 已用上图片识字，或点过「稍后」，或关掉过 | 只介绍语义搜索，不再提图片识字 |
+| 已在搜索或设置里开过语义搜索 | 只介绍图片识字 |
+
+- 看过与否记在 `semantic.guidePromptSeen`。存过开关、装过模型或手动点过启用，也算已经知道。
+- 本机缓存满 1,000 层楼时写出数量，向下取整到百位，例如“会在空闲时整理本机缓存的约 8,200 层楼”。不足时只说以后看过的帖子会自动收录。数量只查索引，含少量过短而不收录的楼层，所以写“约”。查不到时按没有数量处理。
+- 只介绍语义搜索时，示例先显示「精确」搜不到，1.5 秒后自动切到「相似」。读者点过开关后就不再自动切换。系统关闭动画时直接显示「相似」。
+- 示例的查询和帖子是虚构的，但用真实模型核对过：在 9 条互不相关的虚构楼层里排第一，领先第二名很少。换成“失眠”只排第三，所以更换示例或模型时要重新核对。
+- 设置页、Hub 和搜索结果里手动启用且需要下载时，弹出同一张卡，不带设置入口。看过之后不会再自动弹出。数据库繁忙时最多等 0.3 秒就先开卡，不写数量；等待期间连点只开一张。
 
 ## 找相似
 
@@ -328,6 +346,8 @@ flutter test -d linux --dart-define=SEMANTIC_APP_PORT=端口 \
 | 重启后待整理 | 0 | 0 |
 
 同日加入 Embedding 诊断后两端又各走一遍，整理途中释放模型也能接着做完。同一台模拟器上，本机基准的 256 token 推理 p50 两次分别为 1 线程 129 / 137 ms、2 线程 69 / 72 ms、4 线程 50 / 66 ms，5 万条向量检索 95 / 100 ms。这些仍是 Debug 构建在桌面处理器上的数字，不代表手机。
+
+[初次引导走查](../../apps/dejavu/integration_test/device_guide_walkthrough_test.dart)同样启动整个应用并灌入私有快照，用真实下载依次走过：已用过图片识字的升级用户、点「稍后」后不再弹出、两项都没见过的升级用户、在帖子里点「查看进度」、取消下载、两项一起开启。端口上只需 `snapshot.json.gz`，不要加 `SEMANTIC_APP_LOCAL_MODEL`。
 
 [相似主题走查](../../apps/dejavu/integration_test/similar_threads_walkthrough_test.dart)同样启动整个应用并灌入私有快照，依次走过文末展开与收起、速览、进入全帖、返回、全部相似、移除条件和楼层菜单。两个走查共用[启动代码](../../apps/dejavu/integration_test/support/snapshot_app.dart)。端口上另需 `index.sqlite`，由找相似基准生成；`SIMILAR_THREADS` 指定主题，`SIMILAR_THEME` 指定配色。
 

@@ -256,17 +256,22 @@ void main() {
       ),
     );
     await until(
-      () => key('on_device_guide_sample').evaluate().isNotEmpty,
+      () => key('on_device_guide_option_semantic').evaluate().isNotEmpty,
       'guide',
     );
     await settle(400);
     await snap('01-guide');
+    // Only OCR models are staged here, so semantic search is left out.
+    await tap(key('on_device_guide_option_semantic'));
+    await snap('01-guide-ocr-only');
 
     // Pick lite explicitly (high is the default recommendation) to exercise
     // the Tiny-only path, then verify menu progress.
     await tap(key('on_device_guide_plan_lite'));
     await tap(key('on_device_guide_start'));
     await until(() => service.downloading == OcrModel.tiny, 'lite-progress');
+    await settle();
+    await snap('02-started');
     await reveal(key('me_menu_on_device'));
     await settle();
     await snap('02-menu-progress');

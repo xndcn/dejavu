@@ -38,7 +38,7 @@ final devicePageProvider = NotifierProvider<_DevicePageNotifier, DevicePage>(
 // Both PopScopes on the workspace route receive the same back event.
 class DeviceNavigation {
   VoidCallback? back;
-  VoidCallback? openOcr;
+  void Function(DevicePage page)? open;
 }
 
 final deviceNavigationProvider = Provider((ref) => DeviceNavigation());
@@ -68,13 +68,11 @@ class _DeviceIntelligencePanelState
   @override
   void dispose() {
     if (_navigation.back == _back) _navigation.back = null;
-    if (_navigation.openOcr == _openOcr) _navigation.openOcr = null;
+    if (_navigation.open == _open) _navigation.open = null;
     super.dispose();
   }
 
   void _back() => ref.read(devicePageProvider.notifier).set(DevicePage.hub);
-
-  void _openOcr() => _open(DevicePage.ocr);
 
   void _open(DevicePage page, {bool focusModels = false}) {
     ref.read(devicePageProvider.notifier).set(page);
@@ -122,39 +120,17 @@ class _DeviceIntelligencePanelState
       return;
     }
     unawaited(service.markGuidePromptSeen());
-    final action = await showOnDeviceGuideSheet(
+    final choice = await showOnDeviceGuideSheet(
       context: context,
+      offer: (ocr: true, semantic: false),
       showSettingsLink: false,
     );
-    if (!mounted || action == null) return;
-    await _startPlan(service, action);
-  }
-
-  Future<void> _startPlan(
-    OcrService service,
-    OnDeviceGuideAction action,
-  ) async {
-    if (action != OnDeviceGuideAction.lite &&
-        action != OnDeviceGuideAction.high) {
-      return;
-    }
-    unawaited(service.markGuidePromptSeen());
-    if (action == OnDeviceGuideAction.lite) {
-      unawaited(
-        service.installAndActivate(
-          galleryModel: OcrModel.tiny,
-          includeReaderTiny: true,
-        ),
-      );
-      return;
-    }
-    unawaited(() async {
-      await service.setAutoOcr(true);
-      await service.installAndActivate(
-        galleryModel: OcrModel.small,
-        includeReaderTiny: true,
-      );
-    }());
+    if (!mounted || choice == null) return;
+    startDeviceGuideChoice(
+      choice,
+      ocr: service,
+      semantic: ref.read(semanticServiceProvider),
+    );
   }
 
   @override
@@ -164,7 +140,7 @@ class _DeviceIntelligencePanelState
     final page = ref.watch(devicePageProvider);
     final hub = page == DevicePage.hub;
     _navigation.back = hub ? null : _back;
-    _navigation.openOcr = _openOcr;
+    _navigation.open = _open;
     return PopScope<Object?>(
       canPop: hub,
       onPopInvokedWithResult: (didPop, _) {
@@ -337,7 +313,7 @@ class _DeviceIntelligencePanelState
       onToggle: !ocr.ready || downloading || _changing
           ? null
           : (on) => unawaited(_toggleOcr(ocr, on)),
-      onOpen: _openOcr,
+      onOpen: () => _open(DevicePage.ocr),
     );
   }
 

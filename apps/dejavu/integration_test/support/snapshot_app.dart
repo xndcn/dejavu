@@ -101,10 +101,13 @@ class SnapshotApp {
 
   /// Prepares the database. With [index] the feature starts switched on and
   /// that file, built earlier from the same snapshot, is served as well.
+  /// The first-run guide would cover other walks, so it only comes with
+  /// [guide].
   static Future<SnapshotApp> prepare(
     WidgetTester tester, {
     String? index,
     String? theme,
+    bool guide = false,
   }) async {
     final root = await Directory.systemTemp.createTemp('semantic-app-');
     final http = Dio();
@@ -155,7 +158,10 @@ class SnapshotApp {
       'session_username': '读者',
       'session_site_id': '4d4y',
       'aiEnabled': false,
-      'ocr.guidePromptSeen': true,
+      if (!guide) ...{
+        'ocr.guidePromptSeen': true,
+        'semantic.guidePromptSeen': true,
+      },
       'dejavu.ai.notif_permission_requested': true,
     });
     final prefs = await SharedPreferences.getInstance();
@@ -300,8 +306,11 @@ class SnapshotApp {
   }
 
   SemanticService service() => container.read(semanticServiceProvider);
-  Finder get me =>
-      Platform.isAndroid ? find.text('我的') : find.byTooltip('我的档案与偏好设置');
+
+  /// The tooltip says more while there is something new.
+  Finder get me => Platform.isAndroid
+      ? find.text('我的')
+      : find.byTooltip(RegExp('^我的档案与偏好设置'));
   Finder get boards =>
       Platform.isAndroid ? find.text('版块') : find.byTooltip('版块浏览 (1 / 2)');
 

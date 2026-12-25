@@ -8,7 +8,7 @@ import '../features/profile/inbox_controller.dart';
 import 'ai_task_orchestrator.dart';
 import 'app_update/app_update.dart';
 import 'idle_editorial_cover.dart';
-import 'ocr_service.dart';
+import 'device_guide.dart';
 import 'providers.dart';
 import 'window_chrome.dart';
 
@@ -372,7 +372,7 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                   ref.watch(mobileChromeHiddenProvider));
           final aiState = ref.watch(aiTaskOrchestratorProvider);
           final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
-          final ocr = ref.watch(ocrServiceProvider);
+          final deviceGuide = ref.watch(deviceGuideProvider);
           final showMeDot = ref.watch(
             inboxProvider.select((box) => box.total > 0),
           );
@@ -460,9 +460,9 @@ class AdaptiveWorkspaceShell extends StatelessWidget {
                                       onTap: () => selectTab(1),
                                     ),
                                     ListenableBuilder(
-                                      listenable: ocr,
+                                      listenable: deviceGuide,
                                       builder: (context, _) {
-                                        final guide = ocr.shouldShowGuidePrompt;
+                                        final guide = deviceGuide.pending;
                                         return _MobileNavItem(
                                           icon: FLucideIcons.user,
                                           showAttentionDot: showMeDot || guide,
@@ -507,7 +507,7 @@ class _DesktopIconRail extends ConsumerWidget {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
     final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
-    final ocr = ref.watch(ocrServiceProvider);
+    final deviceGuide = ref.watch(deviceGuideProvider);
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -536,9 +536,9 @@ class _DesktopIconRail extends ConsumerWidget {
           ),
           const Spacer(),
           ListenableBuilder(
-            listenable: ocr,
+            listenable: deviceGuide,
             builder: (context, _) {
-              final guide = ocr.shouldShowGuidePrompt;
+              final guide = deviceGuide.pending;
               return _RailButton(
                 icon: FLucideIcons.user,
                 showAttentionDot: showMeDot || guide,
@@ -577,7 +577,7 @@ class _TouchSideRail extends ConsumerWidget {
     final tokens = DejavuThemeTokens.of(context);
     final aiState = ref.watch(aiTaskOrchestratorProvider);
     final updateTag = ref.watch(appUpdateProvider.select((u) => u.badge));
-    final ocr = ref.watch(ocrServiceProvider);
+    final deviceGuide = ref.watch(deviceGuideProvider);
     final showMeDot = ref.watch(inboxProvider.select((box) => box.total > 0));
     final showIntelDot = aiState.hasAnyAttention;
     final intelDotRunning = aiState.hasActiveTasks;
@@ -633,9 +633,9 @@ class _TouchSideRail extends ConsumerWidget {
                             const SizedBox(height: 6),
                           ],
                           ListenableBuilder(
-                            listenable: ocr,
+                            listenable: deviceGuide,
                             builder: (context, _) {
-                              final guide = ocr.shouldShowGuidePrompt;
+                              final guide = deviceGuide.pending;
                               return _TouchRailButton(
                                 icon: FLucideIcons.user,
                                 showAttentionDot: showMeDot || guide,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:ai_core/ai_core.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
@@ -11,6 +12,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/device_guide.dart';
 import '../../core/ocr_service.dart';
 import '../../core/semantic_service.dart';
 import '../../core/providers.dart';
@@ -369,7 +371,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   final TextEditingController _searchCtrl = TextEditingController();
   String _searchQuery = '';
-  late final OcrService _ocrService;
+  late final DeviceGuide _deviceGuide;
   bool _guideScheduled = false;
   bool _guideShowing = false;
 
@@ -399,77 +401,119 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     unawaited(_loadCollectionCounts());
     unawaited(_loadDraftCount());
     unawaited(_loadActivityCounts());
-    _ocrService = ref.read(ocrServiceProvider);
-    _ocrService.addListener(_onOcrChanged);
+    _deviceGuide = ref.read(deviceGuideProvider)..addListener(_maybeShowGuide);
     WidgetsBinding.instance.addPostFrameCallback((_) => _maybeShowGuide());
   }
 
-  void _onOcrChanged() => _maybeShowGuide();
+  /// The guide opens by itself only over the overview, with nothing above it.
+  bool get _guideMayOpen =>
+      mounted &&
+      _deviceGuide.pending &&
+      ref.read(activeNavTabProvider) == 2 &&
+      ref.read(meWorkspaceSectionProvider) == MeWorkspaceSection.overview &&
+      ModalRoute.of(context)?.isCurrent == true;
 
   void _maybeShowGuide() {
-    if (!mounted || _guideShowing || _guideScheduled) return;
-    if (ref.read(activeNavTabProvider) != 2) return;
-    if (ref.read(meWorkspaceSectionProvider) != MeWorkspaceSection.overview) {
-      return;
-    }
-    final ocr = _ocrService;
-    if (!ocr.ready || !ocr.shouldShowGuidePrompt) return;
-    if (ModalRoute.of(context)?.isCurrent != true) return;
+    if (_guideScheduled || _guideShowing || !_guideMayOpen) return;
     _guideScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _guideScheduled = false;
-      if (!mounted || _guideShowing) return;
-      if (ref.read(activeNavTabProvider) != 2) return;
-      if (ref.read(meWorkspaceSectionProvider) != MeWorkspaceSection.overview) {
-        return;
-      }
-      if (!_ocrService.ready || !_ocrService.shouldShowGuidePrompt) return;
-      if (ModalRoute.of(context)?.isCurrent != true) return;
-      _guideShowing = true;
-      unawaited(_showGuide());
+      if (!_guideShowing && _guideMayOpen) unawaited(_showGuide());
     });
   }
 
   Future<void> _showGuide() async {
-    final service = _ocrService;
-    unawaited(service.markGuidePromptSeen());
-    final action = await showOnDeviceGuideSheet(context: context);
-    _guideShowing = false;
-    if (!mounted || action == null) return;
-    switch (action) {
-      case OnDeviceGuideAction.lite:
-        unawaited(_startGuidePlan(service, lite: true));
-      case OnDeviceGuideAction.high:
-        unawaited(_startGuidePlan(service, lite: false));
-      case OnDeviceGuideAction.openSettings:
-        _openOnDeviceOcr();
+    _guideShowing = true;
+    final ocr = ref.read(ocrServiceProvider);
+    final semantic = ref.read(semanticServiceProvider);
+    DeviceGuideChoice? choice;
+    var offer = noDeviceGuide;
+    try {
+      final floors = _deviceGuide.value.semantic
+          ? await semantic.cachedFloors()
+          : null;
+      // Counting may take a moment, and the reader may have moved on.
+      if (!mounted || !_guideMayOpen) return;
+      offer = _deviceGuide.value;
+      unawaited(_deviceGuide.markSeen(offer));
+      choice = await showOnDeviceGuideSheet(
+        context: context,
+        offer: offer,
+        cachedFloors: floors,
+        ocrEnabled: ocr.enabled,
+      );
+    } finally {
+      _guideShowing = false;
     }
-  }
-
-  Future<void> _startGuidePlan(OcrService service, {required bool lite}) async {
-    if (lite) {
-      await service.installAndActivate(
-        galleryModel: OcrModel.tiny,
-        includeReaderTiny: true,
+    if (!mounted || choice == null) return;
+    if (choice.openSettings) {
+      _openDevicePage(
+        ProviderScope.containerOf(context, listen: false),
+        switch (offer) {
+          (ocr: true, semantic: true) => DevicePage.hub,
+          (ocr: true, semantic: _) => DevicePage.ocr,
+          _ => DevicePage.semantic,
+        },
       );
       return;
     }
-    await service.setAutoOcr(true);
-    await service.installAndActivate(
-      galleryModel: OcrModel.small,
-      includeReaderTiny: true,
-    );
+    startDeviceGuideChoice(choice, ocr: ocr, semantic: semantic);
+    _confirmGuideStart();
   }
 
-  void _openOnDeviceOcr() {
-    ref.read(devicePageProvider.notifier).set(DevicePage.ocr);
-    ref
+  /// On a phone the progress is far below the fold, so say that it started.
+  void _confirmGuideStart() {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    final tokens = DejavuThemeTokens.of(context);
+    final compact = !DejavuLayoutProfile.of(context).usesMasterDetail;
+    final width = MediaQuery.sizeOf(context).width;
+    // The message outlives this page, which goes away with its tab.
+    final container = ProviderScope.containerOf(context, listen: false);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          key: const Key('on_device_guide_started'),
+          behavior: SnackBarBehavior.floating,
+          // Above the floating navigation on a phone.
+          margin: compact ? const EdgeInsets.fromLTRB(20, 0, 20, 76) : null,
+          width: compact ? null : math.min(420, width - 24),
+          backgroundColor: tokens.bgSurface,
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: tokens.borderSubtle),
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+          ),
+          persist: false,
+          action: SnackBarAction(
+            label: '查看进度',
+            textColor: tokens.accentAi,
+            onPressed: () {
+              if (!navigator.mounted) return;
+              navigator.popUntil((route) => route.isFirst);
+              container.read(activeNavTabProvider.notifier).set(2);
+              _openDevicePage(container, DevicePage.hub);
+            },
+          ),
+          content: Text(
+            '已在后台下载，不影响浏览',
+            style: DejavuTypography.of(context).uiLabel,
+          ),
+        ),
+      );
+  }
+
+  static void _openDevicePage(ProviderContainer container, DevicePage page) {
+    container.read(devicePageProvider.notifier).set(page);
+    container
         .read(meWorkspaceSectionProvider.notifier)
         .set(MeWorkspaceSection.onDevice);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      ref.read(deviceNavigationProvider).openOcr?.call();
-    });
+    // A panel that is already open also goes back to its top.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => container.read(deviceNavigationProvider).open?.call(page),
+    );
   }
 
   Future<void> _loadDraftCount() async {
@@ -513,7 +557,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     unawaited(_countsSub?.cancel());
     unawaited(_activityCountsSub?.cancel());
     unawaited(_draftsCountSub?.cancel());
-    _ocrService.removeListener(_onOcrChanged);
+    _deviceGuide.removeListener(_maybeShowGuide);
     _removeSectionHistory();
     _searchCtrl.dispose();
     super.dispose();

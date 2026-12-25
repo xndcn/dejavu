@@ -279,10 +279,10 @@ void main() {
     await until(() => shown(key('similar_setup_card')), 'setup');
     await snap('02-setup');
     await tap(key('similar_enable'));
-    await until(() => shown(key('semantic_confirm_enable')), 'sheet');
+    await until(() => shown(key('on_device_guide_start')), 'sheet');
     await snap('03-sheet');
     final clock = Stopwatch()..start();
-    await tester.tap(key('semantic_confirm_enable'));
+    await tester.tap(key('on_device_guide_start'));
     await until(() => service.enabled || service.error != null, 'download');
     expect(service.error, isNull);
     debugPrint('SEMANTIC WALK installed ${clock.elapsedMilliseconds}ms');

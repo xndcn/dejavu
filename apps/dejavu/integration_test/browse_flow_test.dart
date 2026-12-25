@@ -131,6 +131,7 @@ void main() {
   ) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'ocr.guidePromptSeen': true,
+      'semantic.guidePromptSeen': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final db = DejavuDatabase(NativeDatabase.memory());
