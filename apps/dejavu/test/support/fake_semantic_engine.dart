@@ -26,6 +26,17 @@ class FakeSemanticEngine implements SemanticEngine {
   /// Called before each write, to hold indexing at a known point.
   Future<void> Function()? beforeAdd;
 
+  /// Times the model was checked. [verifying] stands in for the check.
+  int verified = 0;
+  Future<void> Function()? verifying;
+
+  @override
+  Future<void> verify({SemanticCostSink? onCost}) async {
+    verified++;
+    await verifying?.call();
+    onCost?.call(const SemanticCost(modelLoadMs: 1));
+  }
+
   @override
   Future<SemanticBacklog> outdated(List<SemanticStamp> stamps) async {
     final stale = [

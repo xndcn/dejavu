@@ -6,6 +6,7 @@ import 'dart:ui' as ui;
 import 'package:dejavu/core/avatar_cache.dart';
 import 'package:dejavu/core/model_store.dart';
 import 'package:dejavu/core/power_state.dart';
+import 'package:dejavu/core/process_exit.dart';
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/semantic/model.dart';
 import 'package:dejavu/core/semantic_service.dart';
@@ -383,6 +384,52 @@ void main() {
     await tap(key('device_open_semantic'));
     await snap('10-detail');
     debugPrint('SEMANTIC WALK charging=${await deviceCharging()}');
+
+    // The real model passed its check. Pretend that it killed the process.
+    const probe = 'semantic.probe.$semanticModelId';
+    final passed = prefs.getString(probe)!;
+    expect(passed, startsWith('ok|'));
+    await service.releaseWorker();
+    await prefs.setString(probe, '${passed.replaceFirst('ok|', 'run|')}|1|0');
+    final next = SemanticService(
+      prefs,
+      corpus: SemanticCorpus(db, '4d4y'),
+      models: ModelStore(temp, client: client),
+      previousExit: (_) async => ProcessExit.crash,
+      startDelay: Duration.zero,
+    );
+    addTearDown(next.dispose);
+    await next.initialized;
+    expect(next.phase, SemanticPhase.off);
+    for (final (name, page) in [
+      ('19-crash-detail', settings as Widget),
+      ('20-crash-search', search(dialog: false)),
+    ]) {
+      stage.value = (
+        page: ProviderScope(
+          overrides: [semanticServiceProvider.overrideWithValue(next)],
+          child: page,
+        ),
+        size: phone,
+        theme: DejavuThemeTokens.xuanPaper,
+      );
+      await settle();
+      if (name == '20-crash-search') await type('晚上睡不着');
+      await until(() => shown(find.textContaining('已自动关闭')), name);
+      await snap(name);
+    }
+    await next.enable();
+    await until(() => next.phase == SemanticPhase.ready, 'retry');
+    expect(next.error, isNull);
+    expect(await next.search('失眠'), isNotEmpty);
+    expect(prefs.getString(probe), passed);
+    await next.releaseWorker();
+    stage.value = (
+      page: settings,
+      size: phone,
+      theme: DejavuThemeTokens.songYan,
+    );
+    await settle();
     await tap(key('semantic_remove'));
     await snap('11-remove');
     await tap(key('semantic_confirm_remove'));

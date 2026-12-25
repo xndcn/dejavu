@@ -78,6 +78,10 @@ class _DelayedPreferences implements SharedPreferences {
   bool containsKey(String key) =>
       values.containsKey(key) || bools.containsKey(key);
   @override
+  Set<String> getKeys() => {...values.keys, ...bools.keys};
+  @override
+  Object? get(String key) => values[key] ?? bools[key];
+  @override
   Future<bool> setString(String key, String value) async {
     if (!saving.isCompleted) {
       saving.complete();
