@@ -207,6 +207,7 @@ final class TimedConnection {
         socket.destroy();
         return;
       }
+      limitSendBuffer(socket);
       final https = uri.scheme == 'https';
       timing.tcpConnected(d, secure: https);
       final tcpMs = watch.elapsedMilliseconds;
@@ -347,5 +348,30 @@ final class _Candidate {
   void done() {
     release?.call();
     release = null;
+  }
+}
+
+/// What the kernel may still hold after a body was handed over. It doubles the
+/// size asked for.
+const sendBufferBytes = 256 << 10;
+
+/// Caps the kernel send buffer so upload progress follows the network.
+///
+/// Linux otherwise grows it to several MiB: a whole photo disappears into the
+/// buffer at once, shows 99% and then appears to hang. This size
+/// still allows about 1 MiB/s at a 200 ms round trip.
+void limitSendBuffer(Socket socket) {
+  if (!Platform.isLinux && !Platform.isAndroid) return;
+  const soSndbuf = 7;
+  try {
+    socket.setRawOption(
+      RawSocketOption.fromInt(
+        RawSocketOption.levelSocket,
+        soSndbuf,
+        sendBufferBytes ~/ 2,
+      ),
+    );
+  } on Object {
+    // Only progress accuracy depends on this option.
   }
 }

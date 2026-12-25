@@ -3,6 +3,7 @@
 /// distinct kinds while remaining compatible with Dio's timeout errors.
 enum HttpTimeoutKind {
   connect,
+  sendStall,
   responseHeaders,
   firstChunk,
   bodyStall,
@@ -25,6 +26,9 @@ final class RequestTimeouts {
     this.lowSpeedWindow = Duration.zero,
     this.minBytesPerSecond = 0,
     this.bodyIdleFloor = Duration.zero,
+    this.sendIdle = const Duration(seconds: 20),
+    this.responseWait = const Duration(seconds: 20),
+    this.slowestUplink = 24 << 10,
   });
 
   final Duration overall;
@@ -34,6 +38,25 @@ final class RequestTimeouts {
   /// Minimum body idle budget for responses that may legitimately pause
   /// between flushes, such as dynamically generated forum pages.
   final Duration bodyIdleFloor;
+
+  /// Longest pause without any request body byte leaving the client. Requests
+  /// with a body have no limit on how long a steady transfer takes, apart from
+  /// [overall].
+  final Duration sendIdle;
+
+  /// Wait for response headers once the whole request body has been handed over.
+  /// Route history does not shorten it: a write must not be given up early.
+  /// [responseWaitFor] adds time for bytes still queued on this side.
+  final Duration responseWait;
+
+  /// Slowest uplink worth waiting for, in bytes per second. Below the default
+  /// an 8 MiB image also exceeds the [upload] deadline.
+  final int slowestUplink;
+
+  /// [queuedBytes] were handed over but may not have reached the forum.
+  Duration responseWaitFor(int queuedBytes) =>
+      responseWait +
+      Duration(milliseconds: queuedBytes * 1000 ~/ slowestUplink);
 
   static const thumbnail = RequestTimeouts(
     overall: Duration(seconds: 20),
@@ -50,6 +73,16 @@ final class RequestTimeouts {
     lowSpeedWindow: Duration(seconds: 10),
     minBytesPerSecond: 512,
     bodyIdleFloor: Duration(seconds: 8),
+  );
+
+  /// Form submissions: small bodies, but the server may be slow to answer.
+  static const write = RequestTimeouts(overall: Duration(seconds: 60));
+
+  /// Image uploads, up to 8 MiB on a slow uplink.
+  static const upload = RequestTimeouts(
+    overall: Duration(minutes: 6),
+    sendIdle: Duration(seconds: 30),
+    responseWait: Duration(seconds: 40),
   );
 
   static const extraKey = 'dejavu.requestTimeouts';

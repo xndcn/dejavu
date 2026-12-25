@@ -56,5 +56,15 @@ final class ParseException extends ForumException {
 /// Connectivity, DNS, timeout, or 5xx transport error.
 final class NetworkException extends ForumException {
   const NetworkException([super.message = '网络连接失败', Object? cause])
-    : super(cause: cause);
+    : mayHaveSucceeded = false,
+      super(cause: cause);
+
+  /// The request body was at least partly sent, but no usable answer came
+  /// back. A new post or message may exist on the server: check before
+  /// sending it again.
+  const NetworkException.unconfirmed(super.message, [Object? cause])
+    : mayHaveSucceeded = true,
+      super(cause: cause);
+
+  final bool mayHaveSucceeded;
 }

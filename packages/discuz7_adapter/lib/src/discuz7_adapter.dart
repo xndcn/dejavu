@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:isolate';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
 import 'package:html/dom.dart';
 import 'network_observer.dart';
 
@@ -1024,8 +1027,10 @@ class Discuz7Adapter
     final formData = FormData.fromMap(<String, Object?>{
       'uid': request.uploadUid.trim(),
       'hash': request.uploadHash.trim(),
-      'Filedata': MultipartFile.fromBytes(
-        request.bytes,
+      // Small chunks, so progress and stall detection see each step.
+      'Filedata': MultipartFile.fromStream(
+        () => _uploadChunks(request.bytes),
+        request.bytes.length,
         filename: request.filename,
         contentType: DioMediaType.parse(request.mimeType),
       ),
@@ -1043,6 +1048,7 @@ class Discuz7Adapter
       followRedirects: false,
       cancellation: cancellation,
       onSendProgress: onProgress,
+      timeouts: RequestTimeouts.upload,
     );
     final uploaded = await _readAjaxMutation<UploadedAttachment>(response, (
       body,
@@ -1055,6 +1061,16 @@ class Discuz7Adapter
     });
     _expiredNotified = false;
     return uploaded;
+  }
+
+  static Stream<List<int>> _uploadChunks(List<int> bytes) async* {
+    const size = 16 << 10;
+    for (var start = 0; start < bytes.length; start += size) {
+      final end = math.min(start + size, bytes.length);
+      yield bytes is Uint8List
+          ? Uint8List.sublistView(bytes, start, end)
+          : bytes.sublist(start, end);
+    }
   }
 
   @override
@@ -1801,8 +1817,13 @@ class Discuz7Adapter
     ForumCancellation? cancellation,
     TransferProgressCallback? onProgress,
     TransferProgressCallback? onSendProgress,
+    RequestTimeouts? timeouts,
     bool allowRetry = true,
   }) async {
+    final write = method != 'GET';
+    // Once any body byte left, a failure no longer proves the forum ignored
+    // the request.
+    var bodySent = false;
     final watch = Stopwatch()..start();
     final raw = _RawResponse(
       method: method,
@@ -1833,7 +1854,9 @@ class Discuz7Adapter
           options: Options(
             extra: {
               if (probe) 'debugProbe': true,
-              RequestTimeouts.extraKey: RequestTimeouts.page,
+              RequestTimeouts.extraKey:
+                  timeouts ??
+                  (write ? RequestTimeouts.write : RequestTimeouts.page),
             },
             method: method,
             contentType: contentType,
@@ -1848,11 +1871,12 @@ class Discuz7Adapter
                   : 'u=1',
             },
           ),
-          onSendProgress: onSendProgress == null
-              ? null
-              : (sent, total) {
-                  if (total > 0) onSendProgress(sent, total);
-                },
+          onSendProgress: write
+              ? (sent, total) {
+                  bodySent = bodySent || sent > 0;
+                  if (total > 0) onSendProgress?.call(sent, total);
+                }
+              : null,
           onReceiveProgress: onProgress == null && timing == null
               ? null
               : (received, total) {
@@ -1893,7 +1917,10 @@ class Discuz7Adapter
           ..failureSnippet = failure.snippet
           ..failureDecoded = failure.decoded;
         if (!probe && failure.error is AuthRequiredException) _notifyExpired();
-        throw failure.error;
+        // A gateway may time out after passing the write on to the forum.
+        throw write && failure.error is NetworkException
+            ? NetworkException.unconfirmed(failure.error.message)
+            : failure.error;
       }
       return raw;
     } on ForumException catch (error) {
@@ -1923,6 +1950,7 @@ class Discuz7Adapter
           ? (error.error! as HttpTimeout).kind
           : null;
       final msg = switch (timeout) {
+        HttpTimeoutKind.sendStall => '网络没有响应，发送中断了',
         HttpTimeoutKind.responseHeaders => '等待服务器响应超时，请稍后重试',
         HttpTimeoutKind.firstChunk ||
         HttpTimeoutKind.bodyStall => '数据传输超时，请检查网络后重试',
@@ -1964,11 +1992,15 @@ class Discuz7Adapter
           allowRetry: false,
         );
       }
-      throw NetworkException(msg, error);
+      throw bodySent
+          ? NetworkException.unconfirmed(msg, error)
+          : NetworkException(msg, error);
     } catch (error) {
       timing?.finish(network: networkType?.call(), error: error);
       _report(raw, error: error);
-      throw NetworkException('网络请求异常', error);
+      throw bodySent
+          ? NetworkException.unconfirmed('网络请求异常', error)
+          : NetworkException('网络请求异常', error);
     } finally {
       detach?.call();
     }

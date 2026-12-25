@@ -20,6 +20,8 @@ import 'composer_ai_controls.dart';
 import 'composer_ai_drawer.dart';
 import 'composer_ai_proof.dart';
 import 'composer_duplicate_strip.dart';
+import 'composer_send_status.dart';
+import 'post_delivery.dart';
 import 'private_media.dart';
 
 /// Dock presentation state for Scheme A reply composer.
@@ -38,29 +40,6 @@ enum ReplyDockMode {
 
   /// Centered full broadsheet modal editor.
   fullModal,
-}
-
-class _ComposeCancellation implements ForumCancellation {
-  bool _cancelled = false;
-  final List<void Function()> _listeners = <void Function()>[];
-
-  @override
-  bool get isCancelled => _cancelled;
-
-  void cancel() {
-    if (_cancelled) return;
-    _cancelled = true;
-    for (final l in List<void Function()>.from(_listeners)) {
-      l();
-    }
-  }
-
-  @override
-  void Function() addListener(void Function() listener) {
-    _listeners.add(listener);
-    if (_cancelled) listener();
-    return () => _listeners.remove(listener);
-  }
 }
 
 /// Private mode uses the reply editor without ever obtaining a public form.
@@ -158,7 +137,7 @@ class EditorialComposerWorkspaceState
   final _subjectRowKey = GlobalKey();
   final _reviewFocus = FocusNode(skipTraversal: true);
   int _formSpecRequestGen = 0;
-  _ComposeCancellation? _formSpecCancel;
+  ComposeCancellation? _formSpecCancel;
 
   ComposeTarget? _target;
   ReplyTargetMode _targetMode = ReplyTargetMode.reply;
@@ -188,8 +167,27 @@ class EditorialComposerWorkspaceState
   bool _deletingPost = false;
 
   bool _submitting = false;
+  ComposerSendStage _sendStage = ComposerSendStage.preparing;
+  int _uploadIndex = 0;
   String? _submitError;
-  _ComposeCancellation? _activeCancellation;
+  EditorialBannerTone _submitErrorTone = EditorialBannerTone.danger;
+
+  /// Replaces the send label after an interrupted submission.
+  String? _resendLabel;
+
+  /// A post without a confirmation. It is looked up again on request, and
+  /// always before it is sent again. Kept until the forum confirms one or the
+  /// text changes, even when a later attempt fails or is cancelled.
+  PostDelivery? _unconfirmed;
+
+  /// Whether the last look could not tell if the post exists.
+  bool _canRecheck = false;
+  late final PostDeliveries _deliveries;
+  PostDelivery? _following;
+
+  /// Still preparing or uploading; closing the composer now ends it.
+  bool get isUploading => _submitting && !_awaitsConfirmation;
+  ComposeCancellation? _activeCancellation;
 
   int _cooldownSeconds = 0;
   Timer? _cooldownTimer;
@@ -464,6 +462,7 @@ class EditorialComposerWorkspaceState
   /// Updates the reply/quote target in-place without disturbing the user's
   /// already-typed Markdown body.
   void setReplyTarget(ComposeTarget? target, {ReplyTargetMode? mode}) {
+    if (_submitting) return;
     _cancelAi();
     _aiOpen = false;
     setState(() {
@@ -520,6 +519,7 @@ class EditorialComposerWorkspaceState
         : widget.initialDraft!.siteId;
     _draftStore = ref.read(composeDraftStoreProvider);
     _imageProcessor = ref.read(composeImageProcessorProvider);
+    _deliveries = ref.read(postDeliveriesProvider);
     _subjectController = TextEditingController();
     _bodyController = MarkdownHighlightController();
     _loadInitialState();
@@ -535,19 +535,28 @@ class EditorialComposerWorkspaceState
   }
 
   void _loadInitialState() {
+    // Before the text changes: an edit forgets an unconfirmed post.
+    _unconfirmed = null;
+    _clearSubmitError();
     _cancelAi();
     _aiOpen = false;
     _writingEffort = LlmReasoningEffort.none;
     _undoAi = null;
     _undoTimer?.cancel();
-    final draft = widget.initialDraft;
     _draftId =
-        draft?.id ??
+        widget.initialDraft?.id ??
         (isEditPost
             ? ComposeDraft.editPostDraftId(_siteId, _effectiveEditPostId)
             : isNewThread
             ? ComposeDraft.newThreadDraftId(_siteId, widget.boardId)
             : ComposeDraft.replyDraftId(_siteId, widget.threadId ?? ''));
+    // A post of this draft that is still under way continues here, with the
+    // text that was sent.
+    final delivery = widget.privateTarget == null
+        ? _deliveries[_draftId]
+        : null;
+    final underWay = delivery != null && !delivery.settled;
+    final draft = underWay ? delivery.sent.draft : widget.initialDraft;
     _createdAt = draft?.createdAt ?? DateTime.now().toUtc();
     _submittedOrDiscarded = false;
     _hasUnsavedChanges = false;
@@ -572,8 +581,8 @@ class EditorialComposerWorkspaceState
                       floor: widget.isFirstPostEdit == true ? 1 : null,
                     )
                   : null))
-        : (widget.initialTarget ?? draft?.target);
-    _targetMode = widget.initialTarget != null
+        : (underWay ? draft?.target : widget.initialTarget ?? draft?.target);
+    _targetMode = widget.initialTarget != null && !underWay
         ? widget.initialTargetMode
         : (draft?.targetMode ?? widget.initialTargetMode);
     _selectedTypeId = draft?.typeId;
@@ -584,7 +593,6 @@ class EditorialComposerWorkspaceState
     _lastSavedAt = _persistedInStore ? draft?.updatedAt : null;
     _formSpec = null;
     _formError = null;
-    _submitError = null;
     _bbcodeMode = false;
     _matchedLocalMarkdown = false;
     _serverPrefilledBbcode = null;
@@ -594,6 +602,10 @@ class EditorialComposerWorkspaceState
     _existingAttachments = const <ExistingPostAttachment>[];
     _deletedExistingAids.clear();
     _deletingPost = false;
+    if (delivery != null && (underWay || delivery.sameText(draft))) {
+      _bbcodeMode = delivery.sent.rawBbcode;
+      unawaited(_follow(delivery));
+    }
   }
 
   @override
@@ -612,10 +624,12 @@ class EditorialComposerWorkspaceState
     final hydratedLateDraft =
         oldWidget.initialDraft == null &&
         widget.initialDraft != null &&
+        !_submitting &&
         !_hasUnsavedChanges &&
         !_persistedInStore;
     if (switchedScope) {
       _persistOnLeave();
+      _releaseSubmission();
       _loadInitialState();
       unawaited(_loadFormSpec());
     } else if (hydratedLateDraft) {
@@ -631,9 +645,9 @@ class EditorialComposerWorkspaceState
     _lifecycleListener.dispose();
     _cooldownTimer?.cancel();
     _formSpecCancel?.cancel();
-    _activeCancellation?.cancel();
     // Auto-save draft when closing or leaving the composer.
     _persistOnLeave();
+    _releaseSubmission();
     _subjectController.dispose();
     _bodyController.dispose();
     _undoController.dispose();
@@ -694,9 +708,9 @@ class EditorialComposerWorkspaceState
     _lastBodyText = _bodyController.text;
     setState(() {
       _hasUnsavedChanges = true;
-      if (_submitError != null) {
-        _submitError = null;
-      }
+      _deliveries.forget(_unconfirmed);
+      _unconfirmed = null;
+      _clearSubmitError();
     });
   }
 
@@ -775,7 +789,7 @@ class EditorialComposerWorkspaceState
     if (!mounted) return;
     _formSpecCancel?.cancel();
     final gen = ++_formSpecRequestGen;
-    final cancel = _ComposeCancellation();
+    final cancel = ComposeCancellation();
     _formSpecCancel = cancel;
     setState(() {
       _loadingForm = true;
@@ -1047,6 +1061,7 @@ class EditorialComposerWorkspaceState
   }
 
   void _toggleInlineAttachment(String localId) {
+    if (_submitting) return;
     final referenced = MarkdownComposeCompiler.extractReferencedAttachmentIds(
       _bodyController.text,
     );
@@ -1060,6 +1075,7 @@ class EditorialComposerWorkspaceState
   }
 
   Future<void> _removeAttachment(String localId) async {
+    if (_submitting) return;
     final target = _attachments.where((a) => a.localId == localId).firstOrNull;
     _bodyController.removeAttachmentToken(localId);
     setState(() {
@@ -1090,18 +1106,179 @@ class EditorialComposerWorkspaceState
     });
   }
 
+  /// The text on screen is the text being sent. Rejecting input here instead
+  /// of using `readOnly` keeps the keyboard, and so the layout, in place.
+  late final TextInputFormatter _sendLock = TextInputFormatter.withFunction(
+    (before, after) => _submitting ? before : after,
+  );
+
+  void _applyFormat(MarkdownFormatAction action) {
+    if (_submitting) return;
+    _bodyController.applyFormat(action);
+  }
+
+  bool get _awaitsConfirmation =>
+      _submitting &&
+      (_sendStage == ComposerSendStage.posting ||
+          _sendStage == ComposerSendStage.checking);
+
+  /// Whether [cancel]'s submission still drives what is on screen. It does not
+  /// after the user cancelled it, closed the composer or moved to another
+  /// draft.
+  bool _owns(ComposeCancellation cancel) =>
+      mounted && identical(_activeCancellation, cancel);
+
+  /// Leaves the running submission behind.
+  ///
+  /// Once the post itself is on its way, it finishes and clears its own draft.
+  /// Dropping the answer would leave a draft of something already published.
+  void _releaseSubmission() {
+    if (!_awaitsConfirmation) _activeCancellation?.cancel();
+    _activeCancellation = null;
+    _following?.attended = false;
+    _following = null;
+    _submitting = false;
+  }
+
+  void _clearSubmitError() {
+    _submitError = null;
+    _submitErrorTone = EditorialBannerTone.danger;
+    _resendLabel = null;
+    _canRecheck = false;
+  }
+
   void _cancelActiveSubmit() {
+    // The post may already be on the forum. The running submission ends the
+    // wait and looks it up before it reports anything.
+    if (_awaitsConfirmation) {
+      _activeCancellation?.cancel();
+      return;
+    }
     _activeCancellation?.cancel();
     _activeCancellation = null;
     if (mounted) {
       setState(() {
         _submitting = false;
         _submitError = '已取消发送，正文与已上传图片已保留';
+        _submitErrorTone = EditorialBannerTone.warn;
+        _resetUnfinishedUploads();
       });
     }
   }
 
+  void _resetUnfinishedUploads() {
+    _attachments = <ComposeAttachment>[
+      for (final att in _attachments)
+        att.status == ComposeAttachmentStatus.uploading
+            ? att.copyWith(
+                status: ComposeAttachmentStatus.pending,
+                progress: 0,
+                clearError: true,
+              )
+            : att,
+    ];
+  }
+
+  ComposerSendState get _sendState {
+    if (_sendStage != ComposerSendStage.uploading || _attachments.isEmpty) {
+      return ComposerSendState(_sendStage, editing: isEditPost);
+    }
+    final index = math.min(_uploadIndex, _attachments.length - 1);
+    var sent = 0.0;
+    var total = 0;
+    for (final att in _attachments) {
+      final size = math.max(1, att.sizeBytes);
+      total += size;
+      sent += size * (att.isUploaded ? 1 : att.progress.clamp(0, 1));
+    }
+    return ComposerSendState(
+      ComposerSendStage.uploading,
+      image: index + 1,
+      imageCount: _attachments.length,
+      imageSent: _attachments[index].progress >= 1,
+      progress: sent / total,
+    );
+  }
+
+  /// Shows a delivery until its outcome is known. Another composer may have
+  /// started it.
+  Future<void> _follow(PostDelivery delivery) async {
+    final run = delivery.cancellation;
+    void onStage() {
+      if (_owns(run)) setState(() => _sendStage = delivery.stage.value);
+    }
+
+    _following = delivery..attended = true;
+    _activeCancellation = run;
+    _submitting = true;
+    _sendStage = delivery.stage.value;
+    delivery.stage.addListener(onStage);
+    final PostOutcome outcome;
+    try {
+      outcome = await delivery.outcome;
+    } finally {
+      delivery.stage.removeListener(onStage);
+    }
+    if (!_owns(run)) return;
+    _activeCancellation = null;
+    _following = null;
+    switch (outcome) {
+      case PostConfirmed(:final result):
+        _showConfirmed(result);
+      case PostUnconfirmed():
+        _showUnconfirmed(delivery, outcome);
+      case PostFailed(:final error):
+        _deliveries.dropFailed(delivery);
+        _unconfirmed = delivery.previous;
+        _showSendError(error, stopped: run.isCancelled);
+    }
+  }
+
+  void _showConfirmed(PostSubmitResult result) {
+    _unconfirmed = null;
+    _submittedOrDiscarded = true;
+    _hasUnsavedChanges = false;
+    _persistedInStore = false;
+    _lastSavedAt = null;
+    widget.onDraftSaved?.call(null);
+    if (widget.kind == ComposeDraftKind.reply) {
+      ref.read(readerMemoryRevisionProvider.notifier).bump();
+    }
+    unawaited(HapticFeedback.lightImpact());
+    setState(() => _submitting = false);
+    widget.onSubmitted?.call(result);
+  }
+
+  void _showUnconfirmed(PostDelivery delivery, PostUnconfirmed outcome) {
+    final what = isNewThread ? '这个主题' : '这条回复';
+    final again = isNewThread ? '重新发布' : '重新发送';
+    setState(() {
+      _submitting = false;
+      _submitErrorTone = EditorialBannerTone.warn;
+      _resendLabel = again;
+      _unconfirmed = delivery;
+      _canRecheck = !outcome.absent;
+      _submitError = outcome.absent
+          ? '${outcome.stopped ? '已停止等待' : '没收到论坛的确认'}，'
+                '论坛里也没有查到$what。内容和图片都在，$again前会再查一次。'
+          : '没收到论坛的确认，也没能核对。$what可能已经发出，'
+                '请先看一下${isNewThread ? '版块' : '帖子'}，再决定要不要重发。';
+    });
+  }
+
+  Future<void> _recheckSubmission() async {
+    final delivery = _unconfirmed;
+    if (delivery == null || _submitting) return;
+    setState(() {
+      _submitting = true;
+      _clearSubmitError();
+    });
+    unawaited(delivery.recheck());
+    await _follow(delivery);
+  }
+
   void _toggleDeleteExistingAttachment(String aid) {
+    if (_submitting) return;
     setState(() {
       if (_deletedExistingAids.contains(aid)) {
         _deletedExistingAids.remove(aid);
@@ -1113,6 +1290,7 @@ class EditorialComposerWorkspaceState
   }
 
   void _insertExistingAttachmentIntoBody(ExistingPostAttachment att) {
+    if (_submitting) return;
     final token = _bbcodeMode
         ? (att.isImage
               ? '[attachimg]${att.aid}[/attachimg]'
@@ -1130,7 +1308,7 @@ class EditorialComposerWorkspaceState
   }
 
   void _switchEditSourceMode(bool toBbcode) {
-    if (!isEditPost || _bbcodeMode == toBbcode) return;
+    if (!isEditPost || _submitting || _bbcodeMode == toBbcode) return;
     setState(() {
       _bbcodeMode = toBbcode;
       _suppressTextListener = true;
@@ -1202,12 +1380,13 @@ class EditorialComposerWorkspaceState
     );
     if (confirmed != true || !mounted) return;
 
-    final cancel = _ComposeCancellation();
+    final cancel = ComposeCancellation();
     _activeCancellation = cancel;
     setState(() {
       _deletingPost = true;
       _submitting = true;
-      _submitError = null;
+      _sendStage = ComposerSendStage.deleting;
+      _clearSubmitError();
     });
     try {
       final spec =
@@ -1349,16 +1528,48 @@ class EditorialComposerWorkspaceState
     }
 
     _cancelAi();
-    final cancel = _ComposeCancellation();
+    final unconfirmed = _unconfirmed;
+    // Whether the user already knows that nobody can tell.
+    final warned = _canRecheck;
+    final cancel = ComposeCancellation();
     _activeCancellation = cancel;
     setState(() {
       _aiOpen = false;
       _undoAi = null;
       _submitting = true;
-      _submitError = null;
+      _sendStage = ComposerSendStage.preparing;
+      _clearSubmitError();
+      // Restart a failed image from the beginning.
+      _attachments = <ComposeAttachment>[
+        for (final att in _attachments)
+          att.isUploaded
+              ? att
+              : att.copyWith(
+                  status: ComposeAttachmentStatus.pending,
+                  progress: 0,
+                  clearError: true,
+                ),
+      ];
     });
+    // Leaving during a long upload must not lose unsaved text.
+    if (_hasUnsavedChanges) await _persistDraftNow(silent: true);
+    if (!_owns(cancel)) return;
 
     try {
+      if (unconfirmed != null) {
+        // A slow forum may have stored the earlier attempt in the meantime.
+        setState(() => _sendStage = ComposerSendStage.checking);
+        _following = unconfirmed..attended = true;
+        final outcome = await unconfirmed.recheck(once: true);
+        if (!_owns(cancel)) return;
+        if (outcome is PostConfirmed) return await _follow(unconfirmed);
+        _following = null;
+        if (outcome is PostUnconfirmed && !outcome.absent && !warned) {
+          return _showUnconfirmed(unconfirmed, outcome);
+        }
+        setState(() => _sendStage = ComposerSendStage.preparing);
+      }
+
       // Ensure we have a fresh form spec matching current target.
       var spec = _formSpec;
       if (spec == null) {
@@ -1386,9 +1597,8 @@ class EditorialComposerWorkspaceState
                 );
         }
       }
-      if (mounted) {
-        setState(() => _formSpec = spec);
-      }
+      if (!_owns(cancel)) return;
+      setState(() => _formSpec = spec);
 
       // Upload any newly staged attachments not yet uploaded.
       final writableAdapter = adapter as WritableForumAdapter;
@@ -1400,9 +1610,11 @@ class EditorialComposerWorkspaceState
         localToAid[existing.aid] = existing.aid;
       }
       for (var i = 0; i < _attachments.length; i++) {
-        if (cancel.isCancelled) {
-          throw const NetworkException('上传已取消');
-        }
+        if (!_owns(cancel)) return;
+        setState(() {
+          _sendStage = ComposerSendStage.uploading;
+          _uploadIndex = i;
+        });
         var att = _attachments[i];
         if (att.isUploaded) {
           localToAid[att.localId] = att.remoteAid!;
@@ -1416,7 +1628,7 @@ class EditorialComposerWorkspaceState
           att.localId,
           att.copyWith(
             status: ComposeAttachmentStatus.uploading,
-            progress: 0.05,
+            progress: 0,
             clearError: true,
           ),
         );
@@ -1430,6 +1642,7 @@ class EditorialComposerWorkspaceState
             : att.filename.toLowerCase().endsWith('.gif')
             ? 'image/gif'
             : 'image/jpeg';
+        var shownPercent = 0;
         try {
           final uploaded = await writableAdapter.uploadImage(
             UploadImageRequest(
@@ -1443,12 +1656,15 @@ class EditorialComposerWorkspaceState
             ),
             cancellation: cancel,
             onProgress: (sent, total) {
-              if (!mounted || total <= 0) return;
+              if (total <= 0 || cancel.isCancelled) return;
+              final percent = sent * 100 ~/ total;
+              if (percent == shownPercent) return;
+              shownPercent = percent;
               _updateAttachment(
                 att.localId,
                 att.copyWith(
                   status: ComposeAttachmentStatus.uploading,
-                  progress: (sent / total).clamp(0.05, 0.99),
+                  progress: (sent / total).clamp(0.0, 1.0),
                 ),
               );
             },
@@ -1465,6 +1681,7 @@ class EditorialComposerWorkspaceState
           attachDescs[uploaded.aid] = att.description;
           unawaited(_persistDraftNow(silent: true));
         } catch (uploadErr) {
+          if (cancel.isCancelled) rethrow;
           _updateAttachment(
             att.localId,
             att.copyWith(
@@ -1515,177 +1732,141 @@ class EditorialComposerWorkspaceState
         finalBbcode = compiled.bbcode;
       }
 
-      final PostSubmitResult result;
+      if (!_owns(cancel)) return;
+      final form = spec;
+      final deps = ref.read(appDependenciesProvider);
+      // An earlier attempt with the same text counts as well.
+      final since =
+          unconfirmed?.since ?? PendingSubmission.formTime(form.posttime);
+      final Future<PostSubmitResult> Function() send;
+      final PendingSubmission? pending;
       if (isEditPost) {
-        final editable = adapter as EditableForumAdapter;
-        result = await editable.editPost(
-          EditPostRequest(
-            boardId: spec.boardId ?? widget.boardId,
-            threadId: widget.threadId ?? '',
-            postId: _effectiveEditPostId,
-            page: spec.page ?? widget.editPage,
-            subject: isEditingFirstPost ? subject : '',
-            typeId: isEditingFirstPost ? _selectedTypeId : null,
-            body: finalBbcode,
-            formSpec: spec,
-            attachmentDescriptions: attachDescs,
-            deleteAttachmentIds: _deletedExistingAids.toList(growable: false),
-            options: _options,
-          ),
+        final request = EditPostRequest(
+          boardId: form.boardId ?? widget.boardId,
+          threadId: widget.threadId ?? '',
+          postId: _effectiveEditPostId,
+          page: form.page ?? widget.editPage,
+          subject: isEditingFirstPost ? subject : '',
+          typeId: isEditingFirstPost ? _selectedTypeId : null,
+          body: finalBbcode,
+          formSpec: form,
+          attachmentDescriptions: attachDescs,
+          deleteAttachmentIds: _deletedExistingAids.toList(growable: false),
+          options: _options,
+        );
+        send = () => (adapter as EditableForumAdapter).editPost(
+          request,
           cancellation: cancel,
         );
+        pending = null;
       } else if (isNewThread) {
-        result = await writableAdapter.createThread(
-          CreateThreadRequest(
-            boardId: widget.boardId,
-            title: subject,
-            body: finalBbcode,
-            typeId: _selectedTypeId,
-            formSpec: spec,
-            attachmentDescriptions: attachDescs,
-            options: _options,
-          ),
-          cancellation: cancel,
+        final request = CreateThreadRequest(
+          boardId: widget.boardId,
+          title: subject,
+          body: finalBbcode,
+          typeId: _selectedTypeId,
+          formSpec: form,
+          attachmentDescriptions: attachDescs,
+          options: _options,
+        );
+        send = () =>
+            writableAdapter.createThread(request, cancellation: cancel);
+        pending = PendingSubmission.thread(
+          boardId: widget.boardId,
+          title: subject,
+          author: ref.read(currentSessionProvider)?.username,
+          since: since,
         );
       } else {
-        result = await writableAdapter.createReply(
-          ReplyRequest(
-            threadId: widget.threadId ?? '',
-            boardId: widget.boardId,
-            body: finalBbcode,
-            target: _target,
-            targetMode: _targetMode,
-            formSpec: spec,
-            attachmentDescriptions: attachDescs,
-            options: _options,
-          ),
-          cancellation: cancel,
+        final request = ReplyRequest(
+          threadId: widget.threadId ?? '',
+          boardId: widget.boardId,
+          body: finalBbcode,
+          target: _target,
+          targetMode: _targetMode,
+          formSpec: form,
+          attachmentDescriptions: attachDescs,
+          options: _options,
+        );
+        send = () => writableAdapter.createReply(request, cancellation: cancel);
+        pending = PendingSubmission.reply(
+          threadId: widget.threadId ?? '',
+          body: finalBbcode,
+          since: since,
         );
       }
-
-      if (!isNewThread && !isEditPost && mounted) {
-        final tid = widget.threadId ?? result.threadId;
-        final now = ref
-            .read(forumRepositoryProvider)
-            .now
-            .millisecondsSinceEpoch;
-        try {
-          await ref
-              .read(livingArtifactStoreProvider)
-              .editMemory(
-                _siteId,
-                now,
-                (p) => p.muted(tid, now) ? p.setMuted(tid, '', now, false) : p,
-              );
-          if (mounted) ref.read(readerMemoryRevisionProvider.notifier).bump();
-        } catch (_) {
-          /* The remote reply has already succeeded. */
-        }
-      }
-      // Persist local Markdown source for lossless future re-editing.
-      final activityStore = ref.read(myActivityStoreProvider);
-      final savedPid = isEditPost ? _effectiveEditPostId : result.postId;
-      if (savedPid != null && savedPid.isNotEmpty) {
-        if (isEditPost && _bbcodeMode) {
-          // Edited in raw BBCode -> invalidate stale Markdown source so next edit stays safe in BBCode.
-          await activityStore.deleteAuthoredSource(_siteId, savedPid);
-        } else {
-          // Rewrite local attachment ids -> remote aids in saved Markdown source.
-          var persistedMd = rawBody;
-          for (final entry in localToAid.entries) {
-            if (entry.key != entry.value) {
-              persistedMd = persistedMd.replaceAll(
-                'attach:${entry.key}',
-                'attach:${entry.value}',
-              );
-            }
-          }
-          await activityStore.saveAuthoredSource(
-            siteId: _siteId,
-            postId: savedPid,
-            threadId: result.threadId.isNotEmpty
-                ? result.threadId
-                : (widget.threadId ?? ''),
-            subject: showsSubjectRow ? subject : '',
-            markdownBody: persistedMd,
-            bbcodeHash: MyActivityStore.normalizeAndHashBbcode(finalBbcode),
-          );
-        }
-      }
-      if (isEditPost) {
-        if (isEditingFirstPost &&
-            subject.isNotEmpty &&
-            (widget.threadId?.isNotEmpty ?? false)) {
-          await activityStore.updateMirroredThreadTitle(
-            _siteId,
-            widget.threadId!,
-            subject,
-          );
-        } else if (!isEditingFirstPost && _effectiveEditPostId.isNotEmpty) {
-          final plainExcerpt = finalBbcode
-              .replaceAll(RegExp(r'\[/?[^\]]+\]'), ' ')
-              .replaceAll(RegExp(r'\s+'), ' ')
-              .trim();
-          final clipped = plainExcerpt.length > 100
-              ? '${plainExcerpt.substring(0, 100)}…'
-              : plainExcerpt;
-          await activityStore.updateMirroredPostExcerpt(
-            _siteId,
-            _effectiveEditPostId,
-            clipped,
-          );
-        }
-      }
-
-      // Success: remove draft & staged image files cleanly.
-      _submittedOrDiscarded = true;
-      _hasUnsavedChanges = false;
-      _persistedInStore = false;
-      _lastSavedAt = null;
-      widget.onDraftSaved?.call(null);
-      await _draftStore.deleteDraft(_draftId);
-      if (widget.privateTarget == null) {
-        await _imageProcessor.cleanupDraftFiles(_draftId);
-      }
-      unawaited(HapticFeedback.lightImpact());
-      if (!mounted) return;
-      setState(() => _submitting = false);
-      widget.onSubmitted?.call(result);
-    } on RateLimitedException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _submitting = false;
-        _submitError = e.message;
-      });
-      _startCooldown(e.retryAfter ?? const Duration(seconds: 15));
-    } on NetworkException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _submitting = false;
-        _isOffline = !cancel.isCancelled;
-        _submitError = cancel.isCancelled
-            ? '已取消发送，正文与已上传图片已保留'
-            : '${e.message}（草稿与已上传图片已保留，可稍后重试）';
-      });
-      unawaited(_persistDraftNow(silent: true));
-    } on ForumException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _submitting = false;
-        _submitError = e.message;
-      });
-      unawaited(_persistDraftNow(silent: true));
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _submitting = false;
-        _submitError = isEditPost ? '保存修改失败：$e' : '发送失败：$e';
-      });
-      unawaited(_persistDraftNow(silent: true));
+      final delivery = PostDelivery(
+        sent: SentPost(
+          draft: _buildDraftSnapshot(),
+          editedPostId: isEditPost ? _effectiveEditPostId : null,
+          firstPost: showsSubjectRow,
+          rawBbcode: isEditPost && _bbcodeMode,
+          bbcode: finalBbcode,
+          localToAid: localToAid,
+          sentAt: ref.read(forumRepositoryProvider).now,
+        ),
+        cancellation: cancel,
+        stores: (
+          drafts: _draftStore,
+          images: _imageProcessor,
+          activity: ref.read(myActivityStoreProvider),
+          artifacts: ref.read(livingArtifactStoreProvider),
+        ),
+        send: send,
+        checker: pending == null
+            ? null
+            : SubmissionChecker(adapter: adapter, scheduler: deps.scheduler),
+        pending: pending,
+        previous: unconfirmed,
+      );
+      _deliveries.start(delivery);
+      setState(() => _sendStage = ComposerSendStage.posting);
+      await _follow(delivery);
+    } catch (error) {
+      if (_owns(cancel)) _showSendError(error, stopped: cancel.isCancelled);
     } finally {
       if (_activeCancellation == cancel) {
         _activeCancellation = null;
       }
+    }
+  }
+
+  void _showSendError(Object error, {required bool stopped}) {
+    final offline = ref.read(appDependenciesProvider).networkPolicy.isOffline;
+    setState(() {
+      _submitting = false;
+      _resetUnfinishedUploads();
+      switch (error) {
+        case NetworkException() when stopped:
+          _submitErrorTone = EditorialBannerTone.warn;
+          _submitError = error.mayHaveSucceeded && isEditPost
+              ? '已停止等待。修改可能已经保存，再保存一次也不会重复'
+              : '已取消发送，正文与已上传图片已保留';
+        case NetworkException() when _sendStage == ComposerSendStage.uploading:
+          final count = _attachments.length;
+          final which = count > 1 ? '图片 ${_uploadIndex + 1}/$count' : '图片';
+          _submitError =
+              '$which 没传完：${error.message}。'
+              '${count > 1 ? '已传好的不用重传，' : ''}点「继续发送」再试';
+          _resendLabel = '继续发送';
+          _isOffline = offline;
+        case NetworkException(mayHaveSucceeded: true):
+          _submitErrorTone = EditorialBannerTone.warn;
+          _submitError = '没收到论坛的确认，修改可能已经保存。再保存一次也不会重复';
+          _isOffline = offline;
+        case NetworkException():
+          _submitError = '${error.message}（草稿与已上传图片已保留，可稍后重试）';
+          _isOffline = true;
+        case ForumException():
+          _submitError = error.message;
+        default:
+          _submitError = isEditPost ? '保存修改失败：$error' : '发送失败：$error';
+      }
+    });
+    if (error is RateLimitedException) {
+      _startCooldown(error.retryAfter ?? const Duration(seconds: 15));
+    } else if (!stopped) {
+      unawaited(_persistDraftNow(silent: true));
     }
   }
 
@@ -1752,6 +1933,8 @@ class EditorialComposerWorkspaceState
       ),
     );
     if (confirm != true || !mounted) return;
+    _deliveries.forget(_deliveries[_draftId]);
+    _unconfirmed = null;
     _submittedOrDiscarded = true;
     _hasUnsavedChanges = false;
     _persistedInStore = false;
@@ -1994,22 +2177,22 @@ class EditorialComposerWorkspaceState
               _submit,
           const SingleActivator(LogicalKeyboardKey.enter, meta: true): _submit,
           const SingleActivator(LogicalKeyboardKey.keyB, control: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.bold),
+              _applyFormat(MarkdownFormatAction.bold),
           const SingleActivator(LogicalKeyboardKey.keyB, meta: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.bold),
+              _applyFormat(MarkdownFormatAction.bold),
           const SingleActivator(LogicalKeyboardKey.keyI, control: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.italic),
+              _applyFormat(MarkdownFormatAction.italic),
           const SingleActivator(LogicalKeyboardKey.keyI, meta: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.italic),
+              _applyFormat(MarkdownFormatAction.italic),
           const SingleActivator(LogicalKeyboardKey.keyK, control: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.link),
+              _applyFormat(MarkdownFormatAction.link),
           const SingleActivator(LogicalKeyboardKey.keyK, meta: true): () =>
-              _bodyController.applyFormat(MarkdownFormatAction.link),
+              _applyFormat(MarkdownFormatAction.link),
           if (widget.privateTarget == null) ...{
             const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
-                _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+                _applyFormat(MarkdownFormatAction.inlineCode),
             const SingleActivator(LogicalKeyboardKey.keyE, meta: true): () =>
-                _bodyController.applyFormat(MarkdownFormatAction.inlineCode),
+                _applyFormat(MarkdownFormatAction.inlineCode),
           },
         },
         child: Theme(
@@ -2028,6 +2211,7 @@ class EditorialComposerWorkspaceState
             controller: _bodyController,
             undoController: _undoController,
             focusNode: _bodyFocus,
+            inputFormatters: [_sendLock],
             autofocus: widget.autofocus && !isNewThread,
             maxLines: null,
             expands: !widget.compact,
@@ -2117,6 +2301,7 @@ class EditorialComposerWorkspaceState
                         DejavuThemeTokens.rPill,
                       ),
                       onTap: () {
+                        if (_submitting) return;
                         setState(() {
                           _selectedTypeId = _selectedTypeId == t.id
                               ? (required ? t.id : null)
@@ -2267,6 +2452,7 @@ class EditorialComposerWorkspaceState
             insertedInBody: referencedIds.contains(a.localId),
             optimized: a.optimized,
             exifStripped: a.exifStripped,
+            queued: _submitting && a.status == ComposeAttachmentStatus.pending,
             uploading: a.status == ComposeAttachmentStatus.uploading,
             uploaded: a.isUploaded,
             failed: a.status == ComposeAttachmentStatus.failed,
@@ -2313,7 +2499,7 @@ class EditorialComposerWorkspaceState
                 setState(() => _viewMode = m);
               },
               onFormatAction: (a) {
-                _bodyController.applyFormat(a);
+                _applyFormat(a);
                 _bodyFocus.requestFocus();
               },
               onPickImage: _submitting
@@ -2361,6 +2547,7 @@ class EditorialComposerWorkspaceState
                             focusNode: _subjectFocus,
                             autofocus: widget.autofocus,
                             maxLength: 80,
+                            inputFormatters: [_sendLock],
                             style: type.threadHeroTitle.copyWith(
                               fontSize: shortSubject ? 16 : 20,
                             ),
@@ -2426,6 +2613,7 @@ class EditorialComposerWorkspaceState
                 isQuote: _targetMode == ReplyTargetMode.quote,
                 excerpt: _target!.excerpt,
                 onModeChanged: (quote) {
+                  if (_submitting) return;
                   setState(() {
                     _targetMode = quote
                         ? ReplyTargetMode.quote
@@ -2436,12 +2624,14 @@ class EditorialComposerWorkspaceState
                   unawaited(_loadFormSpec());
                 },
                 onExcerptChanged: (val) {
+                  if (_submitting) return;
                   setState(() {
                     _target = _target!.copyWith(excerpt: val);
                     _hasUnsavedChanges = true;
                   });
                 },
                 onClear: () {
+                  if (_submitting) return;
                   setState(() {
                     _target = null;
                     _formSpec = null;
@@ -2538,7 +2728,9 @@ class EditorialComposerWorkspaceState
                     : _submitError!,
                 tone: _cooldownSeconds > 0
                     ? EditorialBannerTone.warn
-                    : EditorialBannerTone.danger,
+                    : _submitErrorTone,
+                actionLabel: _canRecheck ? '再核对一次' : null,
+                onAction: _canRecheck ? _recheckSubmission : null,
                 wrapActionOnNarrow: true,
               ),
             ),
@@ -2595,12 +2787,23 @@ class EditorialComposerWorkspaceState
           ],
         ];
         final footerWidgets = <Widget>[
-          // Bottom action footer
-          Divider(height: 1, color: tokens.borderSubtle),
+          // Bottom action footer. While sending, its divider is the progress
+          // line; the padding gives back the extra pixel so nothing moves.
+          if (_submitting)
+            EditorialAiHairline(
+              key: const Key('composer_send_progress'),
+              phase: EditorialAiProgressPhase.tooling,
+              determinateProgress: _sendState.progress,
+              color: tokens.accentPrimary,
+            )
+          else
+            Divider(height: 1, color: tokens.borderSubtle),
           Padding(
-            padding: DejavuLayoutProfile.of(context).isShortViewport
-                ? const EdgeInsets.fromLTRB(12, 4, 12, 5)
-                : const EdgeInsets.fromLTRB(12, 7, 12, 8),
+            padding:
+                (DejavuLayoutProfile.of(context).isShortViewport
+                    ? const EdgeInsets.fromLTRB(12, 4, 12, 5)
+                    : const EdgeInsets.fromLTRB(12, 7, 12, 8)) -
+                EdgeInsets.only(top: _submitting ? 1 : 0),
             child: LayoutBuilder(
               builder: (context, footerConstraints) {
                 final textScale =
@@ -2616,6 +2819,38 @@ class EditorialComposerWorkspaceState
                 final statusText = ultraNarrow
                     ? '$compactLabel·$bodyLen字'
                     : '$savedLabel · $bodyLen 字${_loadingForm ? ' · 校验表单…' : ''}';
+                if (_submitting) {
+                  return Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: ComposerSendStatus(
+                          state: _sendState,
+                          compact: ultraNarrow,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      // Keep the footer height while there is nothing to stop.
+                      Visibility(
+                        visible: _sendStage != ComposerSendStage.checking,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: EditorialButton(
+                          key: const Key('composer_cancel_send'),
+                          label: _deletingPost
+                              ? '删除中…'
+                              : _sendStage == ComposerSendStage.posting
+                              ? '停止等待'
+                              : '取消发送',
+                          icon: FLucideIcons.square,
+                          variant: EditorialButtonVariant.subtle,
+                          compact: true,
+                          onPressed: _deletingPost ? null : _cancelActiveSubmit,
+                        ),
+                      ),
+                    ],
+                  );
+                }
                 return Row(
                   children: <Widget>[
                     // Draft status + char counter
@@ -2649,7 +2884,6 @@ class EditorialComposerWorkspaceState
                     ),
                     if (!widget.isMobile &&
                         !widget.isFullModal &&
-                        !_submitting &&
                         _cooldownSeconds == 0 &&
                         DejavuLayoutProfile.of(
                           context,
@@ -2688,40 +2922,32 @@ class EditorialComposerWorkspaceState
                         onTap: _confirmDiscard,
                       ),
                     const SizedBox(width: 6),
-                    if (_submitting)
-                      EditorialButton(
-                        label: _deletingPost ? '删除中…' : '取消发送',
-                        icon: FLucideIcons.square,
-                        variant: EditorialButtonVariant.subtle,
-                        compact: true,
-                        onPressed: _deletingPost ? null : _cancelActiveSubmit,
-                      )
-                    else
-                      EditorialButton(
-                        key: const Key('composer_submit_button'),
-                        label: widget.privateTarget != null
-                            ? (widget.privateTarget!.offline ? '存草稿' : '发私信')
-                            : _isOffline
-                            ? '暂存离线草稿'
-                            : _cooldownSeconds > 0
-                            ? '冷却 ${_cooldownSeconds}s'
-                            : isEditPost
-                            ? '保存修改'
-                            : (isNewThread ? '发布主题' : '发送回复'),
-                        icon:
-                            (_isOffline ||
-                                widget.privateTarget?.offline == true)
-                            ? FLucideIcons.save
-                            : (isEditPost
-                                  ? FLucideIcons.check
-                                  : FLucideIcons.send),
-                        compact: true,
-                        onPressed:
-                            (_isOffline || canSend) &&
-                                (widget.privateTarget == null || _proof == null)
-                            ? _submit
-                            : null,
-                      ),
+                    EditorialButton(
+                      key: const Key('composer_submit_button'),
+                      label: widget.privateTarget != null
+                          ? (widget.privateTarget!.offline ? '存草稿' : '发私信')
+                          : _isOffline
+                          ? '暂存离线草稿'
+                          : _cooldownSeconds > 0
+                          ? '冷却 ${_cooldownSeconds}s'
+                          : _resendLabel != null
+                          ? _resendLabel!
+                          : isEditPost
+                          ? '保存修改'
+                          : (isNewThread ? '发布主题' : '发送回复'),
+                      icon:
+                          (_isOffline || widget.privateTarget?.offline == true)
+                          ? FLucideIcons.save
+                          : (isEditPost
+                                ? FLucideIcons.check
+                                : FLucideIcons.send),
+                      compact: true,
+                      onPressed:
+                          (_isOffline || canSend) &&
+                              (widget.privateTarget == null || _proof == null)
+                          ? _submit
+                          : null,
+                    ),
                   ],
                 );
               },
@@ -3131,6 +3357,16 @@ class _OptionRow extends StatelessWidget {
 
 /// Opens the centered broadsheet modal for creating a new thread (or editing a
 /// saved new-thread draft). Returns [PostSubmitResult] on successful publish.
+/// Closes the composer's own route with [result]. The answer may arrive while
+/// that route is already closing, or below another sheet.
+void closeComposerRoute(BuildContext context, PostSubmitResult result) {
+  final route = ModalRoute.of(context);
+  if (route == null || !route.isActive) return;
+  Navigator.of(context)
+    ..popUntil((other) => identical(other, route))
+    ..pop(result);
+}
+
 Future<PostSubmitResult?> openNewThreadComposerModal(
   BuildContext context, {
   required String boardId,
@@ -3153,7 +3389,7 @@ Future<PostSubmitResult?> openNewThreadComposerModal(
             isMobile: true,
             allowSplit: false,
             isFullModal: true,
-            onSubmitted: (res) => Navigator.of(pageCtx).pop(res),
+            onSubmitted: (res) => closeComposerRoute(pageCtx, res),
             onClose: () => Navigator.of(pageCtx).pop(),
           ),
         ),
@@ -3234,7 +3470,7 @@ Future<PostSubmitResult?> openNewThreadComposerModal(
                               isMobile: true,
                               allowSplit: false,
                               onSubmitted: (res) =>
-                                  Navigator.of(sheetCtx).pop(res),
+                                  closeComposerRoute(sheetCtx, res),
                               onClose: () => Navigator.of(sheetCtx).pop(),
                             ),
                           ),
@@ -3311,7 +3547,7 @@ Future<PostSubmitResult?> openNewThreadComposerModal(
                     isMobile: false,
                     allowSplit: true,
                     isFullModal: true,
-                    onSubmitted: (res) => Navigator.of(dialogCtx).pop(res),
+                    onSubmitted: (res) => closeComposerRoute(dialogCtx, res),
                     onClose: () => Navigator.of(dialogCtx).pop(),
                   ),
                 ),
@@ -3364,7 +3600,7 @@ Future<PostSubmitResult?> openEditPostComposerModal(
             isMobile: true,
             allowSplit: false,
             isFullModal: true,
-            onSubmitted: (res) => Navigator.of(pageCtx).pop(res),
+            onSubmitted: (res) => closeComposerRoute(pageCtx, res),
             onClose: () => Navigator.of(pageCtx).pop(),
           ),
         ),
@@ -3474,7 +3710,7 @@ Future<PostSubmitResult?> openEditPostComposerModal(
                               isMobile: true,
                               allowSplit: false,
                               onSubmitted: (res) =>
-                                  Navigator.of(sheetCtx).pop(res),
+                                  closeComposerRoute(sheetCtx, res),
                               onClose: () => Navigator.of(sheetCtx).pop(),
                             ),
                           ),
@@ -3561,7 +3797,7 @@ Future<PostSubmitResult?> openEditPostComposerModal(
                     isMobile: false,
                     allowSplit: true,
                     isFullModal: true,
-                    onSubmitted: (res) => Navigator.of(dialogCtx).pop(res),
+                    onSubmitted: (res) => closeComposerRoute(dialogCtx, res),
                     onClose: () => Navigator.of(dialogCtx).pop(),
                   ),
                 ),

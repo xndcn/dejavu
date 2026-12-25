@@ -28,6 +28,7 @@ final class TimedHttpAdapter implements HttpClientAdapter {
   final Duration _idle;
   late final _h2 = MultiplexPool(routes, idle: _idle);
   IOHttpClientAdapter? _http1;
+  _Client? _http1Client;
   int? _generation;
   bool _closed = false;
 
@@ -37,7 +38,7 @@ final class TimedHttpAdapter implements HttpClientAdapter {
       _http1?.close();
       _generation = routes.generation;
       _http1 = IOHttpClientAdapter(
-        createHttpClient: () => _Client(client(), routes),
+        createHttpClient: () => _http1Client = _Client(client(), routes),
       );
     }
     return _http1!;
@@ -103,6 +104,17 @@ final class TimedHttpAdapter implements HttpClientAdapter {
       cancelFuture?.then((_) {
         if (!cancel.isCompleted) cancel.complete();
       });
+      if (stream != null) {
+        return _fetchWithBody(
+          _sdk,
+          opts,
+          stream,
+          cancel,
+          policy: policy,
+          deadline: deadline,
+          proxied: () => _http1Client?.proxied ?? false,
+        );
+      }
       final future = _sdk.fetch(opts, stream, cancel.future);
       return future.timeout(
         Duration(milliseconds: math.max(1, budget)),
@@ -271,6 +283,90 @@ final class TimedHttpAdapter implements HttpClientAdapter {
   }
 }
 
+/// Sends a request body with separate guards for each phase: no progress while
+/// sending, waiting for the response headers, and the overall deadline.
+/// Connecting keeps Dio's own `connectTimeout`. One shared budget would give
+/// up on a large upload that is still moving.
+Future<ResponseBody> _fetchWithBody(
+  HttpClientAdapter sdk,
+  RequestOptions options,
+  Stream<Uint8List> body,
+  Completer<void> cancel, {
+  required RequestTimeouts policy,
+  required RequestDeadline deadline,
+  required bool Function() proxied,
+}) {
+  final result = Completer<ResponseBody>();
+  Timer? phase;
+  Timer? overall;
+
+  void fail(HttpTimeoutKind kind, Duration timeout) {
+    if (result.isCompleted) return;
+    final error = HttpTimeout(kind);
+    result.completeError(
+      kind == HttpTimeoutKind.sendStall
+          ? DioException.sendTimeout(
+              requestOptions: options,
+              timeout: timeout,
+            ).copyWith(error: error)
+          : DioException.receiveTimeout(
+              requestOptions: options,
+              timeout: timeout,
+              error: error,
+            ),
+      StackTrace.current,
+    );
+    if (!cancel.isCompleted) cancel.complete();
+  }
+
+  void arm(HttpTimeoutKind kind, Duration timeout) {
+    phase?.cancel();
+    if (!result.isCompleted) phase = Timer(timeout, () => fail(kind, timeout));
+  }
+
+  // The SDK pauses this stream while the socket cannot take more bytes, so
+  // each chunk pulled here is evidence that earlier ones have left.
+  Stream<Uint8List> guarded() async* {
+    var bytes = 0;
+    arm(HttpTimeoutKind.sendStall, policy.sendIdle);
+    await for (final chunk in body) {
+      yield chunk;
+      bytes += chunk.length;
+      arm(HttpTimeoutKind.sendStall, policy.sendIdle);
+    }
+    // A proxy on this machine takes the whole body at once and forwards it at
+    // the speed of the real uplink. Otherwise only the send buffer is left.
+    final queued = proxied() ? bytes : math.min(bytes, sendBufferBytes);
+    arm(HttpTimeoutKind.responseHeaders, policy.responseWaitFor(queued));
+  }
+
+  overall = Timer(
+    Duration(milliseconds: math.max(1, deadline.remainingMs)),
+    () => fail(HttpTimeoutKind.overall, policy.overall),
+  );
+  sdk
+      .fetch(
+        options.copyWith(
+          sendTimeout: Duration.zero,
+          receiveTimeout: Duration.zero,
+        ),
+        guarded(),
+        cancel.future,
+      )
+      .then(
+        (response) {
+          if (!result.isCompleted) result.complete(response);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!result.isCompleted) result.completeError(error, stack);
+        },
+      );
+  return result.future.whenComplete(() {
+    phase?.cancel();
+    overall?.cancel();
+  });
+}
+
 /// Byte-progress guards for an HTTP/1.1 response body: idle, sustained low
 /// speed and the shared overall deadline. Local consumer pauses pause the
 /// idle/low-speed timers but not the wall-clock deadline.
@@ -367,6 +463,9 @@ final class _Client implements HttpClient {
   final TransportRoutes routes;
   final bool _native;
 
+  /// Whether the last connection went through a proxy.
+  bool proxied = false;
+
   Future<ConnectionTask<Socket>> _connect(
     Uri uri,
     String? proxyHost,
@@ -376,6 +475,7 @@ final class _Client implements HttpClient {
       throw const HttpException('Unsupported scheme');
     }
     final timing = TimedHttpAdapter._current?.current;
+    proxied = proxyHost != null;
     if (proxyHost != null) {
       timing?.fresh(proxy: true, lookup: false);
       // HttpClient performs CONNECT and TLS on an HTTPS proxy route.
