@@ -113,6 +113,8 @@ class EditorialRuledText extends StatelessWidget {
     child: RichText(
       text: text,
       strutStyle: EditorialTextRules.strut,
+      // Unlike [Text], [RichText] does not look this up.
+      textScaler: MediaQuery.textScalerOf(context),
       maxLines: maxLines,
       overflow: overflow,
     ),

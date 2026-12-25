@@ -73,7 +73,7 @@
 
 `TextDecoration` 与 `backgroundColor` 按每种字体自己的度量绘制，Inter 与中文回退字体相接处会错开，粗细也不同。可能中英混排的下划线和文字底色改用 [EditorialTextRules](../../packages/dejavu_ui/lib/src/text_rules.dart)：
 
-- 用 `RuledTextSpan` 标出文字，段落外包 `EditorialTextRules`，并把 `strutStyle` 设为 `EditorialTextRules.strut`。普通摘要直接用 `EditorialRuledText`。这个支柱只有 0.1px，不改变排版，用来取得每行的基线。
+- 用 `RuledTextSpan` 标出文字，段落外包 `EditorialTextRules`，并把 `strutStyle` 设为 `EditorialTextRules.strut`。普通摘要直接用 `EditorialRuledText`。它跟随系统字号，直接用 `RichText` 时要自己传 `textScaler`。这个支柱只有 0.1px，不改变排版，用来取得每行的基线。
 - 线宽是真实的逻辑像素，线位在基线下 0.14em。双线间隔 1.5px，虚线 4.5px 画、2.5px 空。
 - `RuledTextSpan` 的样式不能带 `backgroundColor`。段落会在线之后画背景，把线盖住，底色一律写在 `EditorialTextRule.wash`，调试时有断言。
 - 位置只在排版或文字变化后重算一次，滚动和拖选重绘时复用。

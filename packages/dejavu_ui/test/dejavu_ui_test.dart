@@ -2374,4 +2374,26 @@ void main() {
       expect(a, isNot(equals(c)));
     });
   });
+
+  testWidgets('ruled text follows the system text size', (tester) async {
+    Future<double> height(double scale) async {
+      await tester.pumpWidget(
+        MediaQuery(
+          data: MediaQueryData(textScaler: TextScaler.linear(scale)),
+          child: const Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              child: EditorialRuledText(
+                TextSpan(text: '摘录', style: TextStyle(fontSize: 20, height: 1)),
+              ),
+            ),
+          ),
+        ),
+      );
+      return tester.getSize(find.byType(EditorialRuledText)).height;
+    }
+
+    expect(await height(1), 20);
+    expect(await height(1.5), 30);
+  });
 }
