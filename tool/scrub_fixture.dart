@@ -61,6 +61,7 @@ final _expectedFixtures = <String>[
   'd-thread-3477968.html',
   'd-thread-3479930.html',
   'd-thread-3479930-after-reply.html',
+  'd-thread-3481045-unnamed-attachment.html',
   'd-video-shares.html',
   'd-post-newthread-fid2.html',
   'd-post-newthread-fid6.html',

@@ -2096,7 +2096,7 @@ void main() {
       upgraded!
           .where((row) => ['101', '22'].contains(row.postId))
           .map((row) => row.parserVersion),
-      unorderedEquals([4, 4]),
+      unorderedEquals([5, 5]),
     );
 
     final cachedRibbon = find.ancestor(

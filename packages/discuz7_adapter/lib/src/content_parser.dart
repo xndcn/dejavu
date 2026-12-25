@@ -26,7 +26,7 @@ final class ParsedPostContent {
 
 /// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
 abstract final class DiscuzContentParser {
-  static const int currentParserVersion = 4;
+  static const int currentParserVersion = 5;
   static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
 
   static final RegExp _zoomUrlPattern = RegExp(
@@ -303,6 +303,7 @@ abstract final class DiscuzContentParser {
   static final _inlineId = RegExp(r'^attach_(\d+)$');
   static final _listId = RegExp(r'^aid(\d+)$');
   static final _downloadCount = RegExp(r'下载次数\s*[:：]\s*(\d+)');
+  static const _unnamedAttachment = '未命名附件';
   static final _modernImage = RegExp(r'\.(webp|avif)$', caseSensitive: false);
 
   static List<Block> _parseAttachList(
@@ -391,9 +392,13 @@ abstract final class DiscuzContentParser {
     Uri baseUri, {
     String? id,
   }) {
-    final filename = _collapseInlineSpaces(link.text).trim();
+    final name = _collapseInlineSpaces(link.text).trim();
     final url = _resolveHttpUrl(link.attributes['href'], baseUri);
-    if (filename.isEmpty || url == null) return null;
+    if (url == null) return null;
+    // An empty link around an image is a preview. Otherwise the forum lost the
+    // original name (its download header is empty too), but the file remains.
+    if (name.isEmpty && link.querySelector('img') != null) return null;
+    final filename = name.isEmpty ? _unnamedAttachment : name;
     final uri = Uri.parse(url);
     if (!uri.path.endsWith('/attachment.php')) return null;
     final String? aid;
