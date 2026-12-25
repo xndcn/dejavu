@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:dejavu/core/providers.dart';
 import 'package:dejavu/core/semantic_service.dart';
+import 'package:dejavu/features/reader/similar_threads_footer.dart';
 import 'package:dejavu/features/reader/thread_reader_pane.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
@@ -124,7 +125,7 @@ void main() {
         final ms = clock.elapsedMilliseconds;
         await settle(900);
         await snap('s$i-2-open');
-        final header = tester.getRect(toggle);
+        final header = tester.getRect(find.byType(SimilarThreadsFooter));
         final end = tester.getRect(key('similar_threads_all'));
         final height =
             tester.view.physicalSize.height / tester.view.devicePixelRatio;

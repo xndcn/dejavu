@@ -15,7 +15,8 @@ import '../feed/feed_row.dart';
 import '../search/similar_search.dart';
 import '../search/similar_threads.dart';
 
-/// The last line of a thread: 「全帖完」 at the left, 「相似主题」 at the right.
+/// The last line of a thread: 「全帖完」 and 「相似主题」 together in the middle,
+/// away from both edges and from the minimap handle at the right one.
 /// The list opens below this line, which then serves as its header.
 class SimilarThreadsFooter extends ConsumerStatefulWidget {
   const SimilarThreadsFooter({
@@ -243,77 +244,30 @@ class _SimilarThreadsFooterState extends ConsumerState<SimilarThreadsFooter>
   Widget _buildHeader(DejavuThemeTokens tokens, DejavuTypography type) {
     final expanded = _similar.expanded;
     final color = expanded ? tokens.accentPrimary : tokens.inkSecondary;
-    return Row(
-      children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, box) => Row(
-              children: [
-                // The line takes what the label leaves.
-                ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxWidth: math.max(0, box.maxWidth - 12),
-                  ),
-                  child: Text(
-                    _unbroken(widget.endLabel),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: type.metaMono.copyWith(color: tokens.inkMuted),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Container(height: 1, color: tokens.borderSubtle),
-                ),
-              ],
-            ),
+    return _CentredLine(
+      ruled: true,
+      text: _unbroken(widget.endLabel),
+      textStyle: type.metaMono.copyWith(
+        fontSize: _CentredLine.textSize,
+        color: tokens.inkMuted,
+      ),
+      button: _LineButton(
+        key: const Key('similar_threads_toggle'),
+        label: '相似主题',
+        color: color,
+        expanded: expanded,
+        icon: AnimatedRotation(
+          turns: expanded ? .5 : 0,
+          duration: DejavuMotion.standard(context),
+          curve: DejavuMotion.standardCurve,
+          child: Icon(
+            FLucideIcons.chevronDown,
+            size: _LineButton.iconSize,
+            color: color,
           ),
         ),
-        const SizedBox(width: 4),
-        Semantics(
-          button: true,
-          expanded: expanded,
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              key: const Key('similar_threads_toggle'),
-              onTap: _toggle,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '相似主题',
-                        softWrap: false,
-                        style: type.uiLabel.copyWith(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: color,
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      AnimatedRotation(
-                        turns: expanded ? .5 : 0,
-                        duration: DejavuMotion.standard(context),
-                        curve: DejavuMotion.standardCurve,
-                        child: Icon(
-                          FLucideIcons.chevronDown,
-                          size: 14,
-                          color: color,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
+        onTap: _toggle,
+      ),
     );
   }
 
@@ -350,51 +304,22 @@ class _SimilarThreadsFooterState extends ConsumerState<SimilarThreadsFooter>
                 sentence: _similar.sentenceFor(thread.card.hit),
                 onTap: () => widget.onOpen(thread),
               ),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  threads == null && _similar.loading
-                      ? '正在比较本机缓存的主题…'
-                      : '按意思接近排列，未必都相关',
-                  style: note,
-                ),
+          _CentredLine(
+            text: threads == null && _similar.loading
+                ? '正在比较本机缓存的主题…'
+                : '按意思接近排列，未必都相关',
+            textStyle: note.copyWith(fontSize: _CentredLine.textSize),
+            button: _LineButton(
+              key: const Key('similar_threads_all'),
+              label: '全部相似',
+              color: tokens.accentPrimary,
+              icon: Icon(
+                FLucideIcons.chevronRight,
+                size: _LineButton.iconSize,
+                color: tokens.accentPrimary,
               ),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  key: const Key('similar_threads_all'),
-                  onTap: widget.onShowAll,
-                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            '全部相似',
-                            softWrap: false,
-                            style: type.uiLabel.copyWith(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                              color: tokens.accentPrimary,
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            FLucideIcons.chevronRight,
-                            size: 14,
-                            color: tokens.accentPrimary,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              onTap: widget.onShowAll,
+            ),
           ),
         ],
       ),
@@ -410,6 +335,228 @@ class _SimilarThreadsFooterState extends ConsumerState<SimilarThreadsFooter>
       ],
     ),
   );
+}
+
+/// A quiet [text] and the [button] that belongs to it, side by side in the
+/// middle, or one above the other where a line is too short for both.
+class _CentredLine extends StatelessWidget {
+  const _CentredLine({
+    required this.text,
+    required this.textStyle,
+    required this.button,
+    this.ruled = false,
+  });
+
+  final String text;
+  final TextStyle textStyle;
+  final _LineButton button;
+
+  /// Whether short rules close the line on both sides.
+  final bool ruled;
+
+  /// Close enough to the button's 12.5 for the characters to be equally tall
+  /// on a screen of one pixel per point.
+  static const textSize = 12.0;
+  static const _rule = 22.0, _gap = 12.0, _dot = 3.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    Widget rule() => _OnText(
+      style: _LineButton.styleOf(context),
+      child: Container(width: _rule, height: 1, color: tokens.borderStrong),
+    );
+    // The button is padded, so its side takes that much less.
+    const beside = _gap - _LineButton.padding;
+    const ruledExtras = 2 * _rule + 2 * _gap + _dot + 2 * beside;
+    const plainExtras = _LineButton.padding + beside;
+    final label = Text(
+      text,
+      textAlign: TextAlign.center,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      strutStyle: _LineButton.strutOf(context),
+      style: textStyle,
+    );
+    final needed =
+        _widthOf(context, text, textStyle) +
+        _widthOf(context, button.label, _LineButton.styleOf(context)) +
+        _LineButton.chrome +
+        (ruled ? ruledExtras : plainExtras);
+    return LayoutBuilder(
+      builder: (context, box) {
+        if (needed.ceil() > box.maxWidth) {
+          return Column(
+            children: [
+              Padding(padding: const EdgeInsets.only(top: 10), child: label),
+              button,
+            ],
+          );
+        }
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          // The two texts differ in font and size: centred boxes would leave
+          // the words uneven. They share a strut as well, because each text is
+          // snapped to whole pixels by its own box.
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
+          children: [
+            if (ruled) ...[
+              rule(),
+              const SizedBox(width: _gap),
+            ] else
+              const SizedBox(width: _LineButton.padding),
+            Flexible(child: label),
+            if (ruled) ...[
+              const SizedBox(width: _gap),
+              _OnText(
+                style: _LineButton.styleOf(context),
+                child: Container(
+                  width: _dot,
+                  height: _dot,
+                  decoration: BoxDecoration(
+                    color: tokens.borderStrong,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: beside),
+            button,
+            if (ruled) ...[const SizedBox(width: beside), rule()],
+          ],
+        );
+      },
+    );
+  }
+
+  /// As wide as a [Text] with this style would be on one line.
+  static double _widthOf(BuildContext context, String text, TextStyle style) {
+    var merged = DefaultTextStyle.of(context).style.merge(style);
+    if (MediaQuery.boldTextOf(context)) {
+      merged = merged.copyWith(fontWeight: FontWeight.bold);
+    }
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: merged),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+}
+
+class _LineButton extends StatelessWidget {
+  const _LineButton({
+    required this.label,
+    required this.color,
+    required this.icon,
+    required this.onTap,
+    this.expanded,
+    super.key,
+  });
+
+  final String label;
+  final Color color;
+  final Widget icon;
+  final VoidCallback onTap;
+  final bool? expanded;
+
+  static const padding = 8.0, iconSize = 14.0, _iconGap = 4.0;
+
+  /// What the button adds to the width of its label.
+  static const double chrome = 2 * padding + _iconGap + iconSize;
+
+  static TextStyle styleOf(BuildContext context) => DejavuTypography.of(
+    context,
+  ).uiLabel.copyWith(fontSize: 12.5, fontWeight: FontWeight.w600);
+
+  /// The line box shared with the text beside the button.
+  static StrutStyle strutOf(BuildContext context) =>
+      StrutStyle.fromTextStyle(styleOf(context), forceStrutHeight: true);
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    expanded: expanded,
+    child: Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: padding),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text(
+                    label,
+                    softWrap: false,
+                    strutStyle: strutOf(context),
+                    style: styleOf(context).copyWith(color: color),
+                  ),
+                  const SizedBox(width: _iconGap),
+                  _OnText(style: styleOf(context), child: icon),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Gives [child] a baseline, so that in a row aligned by baselines its middle
+/// is level with the middle of Chinese characters in [style].
+class _OnText extends SingleChildRenderObjectWidget {
+  const _OnText({required this.style, required Widget super.child});
+
+  final TextStyle style;
+
+  /// Where the middle of a Chinese character is above the baseline, in ems.
+  static const _middle = .38;
+
+  double _lift(BuildContext context) =>
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) * _middle;
+
+  @override
+  _RenderOnText createRenderObject(BuildContext context) =>
+      _RenderOnText(_lift(context));
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderOnText renderObject) =>
+      renderObject.lift = _lift(context);
+}
+
+class _RenderOnText extends RenderProxyBox {
+  _RenderOnText(this._lift);
+
+  double _lift;
+  set lift(double value) {
+    if (value == _lift) return;
+    _lift = value;
+    markNeedsLayout();
+  }
+
+  @override
+  double computeDistanceToActualBaseline(TextBaseline baseline) =>
+      size.height / 2 + _lift;
+
+  @override
+  double computeDryBaseline(
+    BoxConstraints constraints,
+    TextBaseline baseline,
+  ) => getDryLayout(constraints).height / 2 + _lift;
 }
 
 /// [text] breaking only after a 「·」, so large text wraps between facts and

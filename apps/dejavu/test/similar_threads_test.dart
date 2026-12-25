@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, kSecondaryMouseButton;
 import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -98,6 +99,20 @@ typedef _Harness = ({
 });
 
 void main() {
+  // The bundled fonts: their metrics decide where words sit in their boxes.
+  setUpAll(() async {
+    for (final (family, files) in [
+      (DejavuFonts.sans, ['Inter-Regular.otf', 'Inter-SemiBold.otf']),
+      (DejavuFonts.mono, ['JetBrainsMono-Regular.ttf']),
+    ]) {
+      final loader = FontLoader(family);
+      for (final file in files) {
+        loader.addFont(rootBundle.load('assets/fonts/$file'));
+      }
+      await loader.load();
+    }
+  });
+
   Future<_Harness> harness(
     WidgetTester tester, {
     bool enabled = true,
@@ -266,11 +281,6 @@ void main() {
     await settle(tester);
     expect(find.text('全帖完\u00A0· 共\u00A01\u00A0页'), findsOneWidget);
     expect(toggle, findsOneWidget);
-    expect(
-      tester.getRect(toggle).right,
-      tester.getRect(find.byType(SimilarThreadsFooter)).right,
-      reason: '按钮贴着正文右缘',
-    );
     expect(rows, findsNothing);
     expect(h.engine.seeds, isEmpty, reason: '读者没有点开就不计算');
 
@@ -289,6 +299,93 @@ void main() {
     expect(rows, findsNWidgets(3));
     expect(h.engine.seeds, hasLength(1), reason: '再次展开沿用结果');
     expect(tester.takeException(), isNull);
+  });
+
+  final pages = find.text('全帖完\u00A0· 共\u00A01\u00A0页');
+  final all = find.byKey(const Key('similar_threads_all'));
+  const note = '按意思接近排列，未必都相关';
+
+  double baseline(WidgetTester tester, Finder text) {
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: text, matching: find.byType(RichText)),
+    );
+    return paragraph.localToGlobal(Offset.zero).dy +
+        paragraph.getDryBaseline(
+          paragraph.constraints,
+          TextBaseline.alphabetic,
+        )!;
+  }
+
+  for (final (name, size, wide) in [
+    ('phone', const Size(390, 800), false),
+    ('small phone', const Size(360, 640), false),
+    ('desktop', const Size(1000, 800), true),
+  ]) {
+    testWidgets('the last line stays together in the middle on a $name', (
+      tester,
+    ) async {
+      final h = await harness(tester, size: size, wide: wide);
+      await h.open('a');
+      await settle(tester);
+      await tester.ensureVisible(toggle);
+      await tester.pump();
+      void centred(Finder first, Finder button) {
+        final footer = tester.getRect(find.byType(SimilarThreadsFooter));
+        final left = tester.getRect(first);
+        // The button's own padding is not part of what is seen.
+        final right = tester.getRect(button).right - 8;
+        // The two styles differ in font and size, so boxes in line would
+        // leave the words themselves uneven.
+        final base = baseline(tester, first);
+        final words = find.descendant(of: button, matching: find.byType(Text));
+        expect(baseline(tester, words), closeTo(base, .1), reason: '两段字底边齐平');
+        expect(
+          tester.getRect(words).top,
+          closeTo(tester.getRect(first).top, .01),
+          reason: '行框相同，取整到像素后仍然齐平',
+        );
+        final icon = find.descendant(of: button, matching: find.byType(Icon));
+        expect(
+          base - tester.getCenter(icon).dy,
+          closeTo(12.5 * .38, .1),
+          reason: '箭头对准汉字中线',
+        );
+        expect(
+          left.left - footer.left,
+          closeTo(footer.right - right, 1),
+          reason: '两侧留白相等',
+        );
+        expect(tester.getRect(button).left - left.right, lessThan(24));
+      }
+
+      centred(pages, toggle);
+      await tapToggle(tester);
+      expect(rows, findsNWidgets(3));
+      centred(pages, toggle);
+      centred(find.text(note), all);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('both buttons are clear of the minimap handle', (tester) async {
+    final h = await harness(tester);
+    await h.open('a');
+    await settle(tester);
+    final handle = find.byKey(const Key('reader_minimap_mobile_handle'));
+    await tester.ensureVisible(toggle);
+    await tester.pump();
+    expect(handle, findsOneWidget);
+    expect(
+      tester.getRect(toggle).right,
+      lessThanOrEqualTo(tester.getRect(handle).left),
+    );
+    await tester.tapAt(tester.getRect(toggle).centerRight - const Offset(2, 0));
+    await settle(tester);
+    expect(rows, findsNWidgets(3), reason: '点箭头也能展开');
+    expect(
+      tester.getRect(all).right,
+      lessThanOrEqualTo(tester.getRect(handle).left),
+    );
   });
 
   testWidgets('the whole list comes into view above the thumb dock', (
@@ -671,10 +768,19 @@ void main() {
       await settle(tester);
       await tapToggle(tester);
       expect(rows, findsNWidgets(3));
-      expect(tester.getRect(toggle).right, lessThanOrEqualTo(320));
+      // Too wide for one line: two, each in the middle.
+      for (final (above, below) in [(pages, toggle), (find.text(note), all)]) {
+        expect(
+          tester.getRect(above).bottom,
+          lessThanOrEqualTo(tester.getRect(below).top + 1),
+        );
+        expect(tester.getCenter(above).dx, closeTo(160, 1));
+        expect(tester.getCenter(below).dx, closeTo(160, 1));
+      }
       expect(tester.getSize(toggle).height, greaterThanOrEqualTo(44));
       final view = tester.getRect(find.byType(CustomScrollView));
-      final header = tester.getRect(toggle).top - view.top;
+      final footer = tester.getRect(find.byType(SimilarThreadsFooter));
+      final header = footer.top - view.top;
       final end = tester.getRect(find.byKey(const Key('similar_threads_all')));
       expect(header, greaterThanOrEqualTo(-1));
       expect(
