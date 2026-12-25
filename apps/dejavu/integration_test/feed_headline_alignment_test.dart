@@ -46,6 +46,10 @@ void main() {
               lastPostAt: now,
               lastPosterName: 'Last',
               isDigest: index == titles.length - 1,
+              isRated: index == titles.length - 1,
+              titleStyle: index == titles.length - 1
+                  ? const ThreadTitleStyle(color: 0x3C9D40)
+                  : null,
             ),
             readState: index == 0
                 ? ThreadReadVisualState.hasNewReplies

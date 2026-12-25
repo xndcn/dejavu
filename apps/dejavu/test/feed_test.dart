@@ -134,6 +134,8 @@ EditorialFeedRow _feedRow({
   VoidCallback? stopGist,
   bool ai = false,
   bool digest = false,
+  bool rated = false,
+  ThreadTitleStyle? titleStyle,
   bool enableSwipeActions = false,
   String? category,
   TradeSignal? trade,
@@ -156,6 +158,8 @@ EditorialFeedRow _feedRow({
       hasImage: image,
       hasAttachment: attachment,
       isDigest: digest,
+      isRated: rated,
+      titleStyle: titleStyle,
       typeLabel: category,
       tradeSignal: trade,
     ),
@@ -1005,6 +1009,105 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
 
+  testWidgets('forum highlights wash each title line behind the text', (
+    tester,
+  ) async {
+    const green = ThreadTitleStyle(color: 0x3C9D40, bold: true);
+    final wash = find.byType(ForumTitleWash);
+    RenderForumTitleWash render() =>
+        tester.renderObject<RenderForumTitleWash>(wash);
+
+    for (final tokens in DejavuThemeTokens.builtInThemes) {
+      for (final scale in [1.0, 1.5]) {
+        final fontSize =
+            DejavuTypography.fromTokens(tokens).feedTitle.fontSize! * scale;
+        await _pumpFeedRows(
+          tester,
+          [
+            _feedRow(
+              title: '一个很长的标题需要折成两行，后面还有更多文字放不下，所以最后会省略',
+              digest: true,
+              rated: true,
+              titleStyle: green,
+            ),
+          ],
+          scale: scale,
+          tokens: tokens,
+        );
+        expect(tester.takeException(), isNull);
+        final [first, second] = render().strips;
+        final width = render().size.width;
+        // The first strip starts past the tags. The second one starts at the
+        // text edge, and both reach a little beyond the glyphs.
+        final icon = tester.getRect(find.byIcon(FLucideIcons.thumbsUp));
+        final origin = tester.getTopLeft(wash).dx;
+        expect(first.left, greaterThanOrEqualTo(icon.right - origin));
+        expect(second.left, closeTo(-fontSize * 0.2, 0.1));
+        expect(second.right, closeTo(width + fontSize * 0.2, 0.1));
+        // The lines keep a gap of paper between them.
+        expect(second.top - first.bottom, inInclusiveRange(1, 6));
+        expect(first.height, closeTo(fontSize * 1.26, 0.01));
+        expect(render().color, ForumTitleWash.resolve(0x3C9D40, tokens));
+      }
+    }
+
+    await _pumpFeedRows(tester, [
+      _feedRow(titleStyle: green, state: ThreadReadVisualState.caughtUp),
+    ]);
+    expect(render().strips, hasLength(1));
+    expect(
+      render().color,
+      ForumTitleWash.resolve(
+        0x3C9D40,
+        DejavuThemeTokens.xuanPaper,
+        muted: true,
+      ),
+    );
+    expect(find.bySemanticsLabel(RegExp('论坛高亮')), findsOneWidget);
+    expect(find.byIcon(FLucideIcons.thumbsUp), findsNothing);
+
+    // Bold alone would read as an unread title, so it shows nothing.
+    await _pumpFeedRows(tester, [
+      _feedRow(titleStyle: const ThreadTitleStyle(bold: true)),
+    ]);
+    expect(wash, findsNothing);
+  });
+
+  testWidgets('a highlight only adds a small gap after the tags', (
+    tester,
+  ) async {
+    Future<(Rect, Size)> measure(ThreadTitleStyle? style, bool rated) async {
+      await _pumpFeedRows(tester, [
+        _feedRow(title: '一行标题', rated: rated, titleStyle: style),
+      ]);
+      final headline = find.textContaining('一行标题');
+      final paragraph = tester.renderObject<RenderParagraph>(headline);
+      final start = paragraph.text.toPlainText().indexOf('一行标题');
+      final box = paragraph
+          .getBoxesForSelection(
+            TextSelection(baseOffset: start, extentOffset: start + 4),
+          )
+          .single
+          .toRect();
+      return (
+        box.shift(tester.getTopLeft(headline)),
+        tester.getSize(find.byType(EditorialFeedRow)),
+      );
+    }
+
+    const red = ThreadTitleStyle(color: 0xEE1B2E);
+    for (final (rated, gap) in [(false, 0.0), (true, 3.0)]) {
+      final (plain, size) = await measure(null, rated);
+      final (washed, washedSize) = await measure(red, rated);
+      expect(washed.left, closeTo(plain.left + gap, 0.2));
+      expect(washed.top, closeTo(plain.top, 0.01));
+      expect(washed.width, closeTo(plain.width, 0.2));
+      expect(washedSize, size);
+    }
+    expect(find.bySemanticsLabel(RegExp('帖子被加分')), findsOneWidget);
+    expect(_tooltipWithMessage('帖子被加分'), findsOneWidget);
+  });
+
   testWidgets(
     'trade labels stay in the headline and the full activity rail opens the last page',
     (tester) async {
@@ -1584,6 +1687,7 @@ void main() {
               id: '1',
               boardId: '2',
               title: '版块置顶公告',
+              titleStyle: const ThreadTitleStyle(color: 0xEE1B2E),
               authorName: 'admin',
               authorId: '1',
               createdDate: now,
@@ -1743,6 +1847,12 @@ void main() {
       await tester.tap(find.byKey(const Key('feed_pinned_toggle')));
       await tester.pumpAndSettle();
       expect(find.text('版块置顶公告'), findsOneWidget);
+      expect(
+        tester
+            .renderObject<RenderForumTitleWash>(find.byType(ForumTitleWash))
+            .strips,
+        hasLength(1),
+      );
 
       await tester.tap(find.textContaining('一条极佳的 Discovery 深度技术讨论帖'));
       await tester.pump();
