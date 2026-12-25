@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'deferred_work.dart';
 import 'forum_image_store.dart';
 import 'ocr/archive.dart';
+import 'ocr/crash_guard.dart';
 import 'ocr/diagnostics.dart';
 import 'ocr/document.dart';
 import 'ocr/engine.dart';
@@ -45,6 +46,9 @@ extension OcrImageOrigin on AiImageTarget {
   );
 }
 
+/// Loads a model and runs one empty inference ahead of the first image.
+typedef OcrPrewarm = Future<void> Function(Directory directory, OcrModel model);
+
 class _Slot extends ValueNotifier<OcrState> {
   _Slot() : super(const OcrState());
   final origins = <String, OcrOrigin>{};
@@ -64,9 +68,17 @@ class OcrService extends ChangeNotifier {
     OcrModelStore? models,
     required this.archive,
     OcrRunner? runner,
+    OcrPrewarm? prewarm,
     this.engineConfig = OcrEngineConfig.defaults,
   }) : _models = models ?? (root == null ? null : OcrModelStore(root)),
        _ownsWorker = runner == null,
+       _guard = OcrCrashGuard(_prefs),
+       _prewarm =
+           prewarm ??
+           (runner == null
+               ? (directory, model) =>
+                     warmUpOcr(directory, model, config: engineConfig)
+               : null),
        _runner =
            runner ??
            ((directory, model, bytes, avif, progress, token) => runOcr(
@@ -146,6 +158,8 @@ class OcrService extends ChangeNotifier {
   final OcrModelStore? _models;
   final OcrRunner _runner;
   final bool _ownsWorker;
+  final OcrCrashGuard _guard;
+  final OcrPrewarm? _prewarm;
   final OcrEngineConfig engineConfig;
   final OcrDiagnosticsLog diagnostics = OcrDiagnosticsLog();
   ImageDigestWorker? _digests;
@@ -195,18 +209,20 @@ class OcrService extends ChangeNotifier {
     LlmCancelToken token, {
     OcrEngineConfig? config,
   }) {
-    if (config != null && _ownsWorker) {
-      return runOcr(
-        directory,
-        model,
-        bytes,
-        avif,
-        progress,
-        token,
-        config: config,
-      );
-    }
-    return _runner(directory, model, bytes, avif, progress, token);
+    return _guard.run(model, () {
+      if (config != null && _ownsWorker) {
+        return runOcr(
+          directory,
+          model,
+          bytes,
+          avif,
+          progress,
+          token,
+          config: config,
+        );
+      }
+      return _runner(directory, model, bytes, avif, progress, token);
+    });
   }
 
   void _recordRun({
@@ -254,8 +270,15 @@ class OcrService extends ChangeNotifier {
       final requested =
           _prefs.getString(_choiceKey)?.startsWith('on:') ??
           (_prefs.getBool('ocr.enabled') == true);
-      _enabled = _installed.contains(_selected) && requested;
-      if (!_enabled && requested) {
+      final crashed = _guard.crashed;
+      _enabled = _installed.contains(_selected) && requested && !crashed;
+      if (crashed) {
+        if (requested) {
+          _error = '上次识字时应用意外退出，已自动关闭，可重新开启重试';
+          await _settings(() => _persist(_selected, false));
+        }
+        await _guard.clear();
+      } else if (!_enabled && requested) {
         _error = '模型缺失或校验失败，请重新下载';
       }
     } on Exception {
@@ -276,7 +299,8 @@ class OcrService extends ChangeNotifier {
   }
 
   void _schedulePrewarm() {
-    if (!_ownsWorker ||
+    final prewarm = _prewarm;
+    if (prewarm == null ||
         _disposed ||
         _prewarmTask?.isPending == true ||
         !_enabled) {
@@ -289,11 +313,9 @@ class OcrService extends ChangeNotifier {
       _prewarmTask = null;
       if (_disposed || !_enabled || _selected != model) return;
       unawaited(
-        warmUpOcr(
-          store.directory(model),
-          model,
-          config: engineConfig,
-        ).catchError((Object _) {}),
+        _guard
+            .run(model, () => prewarm(store.directory(model), model))
+            .catchError((Object _) {}),
       );
     }, debugLabel: 'ocr prewarm');
   }
@@ -525,7 +547,7 @@ class OcrService extends ChangeNotifier {
       final clock = Stopwatch()..start();
       final model = _selected!;
       try {
-        final document = await _runner(
+        final document = await _runEngine(
           _models!.directory(model),
           model,
           bytes,
@@ -697,7 +719,7 @@ class OcrService extends ChangeNotifier {
           report(0);
           OcrDocument? doc;
           try {
-            doc = await _runner(
+            doc = await _runEngine(
               _models!.directory(model),
               model,
               bytes,
@@ -806,7 +828,7 @@ class OcrService extends ChangeNotifier {
         slot.fingerprint = fingerprint;
         OcrDocument? doc;
         try {
-          doc = await _runner(
+          doc = await _runEngine(
             _models!.directory(model),
             model,
             bytes,

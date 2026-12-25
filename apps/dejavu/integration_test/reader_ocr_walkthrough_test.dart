@@ -207,6 +207,7 @@ void main() {
           ),
         );
       final calls = <(OcrModel, int)>[];
+      final warmed = <OcrModel>[];
       final service = OcrService(
         prefs,
         temp,
@@ -224,6 +225,12 @@ void main() {
             'det=${timing?.detModelMs.round()}ms rec=${timing?.recModelMs.round()}ms',
           );
           return doc;
+        },
+        // Enabling OCR runs this on its own, before any image is recognized.
+        prewarm: (dir, model) async {
+          await warmUpOcr(dir, model);
+          warmed.add(model);
+          debugPrint('OCR WARM ${model.name}');
         },
       );
       final container = ProviderContainer(
@@ -468,6 +475,14 @@ void main() {
         fixture.http.requests.where((r) => r.uri.toString() == _url('12')),
         hasLength(1),
       );
+      final runtime = await inspectOcrRuntime();
+      debugPrint('OCR RUNTIME ${runtime.ortVersion}');
+      // Keep in step with android/app/build.gradle.kts.
+      if (Platform.isAndroid) expect(runtime.ortVersion, '1.28.0');
+      expect(warmed, contains(OcrModel.small));
+      for (final model in OcrModel.values) {
+        expect(prefs.getString('ocr.probe.${model.name}'), startsWith('ok|'));
+      }
       final probe = await service.diagnose(sample, source: 'walk');
       expect(probe.timing?.sessionReused, isTrue);
       expect(service.diagnostics.latest?.source, 'walk');

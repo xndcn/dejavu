@@ -365,3 +365,12 @@ Review 修复：
 ### 模型下载进度条与平滑度修复（2026-12-23）
 
 排查发现 `EditorialAiHairline` 的 `determinateProgress` 填充位于 `Align` 的宽松约束中，`AnimatedFractionallySizedBox` 未指定 `heightFactor`，导致 `ColoredBox` 高度塌陷为 0，进度卡片与「我的」菜单仅剩 1px 轨道；同时百分比直接按分片更新。修复为 2px 轨道 + `heightFactor: 1.0` 实心填充，下载卡百分比与横条共用 240ms `standardCurve` 插值，`OcrService` 进度回调增加严格单调保护。`dejavu_ui_test.dart` 与 `on_device_settings_test.dart` 增加横条高度回归；Linux 设置走查截图 `06-progress` 确认卡片与菜单均正常显示 41% 蓝色进度横条。
+
+### 骁龙 8 Elite Gen 5 开启识字即闪退（2026-12-25）
+
+用户报告 Xiaomi 17 Ultra（SM8850，Android 17）开启图片识字后 1–2 秒闪退，之后每次启动都会闪退。现象与上游 ORT 1.23.2 的 SME 分派缺陷吻合：芯片只有 SME1，运行时却调用 SME2 内核，触发 `SIGILL`。尚未取得该设备的崩溃日志。修复与约束见[端侧推理原生崩溃防护](specs/architecture.md#端侧推理原生崩溃防护)。
+
+- arm64 发布包：`libonnxruntime.so` 为 1.28.0，代码段与 Maven 官方 AAR 一致；清单无遥测组件；通过 16 KB 对齐检查。库体积由 19.3 MB 增至 28.6 MB。
+- Android 16 / API 36 模拟器（x86_64）：`reader_ocr_walkthrough_test.dart` 单独运行时连续两次通过，覆盖 Small 与 Tiny 真实预热、正文、搜索和画廊，运行时为 1.28.0。另有一次与其他测试并行时，Small 画廊识别超过 35 秒而失败，当时磁盘 I/O 停顿约 30%；随后 Tiny 与 Small 交替识别 12 次均正常，未再复现。
+- Linux 桌面（ORT 1.22.0）：同一走查通过。
+- **未验证**：SM8850 或其他带 SME 的真机。模拟器为 x86_64，无法覆盖该指令路径。发布前需在此类设备上走一遍开启、样图测试、画廊识别与重启。

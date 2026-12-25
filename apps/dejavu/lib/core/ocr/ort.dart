@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:onnxruntime_v2/onnxruntime_v2.dart';
 // The public tensor getter boxes every float and copies it into nested lists.
 // Restrict the pinned plugin's generated C types to this adapter.
@@ -39,6 +40,139 @@ typedef _ShapeFn = c.OrtStatusPtr Function(_Value, Pointer<_Shape>);
 typedef _ShapeCountFn = c.OrtStatusPtr Function(_Shape, Pointer<Size>);
 typedef _ReleaseShapeFn = void Function(_Shape);
 
+typedef _NewOptionsFn =
+    c.OrtStatusPtr Function(Pointer<Pointer<c.OrtSessionOptions>> options);
+typedef _SetThreadsFn =
+    c.OrtStatusPtr Function(Pointer<c.OrtSessionOptions> options, int threads);
+typedef _AddConfigFn =
+    c.OrtStatusPtr Function(
+      Pointer<c.OrtSessionOptions> options,
+      Pointer<Char> key,
+      Pointer<Char> value,
+    );
+typedef _GetConfigFn =
+    c.OrtStatusPtr Function(
+      Pointer<c.OrtSessionOptions> options,
+      Pointer<Char> key,
+      Pointer<Char> value,
+      Pointer<Size> size,
+    );
+typedef _NewFileSessionFn =
+    c.OrtStatusPtr Function(
+      Pointer<c.OrtEnv> env,
+      Pointer<Char> path,
+      Pointer<c.OrtSessionOptions> options,
+      Pointer<Pointer<c.OrtSession>> session,
+    );
+typedef _NewBytesSessionFn =
+    c.OrtStatusPtr Function(
+      Pointer<c.OrtEnv> env,
+      Pointer<Void> bytes,
+      int length,
+      Pointer<c.OrtSessionOptions> options,
+      Pointer<Pointer<c.OrtSession>> session,
+    );
+
+/// Options for every OCR session, and the only way to open one.
+///
+/// KleidiAI is off because its Arm kernels use SME instructions chosen by
+/// runtime CPU detection. ORT 1.23.2 picked SME2 kernels on SME1-only chips
+/// (Snapdragon 8 Elite Gen 5) and died with SIGILL, which Dart cannot catch.
+/// Without it ORT uses its NEON kernels, as it does on phones without SME.
+/// Runtimes that do not know the key, such as Linux 1.22.0, ignore it.
+///
+/// Owns the native options directly: the plugin's `OrtSessionOptions` offers
+/// neither config entries nor its pointer.
+class OcrSessionOptions {
+  OcrSessionOptions({required int intraOpThreads}) {
+    final api = OrtEnv.instance.ortApiPtr.ref;
+    using((arena) {
+      final out = arena<Pointer<c.OrtSessionOptions>>();
+      OrtStatus.checkOrtStatus(
+        api.CreateSessionOptions.asFunction<_NewOptionsFn>()(out),
+      );
+      _ptr = out.value;
+      try {
+        OrtStatus.checkOrtStatus(
+          api.SetIntraOpNumThreads.asFunction<_SetThreadsFn>()(
+            _ptr,
+            intraOpThreads,
+          ),
+        );
+        OrtStatus.checkOrtStatus(
+          api.SetInterOpNumThreads.asFunction<_SetThreadsFn>()(_ptr, 1),
+        );
+        OrtStatus.checkOrtStatus(
+          api.AddSessionConfigEntry.asFunction<_AddConfigFn>()(
+            _ptr,
+            disableKleidiAi.toNativeUtf8(allocator: arena).cast(),
+            '1'.toNativeUtf8(allocator: arena).cast(),
+          ),
+        );
+      } catch (_) {
+        release();
+        rethrow;
+      }
+    });
+  }
+
+  static const disableKleidiAi = 'mlas.disable_kleidiai';
+
+  late final Pointer<c.OrtSessionOptions> _ptr;
+
+  OrtSession openFile(File file) => using((arena) {
+    final out = arena<Pointer<c.OrtSession>>();
+    OrtStatus.checkOrtStatus(
+      OrtEnv.instance.ortApiPtr.ref.CreateSession
+          .asFunction<_NewFileSessionFn>()(
+        OrtEnv.instance.ptr,
+        file.path.toNativeUtf8(allocator: arena).cast(),
+        _ptr,
+        out,
+      ),
+    );
+    return OrtSession.fromAddress(out.value.address);
+  });
+
+  OrtSession openBytes(Uint8List bytes) => using((arena) {
+    final out = arena<Pointer<c.OrtSession>>();
+    final data = arena<Uint8>(bytes.length);
+    data.asTypedList(bytes.length).setAll(0, bytes);
+    OrtStatus.checkOrtStatus(
+      OrtEnv.instance.ortApiPtr.ref.CreateSessionFromArray
+          .asFunction<_NewBytesSessionFn>()(
+        OrtEnv.instance.ptr,
+        data.cast(),
+        bytes.length,
+        _ptr,
+        out,
+      ),
+    );
+    return OrtSession.fromAddress(out.value.address);
+  });
+
+  /// Reads back a config entry of at most 63 bytes.
+  @visibleForTesting
+  String configEntry(String key) => using((arena) {
+    const capacity = 64;
+    final value = arena<Char>(capacity);
+    final size = arena<Size>()..value = capacity;
+    OrtStatus.checkOrtStatus(
+      OrtEnv.instance.ortApiPtr.ref.GetSessionConfigEntry
+          .asFunction<_GetConfigFn>()(
+        _ptr,
+        key.toNativeUtf8(allocator: arena).cast(),
+        value,
+        size,
+      ),
+    );
+    return value.cast<Utf8>().toDartString();
+  });
+
+  void release() => OrtEnv.instance.ortApiPtr.ref.ReleaseSessionOptions
+      .asFunction<void Function(Pointer<c.OrtSessionOptions>)>()(_ptr);
+}
+
 /// One float input and one float output. All native views are consumed within
 /// the callback, before the tensor is released. Never cross an isolate boundary.
 ///
@@ -46,8 +180,8 @@ typedef _ReleaseShapeFn = void Function(_Shape);
 /// session. Recognition runs this path once per text line, so per-call FFI
 /// lookups and UTF-8 allocations were measurable overhead.
 class OcrSession {
-  OcrSession(File file, OrtSessionOptions options)
-    : _session = OrtSession.fromFile(file, options) {
+  OcrSession(File file, OcrSessionOptions options)
+    : _session = options.openFile(file) {
     final api = OrtEnv.instance.ortApiPtr.ref;
     _sessionPtr = Pointer<c.OrtSession>.fromAddress(_session.address);
     _createTensor = api.CreateTensorAsOrtValue.asFunction<_CreateTensorFn>();
@@ -179,8 +313,8 @@ class OcrSession {
 /// output tensor. It returns [steps] values and indices without copying or
 /// scanning the full vocabulary in Dart.
 class OcrTopK {
-  OcrTopK(OrtSessionOptions options)
-    : _session = OrtSession.fromBuffer(_modelBytes, options) {
+  OcrTopK(OcrSessionOptions options)
+    : _session = options.openBytes(_modelBytes) {
     final api = OrtEnv.instance.ortApiPtr.ref;
     _sessionPtr = Pointer<c.OrtSession>.fromAddress(_session.address);
     _run = api.Run.asFunction<_RunFn>();
