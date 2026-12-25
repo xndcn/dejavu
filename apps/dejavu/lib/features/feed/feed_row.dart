@@ -187,6 +187,10 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
       ThreadReadVisualState.hasNewReplies => '有新回复',
       ThreadReadVisualState.caughtUp => null,
     };
+    final titleLabel = [
+      ?readStateLabel,
+      if (widget.thread.titleStyle?.color != null) '论坛高亮',
+    ].join('，');
 
     final bgColor = widget.selected
         ? tokens.bgActive
@@ -238,7 +242,7 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Semantics(
-                    label: readStateLabel,
+                    label: titleLabel.isEmpty ? null : titleLabel,
                     child: _ThreadHeadline(
                       trade: widget.tradeExtension == null
                           ? widget.thread.tradeSignal
@@ -1161,6 +1165,18 @@ class _ThreadHeadline extends StatelessWidget {
           border: tokens.accentPrimaryBorder,
           weight: FontWeight.w700,
         ),
+      if (thread.isRated)
+        Tooltip(
+          triggerMode: TooltipTriggerMode.manual,
+          excludeFromSemantics: true,
+          message: '帖子被加分',
+          child: Icon(
+            FLucideIcons.thumbsUp,
+            size: 14,
+            color: tokens.accentPrimary,
+            semanticLabel: '帖子被加分',
+          ),
+        ),
       if (sold) _MicroTag('已出', bg: tokens.bgSubtle, fg: tokens.inkMuted),
       if (thread.typeLabel case final label?)
         ConstrainedBox(
@@ -1179,6 +1195,10 @@ class _ThreadHeadline extends StatelessWidget {
           fg: tokens.semanticPositive,
         ),
     ];
+    final forumColor = thread.titleStyle?.color;
+    final titleSize = MediaQuery.textScalerOf(
+      context,
+    ).scale(type.feedTitle.fontSize!);
     final cjk = _cjkGlyph.firstMatch(thread.title);
     // Text selections include the single placeholder for the tag group.
     final prefixLength = tags.isEmpty ? 0 : 1;
@@ -1187,65 +1207,73 @@ class _ThreadHeadline extends StatelessWidget {
       children: [
         Expanded(
           child: _AlignedHeadline(
-            fontSize: MediaQuery.textScalerOf(
-              context,
-            ).scale(type.feedTitle.fontSize!),
+            fontSize: titleSize,
             cjkGlyph: cjk == null
                 ? null
                 : TextSelection(
                     baseOffset: prefixLength + cjk.start,
                     extentOffset: prefixLength + cjk.end,
                   ),
-            child: Text.rich(
-              TextSpan(
-                children: [
-                  if (tags.isNotEmpty)
-                    WidgetSpan(
-                      alignment: PlaceholderAlignment.middle,
-                      // WidgetSpan scales the whole prefix. Fit it on one line so
-                      // a fully tagged trade post still has room for its title.
-                      child: MediaQuery.withNoTextScaling(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              for (final tag in tags)
-                                Padding(
-                                  padding: const EdgeInsets.only(right: 3),
-                                  child: tag,
-                                ),
-                            ],
+            child: _washed(
+              color: forumColor == null
+                  ? null
+                  : ForumTitleWash.resolve(forumColor, tokens, muted: muted),
+              fontSize: titleSize,
+              textStart: prefixLength,
+              text: Text.rich(
+                TextSpan(
+                  children: [
+                    if (tags.isNotEmpty)
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        // WidgetSpan scales the whole prefix. Fit it on one line so
+                        // a fully tagged trade post still has room for its title.
+                        child: MediaQuery.withNoTextScaling(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final tag in tags)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 3),
+                                    child: tag,
+                                  ),
+                                // Keep the wash clear of the last tag.
+                                if (forumColor != null)
+                                  const SizedBox(width: 3),
+                              ],
+                            ),
                           ),
                         ),
                       ),
+                    ..._buildTitleSpans(
+                      title: thread.title,
+                      query: highlightQuery,
+                      sold: sold,
+                      tokens: tokens,
                     ),
-                  ..._buildTitleSpans(
-                    title: thread.title,
-                    query: highlightQuery,
-                    sold: sold,
-                    tokens: tokens,
-                  ),
-                ],
+                  ],
+                ),
+                style: type.feedTitle.copyWith(
+                  fontWeight: muted
+                      ? FontWeight.w400
+                      : readState == ThreadReadVisualState.hasNewReplies
+                      ? FontWeight.w500
+                      : FontWeight.w600,
+                  color: muted ? tokens.inkSecondary : tokens.inkPrimary,
+                ),
+                textHeightBehavior: const TextHeightBehavior(
+                  applyHeightToFirstAscent: false,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
               ),
-              style: type.feedTitle.copyWith(
-                fontWeight: muted
-                    ? FontWeight.w400
-                    : readState == ThreadReadVisualState.hasNewReplies
-                    ? FontWeight.w500
-                    : FontWeight.w600,
-                color: muted ? tokens.inkSecondary : tokens.inkPrimary,
-              ),
-              textHeightBehavior: const TextHeightBehavior(
-                applyHeightToFirstAscent: false,
-              ),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
             ),
           ),
         ),
         if (trade?.priceText case final price?) ...[
-          const SizedBox(width: 4),
+          SizedBox(width: forumColor == null ? 4 : 7),
           Container(
             constraints: const BoxConstraints(maxWidth: 82),
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
@@ -1277,6 +1305,20 @@ class _ThreadHeadline extends StatelessWidget {
       ],
     );
   }
+
+  static Widget _washed({
+    required Color? color,
+    required double fontSize,
+    required int textStart,
+    required Text text,
+  }) => color == null
+      ? text
+      : ForumTitleWash(
+          color: color,
+          fontSize: fontSize,
+          textStart: textStart,
+          child: text,
+        );
 
   static List<InlineSpan> _buildTitleSpans({
     required String title,
@@ -1374,9 +1416,10 @@ class _RenderAlignedHeadline extends RenderTransform {
   @override
   void performLayout() {
     super.performLayout();
-    final paragraph = child;
-    if (paragraph is! RenderParagraph) return;
-    final baseline = paragraph.getDistanceToBaseline(TextBaseline.alphabetic)!;
+    final content = child;
+    final paragraph = content is RenderForumTitleWash ? content.child : content;
+    if (content == null || paragraph is! RenderParagraph) return;
+    final baseline = content.getDistanceToBaseline(TextBaseline.alphabetic)!;
     final (fontSize, cjkGlyph) = _headline;
     final firstLineHasCjk =
         cjkGlyph != null &&

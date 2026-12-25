@@ -1993,6 +1993,72 @@ void main() {
       },
     );
 
+    test('titles stay readable over every forum highlight color', () {
+      // The eight colors in Discuz's moderation form.
+      const forumColors = [
+        0xEE1B2E, 0xEE5023, 0x996600, 0x3C9D40, //
+        0x2897C5, 0x2B65B7, 0x8F2A90, 0xEC1282,
+      ];
+      for (final tokens in DejavuThemeTokens.builtInThemes) {
+        for (final rgb in forumColors) {
+          for (final surface in [
+            tokens.bgCanvas,
+            tokens.bgSurface,
+            tokens.bgSubtle,
+            tokens.bgActive,
+          ]) {
+            for (final (ink, muted) in [
+              (tokens.inkPrimary, false),
+              (tokens.inkSecondary, true),
+            ]) {
+              final wash = ForumTitleWash.resolve(rgb, tokens, muted: muted);
+              expect(
+                contrastRatio(ink, Color.alphaBlend(wash, surface)),
+                greaterThanOrEqualTo(4.5),
+                reason: '${rgb.toRadixString(16)} on $surface, muted: $muted',
+              );
+            }
+          }
+        }
+      }
+    });
+
+    testWidgets('a title wash ends at the last letter of a wrapped line', (
+      tester,
+    ) async {
+      const size = 16.0;
+      for (final (title, lineEnd) in const [
+        ('Folder Player for Android', 6),
+        ('Folder   Player for Android', 6),
+        ('Folder', 6),
+      ]) {
+        await tester.pumpWidget(
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: size * 9.5,
+                child: ForumTitleWash(
+                  color: const Color(0x30FF0000),
+                  fontSize: size,
+                  child: Text(title, style: const TextStyle(fontSize: size)),
+                ),
+              ),
+            ),
+          ),
+        );
+        final wash = tester.renderObject<RenderForumTitleWash>(
+          find.byType(ForumTitleWash),
+        );
+        expect(
+          wash.strips.first.right,
+          closeTo(size * (lineEnd + ForumTitleWash.bleed), 0.1),
+          reason: title,
+        );
+      }
+    });
+
     test(
       'expanded AI text and soft action labels retain contrast on both reading surfaces',
       () {

@@ -3490,17 +3490,7 @@ class _InlinePinnedDrawer extends StatelessWidget {
                       color: tokens.accentPrimary,
                     ),
                     const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        stickyThreads[i].title,
-                        style: type.uiLabel.copyWith(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
+                    Expanded(child: _title(context, stickyThreads[i])),
                     const SizedBox(width: 8),
                     Text(
                       '${stickyThreads[i].replyCount}',
@@ -3517,6 +3507,28 @@ class _InlinePinnedDrawer extends StatelessWidget {
               Divider(height: 1, color: tokens.borderSubtle),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _title(BuildContext context, ThreadSummary thread) {
+    const fontSize = 13.0;
+    final text = Text(
+      thread.title,
+      style: DejavuTypography.of(
+        context,
+      ).uiLabel.copyWith(fontSize: fontSize, fontWeight: FontWeight.w500),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    final color = thread.titleStyle?.color;
+    if (color == null) return text;
+    return Semantics(
+      label: '论坛高亮',
+      child: ForumTitleWash(
+        color: ForumTitleWash.resolve(color, DejavuThemeTokens.of(context)),
+        fontSize: MediaQuery.textScalerOf(context).scale(fontSize),
+        child: text,
       ),
     );
   }
