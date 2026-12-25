@@ -587,7 +587,7 @@ class _OpenSessions {
   const _OpenSessions(this.det, this.rec, this.options);
   final OcrSession det;
   final OcrSession rec;
-  final OrtSessionOptions options;
+  final OcrSessionOptions options;
 }
 
 class _OcrWorkerState {
@@ -596,7 +596,7 @@ class _OcrWorkerState {
   OcrSession? _det;
   OcrSession? _rec;
   OcrTopK? _topK;
-  OrtSessionOptions? _options;
+  OcrSessionOptions? _options;
   List<String>? _keys;
   String? _modelKey;
   List<String> _availableProviders = const <String>[];
@@ -661,9 +661,7 @@ class _OcrWorkerState {
     Directory dir,
     OcrEngineConfig config,
   ) async {
-    final options = OrtSessionOptions()
-      ..setIntraOpNumThreads(config.intraOpThreads)
-      ..setInterOpNumThreads(1);
+    final options = OcrSessionOptions(intraOpThreads: config.intraOpThreads);
     OcrSession? det, rec;
     try {
       det = OcrSession(File('${dir.path}/det.onnx'), options);

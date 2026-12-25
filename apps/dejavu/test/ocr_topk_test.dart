@@ -14,9 +14,8 @@ void main() {
       markTestSkipped('ONNX Runtime native library is not available');
       return;
     }
-    final options = OrtSessionOptions()
-      ..setIntraOpNumThreads(1)
-      ..setInterOpNumThreads(1);
+    final options = OcrSessionOptions(intraOpThreads: 1);
+    expect(options.configEntry(OcrSessionOptions.disableKleidiAi), '1');
     final topK = OcrTopK(options);
     addTearDown(() async {
       await topK.close();

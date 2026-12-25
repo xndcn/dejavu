@@ -52,3 +52,13 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // onnxruntime_v2 pins 1.23.2, which dies with SIGILL on SME1-only chips such as
+    // Snapdragon 8 Elite Gen 5 (microsoft/onnxruntime#26377, #27282).
+    // 1.28.0 has that fix and the PP-OCR convolution slowdown fix (#28571).
+    // Strict, because 1.29+ AARs add a telemetry ContentProvider and upload endpoint.
+    implementation("com.microsoft.onnxruntime:onnxruntime-android") {
+        version { strictly("1.28.0") }
+    }
+}
