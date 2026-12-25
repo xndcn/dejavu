@@ -1921,6 +1921,32 @@ class $ThreadMetaTableTable extends ThreadMetaTable
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _isRatedMeta = const VerificationMeta(
+    'isRated',
+  );
+  @override
+  late final GeneratedColumn<bool> isRated = GeneratedColumn<bool>(
+    'is_rated',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("is_rated" IN (0, 1))',
+    ),
+    defaultValue: const Constant(false),
+  );
+  static const VerificationMeta _titleStyleJsonMeta = const VerificationMeta(
+    'titleStyleJson',
+  );
+  @override
+  late final GeneratedColumn<String> titleStyleJson = GeneratedColumn<String>(
+    'title_style_json',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _totalPagesMeta = const VerificationMeta(
     'totalPages',
   );
@@ -1994,6 +2020,8 @@ class $ThreadMetaTableTable extends ThreadMetaTable
     hasImage,
     hasAttachment,
     isDigest,
+    isRated,
+    titleStyleJson,
     totalPages,
     listPage,
     listTotalPages,
@@ -2138,6 +2166,21 @@ class $ThreadMetaTableTable extends ThreadMetaTable
         isDigest.isAcceptableOrUnknown(data['is_digest']!, _isDigestMeta),
       );
     }
+    if (data.containsKey('is_rated')) {
+      context.handle(
+        _isRatedMeta,
+        isRated.isAcceptableOrUnknown(data['is_rated']!, _isRatedMeta),
+      );
+    }
+    if (data.containsKey('title_style_json')) {
+      context.handle(
+        _titleStyleJsonMeta,
+        titleStyleJson.isAcceptableOrUnknown(
+          data['title_style_json']!,
+          _titleStyleJsonMeta,
+        ),
+      );
+    }
     if (data.containsKey('total_pages')) {
       context.handle(
         _totalPagesMeta,
@@ -2252,6 +2295,14 @@ class $ThreadMetaTableTable extends ThreadMetaTable
         DriftSqlType.bool,
         data['${effectivePrefix}is_digest'],
       )!,
+      isRated: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}is_rated'],
+      )!,
+      titleStyleJson: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}title_style_json'],
+      ),
       totalPages: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}total_pages'],
@@ -2298,6 +2349,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
   final bool hasImage;
   final bool hasAttachment;
   final bool isDigest;
+  final bool isRated;
+  final String? titleStyleJson;
   final int? totalPages;
   final int? listPage;
   final int? listTotalPages;
@@ -2320,6 +2373,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     required this.hasImage,
     required this.hasAttachment,
     required this.isDigest,
+    required this.isRated,
+    this.titleStyleJson,
     this.totalPages,
     this.listPage,
     this.listTotalPages,
@@ -2347,6 +2402,10 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     map['has_image'] = Variable<bool>(hasImage);
     map['has_attachment'] = Variable<bool>(hasAttachment);
     map['is_digest'] = Variable<bool>(isDigest);
+    map['is_rated'] = Variable<bool>(isRated);
+    if (!nullToAbsent || titleStyleJson != null) {
+      map['title_style_json'] = Variable<String>(titleStyleJson);
+    }
     if (!nullToAbsent || totalPages != null) {
       map['total_pages'] = Variable<int>(totalPages);
     }
@@ -2383,6 +2442,10 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       hasImage: Value(hasImage),
       hasAttachment: Value(hasAttachment),
       isDigest: Value(isDigest),
+      isRated: Value(isRated),
+      titleStyleJson: titleStyleJson == null && nullToAbsent
+          ? const Value.absent()
+          : Value(titleStyleJson),
       totalPages: totalPages == null && nullToAbsent
           ? const Value.absent()
           : Value(totalPages),
@@ -2421,6 +2484,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       hasImage: serializer.fromJson<bool>(json['hasImage']),
       hasAttachment: serializer.fromJson<bool>(json['hasAttachment']),
       isDigest: serializer.fromJson<bool>(json['isDigest']),
+      isRated: serializer.fromJson<bool>(json['isRated']),
+      titleStyleJson: serializer.fromJson<String?>(json['titleStyleJson']),
       totalPages: serializer.fromJson<int?>(json['totalPages']),
       listPage: serializer.fromJson<int?>(json['listPage']),
       listTotalPages: serializer.fromJson<int?>(json['listTotalPages']),
@@ -2448,6 +2513,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
       'hasImage': serializer.toJson<bool>(hasImage),
       'hasAttachment': serializer.toJson<bool>(hasAttachment),
       'isDigest': serializer.toJson<bool>(isDigest),
+      'isRated': serializer.toJson<bool>(isRated),
+      'titleStyleJson': serializer.toJson<String?>(titleStyleJson),
       'totalPages': serializer.toJson<int?>(totalPages),
       'listPage': serializer.toJson<int?>(listPage),
       'listTotalPages': serializer.toJson<int?>(listTotalPages),
@@ -2473,6 +2540,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     bool? hasImage,
     bool? hasAttachment,
     bool? isDigest,
+    bool? isRated,
+    Value<String?> titleStyleJson = const Value.absent(),
     Value<int?> totalPages = const Value.absent(),
     Value<int?> listPage = const Value.absent(),
     Value<int?> listTotalPages = const Value.absent(),
@@ -2495,6 +2564,10 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     hasImage: hasImage ?? this.hasImage,
     hasAttachment: hasAttachment ?? this.hasAttachment,
     isDigest: isDigest ?? this.isDigest,
+    isRated: isRated ?? this.isRated,
+    titleStyleJson: titleStyleJson.present
+        ? titleStyleJson.value
+        : this.titleStyleJson,
     totalPages: totalPages.present ? totalPages.value : this.totalPages,
     listPage: listPage.present ? listPage.value : this.listPage,
     listTotalPages: listTotalPages.present
@@ -2535,6 +2608,10 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           ? data.hasAttachment.value
           : this.hasAttachment,
       isDigest: data.isDigest.present ? data.isDigest.value : this.isDigest,
+      isRated: data.isRated.present ? data.isRated.value : this.isRated,
+      titleStyleJson: data.titleStyleJson.present
+          ? data.titleStyleJson.value
+          : this.titleStyleJson,
       totalPages: data.totalPages.present
           ? data.totalPages.value
           : this.totalPages,
@@ -2570,6 +2647,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           ..write('hasImage: $hasImage, ')
           ..write('hasAttachment: $hasAttachment, ')
           ..write('isDigest: $isDigest, ')
+          ..write('isRated: $isRated, ')
+          ..write('titleStyleJson: $titleStyleJson, ')
           ..write('totalPages: $totalPages, ')
           ..write('listPage: $listPage, ')
           ..write('listTotalPages: $listTotalPages, ')
@@ -2597,6 +2676,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
     hasImage,
     hasAttachment,
     isDigest,
+    isRated,
+    titleStyleJson,
     totalPages,
     listPage,
     listTotalPages,
@@ -2623,6 +2704,8 @@ class ThreadMetaRow extends DataClass implements Insertable<ThreadMetaRow> {
           other.hasImage == this.hasImage &&
           other.hasAttachment == this.hasAttachment &&
           other.isDigest == this.isDigest &&
+          other.isRated == this.isRated &&
+          other.titleStyleJson == this.titleStyleJson &&
           other.totalPages == this.totalPages &&
           other.listPage == this.listPage &&
           other.listTotalPages == this.listTotalPages &&
@@ -2647,6 +2730,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
   final Value<bool> hasImage;
   final Value<bool> hasAttachment;
   final Value<bool> isDigest;
+  final Value<bool> isRated;
+  final Value<String?> titleStyleJson;
   final Value<int?> totalPages;
   final Value<int?> listPage;
   final Value<int?> listTotalPages;
@@ -2670,6 +2755,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     this.hasImage = const Value.absent(),
     this.hasAttachment = const Value.absent(),
     this.isDigest = const Value.absent(),
+    this.isRated = const Value.absent(),
+    this.titleStyleJson = const Value.absent(),
     this.totalPages = const Value.absent(),
     this.listPage = const Value.absent(),
     this.listTotalPages = const Value.absent(),
@@ -2694,6 +2781,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     this.hasImage = const Value.absent(),
     this.hasAttachment = const Value.absent(),
     this.isDigest = const Value.absent(),
+    this.isRated = const Value.absent(),
+    this.titleStyleJson = const Value.absent(),
     this.totalPages = const Value.absent(),
     this.listPage = const Value.absent(),
     this.listTotalPages = const Value.absent(),
@@ -2727,6 +2816,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     Expression<bool>? hasImage,
     Expression<bool>? hasAttachment,
     Expression<bool>? isDigest,
+    Expression<bool>? isRated,
+    Expression<String>? titleStyleJson,
     Expression<int>? totalPages,
     Expression<int>? listPage,
     Expression<int>? listTotalPages,
@@ -2751,6 +2842,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
       if (hasImage != null) 'has_image': hasImage,
       if (hasAttachment != null) 'has_attachment': hasAttachment,
       if (isDigest != null) 'is_digest': isDigest,
+      if (isRated != null) 'is_rated': isRated,
+      if (titleStyleJson != null) 'title_style_json': titleStyleJson,
       if (totalPages != null) 'total_pages': totalPages,
       if (listPage != null) 'list_page': listPage,
       if (listTotalPages != null) 'list_total_pages': listTotalPages,
@@ -2777,6 +2870,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     Value<bool>? hasImage,
     Value<bool>? hasAttachment,
     Value<bool>? isDigest,
+    Value<bool>? isRated,
+    Value<String?>? titleStyleJson,
     Value<int?>? totalPages,
     Value<int?>? listPage,
     Value<int?>? listTotalPages,
@@ -2801,6 +2896,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
       hasImage: hasImage ?? this.hasImage,
       hasAttachment: hasAttachment ?? this.hasAttachment,
       isDigest: isDigest ?? this.isDigest,
+      isRated: isRated ?? this.isRated,
+      titleStyleJson: titleStyleJson ?? this.titleStyleJson,
       totalPages: totalPages ?? this.totalPages,
       listPage: listPage ?? this.listPage,
       listTotalPages: listTotalPages ?? this.listTotalPages,
@@ -2861,6 +2958,12 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
     if (isDigest.present) {
       map['is_digest'] = Variable<bool>(isDigest.value);
     }
+    if (isRated.present) {
+      map['is_rated'] = Variable<bool>(isRated.value);
+    }
+    if (titleStyleJson.present) {
+      map['title_style_json'] = Variable<String>(titleStyleJson.value);
+    }
     if (totalPages.present) {
       map['total_pages'] = Variable<int>(totalPages.value);
     }
@@ -2901,6 +3004,8 @@ class ThreadMetaTableCompanion extends UpdateCompanion<ThreadMetaRow> {
           ..write('hasImage: $hasImage, ')
           ..write('hasAttachment: $hasAttachment, ')
           ..write('isDigest: $isDigest, ')
+          ..write('isRated: $isRated, ')
+          ..write('titleStyleJson: $titleStyleJson, ')
           ..write('totalPages: $totalPages, ')
           ..write('listPage: $listPage, ')
           ..write('listTotalPages: $listTotalPages, ')
@@ -25658,6 +25763,8 @@ typedef $$ThreadMetaTableTableCreateCompanionBuilder =
       Value<bool> hasImage,
       Value<bool> hasAttachment,
       Value<bool> isDigest,
+      Value<bool> isRated,
+      Value<String?> titleStyleJson,
       Value<int?> totalPages,
       Value<int?> listPage,
       Value<int?> listTotalPages,
@@ -25683,6 +25790,8 @@ typedef $$ThreadMetaTableTableUpdateCompanionBuilder =
       Value<bool> hasImage,
       Value<bool> hasAttachment,
       Value<bool> isDigest,
+      Value<bool> isRated,
+      Value<String?> titleStyleJson,
       Value<int?> totalPages,
       Value<int?> listPage,
       Value<int?> listTotalPages,
@@ -25777,6 +25886,16 @@ class $$ThreadMetaTableTableFilterComposer
 
   ColumnFilters<bool> get isDigest => $composableBuilder(
     column: $table.isDigest,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get isRated => $composableBuilder(
+    column: $table.isRated,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get titleStyleJson => $composableBuilder(
+    column: $table.titleStyleJson,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -25895,6 +26014,16 @@ class $$ThreadMetaTableTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<bool> get isRated => $composableBuilder(
+    column: $table.isRated,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get titleStyleJson => $composableBuilder(
+    column: $table.titleStyleJson,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get totalPages => $composableBuilder(
     column: $table.totalPages,
     builder: (column) => ColumnOrderings(column),
@@ -25990,6 +26119,14 @@ class $$ThreadMetaTableTableAnnotationComposer
   GeneratedColumn<bool> get isDigest =>
       $composableBuilder(column: $table.isDigest, builder: (column) => column);
 
+  GeneratedColumn<bool> get isRated =>
+      $composableBuilder(column: $table.isRated, builder: (column) => column);
+
+  GeneratedColumn<String> get titleStyleJson => $composableBuilder(
+    column: $table.titleStyleJson,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<int> get totalPages => $composableBuilder(
     column: $table.totalPages,
     builder: (column) => column,
@@ -26067,6 +26204,8 @@ class $$ThreadMetaTableTableTableManager
                 Value<bool> hasImage = const Value.absent(),
                 Value<bool> hasAttachment = const Value.absent(),
                 Value<bool> isDigest = const Value.absent(),
+                Value<bool> isRated = const Value.absent(),
+                Value<String?> titleStyleJson = const Value.absent(),
                 Value<int?> totalPages = const Value.absent(),
                 Value<int?> listPage = const Value.absent(),
                 Value<int?> listTotalPages = const Value.absent(),
@@ -26090,6 +26229,8 @@ class $$ThreadMetaTableTableTableManager
                 hasImage: hasImage,
                 hasAttachment: hasAttachment,
                 isDigest: isDigest,
+                isRated: isRated,
+                titleStyleJson: titleStyleJson,
                 totalPages: totalPages,
                 listPage: listPage,
                 listTotalPages: listTotalPages,
@@ -26115,6 +26256,8 @@ class $$ThreadMetaTableTableTableManager
                 Value<bool> hasImage = const Value.absent(),
                 Value<bool> hasAttachment = const Value.absent(),
                 Value<bool> isDigest = const Value.absent(),
+                Value<bool> isRated = const Value.absent(),
+                Value<String?> titleStyleJson = const Value.absent(),
                 Value<int?> totalPages = const Value.absent(),
                 Value<int?> listPage = const Value.absent(),
                 Value<int?> listTotalPages = const Value.absent(),
@@ -26138,6 +26281,8 @@ class $$ThreadMetaTableTableTableManager
                 hasImage: hasImage,
                 hasAttachment: hasAttachment,
                 isDigest: isDigest,
+                isRated: isRated,
+                titleStyleJson: titleStyleJson,
                 totalPages: totalPages,
                 listPage: listPage,
                 listTotalPages: listTotalPages,

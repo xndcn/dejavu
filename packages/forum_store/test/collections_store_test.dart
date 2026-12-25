@@ -287,7 +287,7 @@ void main() {
 
       final v12 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v12.close);
-      expect(v12.schemaVersion, 34);
+      expect(v12.schemaVersion, 35);
 
       final tables = await v12
           .customSelect(
@@ -893,7 +893,7 @@ void main() {
 
       final v14 = DejavuDatabase(NativeDatabase(file));
       addTearDown(v14.close);
-      expect(v14.schemaVersion, 34);
+      expect(v14.schemaVersion, 35);
 
       final store = CollectionsStore(db: v14, adapter: _StubFavoriteAdapter());
       final legacy = await store.loadPostNote('p_old');

@@ -2049,6 +2049,8 @@ class ForumRepository {
             hasImage: Value(topic.hasImage),
             hasAttachment: Value(topic.hasAttachment),
             isDigest: Value(topic.isDigest),
+            isRated: Value(topic.isRated),
+            titleStyleJson: Value(_encodeTitleStyle(topic.titleStyle)),
             fetchedAtMs: _clock().millisecondsSinceEpoch,
           ),
           mode: InsertMode.insertOrIgnore,
@@ -3366,6 +3368,8 @@ class ForumRepository {
                   hasImage: t.hasImage,
                   hasAttachment: t.hasAttachment,
                   isDigest: t.isDigest,
+                  isRated: t.isRated,
+                  titleStyle: t.titleStyle,
                   tradeSignal: trade.signal(
                     t.boardId,
                     t.title,
@@ -3472,6 +3476,10 @@ class ForumRepository {
             hasImage: Value<bool>(thread.hasImage),
             hasAttachment: Value<bool>(thread.hasAttachment),
             isDigest: Value<bool>(thread.isDigest),
+            isRated: Value<bool>(thread.isRated),
+            titleStyleJson: Value<String?>(
+              _encodeTitleStyle(thread.titleStyle),
+            ),
             listPage: filtered ? const Value.absent() : Value<int?>(page.page),
             listTotalPages: filtered
                 ? const Value.absent()
@@ -3967,6 +3975,8 @@ class ForumRepository {
               hasImage: Value<bool>(existingMeta?.hasImage ?? false),
               hasAttachment: Value<bool>(existingMeta?.hasAttachment ?? false),
               isDigest: Value<bool>(existingMeta?.isDigest ?? false),
+              isRated: Value<bool>(existingMeta?.isRated ?? false),
+              titleStyleJson: Value<String?>(existingMeta?.titleStyleJson),
               totalPages: Value<int?>(page.totalPages),
               listPage: Value<int?>(existingMeta?.listPage),
               listTotalPages: Value<int?>(existingMeta?.listTotalPages),
@@ -4180,6 +4190,8 @@ class ForumRepository {
       hasImage: row.hasImage,
       hasAttachment: row.hasAttachment,
       isDigest: row.isDigest,
+      isRated: row.isRated,
+      titleStyle: _decodeTitleStyle(row.titleStyleJson),
       tradeSignal: TradeExtension(
         catalog,
         enabled: tradeEnabled?.call() ?? true,
@@ -4187,6 +4199,13 @@ class ForumRepository {
     );
   }
 }
+
+String? _encodeTitleStyle(ThreadTitleStyle? style) =>
+    style == null ? null : jsonEncode(style.toJson());
+
+ThreadTitleStyle? _decodeTitleStyle(String? json) => json == null
+    ? null
+    : ThreadTitleStyle.fromJson(jsonDecode(json) as Map<String, Object?>);
 
 typedef _CachedPageHead = ({
   int page,

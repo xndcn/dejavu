@@ -51,6 +51,7 @@ final _expectedFixtures = <String>[
   'd-fid2-digest.html',
   'd-fid2-guest.html',
   'd-fid2-hot.html',
+  'd-fid2-rated.html',
   'd-fid6.html',
   'd-fid63.html',
   'd-fid64.html',

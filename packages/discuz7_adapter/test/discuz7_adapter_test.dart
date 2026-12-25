@@ -6,6 +6,7 @@ import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:test/test.dart';
 
 Uint8List _loadFixture(String name) =>
@@ -366,6 +367,76 @@ void main() {
         }
       });
     }
+
+    test('thread lists keep ratings and moderator title styles', () {
+      ThreadListPage parse(String file, {String fid = '2'}) =>
+          DiscuzThreadListParser.parse(
+            PageGuard.inspect(
+              decodeGbkResponse(_loadFixture(file)),
+              requireAuth: true,
+            ).document,
+            boardId: fid,
+            requestedPage: 1,
+            mode: ThreadListMode.latest,
+          );
+      ThreadSummary byId(ThreadListPage page, String id) =>
+          page.threads.singleWhere((t) => t.id == id);
+
+      final page = parse('d-fid2-rated.html');
+      expect(page.threads, hasLength(75));
+      expect(page.threads.where((t) => t.isRated), hasLength(10));
+      expect(page.threads.where((t) => t.isDigest), hasLength(5));
+      expect(page.threads.where((t) => t.titleStyle != null), hasLength(6));
+
+      const green = ThreadTitleStyle(color: 0x3C9D40, bold: true);
+      final all = byId(page, '3471467');
+      expect((all.isRated, all.isDigest, all.titleStyle), (true, true, green));
+      // Color without bold, bold color without a rating, rating alone.
+      expect(
+        byId(page, '3481542').titleStyle,
+        const ThreadTitleStyle(color: 0x3C9D40),
+      );
+      expect(byId(page, '3480968').isRated, isFalse);
+      expect(byId(page, '3480968').titleStyle, green);
+      expect(byId(page, '3482271').isRated, isTrue);
+      expect(byId(page, '3482271').titleStyle, isNull);
+      expect(
+        byId(page, '2602293').titleStyle,
+        const ThreadTitleStyle(color: 0xEE1B2E, bold: true),
+      );
+
+      expect(
+        parse(
+          'd-fid70.html',
+          fid: '70',
+        ).threads.map((t) => t.titleStyle).nonNulls,
+        [const ThreadTitleStyle(bold: true)],
+      );
+      expect(
+        parse('d-fid2-digest.html').threads.where((t) => t.isRated),
+        hasLength(59),
+      );
+    });
+
+    test('title styles read italic and underline, and ignore other CSS', () {
+      ThreadTitleStyle? parse(String css) => DiscuzThreadListParser.parse(
+        html_parser.parse(
+          '<table><tbody id="normalthread_1"><tr><th class="subject">'
+          '<span id="thread_1"><a href="viewthread.php?tid=1" style="$css">'
+          'T</a></span></th></tr></tbody></table>',
+        ),
+        boardId: '2',
+        requestedPage: 1,
+        mode: ThreadListMode.latest,
+      ).threads.single.titleStyle;
+
+      expect(
+        parse('font-style: italic;text-decoration: underline;color: #2b65b7'),
+        const ThreadTitleStyle(color: 0x2B65B7, italic: true, underline: true),
+      );
+      expect(parse(''), isNull);
+      expect(parse('background-color: #EE1B2E; color: red'), isNull);
+    });
 
     test('d-fid2-guest.html triggers AuthRequiredException', () {
       final html = decodeGbkResponse(_loadFixture('d-fid2-guest.html'));

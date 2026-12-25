@@ -7,6 +7,7 @@
 | `d-video-shares.html` | 2026-12-12/13 登录态帖子节选，合并成 20 楼的 GBK 最小页。仅保留消息节点结构，替换文案、ID、短码、邮箱混淆值和身份，移除跟踪参数 | 1–4 为 B 站 BV、b23 锚点及裸链；5–8 为抖音标准口令与图集；9–11 为小红书 `/o/`（video/normal）与 `/m/` 商品反例；12–14 为抖音极速版前置口令、口令混排点评+小尾巴及新版「打开Dou音搜索」单楼 3 连发；15 为抖音 PC 带标题锚点；16–17 为 B 站 `http://bilibili.com` 裸链与残缺 BBCode 锚点；18–19 为小红书多样化随机口令文案；20 为抖音直播分享口令（`tid=3480521` 脱敏变体）。所有替代链接仅用于离线回放 |
 | `d-fid2.html` | `research/site-v2/d-fid2.html` | Discovery 列表、置顶、图片标记、分页 |
 | `d-fid6.html` | `research/site-v2/d-fid6.html` | Buy & Sell 列表、分类、子版块 |
+| `d-fid2-rated.html` | 2026-12-25 真实登录态 `forumdisplay.php?fid=2`（浏览器存档转回 GBK，已脱敏；删去脚本、扩展注入节点和访问记录） | Discovery 75 行：10 个 `agree.gif`「帖子被加分」、5 个精华、6 个带行内样式的高亮标题（4 绿、2 红，其中 1 个不加粗），以及三者各种组合 |
 | `d-fid2-hot.html` | 临时目录 `site-v6/d-fid2-hot.html`（2026-11-25，已脱敏） | Discovery 真实热门排序响应，75 行 |
 | `d-fid2-digest.html` | 临时目录 `site-v6/d-fid2-digest.html`（2026-11-25，已脱敏） | Discovery 真实精华筛选响应，75 行及精华图标 |
 | `d-fid64.html` | 临时目录 `site-v6/d-fid64.html`（2026-11-25，已脱敏） | Discovery 子版块“只讨论2.0”，75 行 |

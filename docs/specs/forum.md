@@ -51,6 +51,7 @@
 - Parser v3 保留行内 `[attach]` 的位置，消费紧邻的体积文本，从对应悬浮菜单读取次数、UTC 上传时间与说明。帖尾先解析稳定 ID，再按该 ID 关联同一附件区的独立弹层并读取元信息。按附件 ID 去重。Discuz 的附件装饰图标不进入正文或画廊。未提供预览的 WebP／AVIF 附件转为 `ImageBlock`。Parser v5 起，论坛丢失文件名（链接文字为空且不含图片）的附件以「未命名附件」保留，体积、次数和下载链接照常可用，旧缓存在读取时从 `raw_html` 恢复。[真实样本](../../packages/discuz7_adapter/test/fixtures/d-thread-3481045-unnamed-attachment.html) · [解析器](../../packages/discuz7_adapter/lib/src/content_parser.dart) · [结构回归](../../packages/discuz7_adapter/test/attachments_test.dart)
 - `FileBlock` 优先采用 DOM 数字 ID，其次解码签名中的数字 ID，兼容不透明的旧 aid。Content schema v1 保留三项／四项旧文件元组，并以可选第五位属性保存 URL、次数、UTC 时间和说明。编辑指纹剔除签名 URL 和次数，图片的附件 URL 用稳定 ID 替换 aid，引用内的附件沿用同一归一规则。[Codec](../../packages/forum_core/lib/src/content_codec.dart) · [哈希](../../packages/discuz7_adapter/lib/src/content_hash.dart)
 - 版块和成员主题搜索分别读取附图与非图附件标记，两个标志可以同时成立。旧成员主题 JSON 中缺失的 `hasAttachment` 默认为 false。[版块解析](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart) · [成员主题解析](../../packages/discuz7_adapter/lib/src/user_threads_parser.dart)
+- 版块列表读取「帖子被加分」图标 `agree.gif` 为 `ThreadSummary.isRated`，读取标题链接的行内样式为 `ThreadTitleStyle`（颜色、粗体、斜体、下划线）。颜色保存论坛原值，不推断含义，无样式时为 null。两项随整页快照缓存，并写入 `thread_meta` 供增速榜使用，成员主题与搜索结果暂不提供。[样本](../../packages/discuz7_adapter/test/fixtures/d-fid2-rated.html) · [解析器](../../packages/discuz7_adapter/lib/src/thread_list_parser.dart) · [回归](../../packages/discuz7_adapter/test/discuz7_adapter_test.dart)
 
 ## 情报时间窗口
 

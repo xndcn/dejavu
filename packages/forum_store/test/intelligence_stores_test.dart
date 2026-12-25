@@ -343,7 +343,7 @@ void main() {
 
       final db = DejavuDatabase(NativeDatabase(file));
       addTearDown(db.close);
-      expect(db.schemaVersion, 34);
+      expect(db.schemaVersion, 35);
 
       final store = DriftSummaryStore(db);
       final legacy = await store.load('4d4y', 't_v8');
@@ -456,7 +456,7 @@ void main() {
 
       // Upgrade to v12 (includes v10 -> v11 watchlist migration).
       var db = DejavuDatabase(NativeDatabase(file));
-      expect(db.schemaVersion, 34);
+      expect(db.schemaVersion, 35);
       final artifactStore = DriftLivingArtifactStore(db);
       // Verify historical v10 -> v11 watchlist migration preserved DB rows safely
       // and legacy 'dossier' rows deserialize gracefully without crashing.
