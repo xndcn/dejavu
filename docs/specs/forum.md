@@ -133,6 +133,10 @@
 
 首次 GET 仍显示旧计数，未跟随回帖链接时下一次首页即归零，[再次打开](../../packages/discuz7_adapter/test/fixtures/d-notice-threads-read.html) 仍返回同一条，NEW 已消失。[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 只在成功校验身份和解析后将该页的回复提示归零，避免异步旧提示重新点亮入口。保留时长、多页及其他通知类型尚无实测结论。[离线顺序回放](../../packages/discuz7_adapter/test/inbox_test.dart) · [历史保存](storage.md#schema-v28--回复提醒历史)
 
+### 本人帖子的答复
+
+[“全部”页样本](../../packages/discuz7_adapter/test/fixtures/d-notice-all.html)中，答复与引用本人帖子的行是 `.f_reply` 与 `.f_quote`。标题链接只有 tid，pid 在行尾“查看”链接。`InboxParser.notices` 按行合并为一条，和 `.f_thread` 同页时都保留，跳过 `.f_manage`。[回放](../../packages/discuz7_adapter/test/inbox_test.dart) · [旧重复行清理](storage.md#schema-v29--本机回复未读)
+
 ## HTTP 连接计时
 
 [TimedHttpAdapter](../../packages/discuz7_adapter/lib/src/timed_http_adapter.dart) 在 Dio 下按请求选择 HTTP/2 或 SDK 的 HTTP/1.1 连接池。按请求隔离计时，论坛与图片各自创建客户端，保持原 Cookie、压缩、超时、重试与私信排除规则。[论坛适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 关闭录制时仍为非私密 GET 计算短期选路反馈，仅在允许录制时为可跟踪请求保留 [HttpTiming](../../packages/discuz7_adapter/lib/src/http_timing.dart)。`DiscuzHttpTrace.toJson` 的 `transport` 不包含地址、端口、证书、异常原文或报文。HTTP 业务状态、PageGuard 和解析耗时仍看顶层字段。传输完成并不保证业务成功。

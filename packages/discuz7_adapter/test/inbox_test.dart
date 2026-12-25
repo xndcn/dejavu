@@ -103,6 +103,32 @@ void main() {
     },
   );
 
+  test('a reply or quote of my post is one notice with its own pid', () async {
+    reply('notice-all');
+    final items = (await forum.fetchThreadNotices('1')).items;
+    expect(items.map((n) => (n.author, n.postId, n.title, n.time)), [
+      ('river', '501', '周末带一台小相机去散步', '2026-12-25 11:49'),
+      ('lake', '502', '周末带一台小相机去散步', '2026-12-23 19:14'),
+    ]);
+
+    // A followed-topic row on the same page must not hide those two.
+    final followed = RegExp(
+      r'<li class="s_clear"><div class="f_thread">.*?</li>',
+      dotAll: true,
+    ).firstMatch(_fixtureHtml('d-notice-threads-new.html'))![0]!;
+    replies.add(
+      gbkCodec.encode(
+        _fixtureHtml('d-notice-all.html').replaceFirst(
+          '<ul class="feed">',
+          '<ul class="feed">${followed.replaceAll('pid=501', 'pid=503')}',
+        ),
+      ),
+    );
+    final mixed = (await forum.fetchThreadNotices('1')).items;
+    expect(mixed.map((n) => n.postId), ['503', '501', '502']);
+    expect(mixed.map((n) => n.isNew), [true, false, false]);
+  });
+
   test(
     'ordinary HTML provides passive hints, opening list does not open chats',
     () async {

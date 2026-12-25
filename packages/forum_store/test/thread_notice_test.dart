@@ -36,6 +36,45 @@ void main() {
   });
 
   test(
+    'split copies of one answer merge and keep their unread state',
+    () async {
+      final db = DejavuDatabase(NativeDatabase.memory());
+      final scheduler = RequestScheduler();
+      addTearDown(db.close);
+      addTearDown(scheduler.close);
+      final repo = ForumRepository(
+        adapter: _Site(),
+        db: db,
+        scheduler: scheduler,
+      );
+      ThreadNotice row(String tid, String? pid, {String author = 'river'}) => (
+        title: author.isEmpty ? '查看' : '主题',
+        author: author,
+        threadId: tid,
+        postId: pid,
+        time: author.isEmpty ? '' : '2026-12-25 11:49',
+        postedAtMs: author.isEmpty ? null : 1,
+        isNew: author.isNotEmpty && pid == null,
+      );
+      for (final tid in ['42', '43']) {
+        await repo.saveThreadNotices('1', [
+          row(tid, null),
+          row(tid, '5$tid', author: ''),
+        ]);
+      }
+      await repo.acknowledgeThreadNotices('1', '43', pendingHint: false);
+      await repo.saveThreadNotices('1', [row('42', '542'), row('43', '543')]);
+      final items = (await repo.loadCachedThreadNotices('1')).items;
+      expect(
+        {for (final n in items) n.postId: n.isNew},
+        {'542': true, '543': false},
+      );
+      expect(items, hasLength(2));
+      expect(items.every((n) => n.author == 'river'), isTrue);
+    },
+  );
+
+  test(
     'v27 upgrade, restart, cache eviction and scoped reply history',
     () async {
       final dir = await Directory.systemTemp.createTemp('dejavu-notices');

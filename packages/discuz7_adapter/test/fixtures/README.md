@@ -85,7 +85,7 @@ dart run tool/scrub_fixture.dart --verify --root "$PWD"
 | `d-pm-private-after.html` | 再取私人消息，第二行仍带 NEW，第一行预览仍为对方来信 |
 | `d-pm-compose.html` | `pm.php?action=new&uid=2` 指定成员新建表单，仅采集 GET，未提交 |
 
-[离线证据测试](../message_fixtures_test.dart)校验上述关键状态。[校验工具](../../../../tool/scrub_fixture.dart)按 SHA-256 限定已审核的 14 份文件，新增样本须逐项复核正文和标识后再登记。
+[离线证据测试](../message_fixtures_test.dart)校验上述关键状态。[校验工具](../../../../tool/scrub_fixture.dart)按 SHA-256 限定已审核的 15 份文件，新增样本须逐项复核正文和标识后再登记。
 
 ### 排版与图片补采
 
@@ -103,3 +103,13 @@ dart run tool/scrub_fixture.dart --verify --root "$PWD"
 | 4 | `d-notice-threads-read.html` | `notice.php?filter=threads&page=1`，同一行仍在，NEW 消失 |
 
 [DOM 证据](../message_fixtures_test.dart)和[适配器测试](../inbox_test.dart)分别检查原菜单、标志、解析字段、去重与跳转目标。模拟远端移除时可额外返回 `d-notice-threads-empty.html`，这一步属于合成情境。
+
+### 本人帖子的答复 · 2026-12-25
+
+登录后保存的响应源码，改写为最小 GBK 节选，替换账号、标题、正文和 uid/tid/pid，保留原有的标签层级、未转义的 `&` 和空的 `<ins>`，去除 formhash。
+
+| 样本 | 请求和状态 |
+|---|---|
+| `d-notice-all.html` | `notice.php`，各项计数为 0。同页含 `.f_reply`、`.f_quote`、`.f_manage` 各一行 |
+
+`.f_reply` 与 `.f_quote` 取自“全部”页，尚未单独保存含这两类行的 `filter=threads` 页面。
