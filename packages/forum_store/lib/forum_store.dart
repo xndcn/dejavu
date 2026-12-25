@@ -20,6 +20,7 @@ export 'src/profile_stats_store.dart';
 export 'src/reparser.dart';
 export 'src/request_scheduler.dart';
 export 'src/revalidation_policy.dart';
+export 'src/system_notices.dart';
 export 'src/tables.dart';
 export 'src/unified_search_store.dart';
 

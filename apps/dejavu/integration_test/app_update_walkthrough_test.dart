@@ -47,7 +47,8 @@ class _Forum implements InboxForumAdapter {
   @override
   Uri? avatarUri(String userId) => null;
   @override
-  InboxHint get latestInboxHint => (owner: '1', messages: 0, replies: 1);
+  InboxHint get latestInboxHint =>
+      (owner: '1', messages: 0, replies: 1, systems: 0);
   @override
   Stream<InboxHint> get inboxHints => const Stream.empty();
   @override

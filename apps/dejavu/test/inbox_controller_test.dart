@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dejavu/features/profile/inbox_controller.dart';
+import 'package:dejavu/features/profile/system_notices.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:forum_core/forum_core.dart';
@@ -19,7 +20,12 @@ class _Forum implements InboxForumAdapter {
   @override
   String get siteId => '4d4y';
   @override
-  InboxHint? latestInboxHint = (owner: '1', messages: 2, replies: 1);
+  InboxHint? latestInboxHint = (
+    owner: '1',
+    messages: 2,
+    replies: 1,
+    systems: 0,
+  );
   final hints = StreamController<InboxHint>.broadcast(sync: true);
   @override
   Stream<InboxHint> get inboxHints => hints.stream;
@@ -40,6 +46,21 @@ class _Forum implements InboxForumAdapter {
     return (items: rows, hasMore: more);
   }
 
+  final systemPages = <int>[];
+  List<SystemNotice> systemRows = [];
+  int systemUnread = 0;
+  bool chatsFail = false;
+  @override
+  Future<SystemNoticePage> fetchSystemNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    systemPages.add(page);
+    if (fail) throw const NetworkException();
+    return (items: systemRows, hasMore: more, unread: systemUnread);
+  }
+
   @override
   Future<InboxPage<ConversationSummary>> fetchConversations(
     String owner, {
@@ -47,6 +68,7 @@ class _Forum implements InboxForumAdapter {
     ForumCancellation? cancellation,
   }) async {
     lists++;
+    if (chatsFail) throw const NetworkException();
     return (
       items: [
         for (final uid in ['2', '3'])
@@ -155,7 +177,7 @@ void main() {
       forum.rows = [];
       await box.load(false, refresh: true);
       expect(box.noticeGroups.single.total, 3);
-      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0);
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0, systems: 0);
       forum.fail = true;
       final after = InboxState(repo, box.store, '1');
       addTearDown(after.dispose);
@@ -191,7 +213,7 @@ void main() {
       await first.load(false);
       expect(first.replies, 3);
       first.dispose();
-      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0);
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0, systems: 0);
       final restarted = InboxState(repo, box.store, '1', prefs: prefs);
       addTearDown(restarted.dispose);
       expect(restarted.replies, 3);
@@ -275,6 +297,114 @@ void main() {
     expect(forum.noticePages, [1, 1]);
   });
 
+  SystemNotice system(int day) => (
+    message: '您的主题 散步 被 harbor 设置高亮',
+    title: '散步',
+    threadId: '42',
+    actor: 'harbor',
+    action: '设置高亮',
+    reason: '',
+    time: '2026-12-$day 19:08',
+    postedAtMs: DateTime.utc(2026, 12, day, 11, 8).millisecondsSinceEpoch,
+  );
+
+  test(
+    'system notices sync once, then only when the menu counts some',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0, systems: 0);
+      InboxState start() {
+        final box = InboxState(repo, ComposeDraftStore(db), '1', prefs: prefs);
+        addTearDown(box.dispose);
+        return box;
+      }
+
+      final first = start();
+      expect(first.hasSystem, isFalse);
+      forum.systemRows = [system(12)];
+      await first.load(true);
+      expect(forum.systemPages, [1]);
+      expect(first.systems, 0);
+      expect(first.hasSystem, isTrue);
+      await first.load(true, refresh: true);
+      expect(forum.systemPages, [1]);
+
+      forum.hints.add((owner: '1', messages: 0, replies: 0, systems: 1));
+      expect(first.systems, 1);
+      expect(first.description, contains('1 条系统消息'));
+      expect(forum.systemPages, [1]);
+      forum.fail = true;
+      await first.loadSystem();
+      expect(first.failed, contains(InboxState.systemKey));
+      expect(first.systems, 1);
+
+      // The menu forgets the count, a restart does not.
+      final restarted = start();
+      expect(restarted.systems, 1);
+      forum.fail = false;
+      forum.systemRows = [system(14), system(12)];
+      await restarted.load(true);
+      expect(forum.systemPages, [1, 1, 1]);
+      expect(restarted.systemNotices.map((e) => e.isNew), [true, false]);
+      expect(restarted.systems, 1);
+      final again = start();
+      expect(again.systems, 1);
+      await again.load(true);
+      expect(forum.systemPages, [1, 1, 1]);
+      expect(again.systemNotices, hasLength(2));
+      await again.systemDisplayed();
+      expect(again.systems, 0);
+      expect(again.systemNotices.any((e) => e.isNew), isFalse);
+    },
+  );
+
+  test('the page count marks rows the menu never announced', () async {
+    forum.chatsFail = true;
+    await box.load(true);
+    expect(forum.systemPages, isEmpty);
+    forum.chatsFail = false;
+    forum
+      ..systemRows = [system(14), system(12)]
+      ..systemUnread = 1;
+    await box.load(true, refresh: true);
+    expect(box.systemNotices.map((e) => e.isNew), [true, false]);
+    expect(box.systems, 1);
+    expect(box.systemPending, 0);
+  });
+
+  test('a rejected write keeps the system count for the next try', () async {
+    await db.customStatement("""
+      CREATE TRIGGER reject_system BEFORE INSERT ON system_notice
+      BEGIN SELECT RAISE(ABORT, 'no space'); END
+    """);
+    forum.hints.add((owner: '1', messages: 0, replies: 0, systems: 1));
+    forum.systemRows = [system(14)];
+    await box.loadSystem();
+    expect(box.systems, 1);
+    expect(box.systemNotices, isEmpty);
+    await db.customStatement('DROP TRIGGER reject_system');
+    await box.loadSystem();
+    expect(box.systemNotices.single.isNew, isTrue);
+  });
+
+  test('conversation labels are read as forum time', () {
+    final now = DateTime.utc(2026, 12, 24, 17); // 25th, 01:00 at the forum.
+    expect(
+      conversationTime('今天 00:30', now),
+      DateTime.utc(2026, 12, 24, 16, 30),
+    );
+    expect(
+      conversationTime('昨天 09:15', now),
+      DateTime.utc(2026, 12, 24, 1, 15),
+    );
+    expect(
+      conversationTime('2026-12-01 09:15', now),
+      DateTime.utc(2026, 12, 1, 1, 15),
+    );
+    expect(conversationTime('3 天前', now), isNull);
+  });
+
   test(
     'passive counters, coalesced reads and per-conversation acknowledgement',
     () async {
@@ -283,8 +413,8 @@ void main() {
       await Future.wait([box.load(true), repo.loadConversations('1')]);
       expect(forum.lists, 1);
       expect(forum.reads, 0);
-      forum.hints.add((owner: '1', messages: 0, replies: 0));
-      forum.hints.add((owner: '9', messages: 90, replies: 90));
+      forum.hints.add((owner: '1', messages: 0, replies: 0, systems: 0));
+      forum.hints.add((owner: '9', messages: 90, replies: 90, systems: 0));
       expect(box.total, 3);
       forum.fail = true;
       final first = box.open('2', 'reader');
@@ -360,7 +490,7 @@ void main() {
       first.displayed('2');
       first.togglePrivacy();
       first.dispose();
-      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0);
+      forum.latestInboxHint = (owner: '1', messages: 0, replies: 0, systems: 0);
       final after = InboxState(repo, box.store, '1', prefs: prefs);
       expect(after.messageCount, 1);
       expect(after.privacy, isTrue);

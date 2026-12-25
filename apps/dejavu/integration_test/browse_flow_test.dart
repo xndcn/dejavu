@@ -129,7 +129,9 @@ void main() {
   testWidgets('Thread list opens the bookmark, newest or first new reply', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'ocr.guidePromptSeen': true,
+    });
     final prefs = await SharedPreferences.getInstance();
     final db = DejavuDatabase(NativeDatabase.memory());
     final tmp = Directory.systemTemp.createTempSync('dejavu_e2e_');

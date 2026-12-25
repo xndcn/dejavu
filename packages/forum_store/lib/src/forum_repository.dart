@@ -634,6 +634,7 @@ class ForumRepository {
 
   final _conversations = SingleFlight<String, InboxPage<ConversationSummary>>();
   final _notices = SingleFlight<String, InboxPage<ThreadNotice>>();
+  final _systemNotices = SingleFlight<String, SystemNoticePage>();
   final _messages = SingleFlight<String, PrivateConversation>();
   InboxForumAdapter get _inbox => adapter as InboxForumAdapter;
 
@@ -824,6 +825,20 @@ class ForumRepository {
     '$owner:$page',
     (shared) =>
         _inbox.fetchThreadNotices(owner, page: page, cancellation: shared),
+    cancellation: cancellation,
+    joinDispatched: !refresh,
+  );
+
+  Future<SystemNoticePage> loadSystemNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+    bool refresh = false,
+  }) => _coalesce(
+    _systemNotices,
+    '$owner:$page',
+    (shared) =>
+        _inbox.fetchSystemNotices(owner, page: page, cancellation: shared),
     cancellation: cancellation,
     joinDispatched: !refresh,
   );

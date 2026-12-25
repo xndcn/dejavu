@@ -13,6 +13,10 @@ import 'inbox_controller.dart';
 import 'member_dossier_sheet.dart';
 import 'reply_history.dart';
 import 'reply_notices.dart';
+import 'system_notices.dart';
+
+/// Stands in for a uid. Forum uids are numeric.
+const _system = 'system';
 
 class InboxPageView extends ConsumerStatefulWidget {
   const InboxPageView({super.key, this.onBack, this.openThread});
@@ -26,11 +30,19 @@ class _Inbox extends ConsumerState<InboxPageView> {
   bool pm = true;
   String? selected;
   bool profile = false;
+  bool pinned = false;
+  // Keeps the marks when a resize moves the pane between columns.
+  final systemPane = GlobalKey();
   final list = ScrollController();
   late final InboxState state;
   void closeConversation() {
     state.closeConversation = null;
-    if (mounted) setState(() => selected = null);
+    if (mounted) {
+      setState(() {
+        selected = null;
+        pinned = false;
+      });
+    }
   }
 
   InboxState get box => ref.read(inboxProvider);
@@ -38,7 +50,13 @@ class _Inbox extends ConsumerState<InboxPageView> {
   void initState() {
     super.initState();
     state = box;
-    pm = !state.resumeReplies && (box.messageCount > 0 || box.replies == 0);
+    pm =
+        state.resumeSystem ||
+        !state.resumeReplies && (box.messageCount > 0 || box.replies == 0);
+    if (state.resumeSystem) {
+      selected = _system;
+      state.closeConversation = closeConversation;
+    }
     if (!state.resumeReplies) {
       state.history = null;
       state.selectedNotice = null;
@@ -48,12 +66,13 @@ class _Inbox extends ConsumerState<InboxPageView> {
     }
     // Returning from the desktop reader restores this account's local cursor.
     // Do not issue another read-sensitive notice.php GET on a round trip.
-    if (!state.resumeReplies) {
+    if (!state.resumeReplies && !state.resumeSystem) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) unawaited(state.load(pm));
       });
     }
     state.resumeReplies = false;
+    state.resumeSystem = false;
   }
 
   @override
@@ -92,11 +111,12 @@ class _Inbox extends ConsumerState<InboxPageView> {
       );
   void open(String id, bool split, {bool overview = false}) {
     FocusManager.instance.primaryFocus?.unfocus();
-    if (split) {
+    if (split || id == _system) {
       state.closeConversation = closeConversation;
       setState(() {
         selected = id;
         profile = overview;
+        pinned = id == _system && (pinned || state.systems > 0);
         pm = true;
       });
       return;
@@ -142,6 +162,25 @@ class _Inbox extends ConsumerState<InboxPageView> {
       ),
     );
   }
+
+  void _openSystemNotice(SystemNotice notice) {
+    state.resumeSystem = DejavuLayoutProfile.of(context).usesMasterDetail;
+    thread(
+      ThreadSelection(
+        threadId: notice.threadId!,
+        initialTitle: notice.title,
+        locator: const PageNumber(1),
+      ),
+    );
+  }
+
+  Widget _systemPane(bool split) => SystemNoticesPane(
+    key: systemPane,
+    box: state,
+    split: split,
+    onClose: closeConversation,
+    onOpen: _openSystemNotice,
+  );
 
   Widget _preview(NoticeGroup group, bool split) => ReplyPreview(
     split: split,
@@ -375,6 +414,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
                 state.history = null;
                 pm = isPm;
                 selected = null;
+                pinned = false;
               });
               unawaited(m.load(pm, refresh: true));
             },
@@ -417,6 +457,14 @@ class _Inbox extends ConsumerState<InboxPageView> {
         }
 
         Widget line(String id) {
+          if (id == _system) {
+            return SystemConversationRow(
+              key: const ValueKey('chat-system'),
+              box: m,
+              selected: split && selected == _system,
+              onTap: () => open(_system, split),
+            );
+          }
           final name = state.names[id] ?? 'UID $id';
           final latest = m.threads[id]?.lastOrNull;
           final summary = m.summaries[id];
@@ -558,6 +606,13 @@ class _Inbox extends ConsumerState<InboxPageView> {
         final ids = m.order
             .where((id) => !m.onlyNew || m.unread.contains(id))
             .toList();
+        if (m.hasSystem && (!m.onlyNew || m.systems > 0)) {
+          ids.insert(
+            systemRowIndex(m, ids, DateTime.now(), pinned: pinned),
+            _system,
+          );
+        }
+        final unreadChats = m.unread.length + (m.systems > 0 ? 1 : 0);
         final groups = m.noticeGroups;
         final first = groups.firstOrNull;
         final current =
@@ -685,7 +740,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
                                     : '本机记录 · ${groups.length}${m.hasMoreLocalTopics ? '+' : ''} 个主题'
                               : m.onlyNew
                               ? '仅未读 · ${ids.length}'
-                              : '${m.unread.length} 个未读会话',
+                              : '$unreadChats 个未读会话',
                           style: t.uiLabel.copyWith(
                             fontSize: 11.5,
                             color: c.inkMuted,
@@ -712,15 +767,18 @@ class _Inbox extends ConsumerState<InboxPageView> {
           ),
         );
         if (!split) {
+          final covering =
+              history ??
+              (pm && selected == _system ? _systemPane(false) : null);
           return Stack(
             fit: StackFit.expand,
             children: [
-              Offstage(offstage: history != null, child: listPane),
-              ?history,
+              Offstage(offstage: covering != null, child: listPane),
+              ?covering,
             ],
           );
         }
-        final uid = m.unread.firstOrNull;
+        final uid = m.systems > 0 ? _system : m.unread.firstOrNull;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -753,7 +811,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
                                 ? m.loading.contains(pm)
                                       ? '正在更新…'
                                       : '选择会话'
-                                : '有 ${m.unread.length} 个未读会话',
+                                : '有 $unreadChats 个未读会话',
                             uid == null
                                 ? '选一位联系人，继续上次的对话。'
                                 : '选择左侧会话查看，或从第一封未读开始。',
@@ -761,6 +819,8 @@ class _Inbox extends ConsumerState<InboxPageView> {
                             action: uid == null ? null : '查看第一封',
                             tap: uid == null ? null : () => open(uid, split),
                           ))
+                  : selected == _system
+                  ? _systemPane(true)
                   : dossier(selected!, closeConversation, profile),
             ),
           ],

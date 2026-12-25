@@ -325,7 +325,24 @@ class Discuz7Adapter
     return _parse(
       response,
       (doc, _, _) => InboxParser.notices(doc, owner, page),
-      consumesThreadHint: true,
+      consumes: _HintKind.replies,
+    );
+  }
+
+  @override
+  Future<SystemNoticePage> fetchSystemNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    final response = await _sendRequest(
+      'notice.php?filter=systempm&page=$page',
+      cancellation: cancellation,
+    );
+    return _parse(
+      response,
+      (doc, _, _) => InboxParser.systemNotices(doc, owner, page),
+      consumes: _HintKind.systems,
     );
   }
 
@@ -1553,7 +1570,7 @@ class Discuz7Adapter
     T Function(Document, String, int) parse, {
     bool requireAuth = true,
     bool notifyExpired = true,
-    bool consumesThreadHint = false,
+    _HintKind? consumes,
   }) async {
     final watch = Stopwatch()..start();
     final job = _ParseJob(
@@ -1571,9 +1588,12 @@ class Discuz7Adapter
           int.parse(response.id) > _hintSequence) {
         _hintSequence = int.parse(response.id);
         // notice.php renders the count from before the GET marked it read.
-        final current = consumesThreadHint
-            ? (owner: hint.owner, messages: hint.messages, replies: 0)
-            : hint;
+        final current = (
+          owner: hint.owner,
+          messages: hint.messages,
+          replies: consumes == _HintKind.replies ? 0 : hint.replies,
+          systems: consumes == _HintKind.systems ? 0 : hint.systems,
+        );
         _latest = current;
         _hints.add(current);
       }
@@ -1984,6 +2004,9 @@ final class _RawResponse {
   String? contentEncoding, location;
   Map<String, Object?> requestHeaders = const {}, responseHeaders = const {};
 }
+
+/// The menu count a notice page clears on the forum.
+enum _HintKind { replies, systems }
 
 final class _ParseJob<T> {
   _ParseJob(this.bytes, this.requireAuth, this.observe, this.parse);

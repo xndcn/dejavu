@@ -2690,7 +2690,7 @@ void main() {
 
         final upgraded = DejavuDatabase(NativeDatabase(file));
         addTearDown(upgraded.close);
-        expect(upgraded.schemaVersion, 33);
+        expect(upgraded.schemaVersion, 34);
         final upgradedRepo = ForumRepository(
           adapter: adapter,
           db: upgraded,

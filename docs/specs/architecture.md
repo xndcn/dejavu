@@ -60,7 +60,7 @@ AVIF 解码由应用的 [ForumAvifFileImage](../../apps/dejavu/lib/core/forum_av
 
 [GBK 最小节选及顺序](../../packages/discuz7_adapter/test/fixtures/README.md)仅用于离线测试。[scrub_fixture.dart](../../tool/scrub_fixture.dart) 对这组私信样本先校验人工复核后的 SHA-256，再执行 GBK 与残留敏感字段检查。仅无页头的 AJAX 回执 `d-pm-send.xml` 免于 HTML 身份检查。回复提醒按[四次请求顺序](../../packages/discuz7_adapter/test/fixtures/README.md)复用清零首页，替换账号、标题、时间和定位标识，去除资源 URL 和撤销操作。禁止加入真实私信文本、Cookie、原始页面或可用提交凭据。
 
-[私信排版样本说明](../../packages/discuz7_adapter/test/fixtures/README.md)补充新建工具栏与会话排版回读。含回复提醒在内共 15 份，均经 [SHA-256 登记](../../tool/scrub_fixture.dart)及 GBK 校验，私信正文的图片及链接替换为保留域 example.invalid，测试不联网。
+[私信排版样本说明](../../packages/discuz7_adapter/test/fixtures/README.md)补充新建工具栏与会话排版回读。含回复提醒与系统消息在内共 17 份，均经 [SHA-256 登记](../../tool/scrub_fixture.dart)及 GBK 校验，私信正文的图片及链接替换为保留域 example.invalid，测试不联网。
 
 [Discuz7Adapter](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart) 的 pm.php 和 notice.php 请求跳过 HTTP 调试跟踪并拒绝直接调试探针。正文不出现在诊断样本或错误提示，[离线回放](../../packages/discuz7_adapter/test/inbox_test.dart) 校验收件人、认证与跟踪边界。
 

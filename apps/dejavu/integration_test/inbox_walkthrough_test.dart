@@ -113,7 +113,8 @@ class _Forum implements InboxForumAdapter {
   }
 
   @override
-  InboxHint get latestInboxHint => (owner: '1', messages: 2, replies: 0);
+  InboxHint get latestInboxHint =>
+      (owner: '1', messages: 2, replies: 0, systems: 1);
   @override
   Stream<InboxHint> get inboxHints => const Stream.empty();
   String? sentTo;
@@ -151,6 +152,32 @@ class _Forum implements InboxForumAdapter {
         ),
       ],
       hasMore: false,
+    );
+  }
+
+  int systemLists = 0;
+  @override
+  Future<SystemNoticePage> fetchSystemNotices(
+    String owner, {
+    int page = 1,
+    ForumCancellation? cancellation,
+  }) async {
+    systemLists++;
+    return (
+      items: <SystemNotice>[
+        (
+          message: '您的主题 周末带一台小相机去散步 被 harbor 设置高亮',
+          title: '周末带一台小相机去散步',
+          threadId: '42',
+          actor: 'harbor',
+          action: '设置高亮',
+          reason: '',
+          time: '2026-12-15 19:08',
+          postedAtMs: DateTime.utc(2026, 12, 15, 11, 8).millisecondsSinceEpoch,
+        ),
+      ],
+      hasMore: false,
+      unread: 1,
     );
   }
 
@@ -236,6 +263,7 @@ void main() {
       'session_username': '读者',
       'session_site_id': '4d4y',
       'dejavu.ai.notif_permission_requested': true,
+      'ocr.guidePromptSeen': true,
     });
     final prefs = await SharedPreferences.getInstance();
     final secrets = MemorySecretStore();
@@ -357,7 +385,7 @@ void main() {
     Future<void> action(String label) => hit(find.text(label), label);
 
     try {
-      await waitFor(() => container.read(inboxProvider).total == 2, 'hint');
+      await waitFor(() => container.read(inboxProvider).total == 3, 'hint');
       await settle();
       await hit(
         Platform.isAndroid ? find.text('我的') : find.byTooltip('我的档案与偏好设置'),
@@ -377,8 +405,21 @@ void main() {
       expect(forum.lists, 0);
       await hit(entry, 'list');
       await waitFor(() => key('chat-2').evaluate().isNotEmpty, 'rows');
+      await waitFor(
+        () => find.textContaining('主题被设置高亮').evaluate().isNotEmpty,
+        'system-row',
+      );
       await snap('02-inbox');
       expect(forum.opens, 0);
+      expect(forum.systemLists, 1);
+      await hit(key('chat-system'), 'system');
+      await waitFor(() => container.read(inboxProvider).total == 2, 'seen');
+      expect(find.text('论坛通知，不能回复'), findsOneWidget);
+      await snap('02-system');
+      if (Platform.isAndroid) {
+        await hit(find.byTooltip('返回消息'), 'system-back');
+      }
+      expect(forum.systemLists, 1);
       await action('回复');
       await waitFor(() => find.text('暂无回复提醒').evaluate().isNotEmpty, 'notices');
       await action('消息');

@@ -28,7 +28,12 @@ abstract final class InboxParser {
     final messages = count('#prompt_pm');
     final replies = count('#prompt_threads');
     if (messages == null || replies == null) return null;
-    return (owner: owner, messages: messages, replies: replies);
+    return (
+      owner: owner,
+      messages: messages,
+      replies: replies,
+      systems: count('#prompt_systempm') ?? 0,
+    );
   }
 
   static void _check(Document doc, String owner) {
@@ -125,8 +130,55 @@ abstract final class InboxParser {
     return (items: items, hasMore: _more(doc, page));
   }
 
+  static SystemNoticePage systemNotices(Document doc, String owner, int page) {
+    _check(doc, owner);
+    final items = <SystemNotice>[];
+    for (final row in doc.querySelectorAll(_feedRows)) {
+      final time = row.querySelector('em')?.text.trim() ?? '';
+      final reason = _plain(row.querySelector('fieldset')?.text ?? '');
+      final body = row.clone(true);
+      for (final extra in body.querySelectorAll('em, fieldset, dfn, script')) {
+        extra.remove();
+      }
+      final message = _plain(body.text);
+      if (message.isEmpty) continue;
+      final topic = body
+          .querySelectorAll('a[href]')
+          .where((a) => _threadLink(a) != null)
+          .firstOrNull;
+      final user = body.querySelector(_userLink);
+      final actor = _plain(user?.text ?? '');
+      final after = user == null || user.parent != body
+          ? ''
+          : body.nodes
+                .skip(body.nodes.indexOf(user) + 1)
+                .map((node) => node.text ?? '')
+                .join();
+      items.add((
+        message: message,
+        title: topic == null ? null : _plain(topic.text),
+        threadId: topic == null ? null : _threadLink(topic)!.tid,
+        actor: actor,
+        action: _plain(after),
+        reason: reason,
+        time: time,
+        postedAtMs: DiscuzDates.tryParseDateTime(time)?.millisecondsSinceEpoch,
+      ));
+    }
+    if (items.isEmpty && doc.querySelector('.content .nodata') == null) {
+      throw const ParseException('未能识别系统消息');
+    }
+    return (
+      items: items,
+      hasMore: _more(doc, page),
+      unread: hint(doc, owner)?.systems ?? 0,
+    );
+  }
+
   static const _feedRows = '.content .feed > li > div';
   static const _userLink = 'a[href*="space.php?"]';
+  static String _plain(String text) =>
+      text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   static ({String tid, String? pid})? _threadLink(Element a) {
     final uri = _link(a);

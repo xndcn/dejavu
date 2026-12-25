@@ -196,6 +196,12 @@
 
 [完整应用走查](../../apps/dejavu/integration_test/reply_navigation_test.dart) 在模拟论坛和独立内存库中从“我的”打开 1 未读及 100 已读的主题，校验中文搜索、历史第 2 页、Android 横竖切换、Linux Esc、真实阅读器定位、未读清除和返回时的所在页。全程只访问一次提醒列表。[控件回归](../../apps/dejavu/test/reply_notices_test.dart)另测已读列表在插入最新一行后跨页的目标定位。
 
+## 我的 · 系统消息
+
+[InboxPageView](../../apps/dejavu/lib/features/profile/inbox_page.dart) 将系统消息作为「消息」里的一个会话，不增加标签。账号没有记录且菜单计数为 0 时不出现。未读时置顶，读过后按时间插入会话之间，无法识别时间的会话不参与比较，都比不出时排在末尾。桌面阅读期间保持原位，关闭后才归位。计数并入「消息」标签、「我的」卡片和导航圆点，进页落点沿用原规则。隐藏预览时不显示摘要。
+
+[SystemNoticesPane](../../apps/dejavu/lib/features/profile/system_notices.dart) 在窄屏覆盖列表，桌面使用右栏，沿用系统返回和 Esc。展示后即全部已读，本次打开期间保留新消息标色，跨断点缩放不丢失。被原帖盖住时不取数也不确认已读，返回后若计数有变化再取一次，失败不自动重复。仅“被某人执行某动作”的已知句式缩写成“主题被设置高亮”，其余显示论坛原文。有 tid 才显示主题卡片，打开主题首页。桌面从原帖回到「我的」时恢复该视图，不重发请求。[三档宽度、排序、失败重试与返回回归](../../apps/dejavu/test/system_notices_test.dart) · [完整应用走查](../../apps/dejavu/integration_test/inbox_walkthrough_test.dart)
+
 ## 昨日回顾的后续任务
 
 [编排器](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 先发布已保存的日终回顾并排队清理恢复草稿，再检查自动整理条件。今日追平、往期补生成、仅破茧速览的零 Token 回顾、取消或失败均不发起整理。符合条件时使用独立 `memory_dream` 键、并发槽位、Provider、取消令牌及进度。已有整理或无空闲槽位时跳过。整理异常和停止不修改回顾状态。[任务队列](../../apps/dejavu/lib/features/ai_studio/ai_task_companion_widgets.dart)与[通知导航](../../apps/dejavu/lib/core/app.dart)打开阅读记忆档案。自动整理完成后展示新增、更新条数，手账内可选的记忆提议与此任务独立。中断后可从档案手动整理，队列不重放自动任务。[生命周期回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)

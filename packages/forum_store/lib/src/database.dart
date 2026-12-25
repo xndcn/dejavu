@@ -45,13 +45,14 @@ part 'database.g.dart';
     ImageIndexTable,
     VideoMetadataTable,
     AiTaskDraftTable,
+    SystemNoticeTable,
   ],
 )
 class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 33;
+  int get schemaVersion => 34;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -424,6 +425,9 @@ class DejavuDatabase extends _$DejavuDatabase {
           localImageSourceTable.thumbnail,
           'thumbnail',
         );
+      }
+      if (from < 34) {
+        await _createTableIfMissing(m, 'system_notice', systemNoticeTable);
       }
     },
     beforeOpen: (details) async {
