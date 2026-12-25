@@ -511,7 +511,7 @@ void main() {
 <br>&nbsp;<strong><a href="redirect.php?goto=findpost&amp;pid=20">3#</a></strong> <i>乙</i>
 <br><br><strong>回复 <a href="redirect.php?goto=findpost&amp;pid=30">4#</a> </strong>&nbsp;
 正文第一行<br>正文第二行</td>''');
-      expect(DiscuzContentParser.currentParserVersion, 4);
+      expect(DiscuzContentParser.currentParserVersion, 5);
       expect(parsed.editNote, contains('最后由 alice'));
       expect(parsed.editedAt, isNotNull);
       expect(parsed.content.blocks, [

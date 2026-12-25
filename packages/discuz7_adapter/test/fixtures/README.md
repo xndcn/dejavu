@@ -25,6 +25,7 @@
 | `d-thread-3477968.html` | `research/site-v5/d-thread-3477968.html`（2026-11-25） | 真实 `blockcode`、复制按钮排除、代码换行和空行，6 楼 |
 | `d-thread-3479930.html` | 2026-12-09 真实登录态 `viewthread.php?tid=3479930`（已脱敏） | 验证贴正文与底部快速回复 `fastpostform` 表单、`reppost`/`repquote` 链接 |
 | `d-thread-3479930-after-reply.html` | 2026-12-09 真实发布带图回帖后的 `viewthread.php?tid=3479930`（已脱敏） | 实测客户端回帖（`#23`「美丽小废物」+ `[attachimg]` 预处理 JPG 内联附图）回读与 IR 校验 |
+| `d-thread-3481045-unnamed-attachment.html` | 2026-12-25 真实登录态 `viewthread.php?tid=3481045` 的 #32 单楼节选（已脱敏） | 帖尾附件的链接文字为空，仅有稳定 ID、体积和悬浮元信息；实测下载响应同样返回 `filename=""`。保留正文与附件区 DOM，替换身份与导航标题，删除作者资料面板和楼层操作 |
 | `d-swfupload-image-ok.txt` | 2026-12-09 真实 `misc.php?action=swfupload&operation=upload&simple=1&type=image` 响应 | 实证 4D4Y 返回 4 段格式 `DISCUZUPLOAD|0|<aid>|1`（gzip 压缩 GBK） |
 | `d-post-newthread-fid2.html` | 2026-12-09 真实登录态 `post.php?action=newthread&fid=2`（已脱敏） | Discovery 发新帖表单、可选分类 `typeid`、BBCode 工具栏、图片/文件 `swfupload` 上传表单与字数限制 |
 | `d-post-newthread-fid6.html` | 2026-12-09 真实登录态 `post.php?action=newthread&fid=6`（已脱敏） | Buy & Sell 发新帖表单、必填分类 `typerequired=1` 与 9 项交易分类 |

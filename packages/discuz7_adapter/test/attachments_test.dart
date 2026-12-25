@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:discuz7_adapter/discuz7_adapter.dart';
 import 'package:forum_core/forum_core.dart';
@@ -137,6 +138,51 @@ void main() {
     expect(file.downloadCount, 3);
     expect(file.uploadedAt, DateTime.utc(2026, 11, 29, 3, 54));
     expect(file.description, '样本说明');
+  });
+
+  test('real footer attachment without a filename stays downloadable', () {
+    final page = DiscuzThreadPageParser.parse(
+      html_parser.parse(
+        decodeGbkResponse(
+          File(
+            'test/fixtures/d-thread-3481045-unnamed-attachment.html',
+          ).readAsBytesSync(),
+        ),
+      ),
+      threadId: '3481045',
+    );
+    final post = page.posts.single;
+    expect(post.floor, 32);
+    expect(post.content.plainText(), contains('deepseek排查报告，能下载吗'));
+    final file = post.content.blocks.last as FileBlock;
+    expect(file.attachmentId, '6190923');
+    expect(file.filename, '未命名附件');
+    expect(file.sizeBytes, (7.69 * 1024).round());
+    expect(file.downloadCount, 0);
+    expect(file.uploadedAt, DateTime.utc(2026, 12, 25, 3, 49));
+    expect(file.description, isNull);
+    expect(
+      file.downloadUrl,
+      'https://www.4d4y.com/forum/attachment.php?aid=SCRUBBED',
+    );
+    expect(post.content.validate(), isEmpty);
+    // Cached posts recover through the same raw HTML.
+    expect(
+      DiscuzContentParser.parseRawHtml(post.rawHtml).content,
+      post.content,
+    );
+  });
+
+  test('inline attachment without a filename keeps its place and size', () {
+    final blocks = DiscuzContentParser.parseRawHtml('''
+    <td id="postmessage_42">开头
+    <span id="attach_51"><a href="attachment.php?aid=${_token(51, 'one')}"> </a></span> (2 KB) 结尾
+    </td>''').content.blocks;
+    expect(blocks.map((b) => b.runtimeType), [TextBlock, FileBlock, TextBlock]);
+    final file = blocks[1] as FileBlock;
+    expect(file.attachmentId, '51');
+    expect(file.filename, '未命名附件');
+    expect(file.sizeBytes, 2048);
   });
 
   test('board and author search parse independent image and file markers', () {
