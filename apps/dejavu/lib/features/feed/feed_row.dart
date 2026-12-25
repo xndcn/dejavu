@@ -76,6 +76,7 @@ class EditorialFeedRow extends StatefulWidget {
     this.aiHairlinePhase = EditorialAiProgressPhase.idle,
     this.onOpenInBrowser,
     this.onCopyLink,
+    this.onFindSimilar,
     this.velocity,
     this.onInspectVelocity,
     this.boardBadgeLabel,
@@ -125,6 +126,7 @@ class EditorialFeedRow extends StatefulWidget {
   final EditorialAiProgressPhase aiHairlinePhase;
   final VoidCallback? onOpenInBrowser;
   final VoidCallback? onCopyLink;
+  final VoidCallback? onFindSimilar;
   final FeedVelocityMetric? velocity;
   final VoidCallback? onInspectVelocity;
   final String? boardBadgeLabel;
@@ -573,6 +575,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         if (widget.onMarkRead != null &&
             widget.readState != ThreadReadVisualState.caughtUp)
           const PopupMenuItem<String>(value: 'mark_read', child: Text('标记为已读')),
+        if (widget.onFindSimilar != null)
+          const PopupMenuItem<String>(value: 'similar', child: Text('找相似的主题')),
         const PopupMenuItem<String>(value: 'copy', child: Text('复制帖子链接')),
         const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开')),
       ],
@@ -597,6 +601,8 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
         widget.onStopAiSummary?.call();
       case 'mark_read':
         widget.onMarkRead?.call();
+      case 'similar':
+        widget.onFindSimilar?.call();
       case 'copy':
         widget.onCopyLink?.call();
       case 'browser':
@@ -763,6 +769,16 @@ class _EditorialFeedRowState extends State<EditorialFeedRow> {
                     onTap: () {
                       Navigator.pop(ctx);
                       widget.onMarkRead?.call();
+                    },
+                  ),
+                if (widget.onFindSimilar != null)
+                  ListTile(
+                    key: const Key('feed_sheet_similar'),
+                    leading: const Icon(FLucideIcons.textSearch, size: 18),
+                    title: const Text('找相似的主题'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      widget.onFindSimilar?.call();
                     },
                   ),
                 if (widget.onCopyLink != null)
@@ -1941,7 +1957,7 @@ class _ActivityRail extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              _ReplyBadge(count: thread.replyCount, readState: readState),
+              FeedReplyBadge(count: thread.replyCount, readState: readState),
               FittedBox(
                 fit: BoxFit.scaleDown,
                 alignment: Alignment.centerRight,
@@ -1994,8 +2010,12 @@ class _ActivityRail extends StatelessWidget {
   }
 }
 
-class _ReplyBadge extends StatelessWidget {
-  const _ReplyBadge({required this.count, required this.readState});
+class FeedReplyBadge extends StatelessWidget {
+  const FeedReplyBadge({
+    required this.count,
+    required this.readState,
+    super.key,
+  });
 
   final int count;
   final ThreadReadVisualState readState;

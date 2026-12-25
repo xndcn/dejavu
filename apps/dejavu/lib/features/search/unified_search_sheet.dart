@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
+import '../../core/semantic/seed.dart';
 import '../../core/semantic_service.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
@@ -43,6 +44,7 @@ final class UnifiedSearchLaunchArgs {
     this.initialIncludeRemote,
     this.initialAiArtifactId,
     this.autoTriggerAi = false,
+    this.similarTo,
   });
 
   final String initialQuery;
@@ -54,6 +56,9 @@ final class UnifiedSearchLaunchArgs {
   final bool? initialIncludeRemote;
   final String? initialAiArtifactId;
   final bool autoTriggerAi;
+
+  /// Lists what is like this instead of what matches words.
+  final SemanticSeed? similarTo;
 }
 
 /// Three-Track Unified Search surface (micro-plan A3 · zero double-input):
@@ -218,6 +223,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   int? _selectedLocalIdx;
   String? _selectedHitId;
   LocalSearchMode _localMode = LocalSearchMode.exact;
+  SemanticSeed? _seed;
   late final SemanticService _semantic;
   late final SimilarSearchController _similar;
   late SemanticPhase _semanticPhase;
@@ -282,11 +288,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         });
     final visibleRoots = ref.read(visibleRootBoardsProvider);
     final visibleIds = <String>[for (final b in visibleRoots) b.id];
+    _seed = args.similarTo;
+    if (_seed != null) _localMode = LocalSearchMode.similar;
     if (args.initialBoardId != null && args.initialBoardId!.isNotEmpty) {
       _boardFilter = args.initialBoardId;
     } else if (visibleIds.length == 1) {
       _boardFilter = visibleIds.first;
-    } else if (visibleIds.length >= 2 && !fromComposer) {
+    } else if (visibleIds.length >= 2 && !fromComposer && _seed == null) {
       final activeTab = ref.read(activeNavTabProvider);
       final activeParent = ref.read(activeParentBoardProvider);
       if (activeTab == 0 && visibleIds.contains(activeParent)) {
@@ -311,6 +319,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       _aiRemoteOverrideApplied = true;
     }
 
+    if (_seed != null) _updateSimilar();
     unawaited(_loadRecent());
     unawaited(_initAiSearchState());
     if (args.initialQuery.trim().isNotEmpty) {
@@ -350,10 +359,17 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           _aiDraftFocus.requestFocus();
         }
       } else {
-        _inputFocus.requestFocus();
+        _focusLocalInput();
       }
     });
   }
+
+  /// The chip of a seed takes the place of the text field.
+  void _focusLocalInput() =>
+      (_seed != null && _track == UnifiedSearchTrack.local
+              ? _surfaceFocus
+              : _inputFocus)
+          .requestFocus();
 
   Future<void> _initAiSearchState() async {
     final store = ref.read(livingArtifactStoreProvider);
@@ -482,6 +498,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _onQueryChanged(String value) {
+    // Words typed on the forum track replace the seed here too.
+    if (_seed != null) _dropSeed();
     setState(() => _selectedLocalIdx = null);
     _syncPastedForumLink(value);
     _localDebounce?.cancel();
@@ -542,6 +560,34 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       sourceLabel: mode == ForumLinkOpenMode.direct ? '搜索直达' : '搜索速览',
       cachedMeta: meta,
     );
+  }
+
+  void _dropSeed() {
+    _seed = null;
+    _localMode = LocalSearchMode.exact;
+    _similar.clear();
+  }
+
+  void _removeSeed() {
+    setState(() {
+      _dropSeed();
+      _selectedLocalIdx = null;
+    });
+    if (_queryCtrl.text.trim().isNotEmpty) {
+      unawaited(_runLocalSearch(_queryCtrl.text));
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _inputFocus.requestFocus();
+    });
+  }
+
+  /// Runs the current request again after a filter changed.
+  void _refreshLocal() {
+    if (_seed != null) {
+      _updateSimilar();
+    } else if (_queryCtrl.text.trim().isNotEmpty) {
+      unawaited(_runLocalSearch(_queryCtrl.text));
+    }
   }
 
   Future<void> _runLocalSearch(String raw) async {
@@ -615,6 +661,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     query,
     _localCategory,
     _allowedBoardIdsForFilter(_boardFilter),
+    seed: _seed,
   );
 
   /// Literal hits with text of their own; thread rows and footprints would
@@ -628,6 +675,16 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   /// The model runs only in similar mode or when literal search found nothing.
   void _updateSimilar({bool refresh = false}) {
+    if (_seed case final seed?) {
+      return _similar.update(
+        query: '',
+        seed: seed,
+        category: _localCategory,
+        boardIds: _allowedBoardIdsForFilter(_boardFilter),
+        literal: const [],
+        refresh: refresh,
+      );
+    }
     final result = _localResult;
     if (result == null || result.query != _queryCtrl.text.trim()) return;
     final similar = _localMode == LocalSearchMode.similar;
@@ -642,7 +699,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   }
 
   void _setLocalMode(LocalSearchMode mode) {
-    if (_localMode == mode) return;
+    if (_localMode == mode || _seed != null) return;
     final resetCategory =
         mode == LocalSearchMode.similar &&
         (_localCategory == LocalSearchCategory.thread ||
@@ -820,7 +877,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       });
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _inputFocus.requestFocus();
+        if (mounted) _focusLocalInput();
       });
     }
     if (next == UnifiedSearchTrack.remote &&
@@ -1128,6 +1185,12 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
 
   List<UnifiedLocalHit> _visibleLocalHits() {
     final q = _queryCtrl.text.trim();
+    if (_seed != null) {
+      return [
+        if (_semantic.enabled && _similarAnswers(''))
+          for (final card in _similar.cards) card.hit,
+      ];
+    }
     if (q.isEmpty) return _recentLocal;
     final allHits = _localResult?.hits ?? const <UnifiedLocalHit>[];
     if (_localMode == LocalSearchMode.similar) {
@@ -1195,7 +1258,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       }
       return;
     }
-    if (_track == UnifiedSearchTrack.local) {
+    if (_track == UnifiedSearchTrack.local && _seed == null) {
       _localDebounce?.cancel();
       unawaited(_runLocalSearch(_queryCtrl.text));
       _surfaceFocus.requestFocus();
@@ -1252,6 +1315,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                     ? LocalSearchMode.similar
                     : LocalSearchMode.exact,
               ),
+        if (_track == UnifiedSearchTrack.local && _seed != null)
+          const SingleActivator(LogicalKeyboardKey.backspace): _removeSeed,
         const SingleActivator(LogicalKeyboardKey.escape): _handleEscapeKey,
       },
       child: Focus(
@@ -1511,6 +1576,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required bool supportsRemote,
   }) {
     final isRemote = _track == UnifiedSearchTrack.remote;
+    final seed = isRemote ? null : _seed;
     final shortCompact =
         !widget.isDialog && DejavuLayoutProfile.of(context).isShortViewport;
     return Container(
@@ -1549,36 +1615,41 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                 children: <Widget>[
                   Icon(FLucideIcons.search, size: 15, color: tokens.inkMuted),
                   const SizedBox(width: 8),
-                  Expanded(
-                    child: TextField(
-                      key: const Key('unified_search_input'),
-                      controller: _queryCtrl,
-                      focusNode: _inputFocus,
-                      onChanged: _onQueryChanged,
-                      onSubmitted: (_) => _activateCurrentOrSubmit(),
-                      textInputAction: TextInputAction.search,
-                      style: type.uiLabel.copyWith(
-                        fontSize: 14,
-                        color: tokens.inkPrimary,
-                      ),
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        contentPadding: EdgeInsets.symmetric(
-                          vertical: shortCompact ? 6 : 9,
+                  if (seed != null)
+                    Expanded(
+                      child: SimilarSeedChip(seed: seed, onRemove: _removeSeed),
+                    )
+                  else
+                    Expanded(
+                      child: TextField(
+                        key: const Key('unified_search_input'),
+                        controller: _queryCtrl,
+                        focusNode: _inputFocus,
+                        onChanged: _onQueryChanged,
+                        onSubmitted: (_) => _activateCurrentOrSubmit(),
+                        textInputAction: TextInputAction.search,
+                        style: type.uiLabel.copyWith(
+                          fontSize: 14,
+                          color: tokens.inkPrimary,
                         ),
-                        hintText: isRemote
-                            ? '输入关键词按回车检索 4D4Y 论坛 (search.php)…'
-                            : '搜本地正文、主题、划线笔记、或粘贴 4D4Y 链接…',
-                        hintStyle: type.uiLabel.copyWith(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w400,
-                          color: tokens.inkMuted,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          border: InputBorder.none,
+                          contentPadding: EdgeInsets.symmetric(
+                            vertical: shortCompact ? 6 : 9,
+                          ),
+                          hintText: isRemote
+                              ? '输入关键词按回车检索 4D4Y 论坛 (search.php)…'
+                              : '搜本地正文、主题、划线笔记、或粘贴 4D4Y 链接…',
+                          hintStyle: type.uiLabel.copyWith(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w400,
+                            color: tokens.inkMuted,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (_queryCtrl.text.isNotEmpty)
+                  if (seed == null && _queryCtrl.text.isNotEmpty)
                     InkWell(
                       key: const Key('unified_search_clear_btn'),
                       onTap: () {
@@ -1930,9 +2001,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     unawaited(HapticFeedback.selectionClick());
     setState(() => _boardFilter = nextBoardId);
     unawaited(_loadRecent());
-    if (_queryCtrl.text.trim().isNotEmpty) {
-      unawaited(_runLocalSearch(_queryCtrl.text));
-    }
+    _refreshLocal();
   }
 
   Widget _buildBoardScopeStrip(
@@ -2110,9 +2179,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
                           if (_localCategory == cat) return;
                           unawaited(HapticFeedback.selectionClick());
                           setState(() => _localCategory = cat);
-                          if (hasQuery) {
-                            unawaited(_runLocalSearch(_queryCtrl.text));
-                          }
+                          _refreshLocal();
                         },
                         borderRadius: BorderRadius.circular(
                           DejavuThemeTokens.rPill,
@@ -2188,6 +2255,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: LocalSearchModeSwitch(
+                  exactAvailable: _seed == null,
                   mode: _localMode,
                   onChanged: _setLocalMode,
                 ),
@@ -2829,6 +2897,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     required String query,
     required bool supportsRemote,
   }) {
+    if (_seed != null) {
+      return ListView(
+        key: const ValueKey<String>('unified_local_seed_list'),
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+        children: _buildSimilarResults(tokens, type, ''),
+      );
+    }
     if (query.isEmpty) {
       return ListView(
         key: const ValueKey<String>('unified_local_recent_list'),
@@ -2973,9 +3048,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         SimilarSetupCard(service: _semantic, onEnable: _enableSemanticSearch),
       ];
     }
-    final literal = _literalHits;
+    final seed = _seed;
+    final literal = seed == null ? _literalHits : const <UnifiedLocalHit>[];
     final shown = literal.take(literalHitsInSimilar).toList();
     final cards = _similar.cards;
+    final shortened = seed is FloorSeed && _similar.wholeThread;
     return <Widget>[
       SimilarProgressLine(
         service: _semantic,
@@ -2983,6 +3060,18 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
             ? null
             : () => _updateSimilar(refresh: true),
       ),
+      if (shortened)
+        Padding(
+          key: const Key('similar_whole_thread'),
+          padding: const EdgeInsets.fromLTRB(2, 2, 2, 4),
+          child: Text(
+            '${seed.floor == null ? '这一楼' : '#${seed.floor} 楼'}太短，已改按整帖查找。',
+            style: type.uiLabel.copyWith(
+              fontSize: 11.5,
+              color: tokens.inkSecondary,
+            ),
+          ),
+        ),
       _sectionHeader(tokens, type, '按意思接近排列，未必都相关'),
       for (var i = 0; i < shown.length; i++)
         _buildLocalHitCard(
@@ -4035,7 +4124,7 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
               color: tokens.inkMuted,
             ),
           ),
-          if (_track == UnifiedSearchTrack.local) ...<Widget>[
+          if (_track == UnifiedSearchTrack.local && _seed == null) ...<Widget>[
             const SizedBox(width: 10),
             const KeyCapBadge('Alt+S'),
             const SizedBox(width: 5),

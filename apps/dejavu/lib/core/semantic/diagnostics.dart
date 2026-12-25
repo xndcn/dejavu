@@ -84,6 +84,23 @@ class SemanticSearchReport {
 
   double get wallMs => matchMs + cardsMs;
 
+  /// The same search with the work done before it.
+  SemanticSearchReport after(
+    SemanticCost cost, {
+    required double matchMs,
+    required double cardsMs,
+  }) => SemanticSearchReport(
+    time: time,
+    queryLength: queryLength,
+    cost: this.cost + cost,
+    matchMs: this.matchMs + matchMs,
+    cardsMs: this.cardsMs + cardsMs,
+    matches: matches,
+    cards: cards,
+    rounds: rounds,
+    error: error,
+  );
+
   /// Time in front of the worker, most often behind an indexing inference.
   double get waitMs {
     final wait = matchMs - cost.totalMs;

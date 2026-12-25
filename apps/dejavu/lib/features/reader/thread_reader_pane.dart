@@ -24,6 +24,7 @@ import '../../core/external_ai_handoff.dart';
 import '../../core/forum_link_router.dart';
 import '../../core/providers.dart';
 import '../../core/network_policy_monitor.dart';
+import '../../core/semantic/seed.dart';
 import '../../core/settings_state.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
@@ -36,6 +37,7 @@ import '../gallery/image_gallery_page.dart';
 import '../profile/inbox_controller.dart';
 import '../profile/member_dossier_sheet.dart';
 import '../search/contextual_find_bar.dart';
+import '../search/similar_threads.dart';
 import 'content_view.dart';
 import 'image_reading_widgets.dart';
 import 'editorial_video_widgets.dart';
@@ -47,6 +49,7 @@ import 'post_image_menu.dart';
 import 'reader_sheets.dart';
 import 'reply_ribbon.dart';
 import 'selection_explanation.dart';
+import 'similar_threads_footer.dart';
 import 'thread_minimap_model.dart';
 import 'thread_minimap_scrubber.dart';
 import 'video_player_backend.dart';
@@ -4635,6 +4638,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                                       : null,
                                   isFirstPost: post.floor == 1,
                                   onAskFloor: askFloor,
+                                  onFindSimilar: _findSimilarTo(post),
                                   isBookmarked:
                                       savedNote?.explicitBookmark ?? false,
                                   hasNote: savedNote?.hasNote ?? false,
@@ -4682,6 +4686,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                                             unawaited(_openEditPostModal(post))
                                       : null,
                                   onAskFloor: askFloor,
+                                  onFindSimilar: _findSimilarTo(post),
                                   isBookmarked:
                                       savedNote?.explicitBookmark ?? false,
                                   hasNote: savedNote?.hasNote ?? false,
@@ -4953,6 +4958,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                               !post.isDeleted)
                           ? () => widget.onAskFloor!(post)
                           : null,
+                      onFindSimilar: _findSimilarTo(post),
                       onTapClientTagUrl: post.clientTagUrl == null
                           ? null
                           : () => _openForumOrExternalUrl(
@@ -5237,6 +5243,7 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                               sourceLabel: '客户端标签',
                             ),
                       onAskFloor: floorActions.askAi,
+                      onFindSimilar: _findSimilarTo(post),
                       onTapAuthor: () => _openAuthorDossier(post),
                       trailing: trailingWidgets.isEmpty
                           ? null
@@ -5363,6 +5370,35 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                         );
                       }
                     : null,
+                onFindSimilar: () {
+                  final at =
+                      exactHit?.selection ??
+                      resolveHighlightSelectionInContent(
+                        targetPost.content,
+                        selected,
+                      );
+                  final block = at == null
+                      ? null
+                      : targetPost.content.blocks[at.blockIndex];
+                  final words = block is TextBlock
+                      ? selectedWords(
+                          selected,
+                          textBlockRawPlainText(block),
+                          at!.startOffset,
+                        )
+                      : selected;
+                  selectableRegionState.hideToolbar();
+                  selectableRegionState.clearSelection();
+                  _lastSelectedText = '';
+                  _selectionTracker.clearAll();
+                  _findSimilar(
+                    TextSeed(
+                      threadId: widget.selection.threadId,
+                      title: _title,
+                      text: words,
+                    ),
+                  );
+                },
               ),
             ],
           );
@@ -6784,15 +6820,108 @@ class _ThreadReaderPaneState extends ConsumerState<ThreadReaderPane>
                           variant: EditorialButtonVariant.subtle,
                           onPressed: _loadNextPage,
                         ))
-                : Text(
-                    '— 全帖完 · 共 $_totalPages 页 —',
-                    style: type.metaMono.copyWith(color: tokens.inkMuted),
-                  ),
+                : _buildThreadEnd(tokens, type, bottom),
           ),
         ),
       ),
     );
   }
+
+  Widget _buildThreadEnd(
+    DejavuThemeTokens tokens,
+    DejavuTypography type,
+    double bottom,
+  ) {
+    final label = '全帖完 · 共 $_totalPages 页';
+    if (_saysLittle) {
+      return Text(
+        '— $label —',
+        style: type.metaMono.copyWith(color: tokens.inkMuted),
+      );
+    }
+    // Its rows are buttons, not words of the thread to mark or quote.
+    return SelectionContainer.disabled(
+      child: SimilarThreadsFooter(
+        threadId: widget.selection.threadId,
+        title: _title,
+        endLabel: label,
+        bottomInset: bottom,
+        onOpen: _peekSimilarThread,
+        onShowAll: () => _findSimilar(
+          ThreadSeed(threadId: widget.selection.threadId, title: _title),
+        ),
+      ),
+    );
+  }
+
+  (Post, String, bool)? _littleSaid;
+
+  /// Threads such as 「已解决」 have nothing to compare.
+  bool get _saysLittle {
+    final opening = _loadedPages[1]?.firstOrNull;
+    if (opening == null) return false;
+    final known = _littleSaid;
+    if (known != null && identical(known.$1, opening) && known.$2 == _title) {
+      return known.$3;
+    }
+    final little = semanticSaysLittle(_title, opening.content);
+    _littleSaid = (opening, _title, little);
+    return little;
+  }
+
+  void _peekSimilarThread(SimilarThread thread) {
+    final hit = thread.card.hit;
+    final summary = thread.summary;
+    unawaited(
+      openResolvedForumLink(
+        context,
+        ref,
+        ThreadLinkTarget(
+          canonicalUri: ref
+              .read(forumAdapterProvider)
+              .threadWebUri(hit.threadId!, postId: hit.postId),
+          threadId: hit.threadId!,
+          postId: hit.postId,
+        ),
+        currentThreadId: widget.selection.threadId,
+        targetFloor: hit.floor,
+        pushOrigin: widget.isWide ? _currentHistoryEntry() : null,
+        onOpenThreadOverride: widget.onOpenThread,
+        sourceLabel: '相似主题',
+        cachedMeta: summary == null
+            ? null
+            : CachedThreadLinkMeta(
+                threadId: summary.id,
+                title: summary.title,
+                boardId: summary.boardId,
+                authorName: summary.authorName,
+                replyCount: summary.replyCount,
+              ),
+        imageWidgetBuilder: widget.imageWidgetBuilder,
+        galleryImageBuilder: widget.galleryImageBuilder,
+      ),
+    );
+  }
+
+  /// Opens the search page with [seed]. On the desktop a result replaces this
+  /// thread, so the way back is handed over.
+  void _findSimilar(SemanticSeed seed) => ref
+      .read(globalSearchLauncherProvider)
+      .openSimilar
+      ?.call(seed, from: widget.isWide ? _currentHistoryEntry() : null);
+
+  VoidCallback? _findSimilarTo(Post post) => post.isDeleted
+      ? null
+      : () => _findSimilar(
+          post.floor == 1
+              ? ThreadSeed(threadId: widget.selection.threadId, title: _title)
+              : FloorSeed(
+                  threadId: widget.selection.threadId,
+                  title: _title,
+                  postId: post.id,
+                  floor: post.floor,
+                ),
+        );
 
   Widget _buildSkeletonCanvas(DejavuThemeTokens tokens, DejavuTypography type) {
     final hasKnownTitle =
@@ -7412,6 +7541,7 @@ Future<void> _showFloorContextMenu(
   VoidCallback? onEditFloor,
   bool isFirstPost = false,
   required VoidCallback? onAskFloor,
+  required VoidCallback? onFindSimilar,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
@@ -7462,6 +7592,11 @@ Future<void> _showFloorContextMenu(
           value: 'ask_ai',
           child: Text('✦ 问 AI 解读本楼'),
         ),
+      if (onFindSimilar != null)
+        PopupMenuItem<String>(
+          value: 'similar',
+          child: Text(isFirstPost ? '找相似的主题' : '找与本楼相似的帖子'),
+        ),
       const PopupMenuItem<String>(value: 'copy_text', child: Text('复制本楼纯文本')),
       const PopupMenuItem<String>(value: 'copy_link', child: Text('复制原楼链接')),
       const PopupMenuItem<String>(value: 'browser', child: Text('在浏览器中打开本楼')),
@@ -7487,6 +7622,8 @@ Future<void> _showFloorContextMenu(
       onRemoveBookmark?.call();
     case 'ask_ai':
       onAskFloor?.call();
+    case 'similar':
+      onFindSimilar?.call();
     case 'copy_text':
       onCopyPlainText();
     case 'copy_link':
@@ -7505,6 +7642,7 @@ Future<void> _showMobileFloorActionSheet(
   VoidCallback? onQuoteFloor,
   VoidCallback? onEditFloor,
   required VoidCallback? onAskFloor,
+  required VoidCallback? onFindSimilar,
   required VoidCallback onCopyPlainText,
   required VoidCallback onCopyPostLink,
   required VoidCallback onOpenPostInBrowser,
@@ -7622,6 +7760,16 @@ Future<void> _showMobileFloorActionSheet(
                   onTap: () {
                     Navigator.pop(ctx);
                     onAskFloor.call();
+                  },
+                ),
+              if (onFindSimilar != null)
+                ListTile(
+                  key: const Key('floor_sheet_similar'),
+                  leading: const Icon(FLucideIcons.textSearch, size: 18),
+                  title: Text(post.floor == 1 ? '找相似的主题' : '找与本楼相似的帖子'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    onFindSimilar.call();
                   },
                 ),
               ListTile(
@@ -8016,6 +8164,7 @@ class _FloorCard extends StatelessWidget {
     this.onQuoteFloor,
     this.onEditFloor,
     this.onAskFloor,
+    this.onFindSimilar,
     this.onTapAuthor,
     this.onTapClientTagUrl,
     this.trailing,
@@ -8050,6 +8199,7 @@ class _FloorCard extends StatelessWidget {
   final VoidCallback? onQuoteFloor;
   final VoidCallback? onEditFloor;
   final VoidCallback? onAskFloor;
+  final VoidCallback? onFindSimilar;
   final VoidCallback? onTapAuthor;
   final VoidCallback? onTapClientTagUrl;
   final Widget? trailing;
@@ -8100,6 +8250,7 @@ class _FloorCard extends StatelessWidget {
           onQuoteFloor: onQuoteFloor,
           onEditFloor: onEditFloor,
           onAskFloor: onAskFloor,
+          onFindSimilar: onFindSimilar,
           isBookmarked: savedNote?.explicitBookmark ?? false,
           hasNote: savedNote?.hasNote ?? false,
           onAddBookmark: onToggleBookmark != null
@@ -8149,6 +8300,7 @@ class _FloorCard extends StatelessWidget {
                                 onEditFloor: onEditFloor,
                                 isFirstPost: post.floor == 1,
                                 onAskFloor: onAskFloor,
+                                onFindSimilar: onFindSimilar,
                                 isBookmarked:
                                     savedNote?.explicitBookmark ?? false,
                                 hasNote: savedNote?.hasNote ?? false,
@@ -8232,6 +8384,7 @@ class _FloorCard extends StatelessWidget {
                           onEditFloor: onEditFloor,
                           isFirstPost: post.floor == 1,
                           onAskFloor: onAskFloor,
+                          onFindSimilar: onFindSimilar,
                           isBookmarked: savedNote?.explicitBookmark ?? false,
                           hasNote: savedNote?.hasNote ?? false,
                           onAddBookmark: onToggleBookmark != null

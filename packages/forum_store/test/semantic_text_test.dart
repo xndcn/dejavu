@@ -72,4 +72,18 @@ void main() {
     // FNV-1a of a single zero unit, computed independently.
     expect(semanticFingerprint(['']), 'af63bd4c8601b7df');
   });
+
+  test('a thread without content is told from a short but clear one', () {
+    Content opening(String text) => Content([
+      TextBlock([TextRun(text)]),
+    ]);
+    expect(semanticSaysLittle('暂出~~', opening('有变动再更新')), isTrue);
+    expect(semanticSaysLittle('求助', opening('如图')), isTrue);
+    expect(
+      semanticSaysLittle('求助', opening('家里路由器放弱电箱，卧室隔两堵墙就没有信号了，怎么办？')),
+      isFalse,
+    );
+    expect(semanticSaysLittle('早上起床突然天旋地转', opening('如题')), isFalse);
+    expect(semanticSaysLittle('求助', null), isFalse, reason: '首楼未知时不妄断');
+  });
 }

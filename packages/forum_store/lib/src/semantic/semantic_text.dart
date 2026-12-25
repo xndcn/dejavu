@@ -32,6 +32,16 @@ const _passageRunes = 220;
 /// About 28,000 characters. Only pasted books are longer.
 const _maximumPassages = 128;
 
+/// Whether a thread such as 「已解决」 says too little to have similar ones.
+/// Such threads would be compared by how vague they are. [opening] is null
+/// when the opening post is not known.
+bool semanticSaysLittle(String title, Content? opening) =>
+    opening != null &&
+    title.replaceAll(_notWord, '').runes.length < semanticMinimumRunes &&
+    semanticContentBody(opening).runes.length < _tellingOpening;
+const _tellingOpening = 25;
+final _notWord = RegExp(r'[^\p{L}\p{N}]', unicode: true);
+
 final _link = RegExp(r'https?://[^\s\u3000-\u9fff]+');
 final _spaces = RegExp(r'[ \t\u00a0\u3000]+');
 final _markdown = RegExp(r'[#*`>\[\]|]+');

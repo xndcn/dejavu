@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:ai_core/ai_core.dart';
-import 'package:drift/drift.dart';
+import 'package:drift/drift.dart' hide isNotNull, isNull;
 import 'package:drift/native.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:forum_store/forum_store.dart';
@@ -136,8 +136,9 @@ void main() {
     final library = SemanticCorpus(other, 's');
     await library.stamps(SemanticKind.post).drain<void>();
     await library.stamps(SemanticKind.image).drain<void>();
+    await library.threads();
     final paged = log.statements.where((s) => s.contains('rowid<?')).toList();
-    expect(paged, hasLength(2));
+    expect(paged, hasLength(3));
     for (final sql in paged) {
       final plan = await other
           .customSelect(
@@ -586,5 +587,74 @@ void main() {
       ]),
       ['post_q1'],
     );
+  });
+
+  test('a thread is read as its floors, opening post first', () async {
+    await thread('t1', '夏天睡不好');
+    await post('p9', '后来停了咖啡，慢慢能睡着了', floor: 3);
+    await post('p1', '凌晨两三点还醒着，有什么办法', floor: 1);
+    await post('p5', '这条已经被删除了所以不该出现', deleted: true);
+    final found = (await corpus.thread('t1'))!;
+    expect(found.title, '夏天睡不好');
+    expect(found.text, '夏天睡不好\n凌晨两三点还醒着，有什么办法');
+    expect(found.group.lead?.ref, 'p1');
+    expect(found.group.members.map((k) => k.ref), ['p1', 'p9']);
+    expect(
+      {for (final s in found.stamps) s.key: s.stamp},
+      {for (final s in await stamps(SemanticKind.post)) s.key: s.stamp},
+      reason: '与后台整理用同一指纹，否则会反复重算',
+    );
+  });
+
+  test('a thread known by title only, and one not known at all', () async {
+    await thread('t1', '夏天睡不好');
+    final found = (await corpus.thread('t1'))!;
+    expect((found.text, found.group.lead), ('夏天睡不好', null));
+    expect(found.stamps, isEmpty);
+    expect(await corpus.thread('t2'), isNull);
+    // Opened at a later page, so the opening post is not cached.
+    await post('p7', '后来停了咖啡，慢慢能睡着了', floor: 60);
+    final late = (await corpus.thread('t1'))!;
+    expect(late.group.lead, isNull);
+    expect(late.group.members, hasLength(1));
+  });
+
+  test('a floor stands for itself unless it is too short', () async {
+    await thread('t1', '夏天睡不好');
+    await post('p1', '顶一下', quote: '引用别人的话，本身足够长');
+    await post('p2', '换了遮光窗帘以后好多了');
+    expect(await corpus.floor('p1'), isNull);
+    expect(await corpus.floor('p2'), '夏天睡不好\n换了遮光窗帘以后好多了');
+    expect(await corpus.floor('gone'), isNull);
+  });
+
+  test('threads are grouped without hidden boards', () async {
+    await thread('t1', '夏天睡不好');
+    await thread('t2', '隐藏版块里的帖子', board: '9');
+    for (var i = 1; i <= 501; i++) {
+      await post('a$i', '第 $i 楼的内容够长了吧', floor: i);
+    }
+    await post('b1', '隐藏版块的内容', thread: 't2', floor: 1);
+    await post('c1', '版块未知的内容', thread: 't3', floor: 4);
+    final found = await corpus.threads(boardIds: {'2'});
+    expect(found.keys, unorderedEquals(['t1', 't3']));
+    expect(found['t1']!.members, hasLength(501), reason: '跨页不丢楼层');
+    expect(found['t1']!.lead?.ref, 'a1');
+    expect(found['t3']!.lead, isNull);
+    expect(await corpus.threads(), hasLength(3));
+  });
+
+  test('cards leave out the thread being read', () async {
+    await thread('t1', '夏天睡不好');
+    await thread('t2', '换季失眠');
+    await post('p1', '凌晨两三点还醒着，有什么办法');
+    await post('p2', '停了咖啡以后慢慢能睡着了', thread: 't2');
+    final cards = await semanticCards(
+      corpus,
+      [match(SemanticKind.post, 'p1'), match(SemanticKind.post, 'p2')],
+      limit: 5,
+      excludeThread: 't1',
+    );
+    expect(cards.map((c) => c.hit.postId), ['p2']);
   });
 }

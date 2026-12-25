@@ -15,6 +15,7 @@ import 'semantic/diagnostics.dart';
 import 'semantic/engine.dart';
 import 'semantic/explain.dart';
 import 'semantic/model.dart';
+import 'semantic/seed.dart';
 
 final semanticServiceProvider = Provider<SemanticService>((ref) {
   final deps = ref.watch(appDependenciesProvider);
@@ -85,6 +86,9 @@ class SemanticService extends ChangeNotifier {
   /// Documents per round trip. Small enough that a pause takes effect at once.
   static const _batch = 8;
   static const _sentenceCards = 8;
+
+  /// Floors of the thread on screen embedded at once before comparing it.
+  static const _seedFloors = 40;
   static const _notifyInterval = Duration(milliseconds: 250);
 
   /// Notes and titles are few and personal, so they become searchable first.
@@ -551,22 +555,33 @@ class SemanticService extends ChangeNotifier {
     int limit = 20,
   }) async {
     if (!enabled || query.trim().isEmpty) return const [];
-    if (_dirty) _schedule(Duration.zero);
-    try {
-      final (cards, report) = await measureSearch(
+    return _recorded(
+      query.trim().runes.length,
+      () => measureSearch(
         query,
         category: category,
         boardIds: boardIds,
         literal: literal,
         limit: limit,
-      );
+      ),
+    );
+  }
+
+  Future<T> _recorded<T>(
+    int queryLength,
+    Future<(T, SemanticSearchReport)> Function() run,
+  ) async {
+    if (_dirty) _schedule(Duration.zero);
+    final time = DateTime.now();
+    try {
+      final (value, report) = await run();
       diagnostics.recordSearch(report);
-      return cards;
+      return value;
     } catch (error) {
       diagnostics.recordSearch(
         SemanticSearchReport(
-          time: DateTime.now(),
-          queryLength: query.trim().runes.length,
+          time: time,
+          queryLength: queryLength,
           cost: const SemanticCost(),
           error: '$error',
         ),
@@ -581,24 +596,46 @@ class SemanticService extends ChangeNotifier {
     LocalSearchCategory category = LocalSearchCategory.all,
     Set<String>? boardIds,
     Iterable<UnifiedLocalHit> literal = const [],
+    String? excludeThread,
     int limit = 20,
   }) async {
     // A benchmark can outlast the switch; do not start the model again.
     if (!enabled) throw StateError('语义搜索未启用');
     final text = query.trim();
+    return _measure(
+      text,
+      (window, onCost) => _engine!.search(
+        text,
+        kinds: semanticKindsFor(category),
+        limit: window,
+        onCost: onCost,
+      ),
+      window: semanticMatchWindow,
+      boardIds: boardIds,
+      literal: literal,
+      excludeThread: excludeThread,
+      limit: limit,
+    );
+  }
+
+  /// Ranks with [rank] and turns the best matches into cards.
+  Future<(List<SemanticHit>, SemanticSearchReport)> _measure(
+    String text,
+    Future<List<SemanticMatch>> Function(int window, SemanticCostSink) rank, {
+    required int window,
+    required Set<String>? boardIds,
+    required int limit,
+    Iterable<UnifiedLocalHit> literal = const [],
+    String? excludeThread,
+  }) async {
     final time = DateTime.now();
     var cost = const SemanticCost();
     var matchMs = 0.0, cardsMs = 0.0;
     // Boards are unknown to the index. When few of the best matches belong to
     // the chosen ones, look further down before giving up.
-    for (var window = semanticMatchWindow, round = 1; ; window *= 8, round++) {
+    for (var round = 1; ; window *= 8, round++) {
       final clock = Stopwatch()..start();
-      final matches = await _engine!.search(
-        text,
-        kinds: semanticKindsFor(category),
-        limit: window,
-        onCost: (more) => cost += more,
-      );
+      final matches = await rank(window, (more) => cost += more);
       matchMs += clock.elapsedMicroseconds / 1000;
       clock.reset();
       final cards = await semanticCards(
@@ -607,6 +644,7 @@ class SemanticService extends ChangeNotifier {
         limit: limit,
         boardIds: boardIds,
         literal: literal,
+        excludeThread: excludeThread,
       );
       cardsMs += clock.elapsedMicroseconds / 1000;
       if (cards.length < limit && matches.length == window) continue;
@@ -624,6 +662,123 @@ class SemanticService extends ChangeNotifier {
         ),
       );
     }
+  }
+
+  /// Items most like [seed], none of them from its own thread.
+  Future<SemanticRelated> related(
+    SemanticSeed seed, {
+    LocalSearchCategory category = LocalSearchCategory.all,
+    Set<String>? boardIds,
+    int limit = 20,
+  }) async {
+    if (!enabled) {
+      return (cards: const <SemanticHit>[], text: '', wholeThread: false);
+    }
+    final text = switch (seed) {
+      TextSeed(:final text) => text.trim(),
+      FloorSeed(:final postId) => await corpus.floor(postId),
+      ThreadSeed() => null,
+    };
+    if (text != null) {
+      final cards = await _recorded(
+        text.runes.length,
+        () => measureSearch(
+          text,
+          category: category,
+          boardIds: boardIds,
+          excludeThread: seed.threadId,
+          limit: limit,
+        ),
+      );
+      return (cards: cards, text: text, wholeThread: false);
+    }
+    final SemanticThread thread =
+        await corpus.thread(seed.threadId) ??
+        (
+          title: seed.title,
+          text: seed.title,
+          group: (lead: null, members: const []),
+          stamps: const [],
+        );
+    final cards = await _recorded(
+      thread.text.runes.length,
+      () => _measureThread(
+        seed.threadId,
+        thread,
+        category: category,
+        boardIds: boardIds,
+        limit: limit,
+      ),
+    );
+    return (cards: cards, text: thread.text, wholeThread: seed is FloorSeed);
+  }
+
+  Future<(List<SemanticHit>, SemanticSearchReport)> _measureThread(
+    String threadId,
+    SemanticThread thread, {
+    required LocalSearchCategory category,
+    required Set<String>? boardIds,
+    required int limit,
+  }) async {
+    // Switching off closes the worker; another call would start it again.
+    SemanticEngine engine() => enabled ? _engine! : throw StateError('语义搜索未启用');
+    var indexing = const SemanticCost();
+    final clock = Stopwatch()..start();
+    // The thread on screen was cached moments ago, and the next pass may be
+    // minutes away.
+    final missing = (await engine().outdated(thread.stamps)).stale;
+    if (missing.isNotEmpty) {
+      final documents = await corpus.documents(
+        missing.take(_seedFloors).toList(),
+      );
+      await engine().add(documents, onCost: (cost) => indexing += cost);
+    }
+    final indexMs = clock.elapsedMicroseconds / 1000;
+    clock.reset();
+    final groups = await _groups(category, boardIds, except: threadId);
+    final readMs = clock.elapsedMicroseconds / 1000;
+    final (cards, report) = await _measure(
+      thread.text,
+      (window, onCost) => engine().related(
+        thread.title,
+        thread.group,
+        groups,
+        limit: window,
+        onCost: onCost,
+      ),
+      // One match per thread already, so few of them are dropped.
+      window: limit * 2,
+      boardIds: boardIds,
+      excludeThread: threadId,
+      limit: limit,
+    );
+    return (cards, report.after(indexing, matchMs: indexMs, cardsMs: readMs));
+  }
+
+  /// Threads, and every other document as a group of its own. Recognised
+  /// image text belongs to a thread but often says something else, so it does
+  /// not take part.
+  Future<List<SemanticGroup>> _groups(
+    LocalSearchCategory category,
+    Set<String>? boardIds, {
+    required String except,
+  }) async {
+    final kinds = semanticKindsFor(category) ?? SemanticKind.values.toSet();
+    final threads = kinds.contains(SemanticKind.post)
+        ? await corpus.threads(boardIds: boardIds)
+        : const <String, SemanticGroup>{};
+    return [
+      for (final MapEntry(:key, :value) in threads.entries)
+        if (key != except) value,
+      for (final kind in kinds)
+        if (kind != SemanticKind.post && kind != SemanticKind.image)
+          await for (final page in corpus.stamps(kind))
+            for (final entry in page)
+              // A favorite with cached floors is there as a thread already.
+              if (kind != SemanticKind.favorite ||
+                  !threads.containsKey(entry.key.ref))
+                (lead: entry.key, members: [entry.key]),
+    ];
   }
 
   /// The sentence closest to [query] for the leading [cards], by hit id.

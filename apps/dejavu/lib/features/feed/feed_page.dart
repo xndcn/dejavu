@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/ai_task_orchestrator.dart';
 import '../../core/board_visibility_sheet.dart';
 import '../../core/deferred_work.dart';
+import '../../core/semantic/seed.dart';
 import '../../core/providers.dart';
 import '../ai_studio/ai_studio_ui_bridge.dart';
 import '../ai_studio/ai_task_companion_widgets.dart';
@@ -2403,6 +2404,15 @@ class _EditorialFeedPaneState extends ConsumerState<EditorialFeedPane> {
                                       ),
                                 );
                               },
+                              onFindSimilar: () => ref
+                                  .read(globalSearchLauncherProvider)
+                                  .openSimilar
+                                  ?.call(
+                                    ThreadSeed(
+                                      threadId: thread.id,
+                                      title: thread.title,
+                                    ),
+                                  ),
                               onCopyLink: () {
                                 final url = adapter
                                     .threadWebUri(thread.id)

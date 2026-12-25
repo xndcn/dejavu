@@ -33,6 +33,7 @@ import 'debug/debug_hub.dart';
 import 'external_ai_handoff.dart';
 import 'keyboard_shortcuts.dart';
 import 'providers.dart';
+import 'semantic/seed.dart';
 import 'semantic_service.dart';
 
 /// Root Dejavu application with three traditional Chinese themes
@@ -170,6 +171,8 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     String? initialAiArtifactId,
     LocalSearchCategory initialCategory = LocalSearchCategory.all,
     String? boardId,
+    SemanticSeed? similarTo,
+    ValueChanged<ThreadSelection>? onOpenThread,
   }) {
     final nav = _rootNavKey.currentState;
     final navContext = _rootNavKey.currentContext;
@@ -180,6 +183,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
         initialQuery.isEmpty &&
         !startInAi &&
         !startInRemote &&
+        similarTo == null &&
         initialAiArtifactId == null) {
       nav.maybePop();
       return;
@@ -201,10 +205,11 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       initialBoardId: boardId,
       initialIncludeRemote: initialIncludeRemote,
       initialAiArtifactId: initialAiArtifactId,
+      similarTo: similarTo,
     );
     final route = UnifiedSearchSurface.createRoute(
       navContext,
-      onOpenThread: _openThreadFromSearch,
+      onOpenThread: onOpenThread ?? _openThreadFromSearch,
       launchArgs: launchArgs,
     );
     _unifiedSearchRoute = route;
@@ -217,6 +222,15 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
       }),
     );
   }
+
+  void _openSimilar(SemanticSeed seed, {ReaderHistoryEntry? from}) =>
+      _openUnifiedSearch(
+        similarTo: seed,
+        onOpenThread: from == null
+            ? null
+            : (selection) =>
+                  _openThreadViaForumLink(selection, pushOrigin: from),
+      );
 
   void _pushMobileThread(ThreadSelection selection) {
     _lastMobileThreadSelection = selection;
@@ -653,6 +667,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     _aiNavHandle.openQueueSheet = _openAiTaskQueueSheet;
     _searchLauncher = ref.read(globalSearchLauncherProvider);
     _searchLauncher.openSearch = _openUnifiedSearch;
+    _searchLauncher.openSimilar = _openSimilar;
     _linkNavHandle = ref.read(forumLinkNavigationHandleProvider);
     _linkNavHandle.openThread = _openThreadViaForumLink;
     _linkNavHandle.openBoard = _openBoardViaForumLink;
@@ -823,6 +838,7 @@ class _DejavuAppState extends ConsumerState<DejavuApp> {
     }
     if (_searchLauncher.openSearch == _openUnifiedSearch) {
       _searchLauncher.openSearch = null;
+      _searchLauncher.openSimilar = null;
     }
     if (_linkNavHandle.openThread == _openThreadViaForumLink) {
       _linkNavHandle.openThread = null;

@@ -11,6 +11,15 @@ import 'semantic_text.dart';
 /// closest sentence; it is empty when only the title was indexed.
 typedef SemanticHit = ({UnifiedLocalHit hit, String passage});
 
+/// A thread to find similar ones to. [text] is how it reads to the model when
+/// only one passage can stand for it.
+typedef SemanticThread = ({
+  String title,
+  String text,
+  SemanticGroup group,
+  List<SemanticStamp> stamps,
+});
+
 /// Reads indexable text from the main database and turns matches back into
 /// result cards. The index holds only keys and vectors, so a post deleted
 /// since the last pass disappears here instead of showing stale text.
@@ -54,8 +63,7 @@ class SemanticCorpus {
     switch (kind) {
       case SemanticKind.post:
         yield* _paged(
-          'SELECT p.rowid AS seq, p.post_id AS ref, p.content_hash AS a, '
-          'p.parser_version AS b, m.title AS c, p.floor AS d FROM post_cache p '
+          'SELECT p.rowid AS seq, $_postStampColumns FROM post_cache p '
           'LEFT JOIN thread_meta m '
           '  ON m.site_id=p.site_id AND m.thread_id=p.thread_id '
           'WHERE +p.site_id=? AND p.is_deleted=0 AND p.rowid<? '
@@ -102,6 +110,10 @@ class SemanticCorpus {
         yield [for (final row in rows) _columnStamp(kind, row, 'abc')];
     }
   }
+
+  static const _postStampColumns =
+      'p.post_id AS ref, p.content_hash AS a, p.parser_version AS b, '
+      'm.title AS c, p.floor AS d';
 
   static const _imageTables =
       'local_image_source i JOIN local_image_text a '
@@ -155,6 +167,96 @@ class SemanticCorpus {
       row.readNullable<String>('hl_summary') ?? '',
     ].where((text) => text.trim().isNotEmpty).join('\n');
     return own.isEmpty ? _contentBody(row) : semanticBody(own);
+  }
+
+  /// The cached floors of [threadId], opening post first. A thread seen only in
+  /// a list has a title and nothing else. Null when not even that is known.
+  Future<SemanticThread?> thread(String threadId) async {
+    final rows = await _select(
+      'SELECT $_postStampColumns, '
+      // Only the opening post is read here, and threads can be long.
+      'CASE WHEN p.floor=1 THEN p.content_json END AS content_json '
+      'FROM post_cache p LEFT JOIN thread_meta m '
+      '  ON m.site_id=p.site_id AND m.thread_id=p.thread_id '
+      'WHERE p.site_id=? AND p.thread_id=? AND p.is_deleted=0 '
+      'ORDER BY COALESCE(p.floor,2)<>1, p.sort_key',
+      [siteId, threadId],
+    );
+    final title = (await _select(
+      'SELECT title FROM thread_meta WHERE site_id=? AND thread_id=?',
+      [siteId, threadId],
+    )).firstOrNull?.read<String>('title');
+    if (rows.isEmpty && title == null) return null;
+    final stamps = [
+      for (final row in rows) _columnStamp(SemanticKind.post, row, 'abcd'),
+    ];
+    final opening = rows
+        .where((row) => row.readNullable<int>('d') == 1)
+        .firstOrNull;
+    return (
+      title: title ?? '',
+      text: semanticModelTexts(title ?? '', [
+        semanticPassages(
+              opening == null ? '' : _contentBody(opening),
+            ).firstOrNull ??
+            '',
+      ]).first,
+      group: (
+        lead: opening == null ? null : stamps.first.key,
+        members: [for (final entry in stamps) entry.key],
+      ),
+      stamps: stamps,
+    );
+  }
+
+  /// How one floor reads to the model, or null when it is too short to say
+  /// what it is about.
+  Future<String?> floor(String postId) async {
+    final row = (await _select(
+      'SELECT m.title, p.content_json FROM post_cache p '
+      'LEFT JOIN thread_meta m '
+      '  ON m.site_id=p.site_id AND m.thread_id=p.thread_id '
+      'WHERE p.site_id=? AND p.post_id=? AND p.is_deleted=0',
+      [siteId, postId],
+    )).firstOrNull;
+    if (row == null) return null;
+    final body = _contentBody(row);
+    if (body.runes.length < semanticMinimumRunes) return null;
+    return semanticModelTexts(row.readNullable<String>('title') ?? '', [
+      semanticPassages(body).first,
+    ]).first;
+  }
+
+  /// Every cached thread in [boardIds] as one group of floors, by thread id.
+  Future<Map<String, SemanticGroup>> threads({Set<String>? boardIds}) async {
+    final boards = boardIds ?? const <String>{};
+    final slots = List.filled(boards.length, '?').join(',');
+    final leads = <String, SemanticKey>{};
+    final members = <String, List<SemanticKey>>{};
+    var before = 0x7fffffffffffffff;
+    while (true) {
+      final rows = await _select(
+        'SELECT p.rowid AS seq, p.post_id, p.thread_id, p.floor '
+        'FROM post_cache p LEFT JOIN thread_meta m '
+        '  ON m.site_id=p.site_id AND m.thread_id=p.thread_id '
+        'WHERE +p.site_id=? AND p.is_deleted=0 AND p.rowid<? '
+        "${boards.isEmpty ? '' : "AND (COALESCE(m.board_id,'')='' OR m.board_id IN ($slots)) "}"
+        'ORDER BY p.rowid DESC LIMIT ?',
+        [siteId, before, ...boards, _pageSize],
+      );
+      for (final row in rows) {
+        final thread = row.read<String>('thread_id');
+        final key = (kind: SemanticKind.post, ref: row.read<String>('post_id'));
+        members.putIfAbsent(thread, () => []).add(key);
+        if (row.readNullable<int>('floor') == 1) leads[thread] = key;
+      }
+      if (rows.length < _pageSize) break;
+      before = rows.last.read<int>('seq');
+    }
+    return {
+      for (final MapEntry(:key, :value) in members.entries)
+        key: (lead: leads[key], members: value),
+    };
   }
 
   /// Loads the text of [stamps]. Rows that vanished meanwhile are left out.

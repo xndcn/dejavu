@@ -120,4 +120,39 @@ void main() {
     expect(known.full, isFalse);
     expect(long.full, isTrue);
   });
+
+  test('compares threads by stored vectors, without a model', () async {
+    final store = SemanticIndexStore.open(path, model: semanticModelId);
+    Float32List vector(double x, double y) => Float32List(semanticDimensions)
+      ..[0] = x
+      ..[1] = y;
+    store.putAll([
+      (key: stamp('a').key, stamp: 's', vectors: [vector(1, 0)]),
+      (key: stamp('near').key, stamp: 's', vectors: [vector(.9, .1)]),
+      (key: stamp('far').key, stamp: 's', vectors: [vector(0, 1)]),
+    ]);
+    store.close();
+    SemanticGroup group(String ref) =>
+        (lead: stamp(ref).key, members: [stamp(ref).key]);
+    final costs = <SemanticCost>[];
+    final found = await engine.related(
+      '标题',
+      group('a'),
+      [group('far'), group('near')],
+      limit: 5,
+      onCost: costs.add,
+    );
+    expect([for (final match in found) match.key.ref], ['near', 'far']);
+    expect(costs.fold<double>(0, (sum, c) => sum + c.modelLoadMs), 0);
+    // An opening post that is not indexed is replaced by the title.
+    await expectLater(
+      engine.related(
+        '标题',
+        (lead: null, members: const []),
+        [group('near')],
+        limit: 5,
+      ),
+      throwsA(isA<Exception>()),
+    );
+  });
 }

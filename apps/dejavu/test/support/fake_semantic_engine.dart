@@ -12,6 +12,9 @@ class FakeSemanticEngine implements SemanticEngine {
   final documents = <SemanticKey, SemanticDocument>{};
   final searches = <String>[];
 
+  /// Titles and floors of the threads compared so far.
+  final seeds = <(String, SemanticGroup)>[];
+
   /// Searches wait for this, to look at the page meanwhile.
   Completer<void>? hold;
 
@@ -92,6 +95,35 @@ class FakeSemanticEngine implements SemanticEngine {
           ),
     ]..sort((a, b) => b.score.compareTo(a.score));
     onCost?.call(const SemanticCost(embedMs: 2, scanMs: 1, passages: 1));
+    return found.take(limit).toList();
+  }
+
+  @override
+  Future<List<SemanticMatch>> related(
+    String title,
+    SemanticGroup seed,
+    List<SemanticGroup> groups, {
+    required int limit,
+    SemanticCostSink? onCost,
+  }) async {
+    seeds.add((title, seed));
+    await hold?.future;
+    if (failure case final error?) throw error;
+    final text = [
+      title,
+      for (final key in seed.members) ...?documents[key]?.passages,
+    ].join();
+    final found = <SemanticMatch>[
+      for (final group in groups)
+        if ([
+              for (final key in group.members)
+                if (documents[key]?.passages.firstOrNull case final passage?)
+                  (key: key, passage: 0, score: _score(text, passage)),
+            ]
+            case final members when members.isNotEmpty)
+          members.reduce((a, b) => b.score > a.score ? b : a),
+    ]..sort((a, b) => b.score.compareTo(a.score));
+    onCost?.call(const SemanticCost(scanMs: 1));
     return found.take(limit).toList();
   }
 

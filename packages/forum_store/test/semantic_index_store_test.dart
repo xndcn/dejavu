@@ -260,4 +260,124 @@ void main() {
     store.retain(SemanticKind.post, {'1'});
     expect(store.inspect().freeBytes, greaterThan(0));
   });
+
+  group('related', () {
+    SemanticGroup group(List<String> refs, {bool lead = true}) => (
+      lead: lead ? post(refs.first) : null,
+      members: [for (final ref in refs) post(ref)],
+    );
+    List<String> refs(List<SemanticMatch> found) => [
+      for (final match in found) match.key.ref,
+    ];
+
+    test('compares whole threads and names the closest floor', () {
+      store
+        ..put(post('seed'), 's', [
+          unit([1, 0, 0, 0]),
+        ])
+        ..put(post('a1'), 's', [
+          unit([.8, .6, 0, 0]),
+        ])
+        ..put(post('a2'), 's', [
+          unit([0, 1, 0, 0]),
+          unit([1, .1, 0, 0]),
+        ])
+        ..put(post('b1'), 's', [
+          unit([0, 0, 1, 0]),
+        ]);
+      final found = store.related(group(['seed']), [
+        group(['b1']),
+        group(['a1', 'a2']),
+        group(['never-indexed']),
+      ]);
+      expect(found.map((m) => (m.key.ref, m.passage)), [('a2', 1), ('b1', 0)]);
+      expect(
+        store.related(group(['seed']), [
+          group(['a1', 'a2']),
+        ], limit: 0),
+        isEmpty,
+      );
+    });
+
+    test('a vague opening is explained by its replies', () {
+      store
+        ..put(post('seed'), 's', [
+          unit([1, 0, 0, 0]),
+        ])
+        ..put(post('vague'), 's', [
+          unit([0, 0, 0, 1]),
+        ])
+        ..put(post('reply'), 's', [
+          unit([1, 0, 0, 0]),
+        ])
+        ..put(post('other'), 's', [
+          unit([.3, 0, 1, 0]),
+        ]);
+      expect(
+        refs(
+          store.related(group(['seed']), [
+            group(['other']),
+            group(['vague', 'reply']),
+          ]),
+        ),
+        ['reply', 'other'],
+      );
+    });
+
+    test('a seed that is not indexed can bring its own vector', () {
+      store
+        ..put(post('a'), 's', [
+          unit([1, 0, 0, 0]),
+        ])
+        ..put(post('b'), 's', [
+          unit([0, 1, 0, 0]),
+        ]);
+      final others = [
+        group(['a']),
+        group(['b']),
+      ];
+      const nothing = (lead: null, members: <SemanticKey>[]);
+      expect(store.related(nothing, others), isEmpty);
+      expect(refs(store.related(nothing, others, lead: unit([.2, 1, 0, 0]))), [
+        'b',
+        'a',
+      ]);
+      expect(store.contains(post('a')), isTrue);
+      expect(store.contains(post('c')), isFalse);
+    });
+
+    test('a thread close to everything does not lead every list', () {
+      // The hub is slightly closer to the seed than the thread that belongs
+      // to it, but just as close to a crowd of others.
+      store
+        ..put(post('seed'), 's', [
+          unit([1, 0, 0, 0]),
+        ])
+        ..put(post('hub'), 's', [
+          unit([.8, .6, 0, 0]),
+        ])
+        ..put(post('match'), 's', [
+          unit([.78, 0, .63, 0]),
+        ]);
+      for (var i = 0; i < 12; i++) {
+        store.put(post('crowd$i'), 's', [
+          unit([.45, .89, 0, .01 * i]),
+        ]);
+      }
+      final others = [
+        for (final ref in [
+          'hub',
+          'match',
+          for (var i = 0; i < 12; i++) 'crowd$i',
+        ])
+          group([ref]),
+      ];
+      expect(store.search(unit([1, 0, 0, 0])).map((m) => m.key.ref).take(3), [
+        'seed',
+        'hub',
+        'match',
+      ]);
+      expect(refs(store.related(group(['seed']), others)).first, 'match');
+    });
+  });
 }

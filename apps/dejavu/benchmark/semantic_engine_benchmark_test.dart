@@ -12,6 +12,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:dejavu/core/semantic/benchmark.dart';
 import 'package:drift/drift.dart' show Value;
@@ -84,10 +85,14 @@ void main() {
         for (var i = 0; i < count; i++)
           stamps[random.nextInt(stamps.length)].key,
       ];
-      Future<void> sample(String name, Future<void> Function() body) async {
+      Future<void> sample(
+        String name,
+        Future<void> Function() body, {
+        int rounds = 30,
+      }) async {
         await body();
         final samples = <double>[];
-        for (var i = 0; i < 30; i++) {
+        for (var i = 0; i < rounds; i++) {
           final clock = Stopwatch()..start();
           await body();
           samples.add(_elapsedMs(clock));
@@ -112,6 +117,35 @@ void main() {
         ], limit: 20);
         expect(cards, isNotEmpty);
       });
+
+      // What one tap on 「相似主题」 costs with a library of this size.
+      await sample('按主题归组', () async {
+        expect(await corpus.threads(), hasLength(_posts ~/ _perThread));
+      }, rounds: 10);
+      final index = SemanticIndexStore.open(
+        '${root.path}/index.sqlite',
+        model: 'random',
+        dimensions: 512,
+      );
+      addTearDown(index.close);
+      index.putAll([
+        for (final entry in stamps)
+          (
+            key: entry.key,
+            stamp: entry.stamp,
+            vectors: [
+              Float32List.fromList([
+                for (var i = 0; i < 512; i++) random.nextDouble() - .5,
+              ]),
+            ],
+          ),
+      ]);
+      index.load();
+      final threads = (await corpus.threads()).values.toList();
+      await sample('比较 ${threads.length} 个主题', () async {
+        final found = index.related(threads.first, threads.sublist(1));
+        expect(found, hasLength(20));
+      }, rounds: 10);
     },
   );
 }

@@ -43,6 +43,10 @@ typedef SemanticIndexReport = ({
   int loaded,
 });
 
+/// Documents compared as one thing, such as the cached floors of a thread.
+/// [lead] states the subject best and is also one of the [members].
+typedef SemanticGroup = ({SemanticKey? lead, List<SemanticKey> members});
+
 typedef _Slot = ({int document, int passage});
 
 /// The vector database, separate from the main Drift database so the user can
@@ -274,6 +278,19 @@ CREATE TABLE IF NOT EXISTS passage(
     int limit = 100,
   }) => (_matrix ??= _load()).search(quantizeVector(query), kinds, limit);
 
+  bool contains(SemanticKey key) =>
+      (_matrix ??= _load())._first.containsKey(key);
+
+  /// Groups ordered by how close they are to [seed], each reported by its
+  /// passage closest to it. [lead] stands in for a seed whose own lead is not
+  /// indexed. Scores only order results, as in [search].
+  List<SemanticMatch> related(
+    SemanticGroup seed,
+    List<SemanticGroup> groups, {
+    Float32List? lead,
+    int limit = 20,
+  }) => (_matrix ??= _load()).related(seed, groups, lead, limit);
+
   _Matrix _load() {
     final matrix = _Matrix(dimensions);
     final rows = _db.select(
@@ -354,6 +371,9 @@ class _Matrix {
   final _slots = <_Slot>[];
   final _inverse = <double>[];
 
+  /// The first row of each document; the others follow it.
+  final _first = <SemanticKey, int>{};
+
   int get length => _keys.length;
 
   void add(SemanticKey key, _Slot slot, Int8List vector) {
@@ -362,6 +382,7 @@ class _Matrix {
       _data = Int8List(_data.length * 2)..setAll(0, _data);
     }
     _data.setAll(offset, vector);
+    _first.putIfAbsent(key, () => _keys.length);
     _keys.add(key);
     _slots.add(slot);
     _inverse.add(_inverseLength(vector));
@@ -417,4 +438,151 @@ class _Matrix {
         ),
     ];
   }
+
+  Iterable<int> _rows(SemanticKey key) sync* {
+    final first = _first[key];
+    if (first == null) return;
+    for (
+      var row = first;
+      row < _keys.length && _slots[row].document == _slots[first].document;
+      row++
+    ) {
+      yield row;
+    }
+  }
+
+  void _addRow(Float32List sum, int row) {
+    final offset = row * _dimensions;
+    final scale = _inverse[row];
+    for (var i = 0; i < _dimensions; i++) {
+      sum[i] += _data[offset + i] * scale;
+    }
+  }
+
+  /// Half the lead, half the average of all passages: a thread is about its
+  /// subject, but a vague opening is explained by the replies. Null when
+  /// nothing of the group is indexed.
+  Float32List? _center(SemanticGroup group, [Float32List? lead]) {
+    final head = Float32List(_dimensions);
+    final body = Float32List(_dimensions);
+    if (lead != null) {
+      head.setAll(0, lead);
+    } else if (group.lead case final key?) {
+      if (_first[key] case final row?) _addRow(head, row);
+    }
+    for (final key in group.members) {
+      for (final row in _rows(key)) {
+        _addRow(body, row);
+      }
+    }
+    final parts = [_unit(head), _unit(body)].nonNulls.toList();
+    if (parts.isEmpty) return null;
+    final sum = Float32List.fromList(parts.first);
+    for (final part in parts.skip(1)) {
+      for (var i = 0; i < sum.length; i++) {
+        sum[i] += part[i];
+      }
+    }
+    return _unit(sum);
+  }
+
+  List<SemanticMatch> related(
+    SemanticGroup seed,
+    List<SemanticGroup> groups,
+    Float32List? lead,
+    int limit,
+  ) {
+    final target = _center(seed, lead);
+    if (target == null || limit <= 0) return const [];
+    final known = <SemanticGroup>[];
+    final centers = <Float32List>[];
+    for (final group in groups) {
+      final center = _center(group);
+      if (center == null) continue;
+      known.add(group);
+      centers.add(center);
+    }
+    final near = [for (final center in centers) _dot(target, center)];
+    List<int> best(List<int> of, double Function(int) score, int count) {
+      final ranked = [for (final i in of) (i, score(i))]
+        ..sort((a, b) {
+          final order = b.$2.compareTo(a.$2);
+          return order == 0 ? a.$1.compareTo(b.$1) : order;
+        });
+      return [for (final (i, _) in ranked.take(count)) i];
+    }
+
+    // A few vague threads are close to everything. Counting how close a
+    // candidate is to its own neighbours keeps them out of every list.
+    final everyone = List.generate(centers.length, (i) => i);
+    final candidates = best(everyone, (i) => near[i], limit + _spare);
+    final crowd = <int, double>{
+      for (final i in candidates)
+        i: _crowding([
+          near[i],
+          for (final j in everyone)
+            if (j != i) _dot(centers[i], centers[j]),
+        ]),
+    };
+    double corrected(int i) => 2 * near[i] - crowd[i]!;
+    return [
+      for (final i in best(candidates, corrected, limit))
+        _closestPassage(known[i], target, corrected(i)),
+    ];
+  }
+
+  /// Candidates beyond the limit whose order may still change.
+  static const _spare = 40;
+  static const _neighbours = 10;
+
+  static double _crowding(List<double> scores) {
+    scores.sort((a, b) => b.compareTo(a));
+    final top = scores.take(_neighbours);
+    return top.fold(0.0, (sum, score) => sum + score) / top.length;
+  }
+
+  SemanticMatch _closestPassage(
+    SemanticGroup group,
+    Float32List target,
+    double score,
+  ) {
+    int? pick;
+    var top = double.negativeInfinity;
+    for (final key in {?group.lead, ...group.members}) {
+      for (final row in _rows(key)) {
+        final offset = row * _dimensions;
+        var dot = 0.0;
+        for (var i = 0; i < _dimensions; i++) {
+          dot += target[i] * _data[offset + i];
+        }
+        dot *= _inverse[row];
+        if (dot > top) {
+          top = dot;
+          pick = row;
+        }
+      }
+    }
+    return (key: _keys[pick!], passage: _slots[pick].passage, score: score);
+  }
+}
+
+double _dot(Float32List a, Float32List b) {
+  final lanes = Float32x4List.sublistView(a);
+  final others = Float32x4List.sublistView(b);
+  var sum = Float32x4.zero();
+  for (var i = 0; i < lanes.length; i++) {
+    sum += lanes[i] * others[i];
+  }
+  return sum.x + sum.y + sum.z + sum.w;
+}
+
+/// [vector] at length one, or null when it is zero.
+Float32List? _unit(Float32List vector) {
+  var sum = 0.0;
+  for (final value in vector) {
+    sum += value * value;
+  }
+  if (sum == 0) return null;
+  final scale = 1 / math.sqrt(sum);
+  return Float32List.fromList([for (final value in vector) value * scale]);
 }
