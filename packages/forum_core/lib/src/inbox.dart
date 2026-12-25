@@ -34,8 +34,11 @@ extension ThreadNoticeIdentity on ThreadNotice {
 
   // The forum removes NEW on the next visit. Neither NEW nor title edits
   // should create a second copy of a known post.
-  String get noticeKey =>
-      postId == null ? 't:$threadId:$time:$author' : 'p:$threadId:$postId';
+  String get noticeKey => postId == null ? _topicKey : 'p:$threadId:$postId';
+  String get _topicKey => 't:$threadId:$time:$author';
+
+  /// Up to 1.3.2 an answer to my own post was also saved without its pid.
+  String? get duplicateKey => postId == null ? null : _topicKey;
 }
 
 typedef PrivateMessage = ({

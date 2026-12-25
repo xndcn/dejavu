@@ -80,39 +80,42 @@ abstract final class InboxParser {
     return (items: items, hasMore: _more(doc, page));
   }
 
+  /// Followed topics are `.f_thread`. Answers to and quotes of my own posts
+  /// are `.f_reply` and `.f_quote`, where the title has no pid and only the
+  /// trailing view link does. Every row is one notice.
   static InboxPage<ThreadNotice> notices(Document doc, String owner, int page) {
     _check(doc, owner);
+    final feed = doc.querySelectorAll(_feedRows);
+    final rows = feed.isEmpty
+        ? {
+            for (final a in doc.querySelectorAll('.content a[href]'))
+              if (_threadLink(a) != null) ?a.parent,
+          }
+        : feed.where((row) => !row.classes.contains('f_manage'));
     final items = <ThreadNotice>[];
     final seen = <String>{};
-    final rows = doc.querySelectorAll('.content .feed .f_thread');
-    final links = rows.isEmpty
-        ? doc.querySelectorAll('.content a[href]')
-        : rows.expand((row) => row.querySelectorAll('a[href]:not(.to)'));
-    for (final a in links) {
-      final uri = _link(a);
-      if (uri == null ||
-          uri.pathSegments.isEmpty ||
-          (uri.hasScheme && !{'http', 'https'}.contains(uri.scheme)) ||
-          (uri.hasAuthority && uri.host != 'www.4d4y.com') ||
-          !{'viewthread.php', 'redirect.php'}.contains(uri.pathSegments.last)) {
-        continue;
-      }
-      final q = uri.queryParameters;
-      final tid = _id(q['tid'] ?? q['ptid']);
-      final pid = _id(q['pid']);
-      if (tid == null) continue;
-      final row = a.parent;
-      final author = row?.querySelector('a[href*="space.php?"]')?.text.trim();
-      final time = row?.querySelector('em')?.text.trim() ?? '';
-      final title = a.text.trim();
+    for (final row in rows) {
+      final links = [
+        for (final a in row.querySelectorAll('a[href]'))
+          if (_threadLink(a) case final target?) (a: a, target: target),
+      ];
+      if (links.isEmpty) continue;
+      final topic = links.first;
+      final exact = links
+          .where(
+            (l) => l.target.pid != null && l.target.tid == topic.target.tid,
+          )
+          .firstOrNull;
+      final title = topic.a.text.trim();
+      final time = row.querySelector('em')?.text.trim() ?? '';
       final ThreadNotice item = (
         title: title.isEmpty ? '查看主题' : title,
-        threadId: tid,
-        postId: pid,
-        author: author ?? '',
+        threadId: topic.target.tid,
+        postId: exact?.target.pid,
+        author: row.querySelector(_userLink)?.text.trim() ?? '',
         time: time,
         postedAtMs: DiscuzDates.tryParseDateTime(time)?.millisecondsSinceEpoch,
-        isNew: row?.querySelector('img[alt="NEW"]') != null,
+        isNew: row.querySelector('img[alt="NEW"]') != null,
       );
       if (seen.add(item.noticeKey)) items.add(item);
     }
@@ -120,6 +123,23 @@ abstract final class InboxParser {
       throw const ParseException('未能识别帖子提醒');
     }
     return (items: items, hasMore: _more(doc, page));
+  }
+
+  static const _feedRows = '.content .feed > li > div';
+  static const _userLink = 'a[href*="space.php?"]';
+
+  static ({String tid, String? pid})? _threadLink(Element a) {
+    final uri = _link(a);
+    if (uri == null ||
+        uri.pathSegments.isEmpty ||
+        (uri.hasScheme && !{'http', 'https'}.contains(uri.scheme)) ||
+        (uri.hasAuthority && uri.host != 'www.4d4y.com') ||
+        !{'viewthread.php', 'redirect.php'}.contains(uri.pathSegments.last)) {
+      return null;
+    }
+    final q = uri.queryParameters;
+    final tid = _id(q['tid'] ?? q['ptid']);
+    return tid == null ? null : (tid: tid, pid: _id(q['pid']));
   }
 
   static PrivateMessage _message(Element row) {

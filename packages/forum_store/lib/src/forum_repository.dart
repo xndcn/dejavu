@@ -736,6 +736,7 @@ class ForumRepository {
   }) => db.transaction(() async {
     final existing = <String, bool>{};
     final opened = <String, int>{};
+    final duplicates = {for (final i in items) ?i.duplicateKey};
     if (items.isNotEmpty) {
       final t = db.threadNoticeTable;
       final query = db.selectOnly(t)
@@ -743,7 +744,10 @@ class ForumRepository {
         ..where(
           t.siteId.equals(siteId) &
               t.owner.equals(owner) &
-              t.noticeKey.isIn(items.map((i) => i.noticeKey)),
+              t.noticeKey.isIn([
+                ...items.map((i) => i.noticeKey),
+                ...duplicates,
+              ]),
         );
       for (final row in await query.get()) {
         existing[row.read(t.noticeKey)!] = row.read(t.isNew)!;
@@ -766,13 +770,24 @@ class ForumRepository {
       final alreadyOpened = visit != null && time != null && time <= visit;
       // NEW seeds an unseen identity exactly once. Repeated server rows
       // can neither clear an unread item nor resurrect a read one.
-      final fresh = existing.putIfAbsent(
+      final known = existing.putIfAbsent(
         item.noticeKey,
         () => item.isNew && !alreadyOpened,
       );
+      // The duplicate held the NEW flag, its pid twin never did.
+      final fresh = known || (existing[item.duplicateKey] ?? false);
       merged.add(item.withNew(fresh));
     }
     if (merged.isNotEmpty) {
+      if (duplicates.any(existing.containsKey)) {
+        await (db.delete(db.threadNoticeTable)..where(
+              (t) =>
+                  t.siteId.equals(siteId) &
+                  t.owner.equals(owner) &
+                  t.noticeKey.isIn(duplicates),
+            ))
+            .go();
+      }
       await db.batch((batch) {
         batch.insertAllOnConflictUpdate(db.threadNoticeTable, [
           for (final item in merged)

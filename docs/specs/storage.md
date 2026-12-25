@@ -226,6 +226,8 @@
 
 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 在事务内合并提醒或按账号与主题清除所有既有 NEW。按索引计数包含尚未翻到的页。仅有菜单计数或提醒页仍在读取时，打开主题在 `pending_notice_visit` 留下账号、主题和时间。首次取得提醒时，若发帖时间不晚于该次打开则视为已读，时间缺失时保留论坛标记。此推断受论坛分钟精度和本机时钟影响。成功合并最后一页后清理该账号的临时记录。两个表均不进入 Agent 视图或存储检查器。[迁移和重启测试](../../packages/forum_store/test/thread_notice_test.dart)
 
+1.3.2 及更早版本会把答复本人帖子的提醒存成两行，其中一行没有 pid。`saveThreadNotices` 收到带 pid 的同一条时删除无 pid 的旧行，并沿用旧行的未读状态。[合并测试](../../packages/forum_store/test/thread_notice_test.dart)
+
 ### 按主题读取回复记录
 
 [NoticeHistory](../../packages/forum_store/lib/src/notice_history.dart) 通过 [forum_store](../../packages/forum_store/lib/forum_store.dart) 导出。按站点、账号、tid 聚合完整本机计数，以最新提醒时间排序。每个主题只取最新一条元信息及最多两条候选预览，优先 NEW，避免被历史数据的分页边界截断。预览通过 site、tid、pid 左连接有效正文，投影楼号和最多 320 字符的纯文本。没有缓存时不猜楼号，不复制正文到提醒表。
