@@ -21,6 +21,7 @@ Future<void> cacheSnapshot(DejavuDatabase db, ForumSnapshot forum) =>
             createdDateMs: summary.createdDate.millisecondsSinceEpoch,
             lastPostAtMs: summary.lastPostAt.millisecondsSinceEpoch,
             lastPosterName: summary.lastPosterName,
+            replyCount: Value(summary.replyCount),
             fetchedAtMs: 1,
           ),
         );

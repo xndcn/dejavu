@@ -380,11 +380,17 @@ class EditorialReadingRhythmControl extends StatelessWidget {
 /// Segment descriptor for [EditorialSegmentedControl].
 @immutable
 class EditorialSegment<T> {
-  const EditorialSegment({required this.value, required this.label, this.icon});
+  const EditorialSegment({
+    required this.value,
+    required this.label,
+    this.icon,
+    this.enabled = true,
+  });
 
   final T value;
   final String label;
   final IconData? icon;
+  final bool enabled;
 }
 
 /// Smooth sliding-thumb editorial segmented control with zero clipping on narrow viewports.
@@ -468,14 +474,17 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                         button: true,
                         inMutuallyExclusiveGroup: true,
                         selected: seg.value == selected,
+                        enabled: seg.enabled,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            if (seg.value != selected) {
-                              HapticFeedback.selectionClick();
-                              onChanged(seg.value);
-                            }
-                          },
+                          onTap: seg.enabled
+                              ? () {
+                                  if (seg.value != selected) {
+                                    HapticFeedback.selectionClick();
+                                    onChanged(seg.value);
+                                  }
+                                }
+                              : null,
                           child: Center(
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
@@ -503,7 +512,11 @@ class EditorialSegmentedControl<T> extends StatelessWidget {
                                           : FontWeight.w500,
                                       color: seg.value == selected
                                           ? (activeColor ?? tokens.inkPrimary)
-                                          : tokens.inkSecondary,
+                                          : seg.enabled
+                                          ? tokens.inkSecondary
+                                          : tokens.inkMuted.withValues(
+                                              alpha: .55,
+                                            ),
                                     ),
                                   ),
                                 ),

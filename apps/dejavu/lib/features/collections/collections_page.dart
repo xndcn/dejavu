@@ -10,6 +10,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:super_sliver_list/super_sliver_list.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../core/semantic/seed.dart';
 import '../../core/providers.dart';
 import '../feed/feed_row.dart';
 import 'archive_toolbar_widgets.dart';
@@ -1348,6 +1349,15 @@ class _CollectionsPageState extends ConsumerState<CollectionsPage> {
                           openReplies: true,
                         ),
                         onPrefetchIntent: () {},
+                        onFindSimilar: () => ref
+                            .read(globalSearchLauncherProvider)
+                            .openSimilar
+                            ?.call(
+                              ThreadSeed(
+                                threadId: summary.id,
+                                title: summary.title,
+                              ),
+                            ),
                         onCopyLink: () {
                           unawaited(
                             Clipboard.setData(

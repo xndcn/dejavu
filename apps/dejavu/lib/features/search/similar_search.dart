@@ -6,6 +6,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/semantic/seed.dart';
 import '../../core/semantic_service.dart';
 import '../settings/semantic_status.dart';
 
@@ -40,7 +41,13 @@ class SimilarSearchController extends ChangeNotifier {
   int _generation = 0;
   bool _disposed = false;
   String _query = '';
-  ({String query, LocalSearchCategory category, Set<String>? boardIds})?
+  SemanticSeed? _seed;
+  ({
+    String query,
+    SemanticSeed? seed,
+    LocalSearchCategory category,
+    Set<String>? boardIds,
+  })?
   _answered;
   LocalSearchCategory _category = LocalSearchCategory.all;
   Set<String>? _boardIds;
@@ -48,6 +55,7 @@ class SimilarSearchController extends ChangeNotifier {
   List<SemanticHit> _cards = const [];
   Map<String, String> _sentences = const {};
   bool _loading = false, _failed = false, _searched = false;
+  bool _wholeThread = false;
 
   List<SemanticHit> get cards => _cards;
   bool get loading => _loading;
@@ -57,51 +65,66 @@ class SimilarSearchController extends ChangeNotifier {
   bool answers(
     String query,
     LocalSearchCategory category,
-    Set<String>? boardIds,
-  ) =>
+    Set<String>? boardIds, {
+    SemanticSeed? seed,
+  }) =>
       _answered?.query == query &&
+      _answered?.seed == seed &&
       _answered?.category == category &&
       setEquals(_answered?.boardIds, boardIds);
 
   /// Whether [cards] answer a finished search rather than none at all.
   bool get searched => _searched;
 
+  /// Whether the seed was too short, so its whole thread was used.
+  bool get wholeThread => _wholeThread;
+
   /// The sentence of [hit] closest to the query, once known.
   String? sentenceFor(UnifiedLocalHit hit) => _sentences[hit.id];
 
-  /// Searches unless the same request is already answered or running.
+  /// Searches unless the same request is already answered or running. With a
+  /// [seed] the results are like it, and [query] is empty.
   /// [refresh] repeats it, for example after more content was indexed.
   void update({
     required String query,
     required LocalSearchCategory category,
     required Set<String>? boardIds,
     required List<UnifiedLocalHit> literal,
+    SemanticSeed? seed,
     bool refresh = false,
   }) {
     final ids = [for (final hit in literal) hit.id];
     final same =
         query == _query &&
+        seed == _seed &&
         category == _category &&
         setEquals(boardIds, _boardIds) &&
         listEquals(ids, _literalIds);
     if (same && !refresh && !_failed) return;
     if (!_service.enabled) return;
     _query = query;
+    _seed = seed;
     _category = category;
     _boardIds = boardIds;
     _literalIds = ids;
     final run = ++_generation;
     _timer?.cancel();
     _loading = true;
-    _timer = Timer(_debounce, () => unawaited(_search(run, literal)));
+    // Only typing needs to settle first.
+    _timer = Timer(
+      seed == null ? _debounce : Duration.zero,
+      () => unawaited(_search(run, literal)),
+    );
     _notify();
   }
 
   void clear() {
-    if (_query.isEmpty && _cards.isEmpty) return;
+    if (_query.isEmpty && _seed == null && _cards.isEmpty) return;
     _generation++;
     _timer?.cancel();
     _query = '';
+    _seed = null;
+    _wholeThread = false;
     _answered = null;
     _cards = const [];
     _sentences = const {};
@@ -112,18 +135,39 @@ class SimilarSearchController extends ChangeNotifier {
   Future<void> _search(int run, List<UnifiedLocalHit> literal) async {
     bool current() => run == _generation && !_disposed;
     final query = _query;
-    final request = (query: query, category: _category, boardIds: _boardIds);
+    final seed = _seed;
+    final request = (
+      query: query,
+      seed: seed,
+      category: _category,
+      boardIds: _boardIds,
+    );
+    final String text;
     try {
-      final cards = await _service.search(
-        query,
-        category: _category,
-        boardIds: _boardIds,
-        literal: literal,
-        limit: similarResultLimit,
-      );
+      final SemanticRelated found = seed == null
+          ? (
+              cards: await _service.search(
+                query,
+                category: _category,
+                boardIds: _boardIds,
+                literal: literal,
+                limit: similarResultLimit,
+              ),
+              text: query,
+              wholeThread: false,
+            )
+          : await _service.related(
+              seed,
+              category: _category,
+              boardIds: _boardIds,
+              limit: similarResultLimit,
+            );
       if (!current()) return;
+      final cards = found.cards;
+      text = found.text;
+      _wholeThread = found.wholeThread;
       // A repeated search leaves the emphasis of unchanged cards alone.
-      final shown = _answered?.query == query
+      final shown = _answered?.query == query && _answered?.seed == seed
           ? {for (final card in _cards) card.hit.id: card.passage}
           : const <String, String>{};
       _sentences = {
@@ -146,7 +190,7 @@ class SimilarSearchController extends ChangeNotifier {
       return;
     }
     try {
-      final sentences = await _service.closestSentences(query, [
+      final sentences = await _service.closestSentences(text, [
         for (final card in _cards.take(similarSentenceCards))
           if (!_sentences.containsKey(card.hit.id)) card,
       ]);
@@ -175,10 +219,14 @@ class LocalSearchModeSwitch extends StatelessWidget {
   const LocalSearchModeSwitch({
     required this.mode,
     required this.onChanged,
+    this.exactAvailable = true,
     super.key,
   });
   final LocalSearchMode mode;
   final ValueChanged<LocalSearchMode> onChanged;
+
+  /// False while results are like a thread, which has no words to match.
+  final bool exactAvailable;
 
   @override
   Widget build(BuildContext context) {
@@ -188,12 +236,78 @@ class LocalSearchModeSwitch extends StatelessWidget {
       child: EditorialSegmentedControl<LocalSearchMode>(
         key: const Key('local_search_mode'),
         compact: true,
-        segments: const [
-          EditorialSegment(value: LocalSearchMode.exact, label: '精确'),
-          EditorialSegment(value: LocalSearchMode.similar, label: '相似'),
+        segments: [
+          EditorialSegment(
+            value: LocalSearchMode.exact,
+            label: '精确',
+            enabled: exactAvailable,
+          ),
+          const EditorialSegment(value: LocalSearchMode.similar, label: '相似'),
         ],
         selected: mode,
         onChanged: onChanged,
+      ),
+    );
+  }
+}
+
+/// 「相似于 …」 in the search box, removable to search by words again.
+class SimilarSeedChip extends StatelessWidget {
+  const SimilarSeedChip({
+    required this.seed,
+    required this.onRemove,
+    super.key,
+  });
+  final SemanticSeed seed;
+  final VoidCallback onRemove;
+
+  static String describe(SemanticSeed seed) => switch (seed) {
+    ThreadSeed(:final title) => title,
+    FloorSeed(:final title, :final floor) =>
+      floor == null ? title : '#$floor 楼 · $title',
+    TextSeed(:final text) => '“${text.trim().replaceAll(RegExp(r'\s+'), ' ')}”',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = DejavuThemeTokens.of(context);
+    final type = DejavuTypography.of(context);
+    final label = '相似于 ${describe(seed)}';
+    return Container(
+      key: const Key('similar_seed_chip'),
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.only(left: 8),
+      decoration: BoxDecoration(
+        color: tokens.accentPrimarySoft,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+        border: Border.all(color: tokens.accentPrimaryBorder),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Tooltip(
+              message: label,
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: type.uiLabel.copyWith(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.inkPrimary,
+                ),
+              ),
+            ),
+          ),
+          IconButton(
+            key: const Key('similar_seed_remove'),
+            tooltip: '改为按文字搜索',
+            onPressed: onRemove,
+            visualDensity: VisualDensity.compact,
+            iconSize: 14,
+            icon: Icon(FLucideIcons.x, color: tokens.inkSecondary),
+          ),
+        ],
       ),
     );
   }

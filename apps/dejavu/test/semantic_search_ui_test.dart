@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dejavu/core/providers.dart';
+import 'package:dejavu/core/semantic/seed.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/core/avatar_cache.dart';
@@ -48,6 +49,7 @@ void main() {
     double textScale = 1,
     Size size = const Size(360, 800),
     int more = 0,
+    SemanticSeed? similarTo,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -190,6 +192,7 @@ void main() {
             body: UnifiedSearchSurface(
               isDialog: dialog,
               onOpenThread: h.opened.add,
+              launchArgs: UnifiedSearchLaunchArgs(similarTo: similarTo),
             ),
           ),
         ),
@@ -520,6 +523,112 @@ void main() {
       isSemantics(isSelected: true, isButton: true, hasTapAction: true),
     );
     semantics.dispose();
+  });
+
+  testWidgets('a seed lists what is like it until it is removed', (
+    tester,
+  ) async {
+    final h = await harness(
+      tester,
+      similarTo: const ThreadSeed(threadId: 't1', title: '凌晨两三点还瞪着天花板'),
+    );
+    await settle(tester);
+    expect(find.text('相似于 凌晨两三点还瞪着天花板'), findsOneWidget);
+    expect(find.byKey(const Key('unified_search_input')), findsNothing);
+    expect(hit('1'), findsNothing, reason: '不列出它自己');
+    expect(hit('2'), findsOneWidget);
+    expect(find.text('按意思接近排列，未必都相关'), findsOneWidget);
+    expect(h.engine.seeds, hasLength(1));
+
+    await tester.tap(find.text('精确'));
+    await settle(tester);
+    expect(hit('2'), findsOneWidget, reason: '没有文字可以精确匹配');
+
+    await tester.tap(find.byKey(const Key('local_scope_note')));
+    await settle(tester);
+    expect(find.text('这一类还没有可比较的内容'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('similar_seed_remove')));
+    await settle(tester);
+    expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+    expect(find.byKey(const Key('similar_seed_chip')), findsNothing);
+    await search(tester, '配件');
+    expect(find.text('精确'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Backspace takes the seed away', (tester) async {
+    await harness(
+      tester,
+      dialog: true,
+      size: const Size(900, 700),
+      similarTo: const ThreadSeed(threadId: 't1', title: '凌晨两三点还瞪着天花板'),
+    );
+    await settle(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await settle(tester);
+    expect(find.byKey(const Key('similar_seed_chip')), findsNothing);
+    expect(find.byKey(const Key('unified_search_input')), findsOneWidget);
+  });
+
+  testWidgets('a short floor says that its thread was used', (tester) async {
+    await harness(
+      tester,
+      size: const Size(320, 640),
+      textScale: 1.5,
+      similarTo: const FloorSeed(
+        threadId: 't1',
+        title: '凌晨两三点还瞪着天花板',
+        postId: 'short',
+        floor: 4,
+      ),
+    );
+    await settle(tester);
+    expect(find.text('#4 楼太短，已改按整帖查找。'), findsOneWidget);
+    expect(hit('2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('selected words are compared as they are', (tester) async {
+    final h = await harness(
+      tester,
+      dialog: true,
+      size: const Size(900, 700),
+      similarTo: const TextSeed(
+        threadId: 't3',
+        title: '出一台红米手机',
+        text: '晚上总是醒着',
+      ),
+    );
+    await settle(tester);
+    expect(find.text('相似于 “晚上总是醒着”'), findsOneWidget);
+    expect(find.text('Alt+S'), findsNothing);
+    expect(h.engine.searches, ['晚上总是醒着']);
+    expect(hit('3'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(h.opened.single.threadId, 't1');
+  });
+
+  testWidgets('a seed offers setup while the feature is off', (tester) async {
+    final h = await harness(
+      tester,
+      enabled: false,
+      similarTo: const ThreadSeed(threadId: 't1', title: '凌晨两三点还瞪着天花板'),
+    );
+    await settle(tester);
+    expect(find.byKey(const Key('similar_setup_card')), findsOneWidget);
+    expect(h.engine.seeds, isEmpty);
+    h.models.installed = true;
+    await tester.ensureVisible(find.byKey(const Key('similar_enable')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('similar_enable')));
+    await settle(tester);
+    await tester.tap(find.byKey(const Key('semantic_confirm_enable')));
+    await until(tester, () => hit('2').evaluate().isNotEmpty);
+    expect(hit('1'), findsNothing);
   });
 
   testWidgets('settings show contents, pause, and remove after confirmation', (

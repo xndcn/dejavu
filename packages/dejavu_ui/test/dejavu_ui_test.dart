@@ -1,5 +1,5 @@
 import 'dart:math' as math;
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:dejavu_ui/dejavu_ui.dart';
 import 'package:flutter/services.dart';
@@ -597,6 +597,33 @@ void main() {
         },
       );
     }
+
+    testWidgets('a disabled segment cannot be chosen', (tester) async {
+      final chosen = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: DejavuThemeFactory.materialTheme(DejavuThemeTokens.xuanPaper),
+          home: Scaffold(
+            body: EditorialSegmentedControl<String>(
+              selected: 'b',
+              segments: const [
+                EditorialSegment(value: 'a', label: '甲', enabled: false),
+                EditorialSegment(value: 'b', label: '乙'),
+                EditorialSegment(value: 'c', label: '丙'),
+              ],
+              onChanged: chosen.add,
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('甲'));
+      await tester.tap(find.text('丙'));
+      expect(chosen, ['c']);
+      expect(
+        tester.getSemantics(find.text('甲')).flagsCollection.isEnabled,
+        Tristate.isFalse,
+      );
+    });
 
     testWidgets(
       'EditorialSegmentedControl, EditorialSheetContainer, SwipeActionTile, and EditorialFloatingPill interact cleanly',

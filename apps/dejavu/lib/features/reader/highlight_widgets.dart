@@ -272,7 +272,7 @@ ResolvedHighlightSelection? resolveHighlightSelectionInContent(
 }
 
 /// Compact single-line editorial floating toolbar shown next to a text
-/// selection (`[4 pure color dots] | [批注] [复制]` + optional `[引用]`).
+/// selection (`[4 pure color dots] | [批注] [复制]` + optional `[引用] [找相似]`).
 class HighlightSelectionFloatingBar extends StatelessWidget {
   const HighlightSelectionFloatingBar({
     super.key,
@@ -282,6 +282,7 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
     this.onExplainAi,
     required this.onCopy,
     this.onQuote,
+    this.onFindSimilar,
   });
 
   final HighlightColor activeColor;
@@ -290,6 +291,7 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
   final VoidCallback? onExplainAi;
   final VoidCallback onCopy;
   final VoidCallback? onQuote;
+  final VoidCallback? onFindSimilar;
 
   @override
   Widget build(BuildContext context) {
@@ -388,6 +390,17 @@ class HighlightSelectionFloatingBar extends StatelessWidget {
                             tokens: tokens,
                             type: type,
                             onTap: onQuote!,
+                          ),
+                        ],
+                        if (onFindSimilar != null) ...<Widget>[
+                          const SizedBox(width: 2),
+                          _ToolbarTextButton(
+                            key: const Key('highlight_toolbar_similar_btn'),
+                            icon: FLucideIcons.textSearch,
+                            label: '找相似',
+                            tokens: tokens,
+                            type: type,
+                            onTap: onFindSimilar!,
                           ),
                         ],
                       ],

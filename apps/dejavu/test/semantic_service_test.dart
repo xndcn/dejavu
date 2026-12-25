@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dejavu/core/power_state.dart';
 import 'package:dejavu/core/semantic/diagnostics.dart';
 import 'package:dejavu/core/semantic/explain.dart';
+import 'package:dejavu/core/semantic/seed.dart';
 import 'package:dejavu/core/semantic_service.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -24,13 +25,20 @@ void main() {
   SemanticService? owned;
   var charging = true;
 
-  Future<void> post(String id, String text, {String hash = 'h'}) => db
+  Future<void> post(
+    String id,
+    String text, {
+    String hash = 'h',
+    String? thread,
+    int? floor,
+  }) => db
       .into(db.postCacheTable)
       .insertOnConflictUpdate(
         PostCacheTableCompanion.insert(
           siteId: 's',
           postId: id,
-          threadId: 't$id',
+          threadId: thread ?? 't$id',
+          floor: Value(floor),
           sortKey: 1,
           authorName: 'a',
           authorId: '1',
@@ -411,6 +419,163 @@ void main() {
     await settled();
     final cards = await s.search('晚上睡不着');
     expect(await s.closestSentences('晚上睡不着', cards), {'post_1': '晚上睡不着就少喝咖啡。'});
+  });
+
+  group('related', () {
+    List<String> threads(SemanticRelated found) => [
+      for (final card in found.cards) card.hit.threadId!,
+    ];
+    const seed = ThreadSeed(threadId: 'a', title: '睡不着');
+
+    test('compares whole threads without the one being read', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      await post('2', '停了咖啡晚上就睡着了', thread: 'a', floor: 2);
+      await post('3', '显示器支架应该怎么挑选', thread: 'b', floor: 1);
+      await post('4', '晚上总是醒着睡不着', thread: 'c', floor: 1);
+      await post('5', '晚上睡不着就起来看书', thread: 'c', floor: 2);
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      final found = await s.related(seed);
+      expect(threads(found), ['c', 'b'], reason: '每个主题一条，没有分数线');
+      expect(found.wholeThread, isFalse);
+      expect(engine.searches, isEmpty, reason: '用已存的向量，不推理');
+      expect(engine.seeds.single.$2.lead?.ref, '1');
+      expect(s.diagnostics.searches.single.cards, 2);
+      expect((await s.related(seed, limit: 1)).cards, hasLength(1));
+    });
+
+    test('a thread opened just now is indexed first', () async {
+      await post('3', '晚上总是醒着睡不着', thread: 'b', floor: 1);
+      final s = await start(
+        saved: {'semantic.enabled': true},
+        installed: true,
+        passInterval: const Duration(hours: 1),
+      );
+      await settled();
+      final listings = engine.listings;
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      engine.failure = null;
+      final found = await s.related(seed);
+      expect(threads(found), ['b']);
+      expect(
+        engine.documents.keys.map((key) => key.ref),
+        contains('1'),
+        reason: '不等下一次整理',
+      );
+      expect(engine.listings, greaterThanOrEqualTo(listings));
+    });
+
+    test('a thread known from a list is compared by its title', () async {
+      await post('3', '晚上总是醒着睡不着', thread: 'b', floor: 1);
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      final found = await s.related(
+        const ThreadSeed(threadId: 'never-opened', title: '睡不着怎么办'),
+      );
+      expect(threads(found), ['b']);
+      expect(found.text, '睡不着怎么办');
+      expect(engine.seeds.single.$1, '睡不着怎么办');
+    });
+
+    test('a floor searches by its words, a short one by its thread', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      await post('2', '显示器支架夹不住桌子', thread: 'a', floor: 2);
+      await post('3', '同意', thread: 'a', floor: 3);
+      await post('4', '显示器支架应该怎么挑选', thread: 'b', floor: 1);
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      FloorSeed floor(String id) =>
+          FloorSeed(threadId: 'a', title: '睡不着', postId: id);
+      final long = await s.related(floor('2'));
+      expect(threads(long), ['b']);
+      expect(long.wholeThread, false);
+      expect(engine.searches, ['显示器支架夹不住桌子']);
+      final short = await s.related(floor('3'));
+      expect(threads(short), ['b']);
+      expect(short.wholeThread, true);
+      expect(engine.searches, hasLength(1));
+      final words = await s.related(
+        const TextSeed(threadId: 'a', title: '', text: ' 支架 '),
+      );
+      expect(threads(words), ['b']);
+      expect(words.text, '支架');
+    });
+
+    test('notes and favorites take part, except those of the seed', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      for (final (id, title) in [('a', '睡不着'), ('z', '换季晚上睡不着')]) {
+        await db
+            .into(db.forumFavoriteThreadTable)
+            .insert(
+              ForumFavoriteThreadTableCompanion.insert(
+                siteId: 's',
+                threadId: id,
+                title: title,
+                boardId: '2',
+                boardName: 'b',
+                syncedAtMs: 1,
+              ),
+            );
+      }
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      expect(threads(await s.related(seed)), ['z']);
+      expect(
+        (await s.related(seed, category: LocalSearchCategory.post)).cards,
+        isEmpty,
+      );
+    });
+
+    test('a cached favorite is listed once, as its thread', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      await post('2', '换季', thread: 'b', floor: 1);
+      await post('3', '夏天晚上总是睡不着就看书', thread: 'b', floor: 2);
+      await db
+          .into(db.forumFavoriteThreadTable)
+          .insert(
+            ForumFavoriteThreadTableCompanion.insert(
+              siteId: 's',
+              threadId: 'b',
+              title: '晚上睡不着',
+              boardId: '2',
+              boardName: 'b',
+              syncedAtMs: 1,
+            ),
+          );
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      expect(threads(await s.related(seed)), ['b']);
+      expect(
+        threads(await s.related(seed, category: LocalSearchCategory.favorite)),
+        ['b'],
+      );
+    });
+
+    test('one selected character stands for its sentence', () {
+      const text = '1，写留言能不能固定？看完可以直接写。看完就好';
+      expect(selectedWords('留', text, 3), '1，写留言能不能固定？');
+      expect(selectedWords('看', text, 11), '看完可以直接写。');
+      expect(selectedWords('看', text, 19), '看完就好');
+      expect(selectedWords('留言', text, 3), '留言');
+      expect(selectedWords('留', '', 0), '留');
+    });
+
+    test('nothing happens while the feature is off', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      final s = await start(installed: true);
+      expect((await s.related(seed)).cards, isEmpty);
+      expect(engine.documents, isEmpty);
+      expect(engine.seeds, isEmpty);
+    });
+
+    test('a failure is recorded and reported', () async {
+      await post('1', '夏天晚上总是睡不着怎么办', thread: 'a', floor: 1);
+      final s = await start(saved: {'semantic.enabled': true}, installed: true);
+      await settled();
+      engine.failure = StateError('disk');
+      await expectLater(s.related(seed), throwsStateError);
+      expect(s.diagnostics.searches.single.error, contains('disk'));
+    });
   });
 
   test('reads the charger state from Linux power supplies', () async {

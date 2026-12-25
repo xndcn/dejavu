@@ -116,7 +116,7 @@
 - [全局快捷键](../../apps/dejavu/lib/core/keyboard_shortcuts.dart) 接入 `Ctrl+Shift+F`（全路由生效）与非输入态 `/` 唤起统一三轨搜索，`Ctrl+F` 在帖子正文 / 收藏 / 足迹页优先展开按需页内查找条（其余场景回退统一搜索），并将输入失焦、证据坞与查找条收起严格纳入 `Esc` 逐层退出链；搜索输入框按回车在 `本地即时` 仅立即检索并收起输入焦点、在 `4D4Y 论坛` 发起远端检索，均不直接跳转帖子或链接（桌面端在失焦并按 `↑↓` 显式选中本地命中后方可按 `Enter` 打开选中项）；移动端全屏搜索页在跳转帖子（本地命中 / 远端结果 / AI 来源 / 粘贴链接）后保留搜索路由于栈中，返回即回到原搜索页与结果状态（底层隐藏路由不拦截上层 `Esc`，AI 任务路由识别同步覆盖搜索栈上的帖子页）。[providers.dart](../../apps/dejavu/lib/core/providers.dart) 装配 `unifiedLocalSearchStoreProvider` 与 `globalSearchLauncherProvider`（支持 `startInAi`、`initialIncludeRemote`、`initialAiArtifactId`）。[回归测试](../../apps/dejavu/test/unified_search_test.dart)
 - [组合根](../../apps/dejavu/lib/core/providers.dart)为本站 OCR 档案和全局搜索提供相同数据库。检索直接读取数据库，不遍历文件。全局本地检索的「全部」「正文」包含图片文字，点击命中定位原帖并以社区原声色高亮。[ReadingThumbnail](../../apps/dejavu/lib/features/reader/image_reading_widgets.dart) 通过 [ForumImageStore.previewByKey](../../apps/dejavu/lib/core/forum_image_store.dart) 优先展示缓存原图，缺图时尝试本次运行已登记的缩略图。两者都不可用时显示图片图标，不追加网络请求。
 
-- 「本地即时」的分类条右侧固定「精确 | 相似」开关，默认精确。桌面可用 `Alt+S` 切换，底栏有提示。零命中预览、相似排序与各状态见[语义搜索](semantic-search.md#搜索与界面)。
+- 「本地即时」的分类条右侧固定「精确 | 相似」开关，默认精确。桌面可用 `Alt+S` 切换，底栏有提示。零命中预览、相似排序与各状态见[语义搜索](semantic-search.md#搜索与界面)。以帖搜帖时模式固定为相似，不提示 `Alt+S`，由 `GlobalSearchLauncher.openSimilar` 打开，见[找相似](semantic-search.md#找相似)。
 
 ## 全站站内链接路由、AI 面板拦截与搜索/命令面板粘贴直达
 

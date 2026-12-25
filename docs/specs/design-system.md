@@ -97,7 +97,7 @@
 
 ## 预算和单价
 
-[EditorialSegmentedControl](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 可通过 activeColor 指定选中项文字与图标颜色，未传沿用 inkPrimary。[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 与[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的 AI 分段选中态使用 accentAi，金额和互译使用 metaMono，三格表单按可用宽度和文字缩放换行。
+[EditorialSegmentedControl](../../packages/dejavu_ui/lib/src/interaction_primitives.dart) 可通过 activeColor 指定选中项文字与图标颜色，未传沿用 inkPrimary。`EditorialSegment.enabled` 为假时，该项变淡且不可点。[价格面板](../../apps/dejavu/lib/features/settings/model_price_panel.dart) 与[账本](../../apps/dejavu/lib/features/settings/usage_ledger_page.dart) 的 AI 分段选中态使用 accentAi，金额和互译使用 metaMono，三格表单按可用宽度和文字缩放换行。
 
 [EditorialButton](../../packages/dejavu_ui/lib/src/primitives.dart) 的 monospace 参数默认关闭，预算预设与带数量的历史入口启用后按 metaMono 排版。
 

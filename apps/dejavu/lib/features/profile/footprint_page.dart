@@ -9,6 +9,7 @@ import 'package:forum_store/forum_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/semantic/seed.dart';
 import '../../core/providers.dart';
 import '../collections/archive_toolbar_widgets.dart';
 import '../feed/feed_row.dart';
@@ -692,6 +693,15 @@ class _FootprintPageState extends ConsumerState<FootprintPage> {
                           openReplies: true,
                         ),
                         onPrefetchIntent: () {},
+                        onFindSimilar: () => ref
+                            .read(globalSearchLauncherProvider)
+                            .openSimilar
+                            ?.call(
+                              ThreadSeed(
+                                threadId: summary.id,
+                                title: summary.title,
+                              ),
+                            ),
                         onCopyLink: () {
                           unawaited(
                             Clipboard.setData(

@@ -2,7 +2,7 @@
 
 > 状态：生效（2026-12-24）。桌面与安卓模拟器已用真实模型走查，安卓真机跑过一次本机基准。真机上长时间整理的速度、耗电与内存还没有实测，见[尚未验证](#尚未验证)。
 
-用自己的话搜索本机缓存的帖子、笔记和批注，说法不同也能找到。模型、向量和查询都留在本机。
+用自己的话搜索本机缓存的帖子、笔记和批注，说法不同也能找到。也可以从一个主题、一层楼或一段划词出发，找意思相近的内容。模型、向量和查询都留在本机。
 
 ## 实现锚点
 
@@ -19,6 +19,9 @@
 | 应用内与命令行共用的基准 | [benchmark.dart](../../apps/dejavu/lib/core/semantic/benchmark.dart) | [基准逻辑](../../apps/dejavu/test/semantic_benchmark_test.dart)、[引擎基准](../../apps/dejavu/benchmark/semantic_engine_benchmark_test.dart) |
 | 开发者工作台「Embedding 诊断」 | [debug_semantic_tab.dart](../../apps/dejavu/lib/features/debug/debug_semantic_tab.dart)、[解剖](../../apps/dejavu/lib/features/debug/debug_semantic_explain.dart)、[记录](../../apps/dejavu/lib/features/debug/debug_semantic_log.dart)、[基准](../../apps/dejavu/lib/features/debug/debug_semantic_benchmark.dart) | [页签](../../apps/dejavu/test/debug_semantic_test.dart) |
 | 「精确 / 相似」与零命中预览 | [similar_search.dart](../../apps/dejavu/lib/features/search/similar_search.dart)、[unified_search_sheet.dart](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart) |
+| 找相似：主题比较与枢纽校正 | [semantic_index_store.dart](../../packages/forum_store/lib/src/semantic/semantic_index_store.dart) 的 `related`、[seed.dart](../../apps/dejavu/lib/core/semantic/seed.dart)、[semantic_service.dart](../../apps/dejavu/lib/core/semantic_service.dart) 的 `related` | 向量库、语料、worker 与服务测试、[找相似基准](../../apps/dejavu/benchmark/related_threads_benchmark_test.dart) |
+| 文末「相似主题」 | [similar_threads_footer.dart](../../apps/dejavu/lib/features/reader/similar_threads_footer.dart)、[similar_threads.dart](../../apps/dejavu/lib/features/search/similar_threads.dart) | [界面](../../apps/dejavu/test/similar_threads_test.dart) |
+| 以帖搜帖 | [similar_search.dart](../../apps/dejavu/lib/features/search/similar_search.dart) 的 `SimilarSeedChip`、[unified_search_sheet.dart](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [搜索界面](../../apps/dejavu/test/semantic_search_ui_test.dart) |
 | 设置页 | [semantic_settings.dart](../../apps/dejavu/lib/features/settings/semantic_settings.dart)、[启用弹层](../../apps/dejavu/lib/features/settings/semantic_enable_sheet.dart)、[端侧智能面板](../../apps/dejavu/lib/features/settings/device_intelligence_panel.dart) | [界面](../../apps/dejavu/test/semantic_search_ui_test.dart)、[设置](../../apps/dejavu/test/on_device_settings_test.dart) |
 
 ## 模型
@@ -80,7 +83,41 @@
 - 列表更新时，未变的卡片保留已标出的句子，键盘选中的卡片按内容跟随，不按位置。
 - 换了查询词、分类或版块、新结果还没出来时，相似列表中的旧卡片变淡且不可点，零命中预览则先隐藏。
 
-本期不与 AI 搜索、日报或相关推荐结合。
+本期不与 AI 搜索或日报结合。
+
+## 找相似
+
+2026-12-24 由用户在四个可交互方案中选定。只比较本机已收录的内容，不为此请求论坛。
+
+### 文末「相似主题」
+
+- 最后一页的末行左侧是「全帖完 · 共 N 页」，右侧是「相似主题」。**默认收起，点开之前不做任何计算。** 展开后这一行就是结果的标题行，再点收起。
+- 最多 3 个主题，不设分数线，不显示百分比。每行有读态、标题、回复数、最接近的一层楼的摘录，以及版块、日期和楼层。最接近的一句加下划线。
+- 展开时视口跟着上移，让结果完整露出，但标题行不滚出顶部，手机上也不被拇指胶囊挡住。用户自己滚动后就不再跟随，离开主题再回来也不跟随，晚到的结果不会挪动正在读的位置。系统关闭动画时直接到位。
+- 比较期间先放三行占位，结果不会把页面撑得更长。整理未完成时显示进度，整理结束后自动补全；期间离开过也会在回来时补全。失败时可以重试。
+- 点结果先打开速览抽屉并定位到那层楼，再决定是否进入全帖。返回后列表仍然展开。展开状态按主题记住，只在本次运行内有效，最多 20 个主题。同一主题在返回栈里打开两次时，两处状态一致。
+- 展开期间隐藏了某个版块，它的主题立即移走并重新比较。
+- 这块内容不参与划词，避免把结果标题当成帖子正文划线或引用。
+- 未启用语义搜索时不显示入口。主题没有实际内容时也不显示：标题不足 8 个字，且首楼不足 25 个字。
+- 「全部相似」以本主题打开搜索页。
+
+### 以帖搜帖
+
+- 入口有四处：文末「全部相似」，楼层菜单「找与本楼相似的帖子」（首楼为「找相似的主题」），列表、收藏和足迹中主题行菜单的「找相似的主题」，以及划词工具条「找相似」。
+- 搜索框里显示可移除的「相似于 …」，模式固定为相似，分类只有全部、正文、笔记、收藏、AI。移除后回到普通搜索，键盘用 `Backspace`。结果不包含原主题。
+- 楼层不足 8 个字时改用整个主题，并写明“#4 楼太短，已改按整帖查找”。
+- 划词只选中一个字时用它所在的整句，因为在手机上长按中文默认只选一个字。
+- 未启用时在结果位置提供启用卡片，启用后自动给出结果。
+- 桌面从结果打开主题前先记下原帖，可用「返回原帖」退回。打开时按当时的窗口宽度决定用阅读栏还是整页，期间缩窄窗口也能打开。
+
+### 怎么比较
+
+- 主题与主题比较，不是拿一句话去搜。每个主题的向量是两部分的平均：首楼第一段，以及全部已收录段落的平均。用来查找的主题没有缓存首楼时，用标题代替；被比较的主题没有缓存首楼时，只用已收录的段落。
+- 少数笼统的主题与什么都接近，会占满每张列表。因此取前 `limit + 40` 个候选，用“两倍接近程度减去它与最近 10 个邻居的平均接近程度”重新排序。
+- 楼层和划词按普通搜索的方式比较。楼层拼上主题标题，因为多数回帖离开标题就读不懂。
+- 主题归组每次从主库读取，不存进索引，所以索引格式没有变，也不需要重新整理。图片识字不参与主题比较。有缓存楼层的收藏只作为主题出现一次。
+- 刚打开的主题可能还没收录，比较前先补算它的楼层，最多 40 层。
+- 主题比较使用已存的向量，多数情况下不启动模型。标出最接近的一句仍要推理，在结果出现之后进行。
 
 ## 诊断
 
@@ -116,6 +153,36 @@ flutter test benchmark/semantic_search_benchmark_test.dart
 ```
 
 省略后两个变量时只跑公开集。另设 `DEJAVU_SEMANTIC_LONG=long.json` 时加跑长文查询。输出只有汇总数字，不含原文。
+
+### 找相似的评测
+
+[找相似基准](../../apps/dejavu/benchmark/related_threads_benchmark_test.dart)把主题比较与“拿标题和首楼去搜索”对照：
+
+- **公开集**：[related_threads.json](../../apps/dejavu/benchmark/related_threads.json)，65 个虚构主题和 12 层跑题的回帖。
+- **私有集**：同一份真实快照中的 36 个主题，由 Claude 标注，其中 26 个确有相关主题。原文、标注和结果只放在仓库外。
+
+```bash
+# 在 apps/dejavu 下运行。后三个变量省略时只跑公开集。
+LD_LIBRARY_PATH=build/linux/x64/debug/bundle/lib \
+DEJAVU_SEMANTIC_MODEL=模型目录 \
+DEJAVU_SEMANTIC_SNAPSHOT=快照.json.gz DEJAVU_SEMANTIC_RELATED=related.json \
+DEJAVU_SEMANTIC_INDEX=索引目录 \
+flutter test benchmark/related_threads_benchmark_test.dart
+```
+
+2026-12-24，桌面 Linux x64。P@3 的上限取决于每个主题有几个相关主题：
+
+| 项目 | 首位命中 | 前三命中 | P@3（上限） | 同一主题最多出现 |
+|---|---|---|---|---|
+| 公开 56 题，标题加首楼去搜索 | .75 | .98 | .49（.63） | 11 次 |
+| 公开 56 题，主题比较（现用） | .93 | 1.00 | .54（.63） | 8 次 |
+| 私有 26 题，标题加首楼去搜索 | .58 | .88 | .51（.86） | 300 个主题中 13 次 |
+| 私有 26 题，主题比较（现用） | .62 | .92 | .49（.86） | 300 个主题中 10 次 |
+
+- 在真实数据上，两种做法的命中率没有可靠差别，主题比较的好处是重复推荐较少。约四成主题的首位结果并不相关，所以默认收起，并写明“未必都相关”。
+- 楼层带标题：8 到 24 字的短回帖前三命中 .95，不带为 .52；更长的回帖 .96 对 .80。只有明显跑题的楼层，不带标题略好（P@3 .72 对 .64）。
+- 真实快照（740 个主题）比较一次 p50 约 50 ms。5 万楼、2,000 个主题的合成库约 0.2 秒，其中归组 69 ms，比较 149 ms。
+- 公开集是照着这个功能写的，分数偏高，只适合防止退化。私有集只有 26 题，差两三个百分点不能说明问题。
 
 ### 速度基准
 
@@ -262,7 +329,14 @@ flutter test -d linux --dart-define=SEMANTIC_APP_PORT=端口 \
 
 同日加入 Embedding 诊断后两端又各走一遍，整理途中释放模型也能接着做完。同一台模拟器上，本机基准的 256 token 推理 p50 两次分别为 1 线程 129 / 137 ms、2 线程 69 / 72 ms、4 线程 50 / 66 ms，5 万条向量检索 95 / 100 ms。这些仍是 Debug 构建在桌面处理器上的数字，不代表手机。
 
+[相似主题走查](../../apps/dejavu/integration_test/similar_threads_walkthrough_test.dart)同样启动整个应用并灌入私有快照，依次走过文末展开与收起、速览、进入全帖、返回、全部相似、移除条件和楼层菜单。两个走查共用[启动代码](../../apps/dejavu/integration_test/support/snapshot_app.dart)。端口上另需 `index.sqlite`，由找相似基准生成；`SIMILAR_THREADS` 指定主题，`SIMILAR_THEME` 指定配色。
+
+[少见情形走查](../../apps/dejavu/integration_test/similar_threads_edges_walkthrough_test.dart)覆盖多页长帖、整理途中展开并自动补全、划词、分类、纯键盘、列表行菜单、缩窄窗口和关闭功能。端口上另需 `index-part.sqlite`，即删掉几千条楼层的索引副本。
+
+2026-12-25 两个走查都在 Linux x64 与 API 36 模拟器（Debug 构建）上全程通过，三套主题在 Linux 上各走过一遍。模拟器另以 320×640、1.5 倍字号走过相似主题走查。常规屏幕与字号下，每次展开都是标题行和 3 条结果同时可见。矮屏大字号时列表高过一屏，标题行停在顶部，页数与楼层号换行显示，不截断。从点按到出结果，Linux 约 0.5–0.9 秒，模拟器约 0.5–1.0 秒，首次最慢，因为要把向量读进内存。这些时间含走查自身的等待和 Debug 开销，不代表发布版。
+
 ## 尚未验证
 
+- 找相似的界面只在桌面和模拟器上走过，没有真机耗时。相关标注只有 Claude 一人的判断。
 - 日报正文进入索引由行为测试守护，还没有用真实日报评测排序。
 - 安卓真机只跑过一分钟左右的基准。首次整理的实际耗时、内存、发热和耗电都还没有测量。

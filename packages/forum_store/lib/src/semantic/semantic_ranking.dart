@@ -55,18 +55,22 @@ typedef SemanticVerdict = ({
 ///
 /// A floor and the reader's note on it are one result, as are a favorite and
 /// its opening post; the better match wins. [literal] hits are already on
-/// screen and are skipped.
+/// screen and are skipped, as is everything from [excludeThread].
 Stream<SemanticVerdict> semanticVerdicts(
   SemanticCorpus corpus,
   List<SemanticMatch> matches, {
   Set<String>? boardIds,
   Iterable<UnifiedLocalHit> literal = const [],
+  String? excludeThread,
 }) async* {
   final seen = {for (final hit in literal) _identity(hit)};
   final perThread = <String, int>{};
 
   SemanticFate judge(UnifiedLocalHit hit) {
-    if (seen.contains(_identity(hit))) return SemanticFate.repeated;
+    if (seen.contains(_identity(hit)) ||
+        excludeThread != null && hit.threadId == excludeThread) {
+      return SemanticFate.repeated;
+    }
     if (hit.category == LocalSearchCategory.post) {
       final count = perThread[hit.threadId!] ?? 0;
       if (count >= semanticHitsPerThread) return SemanticFate.threadFull;
@@ -96,6 +100,7 @@ Future<List<SemanticHit>> semanticCards(
   required int limit,
   Set<String>? boardIds,
   Iterable<UnifiedLocalHit> literal = const [],
+  String? excludeThread,
 }) async {
   final cards = <SemanticHit>[];
   await for (final verdict in semanticVerdicts(
@@ -103,6 +108,7 @@ Future<List<SemanticHit>> semanticCards(
     matches,
     boardIds: boardIds,
     literal: literal,
+    excludeThread: excludeThread,
   )) {
     if (verdict.fate == SemanticFate.shown) cards.add(verdict.card!);
     if (cards.length >= limit) break;

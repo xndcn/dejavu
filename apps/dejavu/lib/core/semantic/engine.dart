@@ -37,6 +37,16 @@ abstract interface class SemanticEngine {
     SemanticCostSink? onCost,
   });
 
+  /// The groups most like [seed]; see [SemanticIndexStore.related]. The model
+  /// reads [title] only when the seed's opening post is not indexed.
+  Future<List<SemanticMatch>> related(
+    String title,
+    SemanticGroup seed,
+    List<SemanticGroup> groups, {
+    required int limit,
+    SemanticCostSink? onCost,
+  });
+
   /// For each list of sentences, the index of the one closest to [query].
   Future<List<int>> closest(String query, List<List<String>> candidates);
   Future<void> clear();
@@ -125,6 +135,14 @@ class IsolateSemanticEngine implements SemanticEngine {
     required int limit,
     SemanticCostSink? onCost,
   }) => _call(_Search(query, kinds, limit), onCost);
+  @override
+  Future<List<SemanticMatch>> related(
+    String title,
+    SemanticGroup seed,
+    List<SemanticGroup> groups, {
+    required int limit,
+    SemanticCostSink? onCost,
+  }) => _call(_Related(title, seed, groups, limit), onCost);
   @override
   Future<List<int>> closest(String query, List<List<String>> candidates) =>
       _call(_Closest(query, candidates));
@@ -348,13 +366,30 @@ class _Search extends _Command<List<SemanticMatch>> {
   @override
   List<SemanticMatch> run(_WorkerState state, _Meter meter) {
     final target = state.query(query, meter);
-    final index = state.index;
-    if (!index.loaded) {
-      meter.time((ms) => SemanticCost(indexLoadMs: ms), index.load);
-    }
+    final index = state.loadedIndex(meter);
     return meter.time(
       (ms) => SemanticCost(scanMs: ms),
       () => index.search(target, kinds: kinds, limit: limit),
+    );
+  }
+}
+
+class _Related extends _Command<List<SemanticMatch>> {
+  const _Related(this.title, this.seed, this.groups, this.limit);
+  final String title;
+  final SemanticGroup seed;
+  final List<SemanticGroup> groups;
+  final int limit;
+  @override
+  List<SemanticMatch> run(_WorkerState state, _Meter meter) {
+    final index = state.loadedIndex(meter);
+    final known = seed.lead != null && index.contains(seed.lead!);
+    final lead = known || title.trim().isEmpty
+        ? null
+        : state.embed(title, meter);
+    return meter.time(
+      (ms) => SemanticCost(scanMs: ms),
+      () => index.related(seed, groups, lead: lead, limit: limit),
     );
   }
 }
@@ -428,6 +463,16 @@ class _WorkerState {
     dimensions: semanticDimensions,
   );
   SemanticIndexStore? _index;
+
+  /// The index with every vector in memory.
+  SemanticIndexStore loadedIndex(_Meter meter) {
+    final index = this.index;
+    if (!index.loaded) {
+      meter.time((ms) => SemanticCost(indexLoadMs: ms), index.load);
+    }
+    return index;
+  }
+
   SemanticEncoder? _encoder;
   (String, Float32List)? _lastQuery;
 

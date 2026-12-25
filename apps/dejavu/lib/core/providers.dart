@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'semantic/seed.dart';
 import 'avatar_cache.dart';
 import 'board_directory.dart';
 import 'compose_image_processor.dart';
@@ -602,6 +603,10 @@ final class GlobalSearchLauncher {
     String? boardId,
   })?
   openSearch;
+
+  /// Lists what is like [seed]. A result opened on the desktop can go back to
+  /// [from].
+  void Function(SemanticSeed seed, {ReaderHistoryEntry? from})? openSimilar;
 }
 
 final globalSearchLauncherProvider = Provider<GlobalSearchLauncher>(
