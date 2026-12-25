@@ -10,6 +10,10 @@ abstract final class DiscuzThreadListParser {
   static final RegExp _uidPattern = RegExp(r'[?&]uid=(\d+)');
   static final RegExp _pageNumPattern = RegExp(r'[?&]page=(\d+)');
   static final RegExp _digitsPattern = RegExp(r'(\d+)');
+  static final RegExp _titleColorPattern = RegExp(
+    r'(?:^|;)\s*color:\s*#([0-9a-f]{6})\b',
+    caseSensitive: false,
+  );
 
   static ThreadListPage parse(
     dom.Document document, {
@@ -113,6 +117,8 @@ abstract final class DiscuzThreadListParser {
               ) !=
               null,
           isDigest: isDigest,
+          isRated: subjectCell.querySelector('img[src*="/agree.gif"]') != null,
+          titleStyle: _parseTitleStyle(titleLink?.attributes['style']),
           tradeSignal: tradeSignal,
         ),
       );
@@ -133,6 +139,18 @@ abstract final class DiscuzThreadListParser {
     return tbody.id == 'separatorline' ||
         text == '版块主题' ||
         (tbody.classes.contains('separation') && text.contains('版块主题'));
+  }
+
+  static ThreadTitleStyle? _parseTitleStyle(String? css) {
+    if (css == null) return null;
+    final color = _titleColorPattern.firstMatch(css)?.group(1);
+    final style = ThreadTitleStyle(
+      color: color == null ? null : int.parse(color, radix: 16),
+      bold: css.contains(RegExp(r'font-weight:\s*bold')),
+      italic: css.contains(RegExp(r'font-style:\s*italic')),
+      underline: css.contains(RegExp(r'text-decoration:\s*underline')),
+    );
+    return style == const ThreadTitleStyle() ? null : style;
   }
 
   static List<Board> _parseSubforums(dom.Document document, String parentId) {

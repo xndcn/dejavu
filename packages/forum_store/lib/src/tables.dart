@@ -83,6 +83,8 @@ class ThreadMetaTable extends Table {
   BoolColumn get hasAttachment =>
       boolean().withDefault(const Constant(false))();
   BoolColumn get isDigest => boolean().withDefault(const Constant(false))();
+  BoolColumn get isRated => boolean().withDefault(const Constant(false))();
+  TextColumn get titleStyleJson => text().nullable()();
   IntColumn get totalPages => integer().nullable()();
   IntColumn get listPage => integer().nullable()();
   IntColumn get listTotalPages => integer().nullable()();

@@ -448,6 +448,92 @@ void main() {
         },
       );
 
+      test('cached lists keep ratings and moderator title styles', () async {
+        final thread = ThreadSummary.fromJson(<String, Object?>{
+          ..._makeSummary('101').toJson(),
+          'isRated': true,
+          'titleStyle': const ThreadTitleStyle(
+            color: 0x3C9D40,
+            bold: true,
+          ).toJson(),
+        });
+        adapter.onList = (b, p, m) async => ThreadListPage(
+          boardId: b,
+          page: p,
+          totalPages: 1,
+          threads: [thread],
+        );
+        await repo.refreshThreadList('2');
+        expect((await repo.watchThreadList('2').first).threads, [thread]);
+
+        // The velocity ranking and the pinned drawer read the global metadata.
+        Future<ThreadSummary> cached(String id) async =>
+            (await repo.loadRecentCachedThreads(
+              boardIds: ['2'],
+            )).singleWhere((t) => t.id == id);
+        expect(await cached('101'), thread);
+        adapter.onPage = (id, at) async => ThreadPage(
+          threadId: id,
+          title: thread.title,
+          page: 1,
+          totalPages: 1,
+          posts: [_makePost(1, '楼主', floor: 1)],
+        );
+        await repo.refreshThreadPage('101', const PageNumber(1));
+        expect((await cached('101')).isRated, isTrue);
+        expect((await cached('101')).titleStyle, thread.titleStyle);
+
+        // A topic first seen in search or hot lists is saved when it is read.
+        final opened = ThreadSummary.fromJson(<String, Object?>{
+          ...thread.toJson(),
+          'id': '102',
+        });
+        await repo.markThreadRead(opened);
+        expect(await cached('102'), opened);
+
+        // A moderator can take both back.
+        final plain = _makeSummary('101');
+        adapter.onList = (b, p, m) async => ThreadListPage(
+          boardId: b,
+          page: p,
+          totalPages: 1,
+          threads: [plain],
+        );
+        await repo.refreshThreadList('2', updateListCache: false);
+        expect((await cached('101')).isRated, isFalse);
+        expect((await cached('101')).titleStyle, isNull);
+        // The frozen latest list still shows what the reader last accepted.
+        expect((await repo.watchThreadList('2').first).threads, [thread]);
+      });
+
+      test(
+        'v34 upgrade adds rating and title style to cached topics',
+        () async {
+          final dir = await Directory.systemTemp.createTemp('dejavu-v35-');
+          addTearDown(() => dir.delete(recursive: true));
+          final file = File('${dir.path}/db');
+          var old = DejavuDatabase(NativeDatabase(file));
+          ForumRepository open() => ForumRepository(
+            adapter: adapter,
+            db: old,
+            scheduler: scheduler,
+            clock: () => now,
+          );
+          await open().markThreadRead(_makeSummary('101'));
+          await old.customStatement('ALTER TABLE thread_meta DROP is_rated');
+          await old.customStatement(
+            'ALTER TABLE thread_meta DROP title_style_json',
+          );
+          await old.customStatement('PRAGMA user_version=34');
+          await old.close();
+
+          old = DejavuDatabase(NativeDatabase(file));
+          addTearDown(() => old.close());
+          final kept = await open().loadRecentCachedThreads(boardIds: ['2']);
+          expect(kept, [_makeSummary('101')]);
+        },
+      );
+
       test(
         'daily delta respects sparse replies and earlier snapshots above the previous tid',
         () async {
@@ -2690,7 +2776,7 @@ void main() {
 
         final upgraded = DejavuDatabase(NativeDatabase(file));
         addTearDown(upgraded.close);
-        expect(upgraded.schemaVersion, 34);
+        expect(upgraded.schemaVersion, 35);
         final upgradedRepo = ForumRepository(
           adapter: adapter,
           db: upgraded,

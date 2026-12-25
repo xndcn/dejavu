@@ -428,6 +428,13 @@ void main() {
             hasImage: true,
             hasAttachment: true,
             isDigest: true,
+            isRated: true,
+            titleStyle: const ThreadTitleStyle(
+              color: 0x3C9D40,
+              bold: true,
+              italic: true,
+              underline: true,
+            ),
             tradeSignal: const TradeSignal(
               kind: TradeKind.sell,
               priceText: '¥4800',

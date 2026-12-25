@@ -103,6 +103,51 @@ final class LoginRequest {
   final String answer;
 }
 
+/// Title style a moderator applied to a thread ("设置高亮").
+///
+/// Discuz offers eight fixed colors with no published meaning, so callers
+/// must not infer a category from [color].
+final class ThreadTitleStyle {
+  const ThreadTitleStyle({
+    this.color,
+    this.bold = false,
+    this.italic = false,
+    this.underline = false,
+  });
+
+  /// `0xRRGGBB` as printed by the forum, unadjusted for contrast.
+  final int? color;
+  final bool bold;
+  final bool italic;
+  final bool underline;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    if (color != null) 'color': color,
+    if (bold) 'bold': true,
+    if (italic) 'italic': true,
+    if (underline) 'underline': true,
+  };
+
+  factory ThreadTitleStyle.fromJson(Map<String, Object?> json) =>
+      ThreadTitleStyle(
+        color: (json['color'] as num?)?.toInt(),
+        bold: json['bold'] as bool? ?? false,
+        italic: json['italic'] as bool? ?? false,
+        underline: json['underline'] as bool? ?? false,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is ThreadTitleStyle &&
+      other.color == color &&
+      other.bold == bold &&
+      other.italic == italic &&
+      other.underline == underline;
+
+  @override
+  int get hashCode => Object.hash(color, bold, italic, underline);
+}
+
 final class ThreadSummary {
   const ThreadSummary({
     required this.id,
@@ -120,6 +165,8 @@ final class ThreadSummary {
     this.hasImage = false,
     this.hasAttachment = false,
     this.isDigest = false,
+    this.isRated = false,
+    this.titleStyle,
     this.tradeSignal,
   });
 
@@ -138,6 +185,10 @@ final class ThreadSummary {
   final bool hasImage;
   final bool hasAttachment;
   final bool isDigest;
+
+  /// The forum shows its "帖子被加分" icon on this thread.
+  final bool isRated;
+  final ThreadTitleStyle? titleStyle;
   final TradeSignal? tradeSignal;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -156,11 +207,14 @@ final class ThreadSummary {
     if (hasImage) 'hasImage': true,
     if (hasAttachment) 'hasAttachment': true,
     if (isDigest) 'isDigest': true,
+    if (isRated) 'isRated': true,
+    if (titleStyle != null) 'titleStyle': titleStyle!.toJson(),
     if (tradeSignal != null) 'tradeSignal': tradeSignal!.toJson(),
   };
 
   factory ThreadSummary.fromJson(Map<String, Object?> json) {
     final rawTrade = json['tradeSignal'];
+    final rawStyle = json['titleStyle'];
     return ThreadSummary(
       id: json['id']! as String,
       boardId: json['boardId']! as String,
@@ -183,6 +237,10 @@ final class ThreadSummary {
       hasImage: json['hasImage'] as bool? ?? false,
       hasAttachment: json['hasAttachment'] as bool? ?? false,
       isDigest: json['isDigest'] as bool? ?? false,
+      isRated: json['isRated'] as bool? ?? false,
+      titleStyle: rawStyle is Map<String, Object?>
+          ? ThreadTitleStyle.fromJson(rawStyle)
+          : null,
       tradeSignal: rawTrade is Map<String, Object?>
           ? TradeSignal.fromJson(rawTrade)
           : null,
@@ -207,6 +265,8 @@ final class ThreadSummary {
       other.hasImage == hasImage &&
       other.hasAttachment == hasAttachment &&
       other.isDigest == isDigest &&
+      other.isRated == isRated &&
+      other.titleStyle == titleStyle &&
       other.tradeSignal == tradeSignal;
 
   @override
@@ -226,6 +286,8 @@ final class ThreadSummary {
     hasImage,
     hasAttachment,
     isDigest,
+    isRated,
+    titleStyle,
     tradeSignal,
   );
 }

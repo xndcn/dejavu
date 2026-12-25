@@ -52,7 +52,7 @@ class DejavuDatabase extends _$DejavuDatabase {
   DejavuDatabase(super.e);
 
   @override
-  int get schemaVersion => 34;
+  int get schemaVersion => 35;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -428,6 +428,14 @@ class DejavuDatabase extends _$DejavuDatabase {
       }
       if (from < 34) {
         await _createTableIfMissing(m, 'system_notice', systemNoticeTable);
+      }
+      if (from < 35) {
+        // Early development databases can lack this table.
+        await _createTableIfMissing(m, 'thread_meta', threadMetaTable);
+        await _ensureColumns(m, threadMetaTable, [
+          threadMetaTable.isRated,
+          threadMetaTable.titleStyleJson,
+        ]);
       }
     },
     beforeOpen: (details) async {
