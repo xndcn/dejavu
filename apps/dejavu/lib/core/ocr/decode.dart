@@ -67,8 +67,9 @@ class PlatformPixels {
 /// Decodes an encoded image with the platform codec on the root isolate.
 /// Background isolates cannot reach Flutter's image decoder registry, so the
 /// caller must run this before handing pixels to the OCR worker. Returns null
-/// when the platform codec rejects the input so callers can fall back to the
-/// pure-Dart decoder in the worker.
+/// when the platform codec rejects the input, or squashes a picture beyond the
+/// GPU texture limit, so callers can fall back to the pure-Dart decoder in the
+/// worker.
 Future<PlatformPixels?> decodePlatformPixels(Uint8List bytes) async {
   ui.ImmutableBuffer? buffer;
   ui.ImageDescriptor? descriptor;
@@ -80,6 +81,9 @@ Future<PlatformPixels?> decodePlatformPixels(Uint8List bytes) async {
     codec = await descriptor.instantiateCodec();
     final frame = await codec.getNextFrame();
     image = frame.image;
+    if (image.width != descriptor.width || image.height != descriptor.height) {
+      return null;
+    }
     final data = await image.toByteData(
       format: ui.ImageByteFormat.rawStraightRgba,
     );
