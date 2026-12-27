@@ -100,12 +100,75 @@ class _GallerySlideState extends State<_GallerySlide>
     final store = widget.store!;
     store.touch(next);
     _provider = _isOriginal
-        ? store.provider(next)
+        ? _originalProvider(store, next)
         : store.previewProvider(next);
     if (_isOriginal && _previewFrame != null) {
       _fadeStarted = false;
       _fade.value = 0;
     }
+  }
+
+  /// Longest side most GPUs hold in one texture. The engine clamps each side
+  /// on its own beyond the real limit, which would squash the picture.
+  static const _maxTextureSide = 8192;
+
+  static bool _exceedsTexture(CachedForumImage image) {
+    final (:width, :height) = image.info.dimensions;
+    return math.max(width, height) > _maxTextureSide;
+  }
+
+  static ImageProvider<Object> _originalProvider(
+    ForumImageStore store,
+    CachedForumImage image,
+  ) {
+    if (!_exceedsTexture(image)) return store.provider(image);
+    // Sharp strips cover for the smaller overview of a tall picture.
+    final (:width, :height) = image.info.dimensions;
+    return height > width
+        ? store.provider(image, height: ForumImageRegions.overviewHeight)
+        : store.provider(image, width: _maxTextureSide);
+  }
+
+  /// Covers a reduced overview with strips as sharp as the current zoom needs.
+  Widget _withDetail(
+    BuildContext context,
+    Widget child,
+    ExtendedImageGestureState? gesture,
+  ) {
+    final image = _candidate;
+    if (!_isOriginal ||
+        image == null ||
+        gesture == null ||
+        _viewport.isEmpty ||
+        !_exceedsTexture(image)) {
+      return child;
+    }
+    final picture = GestureWidgetDelegateFromState.getRectFormState(
+      Offset.zero & _viewport,
+      gesture,
+      copy: true,
+    );
+    final sample = ForumImageRegions.sampleFor(
+      image,
+      picture.width * MediaQuery.devicePixelRatioOf(context),
+    );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        child,
+        if (sample != null)
+          IgnorePointer(
+            child: TallImageDetail(
+              image: image,
+              sample: sample,
+              picture: picture,
+              background: DejavuThemeTokens.of(
+                context,
+              ).scrimGallery.withValues(alpha: 1),
+            ),
+          ),
+      ],
+    );
   }
 
   void _releasePreview() {
@@ -361,6 +424,7 @@ class _GallerySlideState extends State<_GallerySlide>
                   stopZoom: _zoomAnimation.stop,
                   selecting: () => selectionKey.currentState?._active ?? false,
                   imageBuilder: (image, {imageGestureState}) {
+                    image = _withDetail(context, image, imageGestureState);
                     final service = widget.ocr;
                     if (service != null &&
                         _isOriginal &&

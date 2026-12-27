@@ -4,6 +4,9 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:dejavu/core/forum_image_store.dart';
+import 'package:dejavu/core/image_save_service.dart';
+import 'package:dejavu/core/network_policy_monitor.dart';
+import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/painting.dart';
@@ -187,4 +190,28 @@ Future<void> warmPhoto(ImageProvider<Object> provider) async {
   } finally {
     stream.removeListener(listener);
   }
+}
+
+ReaderImageEnvironment testImageEnvironment(
+  ImageStoreFixture fixture,
+  NetworkPolicyMonitor network,
+) => (
+  store: fixture.store,
+  saver: ImageSaveService(fixture.store),
+  network: network,
+  mode: AutoFullImageMode.off,
+  referer: null,
+);
+
+Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
+  final fixture = (await tester.runAsync(() async {
+    final fixture = await ImageStoreFixture.create();
+    // As in the app, where the index lands long before a reader mounts.
+    // Requests deferred on the fake clock would never reach the real I/O
+    // that `runAsync` drives; `forum_image_store_test` covers that window.
+    await fixture.store.ready;
+    return fixture;
+  }))!;
+  addTearDown(fixture.close);
+  return fixture;
 }
