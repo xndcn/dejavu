@@ -40,30 +40,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/image_fixtures.dart';
 
-ReaderImageEnvironment testImageEnvironment(
-  ImageStoreFixture fixture,
-  NetworkPolicyMonitor network,
-) => (
-  store: fixture.store,
-  saver: ImageSaveService(fixture.store),
-  network: network,
-  mode: AutoFullImageMode.off,
-  referer: null,
-);
-
-Future<ImageStoreFixture> createImageFixture(WidgetTester tester) async {
-  final fixture = (await tester.runAsync(() async {
-    final fixture = await ImageStoreFixture.create();
-    // As in the app, where the index lands long before a reader mounts.
-    // Requests deferred on the fake clock would never reach the real I/O
-    // that `runAsync` drives; `forum_image_store_test` covers that window.
-    await fixture.store.ready;
-    return fixture;
-  }))!;
-  addTearDown(fixture.close);
-  return fixture;
-}
-
 class _ReaderOcr extends ChangeNotifier implements OcrService {
   @override
   bool readerEnabled = true;

@@ -15,6 +15,7 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         registerImageAlbumChannel(applicationContext, messenger)
+        registerImageRegionChannel(messenger)
         registerPowerChannel(applicationContext, messenger)
         registerProcessExitChannel(applicationContext, messenger)
         defaultNetwork = DefaultNetworkChannel(applicationContext, messenger)

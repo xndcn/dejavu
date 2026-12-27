@@ -9,6 +9,7 @@ import 'package:forui/forui.dart';
 import 'package:forum_core/forum_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/forum_image_regions.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
 import '../../core/network_policy_monitor.dart';
@@ -19,6 +20,7 @@ import '../gallery/photo_hero_flight.dart';
 import 'content_view.dart' show ContentImageWidgetBuilder;
 import 'post_image_menu.dart';
 import 'reader_image_ocr.dart';
+import 'tall_image_detail.dart';
 import 'image_reading_widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -1413,6 +1415,18 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
                 _pixels(image, fit, long, filter),
               if (_fullImage case final image?)
                 _pixels(image, fit, long, filter, full: true),
+              if (_fullImage case final image?
+                  when long && _decodedFull == image)
+                if (ForumImageRegions.sampleFor(image, _slotPixels)
+                    case final sample?)
+                  TallImageDetail(
+                    image: image,
+                    sample: sample,
+                    background: tokens.bgSubtle,
+                    colorFilter: dim ? DejavuThemeTokens.darkPhotoFilter : null,
+                    slotKey: _slot,
+                    updates: _parallaxRepaint,
+                  ),
             ],
           )
         : filter(builder(context, widget.block, _width, height));
@@ -1512,6 +1526,12 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     return (-1.0 + 2.0 * (-offset / excess)).clamp(-1.0, 1.0);
   }
 
+  /// Physical pixels across the slot, in steps so resizing reuses decodes.
+  int get _slotPixels {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return ((_width * dpr / 64).ceil() * 64).clamp(160, 2048);
+  }
+
   Widget _pixels(
     CachedForumImage image,
     BoxFit fit,
@@ -1519,14 +1539,10 @@ class _PostImageState extends State<PostImage> with TickerProviderStateMixin {
     Widget Function(Widget) filter, {
     bool full = false,
   }) {
-    final dpr = MediaQuery.devicePixelRatioOf(context);
-    final width = ((_width * dpr / 64).ceil() * 64).clamp(160, 2048);
-    final dimensions = image.info.dimensions;
-    final limit = math.min(
-      width,
-      (4096 * dimensions.width / dimensions.height).floor(),
+    final provider = _store!.provider(
+      image,
+      width: math.min(_slotPixels, ForumImageRegions.overviewWidth(image)),
     );
-    final provider = _store!.provider(image, width: math.max(1, limit));
     return Image(
       key: ValueKey((image, full)),
       image: provider,

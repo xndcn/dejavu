@@ -19,11 +19,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:forui/forui.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/forum_image_regions.dart';
 import '../../core/forum_image_store.dart';
 import '../../core/image_save_service.dart';
 import '../../core/ocr_service.dart';
 import '../ai_studio/ai_trajectory.dart';
 import '../reader/image_reading_widgets.dart';
+import '../reader/tall_image_detail.dart';
 import 'image_actions.dart';
 import 'image_progress.dart';
 
