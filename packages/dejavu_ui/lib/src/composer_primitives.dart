@@ -336,6 +336,8 @@ class EditorialComposerToolbar extends StatelessWidget {
     this.aiActive = false,
     this.aiAvailable = true,
     this.onToggleAi,
+    this.smiliesActive = false,
+    this.onToggleSmilies,
     this.trailingActions = const <Widget>[],
   });
 
@@ -352,6 +354,10 @@ class EditorialComposerToolbar extends StatelessWidget {
   final int attachmentCount;
   final bool aiActive, aiAvailable;
   final VoidCallback? onToggleAi;
+  final bool smiliesActive;
+
+  /// Shows the smiley button when set.
+  final VoidCallback? onToggleSmilies;
   final List<Widget> trailingActions;
 
   @override
@@ -456,6 +462,14 @@ class EditorialComposerToolbar extends StatelessWidget {
                               ? '$attachmentCount'
                               : null,
                           onTap: onPickImage,
+                        ),
+                      if (onToggleSmilies != null)
+                        _ToolbarIconButton(
+                          key: const Key('composer_toolbar_smilies_btn'),
+                          icon: FLucideIcons.smile,
+                          tooltip: '表情',
+                          active: smiliesActive,
+                          onTap: onToggleSmilies,
                         ),
                       if (onToggleAi != null) ...[
                         Container(
@@ -690,12 +704,15 @@ class _ToolbarIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.badge,
+    this.active = false,
+    super.key,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
   final String? badge;
+  final bool active;
 
   @override
   Widget build(BuildContext context) {
@@ -706,15 +723,29 @@ class _ToolbarIconButton extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
         onTap: onTap,
-        child: Padding(
+        child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+          foregroundDecoration: active
+              ? BoxDecoration(
+                  borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+                  border: Border.all(color: tokens.accentPrimaryBorder),
+                )
+              : null,
+          decoration: BoxDecoration(
+            color: active ? tokens.accentPrimarySoft : null,
+            borderRadius: BorderRadius.circular(DejavuThemeTokens.rXs),
+          ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
               Icon(
                 icon,
                 size: 16,
-                color: onTap == null ? tokens.inkMuted : tokens.inkSecondary,
+                color: active
+                    ? tokens.accentPrimary
+                    : onTap == null
+                    ? tokens.inkMuted
+                    : tokens.inkSecondary,
               ),
               if (badge != null) ...<Widget>[
                 const SizedBox(width: 3),

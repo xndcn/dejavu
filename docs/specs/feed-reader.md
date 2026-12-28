@@ -239,6 +239,15 @@
 
 [Linux 与 Android 原位解读走查](../../apps/dejavu/integration_test/selection_explain_walkthrough_test.dart) 从完整应用入口执行鼠标拖选、右键与长按。使用临时数据库和本机 SSE 服务验证无密钥及超预算拦截、传输层断连、停止留稿、同 ID 换模式、编辑复制与撤销。工作室预填阶段无额外模型请求，主动发送后核验持久追问的问题、答案和楼层。定义 `SELECTION_CAPTURE=true` 可保留画面，Linux 用 `SELECTION_OUT` 指定目录，Android 输出到本次走查独立的 Download 子目录。
 
+## 书写坞表情面板
+
+- 工具条的笑脸按钮在正文与底栏之间展开[表情面板](../../apps/dejavu/lib/features/compose/smiley_panel.dart)，分常用、默认、酷猴、呆呆男和 Emoji 五组，可连续点选并退格。常用组先列最近 16 个，面板打开期间不重排。面板与 AI 抽屉互斥，`Esc` 或返回键先关闭面板。
+- 手机上面板占用键盘的位置，两者切换时面板只补键盘未占的高度，底坞不来回跳动。点正文或标题恢复键盘。桌面保留正文焦点与光标，`Esc` 和提示条操作后也如此。紧跟网址插入时先补空格。矮视口固定面板高度，正文区滚动。
+- 论坛表情在正文、预览和阅读页共用[随包图片](../../apps/dejavu/lib/features/compose/smiley_image.dart)，不发请求。48px 的两组在阅读页按 32px 显示。随包清单以外的旧表情仍从论坛加载。
+- 正文文本始终保存论坛代码。[控制器](../../packages/dejavu_ui/lib/src/markdown_highlight_controller.dart)绘制图片时保留全部字符偏移，光标、点按、双击和删除以整个代码为单位。输入途中在光标两侧拼成的代码（如在 `Details` 前补冒号）先保留文字，光标离开后才成图，撤销与重做原样恢复文本。代码、网址、链接和 BBCode 属性由 `DiscuzSmilies.codesIn` 统一排除，替换 emoji 与删除多余表情也不改这些内容。[编辑测试](../../packages/dejavu_ui/test/inline_token_editing_test.dart)
+- 正文或标题含 4 字节 emoji 时提示论坛网页会显示代码，正文有对应表情时可一键替换。同一表情超过 5 个时提示并可删掉多余的，引用摘录计入总数。私信不提供 Emoji 组。
+- [面板测试](../../apps/dejavu/test/compose_test.dart)覆盖窄屏大字号、手机横屏与焦点。[走查](../../apps/dejavu/integration_test/smiley_panel_walkthrough_test.dart)用回环论坛核对提交字节和读回结果，可选 `--dart-define=SMILEY_OUT=<目录>` 保存画面。
+
 ## 书写坞 AI 校样与发帖前查重
 
 - [EditorialComposerWorkspace](../../apps/dejavu/lib/features/compose/editorial_composer.dart) 的弹窗、桌面快回和移动抽屉共用顶部 AI 入口。正文下、附件和原有发布栏上方展开[底部校样抽屉](../../apps/dejavu/lib/features/compose/composer_ai_drawer.dart)。画布和抽屉最大宽度 680px。工具区参考单帖追问的双行输入坞，状态和审阅行位于指令框上方。遵循减少动效与短屏滚动约束。桌面快回同样受阅读区剩余高度限制。

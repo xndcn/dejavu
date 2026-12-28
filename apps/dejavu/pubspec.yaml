@@ -74,6 +74,9 @@ flutter:
     - assets/images/print_sample.png
     - assets/images/ocr_sample.png
     - assets/semantic/public.json
+    - assets/smilies/default/
+    - assets/smilies/coolmonkey/
+    - assets/smilies/grapeman/
   fonts:
     - family: DejavuSans
       fonts:

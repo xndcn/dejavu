@@ -30,6 +30,7 @@ void main() {
     tester,
   ) async {
     var taps = 0;
+    var smilies = 0;
     for (final theme in [
       DejavuThemeTokens.xuanPaper,
       DejavuThemeTokens.songYan,
@@ -46,6 +47,8 @@ void main() {
               onPickImage: () {},
               onToggleFormatting: () {},
               onToggleAi: () => taps++,
+              onToggleSmilies: () => smilies++,
+              smiliesActive: width == 320,
               aiActive: true,
               trailingActions: List.filled(3, const SizedBox(width: 28)),
             ),
@@ -61,10 +64,12 @@ void main() {
         );
         expect(find.text('AI'), width == 320 ? findsNothing : findsOneWidget);
         await tester.tap(button);
+        await tester.tap(find.byTooltip('表情'));
         expect(tester.takeException(), isNull);
       }
     }
     expect(taps, 6);
+    expect(smilies, 6);
   });
   group('MarkdownHighlightController', () {
     test(

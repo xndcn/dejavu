@@ -26,6 +26,7 @@ import 'package:dejavu/features/reader/content_view.dart';
 import 'package:dejavu/features/reader/reply_ribbon.dart';
 import 'package:extended_image/extended_image.dart';
 import 'package:dejavu_ui/dejavu_ui.dart';
+import 'package:discuz7_adapter/discuz7_adapter.dart' show DiscuzContentParser;
 import 'package:drift/native.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/gestures.dart'
@@ -2072,7 +2073,7 @@ void main() {
       upgraded!
           .where((row) => ['101', '22'].contains(row.postId))
           .map((row) => row.parserVersion),
-      unorderedEquals([5, 5]),
+      unorderedEquals(List.filled(2, DiscuzContentParser.currentParserVersion)),
     );
 
     final cachedRibbon = find.ancestor(

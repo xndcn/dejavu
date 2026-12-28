@@ -20,6 +20,7 @@ export 'src/my_activity_parser.dart';
 export 'src/page_guard.dart';
 export 'src/post_form_parser.dart';
 export 'src/search_parser.dart';
+export 'src/smilies.dart';
 export 'src/thread_list_parser.dart';
 export 'src/thread_page_parser.dart';
 export 'src/user_profile_parser.dart';

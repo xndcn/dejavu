@@ -18,7 +18,8 @@ final class GbkCompatibilityReport {
 
   /// Non-BMP astral characters (`U+10000..U+10FFFF`, e.g. `😂`, `🚀`) whose
   /// 6-digit numeric entities get double-escaped by Discuz! 7.2
-  /// (`&amp;#128514;`) and render as raw garbled text.
+  /// (`&amp;#128514;`). The website shows them as codes; [restoreEscapedEmoji]
+  /// brings them back here.
   final List<String> astralChars;
 
   bool get hasBmpNonGbk => bmpNonGbkChars.isNotEmpty;
@@ -86,6 +87,27 @@ String stripAstralEmoji(String text, {String replacement = ''}) {
   }
   return buffer.toString();
 }
+
+final _escapedAstral = RegExp(r'&amp;#(?:(\d{5,7})|[xX]([0-9a-fA-F]{5,6}));');
+
+/// Discuz! 7.2 keeps numeric entities of up to five digits and escapes longer
+/// ones again, so a posted 😂 comes back as `&amp;#128514;`. Restores those
+/// before HTML parsing. Text that spells out such an entity cannot be told
+/// apart, just as the forum itself renders `&#11014;`.
+String restoreEscapedEmoji(String html) =>
+    html.replaceAllMapped(_escapedAstral, (match) {
+      final decimal = match[1];
+      final rune = decimal != null
+          ? int.parse(decimal)
+          : int.parse(match[2]!, radix: 16);
+      return rune > 0xFFFF && rune <= 0x10FFFF
+          ? String.fromCharCode(rune)
+          : match[0]!;
+    });
+
+/// Decodes an unzipped forum page.
+String decodeForumHtml(List<int> payload) =>
+    restoreEscapedEmoji(gbkCodec.decode(payload));
 
 /// Returns true if [bytes] start with the standard GZIP magic header (0x1f 0x8b).
 bool isGzipBytes(List<int> bytes) =>

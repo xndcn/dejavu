@@ -1,6 +1,7 @@
 import 'package:forum_core/forum_core.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import 'smilies.dart';
 import 'video_link_recognizer.dart';
 
 /// Output of compiling Markdown to Canonical [Content] IR for previewing.
@@ -80,12 +81,19 @@ abstract final class MarkdownComposeCompiler {
     ReplyTargetMode mode = ReplyTargetMode.reply,
     List<ComposeAttachment> attachments = const <ComposeAttachment>[],
     String? threadId,
+    bool smilies = true,
   }) {
     final blocks = <Block>[];
     final referencedIds = <String>{};
     final attachmentById = <String, ComposeAttachment>{
       for (final att in attachments) att.localId: att,
     };
+
+    final contentVisitor = _ContentIrBuilder(
+      attachmentById: attachmentById,
+      referencedIds: referencedIds,
+      smilies: smilies,
+    );
 
     // 1. Prepend structured reply ribbon or quote block when targeting a post.
     if (target != null) {
@@ -109,7 +117,11 @@ abstract final class MarkdownComposeCompiler {
                 .split('\n')
                 .map((line) => line.trim())
                 .where((line) => line.isNotEmpty)
-                .map((line) => TextBlock(<Inline>[TextRun(line)])),
+                .map(
+                  (line) => TextBlock(
+                    contentVisitor._finishInlines(<Inline>[TextRun(line)]),
+                  ),
+                ),
           if (excerpt.isEmpty) TextBlock(const <Inline>[TextRun('…')]),
         ];
         blocks.add(
@@ -129,10 +141,6 @@ abstract final class MarkdownComposeCompiler {
     final doc = _createDocument();
     final ast = doc.parseLines(normalized.split('\n'));
 
-    final contentVisitor = _ContentIrBuilder(
-      attachmentById: attachmentById,
-      referencedIds: referencedIds,
-    );
     blocks.addAll(contentVisitor.buildBlocks(ast));
 
     // 3. Append any unreferenced staged attachments at the tail of the post
@@ -280,10 +288,13 @@ class _ContentIrBuilder {
   _ContentIrBuilder({
     required this.attachmentById,
     required this.referencedIds,
+    required this.smilies,
   });
 
   final Map<String, ComposeAttachment> attachmentById;
   final Set<String> referencedIds;
+  final bool smilies;
+  final _smileyCounts = <String, int>{};
 
   List<Block> buildBlocks(
     List<md.Node> nodes, {
@@ -296,7 +307,9 @@ class _ContentIrBuilder {
         final text = _normalizeInlineText(node.text).trim();
         if (text.isNotEmpty) {
           out.add(
-            TextBlock(_mergeRuns(_parsePlainTextWithUrls(text, Marks.none))),
+            TextBlock(
+              _finishInlines(_parsePlainTextWithUrls(text, Marks.none)),
+            ),
           );
         }
         continue;
@@ -310,7 +323,7 @@ class _ContentIrBuilder {
         case 'h5':
         case 'h6':
           final level = (int.tryParse(node.tag.substring(1)) ?? 1).clamp(1, 3);
-          final inlines = _mergeRuns(
+          final inlines = _finishInlines(
             _collectInlines(node.children ?? const <md.Node>[]),
           );
           if (inlines.isNotEmpty) {
@@ -371,7 +384,7 @@ class _ContentIrBuilder {
     var pendingInlines = <Inline>[];
 
     void flushText() {
-      final merged = _mergeRuns(pendingInlines);
+      final merged = _finishInlines(pendingInlines);
       if (merged.isEmpty) {
         pendingInlines = <Inline>[];
         return;
@@ -481,7 +494,7 @@ class _ContentIrBuilder {
           inlineNodes.add(child);
         }
       }
-      final inlines = _mergeRuns(_collectInlines(inlineNodes));
+      final inlines = _finishInlines(_collectInlines(inlineNodes));
       if (inlines.isNotEmpty) {
         blocks.add(
           TextBlock(
@@ -525,12 +538,14 @@ class _ContentIrBuilder {
           }
           if (cells.isNotEmpty) {
             blocks.add(
-              TextBlock(<Inline>[
-                TextRun(
-                  cells.join(' | '),
-                  marks: isHeader ? Marks.bold : Marks.none,
-                ),
-              ]),
+              TextBlock(
+                _finishInlines(<Inline>[
+                  TextRun(
+                    cells.join(' | '),
+                    marks: isHeader ? Marks.bold : Marks.none,
+                  ),
+                ]),
+              ),
             );
           }
         }
@@ -659,6 +674,48 @@ class _ContentIrBuilder {
       out.add(TextRun(text.substring(cursor), marks: marks));
     }
     return out;
+  }
+
+  /// Merges first: Markdown splits `{:2_43:}` at the underscore. Copies beyond
+  /// the forum's limit stay as codes, as they will in the post.
+  List<Inline> _finishInlines(List<Inline> inlines) {
+    final merged = _mergeRuns(inlines);
+    if (!smilies) return merged;
+    return [
+      for (final inline in merged)
+        if (inline is TextRun &&
+            inline.href == null &&
+            inline.marks & Marks.code == 0)
+          ..._parseSmilies(inline)
+        else
+          inline,
+    ];
+  }
+
+  Iterable<Inline> _parseSmilies(TextRun run) sync* {
+    var cursor = 0;
+    for (final match in DiscuzSmilies.pattern.allMatches(run.text)) {
+      final smiley = DiscuzSmilies.byCode(match[0]!)!;
+      final count = _smileyCounts.update(
+        smiley.code,
+        (n) => n + 1,
+        ifAbsent: () => 1,
+      );
+      if (count > DiscuzSmilies.maxPerSmiley) continue;
+      if (match.start > cursor) {
+        yield TextRun(
+          run.text.substring(cursor, match.start),
+          marks: run.marks,
+        );
+      }
+      yield EmojiInline(code: smiley.id, url: smiley.url);
+      cursor = match.end;
+    }
+    if (cursor == 0) {
+      yield run;
+    } else if (cursor < run.text.length) {
+      yield TextRun(run.text.substring(cursor), marks: run.marks);
+    }
   }
 
   static String _trimTrailingPunctuation(String url) {

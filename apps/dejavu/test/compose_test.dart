@@ -15,6 +15,8 @@ import 'package:dejavu/core/settings_state.dart';
 import 'package:dejavu/features/collections/collections_page.dart';
 import 'package:dejavu/features/compose/editorial_composer.dart';
 import 'package:dejavu/features/compose/private_media.dart';
+import 'package:dejavu/features/compose/smiley_image.dart';
+import 'package:dejavu/features/compose/smiley_panel.dart';
 import 'package:dejavu/features/reader/content_view.dart';
 import 'package:dejavu/features/reader/post_image.dart';
 import 'package:dejavu/features/feed/feed_page.dart';
@@ -677,6 +679,298 @@ void main() {
       }
     },
   );
+
+  group('Smiley panel', () {
+    final button = find.byKey(const Key('composer_toolbar_smilies_btn'));
+    final body = find.byKey(const Key('composer_markdown_input'));
+    final panel = find.byKey(const Key('composer_smiley_panel'));
+    TextEditingController text(WidgetTester tester) =>
+        tester.widget<TextField>(body).controller!;
+    FocusNode focus(WidgetTester tester) =>
+        tester.widget<TextField>(body).focusNode!;
+    Finder cell(String item) => find.byKey(ValueKey('smiley_$item'));
+
+    Future<(_FakeWritableAdapter, AppDependencies)> open(
+      WidgetTester tester, {
+      required Size size,
+      bool phone = false,
+      bool expanded = false,
+      bool private = false,
+      double textScale = 1,
+      DejavuThemeTokens tokens = DejavuThemeTokens.xuanQi,
+    }) async {
+      final adapter = _FakeWritableAdapter(
+        threadPages: <int, ThreadPage>{1: _sampleThreadPage()},
+      );
+      final deps = await _createDeps(adapter);
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.binding.setSurfaceSize(null);
+        deps.scheduler.close();
+        deps.disposeImages();
+        await tester.runAsync(deps.database.close);
+      });
+      final now = DateTime.utc(2026);
+      final workspace = EditorialComposerWorkspace(
+        kind: private ? ComposeDraftKind.reply : ComposeDraftKind.newThread,
+        boardId: private ? 'private' : '2',
+        boardName: 'Discovery',
+        compact: !expanded,
+        isExpanded: expanded,
+        isMobile: phone,
+        allowSplit: false,
+        onToggleExpand: () {},
+        onClose: () {},
+        initialDraft: private
+            ? ComposeDraft(
+                id: 'pm:4d4y:1:2',
+                siteId: 'pm:4d4y:1',
+                kind: ComposeDraftKind.reply,
+                boardId: 'private',
+                createdAt: now,
+                updatedAt: now,
+              )
+            : null,
+        privateTarget: private
+            ? (
+                name: '松间客',
+                initial: TextEditingValue.empty,
+                offline: false,
+                changed: (_) {},
+                submit: () {},
+              )
+            : null,
+      );
+      await tester.pumpWidget(
+        _appShell(
+          deps,
+          phone
+              ? LayoutBuilder(
+                  builder: (_, bounds) => Align(
+                    alignment: Alignment.bottomCenter,
+                    child: MobileReplyDock(
+                      isWide: false,
+                      isExpanded: expanded,
+                      availableBodyHeight: bounds.maxHeight,
+                      onCollapse: () {},
+                      child: workspace,
+                    ),
+                  ),
+                )
+              : workspace,
+          size: size,
+          tokens: tokens,
+          textScale: textScale,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      return (adapter, deps);
+    }
+
+    testWidgets('fills in one after another and keeps the desktop caret', (
+      tester,
+    ) async {
+      final (_, deps) = await open(tester, size: const Size(760, 620));
+      await tester.enterText(body, '前后');
+      text(tester).selection = const TextSelection.collapsed(offset: 1);
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(panel, findsOneWidget);
+      await tester.tap(cell(':lol:'));
+      await tester.pump();
+      await tester.tap(find.text('酷猴'));
+      await tester.pump();
+      await tester.tap(cell('{:2_43:}'));
+      await tester.pump();
+      expect(text(tester).text, '前:lol:{:2_43:}后');
+      expect(focus(tester).hasFocus, isTrue);
+      expect(
+        find.descendant(of: body, matching: find.byType(SmileyImage)),
+        findsNWidgets(2),
+      );
+      await tester.tap(find.byKey(const Key('smiley_backspace')));
+      await tester.pump();
+      expect(text(tester).text, '前:lol:后');
+      expect(deps.prefs.getStringList(SmileyPanel.recentKey), [
+        '{:2_43:}',
+        ':lol:',
+      ]);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+      expect(text(tester).text, '前:lol:后');
+      // Or the next letters would be shortcuts.
+      expect(focus(tester).hasFocus, isTrue);
+
+      // Recent ones lead the next time.
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(cell('{:2_43:}')).dx,
+        lessThan(tester.getTopLeft(cell(':lol:')).dx),
+      );
+
+      // Beside an address it would become a part of it.
+      await tester.enterText(body, '见 https://a.com/x');
+      await tester.tap(cell(':lol:'));
+      await tester.pump();
+      expect(text(tester).text, '见 https://a.com/x :lol:');
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final (size, expanded, scale, tokens) in [
+      (const Size(320, 620), false, 1.5, DejavuThemeTokens.xuanPaper),
+      (const Size(390, 780), true, 1.0, DejavuThemeTokens.songYan),
+      (const Size(780, 330), true, 1.0, DejavuThemeTokens.xuanQi),
+    ]) {
+      testWidgets('takes the keyboard space on a phone at $size', (
+        tester,
+      ) async {
+        await open(
+          tester,
+          size: size,
+          phone: true,
+          expanded: expanded,
+          textScale: scale,
+          tokens: tokens,
+        );
+        await tester.tap(body);
+        await tester.pump();
+        expect(focus(tester).hasFocus, isTrue);
+        await tester.tap(button);
+        await tester.pumpAndSettle();
+        expect(focus(tester).hasFocus, isFalse);
+        expect(cell(':)').hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const Key('composer_submit_button')).hitTestable(),
+          findsOneWidget,
+        );
+        await tester.tap(cell(':)'));
+        await tester.pump();
+        expect(text(tester).text, ':)');
+        expect(focus(tester).hasFocus, isFalse);
+
+        // The hint about emoji never pushes the draft out of sight.
+        await tester.tap(cell('😂'));
+        await tester.pump();
+        final line = tester.getRect(find.byType(SmileyImage).first);
+        expect(
+          line.bottom,
+          lessThanOrEqualTo(tester.getTopLeft(panel).dy),
+          reason: '$line',
+        );
+
+        focus(tester).requestFocus();
+        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump();
+        expect(panel, findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('keyboard and panel trade places without a jump', (
+      tester,
+    ) async {
+      await open(tester, size: const Size(390, 780), phone: true);
+      addTearDown(tester.view.resetViewInsets);
+      // The upper edge on screen: the test view keeps its size.
+      double top() =>
+          780 -
+          tester.view.viewInsets.bottom / tester.view.devicePixelRatio -
+          tester.getSize(find.byType(EditorialComposerWorkspace)).height;
+      Future<void> keyboard(double height) async {
+        tester.view.viewInsets = FakeViewPadding(
+          bottom: height * tester.view.devicePixelRatio,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+
+      await tester.tap(body);
+      await keyboard(320);
+      await tester.pump(const Duration(milliseconds: 300));
+      final typing = top();
+      await tester.tap(button);
+      await tester.pump();
+      // Nothing is added until the keyboard makes room.
+      expect(top(), moreOrLessEquals(typing, epsilon: 1));
+      var last = typing;
+      for (var height = 300.0; height >= 0; height -= 20) {
+        await keyboard(height);
+        expect(top(), inInclusiveRange(last - 1, last + 21), reason: '$height');
+        last = top();
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(cell(':)').hitTestable(), findsOneWidget);
+      last = top();
+
+      // The title brings the keyboard back as well.
+      await tester.tap(find.byKey(const Key('composer_subject_input')));
+      await tester.pump();
+      expect(cell(':)').hitTestable(), findsNothing);
+      for (var height = 0.0; height <= 320; height += 20) {
+        await keyboard(height);
+        expect(top(), inInclusiveRange(last - 21, last + 1), reason: '$height');
+        last = top();
+      }
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(panel, findsNothing);
+      expect(top(), moreOrLessEquals(typing, epsilon: 1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('emoji are sent as typed and a sixth copy is flagged', (
+      tester,
+    ) async {
+      final (adapter, _) = await open(tester, size: const Size(760, 620));
+      await tester.enterText(
+        find.byKey(const Key('composer_subject_input')),
+        '表情测试',
+      );
+      await tester.enterText(body, '辛苦了👍${':lol:' * 6}');
+      await tester.pump();
+      final limit = find.byKey(const Key('composer_smiley_limit_banner'));
+      expect(find.byKey(const Key('composer_emoji_banner')), findsOneWidget);
+      // Nothing on the forum stands for a thumb.
+      expect(find.text('换成论坛表情'), findsNothing);
+      expect(limit, findsOneWidget);
+      await tester.tap(find.text('删掉多余的'));
+      await tester.pump();
+      expect(limit, findsNothing);
+      expect(focus(tester).hasFocus, isTrue);
+      await tester.tap(find.byKey(const Key('composer_submit_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(adapter.submittedThreads.single.body, '辛苦了👍${':lol:' * 5}');
+    });
+
+    testWidgets('private messages offer smilies but not emoji', (tester) async {
+      await open(
+        tester,
+        size: const Size(320, 620),
+        phone: true,
+        private: true,
+      );
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Emoji'), findsNothing);
+      expect(cell('👍'), findsNothing);
+      expect(cell(':lol:'), findsOneWidget);
+      focus(tester).requestFocus();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.enterText(body, '好👍');
+      await tester.pump();
+      await tester.tap(find.text('一键清理'));
+      await tester.pump();
+      expect(text(tester).text, '好');
+    });
+  });
 
   group('Composer AI', () {
     final ai = find.byKey(const Key('composer_toolbar_ai_btn'));
@@ -1662,11 +1956,14 @@ void main() {
         );
         await tester.pump();
 
-        // Astral 4-byte emoji warning banner appears and can clean in 1 tap.
-        expect(find.textContaining('4 字节 Emoji'), findsOneWidget);
-        await tester.tap(find.text('一键清理'));
+        // Emoji go out as typed; the banner offers forum smilies instead.
+        final banner = find.byKey(const Key('composer_emoji_banner'));
+        expect(banner, findsOneWidget);
+        expect(find.textContaining('在论坛网页上会显示成代码'), findsOneWidget);
+        await tester.tap(find.text('换成论坛表情'));
         await tester.pump();
-        expect(find.textContaining('4 字节 Emoji'), findsNothing);
+        expect(banner, findsNothing);
+        expect(find.byType(SmileyImage), findsOneWidget);
 
         // Select required category and publish.
         await tester.tap(find.text('手机'));
@@ -1677,7 +1974,7 @@ void main() {
 
         expect(adapter.submittedThreads, hasLength(1));
         expect(adapter.submittedThreads.single.typeId, '1');
-        expect(adapter.submittedThreads.single.body, '成色极佳欢迎询问');
+        expect(adapter.submittedThreads.single.body, '成色极佳:lol:欢迎询问');
       },
     );
 
