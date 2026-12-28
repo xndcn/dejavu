@@ -29,6 +29,7 @@
 
 ## 关键品质校验
 - 打包 12 份 OFL 字体资产：`DejavuSerif`（`LiberationSerif` 西文）配合内置 `DejavuSerifCJK`（[`NotoSerifSC-SemiBold.otf`](../../apps/dejavu/assets/fonts/NotoSerifSC-SemiBold.otf)，覆盖 GB2312 一二级、应用内中文、常见港台用字与全套中文标点，置于 `serifFallback` 首位），确保 Android 与 Linux 双端离线一致渲染中文衬线主标题，不依赖系统预装宋体；`useSerifHeadings` 同步控制 `masthead`、`threadHeroTitle` 与 `sectionHeading`（`feedTitle` 维持无衬线以保证列表扫读效率）。
+- 4 份 Inter 去掉了 `☀♥⚠❤⬆‼⁉` 的字符映射，否则 ❤️ 等会画成单色轮廓而不交给彩色字体。字形与排版表未改，更新字体时须重做，由[字体测试](../../apps/dejavu/test/font_assets_test.dart)守护。
 - 素宣、松烟、玄漆三套主题正文对比度均 `>= 11:1`（WCAG AAA，实测 `13.5:1–15.8:1`）且 APCA `Lc >= 86`；次要文本、淡墨元信息、双声道强调色（`accentPrimary` / `accentAi`）、功能语义色与实心按钮前景（`inkOnAccent`）均 `>= 4.5:1`（WCAG AA），由单元测试自动守护（详规见 [`color-themes.md`](color-themes.md)）。
 - 暗色主题（松烟 / 玄漆）浮层具备 `1px` 顶边微高光（`#FFFFFF @ 8%`）；亮色主题（素宣）浮层具备柔和纸面落影。
 - 全站图标统一采用 `forui` 内置 `1.5px` 线性 Lucide 图标（`FIcons`）。

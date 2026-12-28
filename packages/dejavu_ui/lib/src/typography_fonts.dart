@@ -10,6 +10,8 @@ abstract final class DejavuFonts {
     'Noto Sans SC',
     'Source Han Sans SC',
     'PingFang SC',
+    // Linux: `sans-serif` would draw many emoji as monochrome outlines.
+    'Noto Color Emoji',
     'sans-serif',
   ];
 
@@ -19,6 +21,7 @@ abstract final class DejavuFonts {
     'Noto Serif SC',
     'Source Han Serif SC',
     'Songti SC',
+    'Noto Color Emoji',
     'serif',
   ];
 
