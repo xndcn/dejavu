@@ -18,6 +18,11 @@ import 'system_notices.dart';
 /// Stands in for a uid. Forum uids are numeric.
 const _system = 'system';
 
+String _previewOf(Content content) {
+  final text = content.plainText();
+  return text.isEmpty && !content.isEmpty ? '[表情]' : text;
+}
+
 class InboxPageView extends ConsumerStatefulWidget {
   const InboxPageView({super.key, this.onBack, this.openThread});
   final VoidCallback? onBack;
@@ -478,7 +483,7 @@ class _Inbox extends ConsumerState<InboxPageView> {
               ? '草稿 · $draft'
               : fromList
               ? summary?.preview ?? ''
-              : "${latest.mine ? '我：' : ''}${latest.content.plainText()}";
+              : "${latest.mine ? '我：' : ''}${_previewOf(latest.content)}";
           return Semantics(
             label: unread ? '未读消息' : '消息',
             child: Material(

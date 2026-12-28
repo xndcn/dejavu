@@ -23,6 +23,8 @@ import 'composer_duplicate_strip.dart';
 import 'composer_send_status.dart';
 import 'post_delivery.dart';
 import 'private_media.dart';
+import 'smiley_image.dart';
+import 'smiley_panel.dart';
 
 /// Dock presentation state for Scheme A reply composer.
 enum ReplyDockMode {
@@ -143,7 +145,12 @@ class EditorialComposerWorkspaceState
   ReplyTargetMode _targetMode = ReplyTargetMode.reply;
   String? _selectedTypeId;
   List<ComposeAttachment> _attachments = <ComposeAttachment>[];
-  ComposeOptions _options = const ComposeOptions();
+  ComposeOptions _optionsValue = const ComposeOptions();
+  ComposeOptions get _options => _optionsValue;
+  set _options(ComposeOptions next) {
+    _optionsValue = next;
+    _bodyController.showInlineTokens = !next.disableSmilies;
+  }
 
   ComposeFormSpec? _formSpec;
   bool _loadingForm = false;
@@ -198,6 +205,10 @@ class EditorialComposerWorkspaceState
   final _drawerKey = GlobalKey<ComposerAiDrawerState>();
   final _duplicateKey = GlobalKey<ComposerDuplicateStripState>();
   bool _aiOpen = false, _checking = false;
+  bool _smiliesOpen = false;
+
+  /// Runs while the keyboard slides over the panel it replaces.
+  Timer? _smiliesLeaving;
   Timer? _undoTimer;
   ({TextEditingController controller, TextEditingValue before, String after})?
   _undoAi;
@@ -259,6 +270,7 @@ class EditorialComposerWorkspaceState
     if (_aiOpen) _drawerKey.currentState?.cancel();
     setState(() {
       _aiOpen = !_aiOpen;
+      _smiliesOpen = false;
       _proof = null;
       if (_aiOpen && _viewMode == ComposerViewMode.preview) {
         _viewMode = ComposerViewMode.write;
@@ -278,16 +290,83 @@ class EditorialComposerWorkspaceState
     }
   }
 
+  void _toggleSmilies() {
+    if (_submitting) return;
+    if (_aiOpen) _drawerKey.currentState?.cancel();
+    setState(() {
+      _smiliesOpen = !_smiliesOpen;
+      _aiOpen = false;
+      _proof = null;
+      if (_viewMode == ComposerViewMode.preview) {
+        _viewMode = ComposerViewMode.write;
+      }
+    });
+    // On phones the panel takes the place of the keyboard. The controller
+    // keeps the caret, and tapping the draft brings the keyboard back.
+    if (_smiliesOpen && widget.isMobile) {
+      _smiliesLeaving?.cancel();
+      _smiliesLeaving = null;
+      _reviewFocus.requestFocus();
+    } else {
+      if (!_smiliesOpen) _leaveToKeyboard();
+      _bodyFocus.requestFocus();
+    }
+  }
+
+  void _leaveToKeyboard() {
+    if (!widget.isMobile) return;
+    _smiliesLeaving?.cancel();
+    _smiliesLeaving = Timer(const Duration(milliseconds: 400), () {
+      if (mounted) setState(() => _smiliesLeaving = null);
+    });
+  }
+
+  void _onKeyboardFocus() {
+    if (widget.isMobile &&
+        _smiliesOpen &&
+        (_bodyFocus.hasFocus || _subjectFocus.hasFocus)) {
+      setState(() => _smiliesOpen = false);
+      _leaveToKeyboard();
+    }
+  }
+
+  static final _endsInUrl = RegExp(r'https?://[^\s<>\[\]()]+$');
+
+  void _insertFromPanel(String item) => _editFromPanel((controller) {
+    final sel = controller.selection;
+    final before = sel.isValid
+        ? controller.text.substring(0, sel.start)
+        : controller.text;
+    // Right after an address it would become part of it.
+    controller.insertText(_endsInUrl.hasMatch(before) ? ' $item' : item);
+  });
+
+  void _editFromPanel(void Function(MarkdownHighlightController) edit) {
+    if (_submitting) return;
+    edit(_bodyController);
+    if (!widget.isMobile) _bodyFocus.requestFocus();
+  }
+
   // Focus shortcuts and the desktop shell both receive the same Escape.
   bool handleAiEscape() {
     if (_peeledAi) return true;
-    if (!_aiOpen && !_checking) return false;
+    if (!_aiOpen && !_checking && !_smiliesOpen) return false;
     _peeledAi = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _peeledAi = false;
     });
     if (_checking) _duplicateKey.currentState?.stop();
     if (_aiOpen) _toggleAi();
+    if (_smiliesOpen) {
+      setState(() => _smiliesOpen = false);
+      // The shell drops the focus on the same Escape. Without it the next
+      // letters would be shortcuts.
+      if (!widget.isMobile) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_submitting) _bodyFocus.requestFocus();
+        });
+      }
+    }
     return true;
   }
 
@@ -521,7 +600,21 @@ class EditorialComposerWorkspaceState
     _imageProcessor = ref.read(composeImageProcessorProvider);
     _deliveries = ref.read(postDeliveriesProvider);
     _subjectController = TextEditingController();
-    _bodyController = MarkdownHighlightController();
+    _bodyController = MarkdownHighlightController(
+      inlineTokens: (text) => [
+        for (final code in DiscuzSmilies.codesIn(text))
+          TextRange(start: code.start, end: code.end),
+      ],
+      inlineTokenBuilder: (_, code) {
+        final smiley = DiscuzSmilies.byCode(code)!;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 1),
+          child: SmileyImage(smiley, size: smiley.set.pixels > 20 ? 28 : 20),
+        );
+      },
+    );
+    _bodyFocus.addListener(_onKeyboardFocus);
+    _subjectFocus.addListener(_onKeyboardFocus);
     _loadInitialState();
     _subjectController.addListener(_onTextChanged);
     _bodyController.addListener(_onTextChanged);
@@ -540,6 +633,7 @@ class EditorialComposerWorkspaceState
     _clearSubmitError();
     _cancelAi();
     _aiOpen = false;
+    _smiliesOpen = false;
     _writingEffort = LlmReasoningEffort.none;
     _undoAi = null;
     _undoTimer?.cancel();
@@ -650,6 +744,7 @@ class EditorialComposerWorkspaceState
     _releaseSubmission();
     _subjectController.dispose();
     _bodyController.dispose();
+    _smiliesLeaving?.cancel();
     _undoController.dispose();
     _bodyFocus.dispose();
     _subjectFocus.dispose();
@@ -2039,6 +2134,7 @@ class EditorialComposerWorkspaceState
       mode: _targetMode,
       attachments: previewAttachments,
       threadId: widget.threadId,
+      smilies: !_options.disableSmilies,
     );
     if (compiled.content.isEmpty) {
       return Center(
@@ -2206,28 +2302,31 @@ class EditorialComposerWorkspaceState
               selectionColor: tokens.accentPrimary.withValues(alpha: 0.22),
             ),
           ),
-          child: TextField(
-            key: const Key('composer_markdown_input'),
+          child: InlineTokenEditing(
             controller: _bodyController,
-            undoController: _undoController,
-            focusNode: _bodyFocus,
-            inputFormatters: [_sendLock],
-            autofocus: widget.autofocus && !isNewThread,
-            maxLines: null,
-            expands: !widget.compact,
-            minLines: widget.compact ? (_aiOpen ? 1 : 3) : null,
-            keyboardType: TextInputType.multiline,
-            textAlignVertical: TextAlignVertical.top,
-            style: style,
-            decoration: InputDecoration(
-              hintText: hint,
-              hintStyle: type.readingBody.copyWith(
-                color: tokens.inkMuted,
-                height: 1.72,
+            child: TextField(
+              key: const Key('composer_markdown_input'),
+              controller: _bodyController,
+              undoController: _undoController,
+              focusNode: _bodyFocus,
+              inputFormatters: [_sendLock],
+              autofocus: widget.autofocus && !isNewThread,
+              maxLines: null,
+              expands: !widget.compact,
+              minLines: widget.compact ? (_aiOpen ? 1 : 3) : null,
+              keyboardType: TextInputType.multiline,
+              textAlignVertical: TextAlignVertical.top,
+              style: style,
+              decoration: InputDecoration(
+                hintText: hint,
+                hintStyle: type.readingBody.copyWith(
+                  color: tokens.inkMuted,
+                  height: 1.72,
+                ),
+                border: InputBorder.none,
+                isCollapsed: false,
+                contentPadding: padding,
               ),
-              border: InputBorder.none,
-              isCollapsed: false,
-              contentPadding: padding,
             ),
           ),
         ),
@@ -2356,7 +2455,7 @@ class EditorialComposerWorkspaceState
   @override
   Widget build(BuildContext context) {
     return PopScope<Object?>(
-      canPop: !_aiOpen && !_checking,
+      canPop: !_aiOpen && !_checking && !_smiliesOpen,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) {
           if (widget.privateTarget != null) _persistOnLeave();
@@ -2370,17 +2469,82 @@ class EditorialComposerWorkspaceState
           if (!widget.isMobile)
             const SingleActivator(LogicalKeyboardKey.keyJ, control: true):
                 _toggleAi,
-          if (!_aiOpen && widget.privateTarget != null)
+          if (!_aiOpen && !_smiliesOpen && widget.privateTarget != null)
             const SingleActivator(LogicalKeyboardKey.escape): () {
               _persistOnLeave();
               widget.onClose?.call();
             },
-          if (_aiOpen || _checking)
+          if (_aiOpen || _checking || _smiliesOpen)
             const SingleActivator(LogicalKeyboardKey.escape): handleAiEscape,
         },
         child: Focus(focusNode: _reviewFocus, child: _buildWorkspace(context)),
       ),
     );
+  }
+
+  /// The forum website shows 4-byte emoji as their codes. Replies and threads
+  /// still send them, as DéjàVu reads them back.
+  Widget? _emojiBanner(GbkCompatibilityReport report) {
+    if (!report.hasAstralEmoji) return null;
+    final sample = report.astralChars.take(4).join();
+    final replaceable =
+        !_options.disableSmilies &&
+        DiscuzSmilies.hasReplaceableEmoji(_bodyController.text);
+    final private = widget.privateTarget != null;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      child: EditorialStatusBanner(
+        key: const Key('composer_emoji_banner'),
+        message: private
+            ? '私信暂不支持 $sample，发送前请替换或移除'
+            : '$sample 在论坛网页上会显示成代码，DéjàVu 里正常',
+        tone: EditorialBannerTone.warn,
+        actionLabel: replaceable
+            ? '换成论坛表情'
+            : private
+            ? '一键清理'
+            : null,
+        wrapActionOnNarrow: true,
+        onAction: replaceable
+            ? () => _rewriteBody(DiscuzSmilies.replaceEmoji)
+            : private
+            ? () => _rewriteBody(stripAstralEmoji)
+            : null,
+      ),
+    );
+  }
+
+  Widget? _smileyLimitBanner() {
+    final quoted = _targetMode == ReplyTargetMode.quote
+        ? _target?.excerpt ?? ''
+        : '';
+    if (_options.disableSmilies ||
+        !DiscuzSmilies.exceedsLimit(_bodyController.text, quoted: quoted)) {
+      return null;
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+      child: EditorialStatusBanner(
+        key: const Key('composer_smiley_limit_banner'),
+        message: '同一个表情每帖最多显示 ${DiscuzSmilies.maxPerSmiley} 个，多出的会变成代码',
+        tone: EditorialBannerTone.warn,
+        actionLabel: '删掉多余的',
+        wrapActionOnNarrow: true,
+        onAction: () => _rewriteBody(
+          (text) => DiscuzSmilies.removeSurplus(text, quoted: quoted),
+        ),
+      ),
+    );
+  }
+
+  void _rewriteBody(String Function(String text) rewrite) {
+    if (_submitting) return;
+    final text = rewrite(_bodyController.text);
+    _bodyController.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+    if (!widget.isMobile) _bodyFocus.requestFocus();
   }
 
   Widget _buildWorkspace(BuildContext context) {
@@ -2496,7 +2660,10 @@ class EditorialComposerWorkspaceState
               attachmentCount: _attachments.length,
               onViewModeChanged: (m) {
                 if (_aiOpen && m == ComposerViewMode.preview) _toggleAi();
-                setState(() => _viewMode = m);
+                setState(() {
+                  _viewMode = m;
+                  if (m == ComposerViewMode.preview) _smiliesOpen = false;
+                });
               },
               onFormatAction: (a) {
                 _applyFormat(a);
@@ -2510,6 +2677,8 @@ class EditorialComposerWorkspaceState
               aiActive: _aiOpen,
               aiAvailable: !_submitting,
               onToggleAi: _toggleAi,
+              smiliesActive: _smiliesOpen,
+              onToggleSmilies: _toggleSmilies,
               trailingActions: trailingToolbar,
             ),
           ),
@@ -2702,23 +2871,11 @@ class EditorialComposerWorkspaceState
                 wrapActionOnNarrow: true,
               ),
             ),
-          if (gbkReport.hasAstralEmoji)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-              child: EditorialStatusBanner(
-                message:
-                    '检测到 ${gbkReport.astralCount} 个 4 字节 Emoji（${gbkReport.astralChars.take(4).join()}），4D4Y 的 GBK 编码会将其转义为乱码',
-                tone: EditorialBannerTone.warn,
-                actionLabel: '一键清理',
-                wrapActionOnNarrow: true,
-                onAction: () {
-                  _subjectController.text = stripAstralEmoji(
-                    _subjectController.text,
-                  );
-                  _bodyController.text = stripAstralEmoji(_bodyController.text);
-                },
-              ),
-            ),
+          // Beside the open panel a short composer has room for the draft only.
+          if (!ultraShort || !_smiliesOpen) ...[
+            ?_emojiBanner(gbkReport),
+            ?_smileyLimitBanner(),
+          ],
           if (_submitError != null)
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
@@ -2739,6 +2896,7 @@ class EditorialComposerWorkspaceState
           ComposerViewMode.write => _buildEditorField(tokens, type),
           ComposerViewMode.preview => _buildPreviewCanvas(tokens, type),
           ComposerViewMode.split => Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Expanded(child: _buildEditorField(tokens, type)),
               VerticalDivider(width: 1, color: tokens.borderSubtle),
@@ -2753,6 +2911,8 @@ class EditorialComposerWorkspaceState
         // Reserve room for two-line title candidates on scaled phones.
         // The remaining space always belongs to the original draft.
         final (topShare, bottomShare) = switch ((_aiOpen, hasAttachments)) {
+          (false, true) when _smiliesOpen => (.27, .22),
+          (false, false) when _smiliesOpen => (.35, .14),
           (true, true) => (.29, .56),
           (true, false) when widget.compact => (.32, .54),
           (true, false) when showsSubjectRow && height >= 520 => (.35, .58),
@@ -2786,6 +2946,29 @@ class EditorialComposerWorkspaceState
             ),
           ],
         ];
+        // In short composers the draft keeps at least a toolbar and one line.
+        final panelHeight = math.min(
+          widget.isMobile ? 264.0 : 206.0,
+          ultraShort ? height - 140 : available * .5,
+        );
+        final smiliesPanel = _smiliesOpen || _smiliesLeaving != null
+            ? KeyboardSlot(
+                height: math.max(118, panelHeight),
+                enabled: widget.isMobile,
+                child: IgnorePointer(
+                  ignoring: !_smiliesOpen,
+                  child: SmileyPanel(
+                    key: const Key('composer_smiley_panel'),
+                    prefs: ref.read(appDependenciesProvider).prefs,
+                    showEmoji: widget.privateTarget == null,
+                    onInsert: _insertFromPanel,
+                    onBackspace: () =>
+                        _editFromPanel((c) => c.deleteBackward()),
+                  ),
+                ),
+              )
+            : null;
+        final pinPanel = panelHeight >= 118;
         final footerWidgets = <Widget>[
           // Bottom action footer. While sending, its divider is the progress
           // line; the padding gives back the extra pixel so nothing moves.
@@ -2964,6 +3147,7 @@ class EditorialComposerWorkspaceState
                 ...topSections,
                 SizedBox(height: 68, child: editorWidget),
                 ...attachmentSections,
+                if (!pinPanel) ?smiliesPanel,
               ],
             ),
           );
@@ -2985,6 +3169,7 @@ class EditorialComposerWorkspaceState
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Expanded(child: scrollableBody),
+              if (pinPanel) ?smiliesPanel,
               ...footerWidgets,
             ],
           );
@@ -3028,6 +3213,7 @@ class EditorialComposerWorkspaceState
                 ),
               ),
             ),
+            ?smiliesPanel,
             ...footerWidgets,
           ],
         );

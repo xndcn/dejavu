@@ -1478,7 +1478,7 @@ class Discuz7Adapter
     final observe = captureDiagnostics(networkObserver);
     ({T value, int decoded, String snippet, String? formhash}) read() {
       final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
-      final html = gbkCodec.decode(payload);
+      final html = decodeForumHtml(payload);
       final snippet = observe ? _htmlSample(html) : '';
       if (PageGuard.isCloudflareChallenge(html)) {
         throw const ChallengeRequiredException();
@@ -1562,7 +1562,7 @@ class Discuz7Adapter
     ({T value, int decoded}) read() {
       final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
       return (
-        value: inspect(gbkCodec.decode(payload)),
+        value: inspect(decodeForumHtml(payload)),
         decoded: payload.length,
       );
     }
@@ -2055,7 +2055,7 @@ final class _ParseJob<T> {
   })
   run() {
     final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
-    final html = gbkCodec.decode(payload);
+    final html = decodeForumHtml(payload);
     final sample = observe ? _htmlSample(html) : '';
     final formhash = DiscuzSearchParser.extractFormhash(html);
     var guard = 'skipped';
@@ -2105,7 +2105,7 @@ final class _HttpFailureJob {
   final bool observe;
   ({ForumException error, String snippet, int decoded}) run() {
     final payload = isGzipBytes(bytes) ? gzip.decode(bytes) : bytes;
-    final html = gbkCodec.decode(payload);
+    final html = decodeForumHtml(payload);
     final ForumException error = switch (status) {
       401 => const AuthRequiredException(),
       429 => const RateLimitedException(),

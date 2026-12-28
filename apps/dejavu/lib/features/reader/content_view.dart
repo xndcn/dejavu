@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/settings_state.dart';
+import '../compose/smiley_image.dart';
 import 'highlight_widgets.dart';
 import 'forum_link_card.dart';
 import 'collapsible_quote_body.dart';
@@ -2086,12 +2087,15 @@ class _ManagedInlineRichTextState extends State<_ManagedInlineRichText> {
           mouseCursor: parts.mouseCursor,
         );
       case EmojiInline():
+        final smiley = DiscuzSmilies.byId(inline.code);
         return WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: SelectionContainer.disabled(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: inline.url == null || widget.imageWidgetBuilder != null
+              child: smiley != null
+                  ? SmileyImage(smiley, size: SmileyImage.readingSize(smiley))
+                  : inline.url == null || widget.imageWidgetBuilder != null
                   ? Text(
                       '[${inline.code}]',
                       style: type.metaMono.copyWith(color: tokens.inkMuted),

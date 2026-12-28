@@ -6,6 +6,7 @@ import 'package:html/parser.dart' as html_parser;
 
 import 'dates.dart';
 import 'forum_link_parser.dart';
+import 'gbk.dart';
 import 'video_link_recognizer.dart';
 
 final class ParsedPostContent {
@@ -26,7 +27,7 @@ final class ParsedPostContent {
 
 /// Parses Discuz! 7.2 post body + attachment area HTML into Canonical Content IR.
 abstract final class DiscuzContentParser {
-  static const int currentParserVersion = 5;
+  static const int currentParserVersion = 6;
   static final Uri defaultBaseUri = Uri.parse('https://www.4d4y.com/forum/');
 
   static final RegExp _zoomUrlPattern = RegExp(
@@ -50,7 +51,7 @@ abstract final class DiscuzContentParser {
 
   /// Parses raw combined HTML (postmessage + postattachlist) for reparsing or live parsing.
   static ParsedPostContent parseRawHtml(String rawHtml, {Uri? baseUri}) {
-    final fragment = html_parser.parseFragment(rawHtml);
+    final fragment = html_parser.parseFragment(restoreEscapedEmoji(rawHtml));
     final locked = fragment.querySelector('div.locked');
     final postMessage = fragment.querySelector('td[id^="postmessage_"]');
     final attachList = fragment.querySelector('div.postattachlist');

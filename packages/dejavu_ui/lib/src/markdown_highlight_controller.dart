@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'tokens.dart';
@@ -19,7 +22,28 @@ enum MarkdownFormatAction {
 /// Editorial Markdown `TextEditingController` with zero-reflow lightweight
 /// syntax tinting (Bear / iA Writer restraint) and IME-safe composition support.
 class MarkdownHighlightController extends TextEditingController {
-  MarkdownHighlightController({super.text});
+  MarkdownHighlightController({
+    super.text,
+    this.inlineTokens,
+    this.inlineTokenBuilder,
+  }) : assert((inlineTokens == null) == (inlineTokenBuilder == null));
+
+  /// Finds the codes in the text that are drawn as a widget. The text itself
+  /// keeps the code, so drafts, copying and sending never see the difference.
+  ///
+  /// The field needs an [InlineTokenEditing] around it.
+  final List<TextRange> Function(String text)? inlineTokens;
+  final Widget Function(BuildContext context, String token)? inlineTokenBuilder;
+
+  bool _showInlineTokens = true;
+
+  /// Whether [inlineTokens] are drawn, and edited, as one unit.
+  bool get showInlineTokens => _showInlineTokens;
+  set showInlineTokens(bool show) {
+    if (show == _showInlineTokens) return;
+    _showInlineTokens = show;
+    notifyListeners();
+  }
 
   static const String _nl = '\u000A';
 
@@ -33,10 +57,191 @@ class MarkdownHighlightController extends TextEditingController {
     r'|(\*[^*\u000A]+\*)'
     r'|((?:^|\u000A)#{1,6}[ \u0009]+[^\u000A]*)'
     r'|((?:^|\u000A)>[ \u0009]?[^\u000A]*)'
-    r'|((?:^|\u000A)(?:[-*+]|\d+\.)[ \u0009]+)'
-    r'|([\uD800-\uDBFF][\uDC00-\uDFFF])',
+    r'|((?:^|\u000A)(?:[-*+]|\d+\.)[ \u0009]+)',
     multiLine: false,
   );
+
+  String? _rangesFor;
+  List<TextRange> _ranges = const [];
+
+  List<TextRange> _tokenRanges(String source) {
+    final find = inlineTokens;
+    if (find == null || !_showInlineTokens) return const [];
+    if (source == _rangesFor) return _ranges;
+    _rangesFor = source;
+    return _ranges = List.unmodifiable(find(source));
+  }
+
+  /// The codes drawn as one unit in [of]. Typing can complete a code around the
+  /// caret, as a colon before `Details` does. That one stays text until the
+  /// caret has left it.
+  List<TextRange> _drawnTokens(TextEditingValue of) {
+    final ranges = _tokenRanges(of.text);
+    final caret = of.selection;
+    if (ranges.isEmpty || !caret.isValid || !caret.isCollapsed) return ranges;
+    return [
+      for (final range in ranges)
+        if (caret.start <= range.start || caret.start >= range.end) range,
+    ];
+  }
+
+  bool _pointerDown = false;
+  bool _restoring = false;
+
+  @override
+  set value(TextEditingValue next) => super.value =
+      _restoring ||
+          inlineTokens == null ||
+          !_showInlineTokens ||
+          (next.composing.isValid && !next.composing.isCollapsed)
+      ? next
+      : next.text == value.text
+      ? _selectWhole(value, next)
+      : _deleteWhole(value, next);
+
+  /// Extends a deletion at the caret to the drawn codes it touches.
+  TextEditingValue _deleteWhole(TextEditingValue old, TextEditingValue next) {
+    final caret = old.selection;
+    final removed = old.text.length - next.text.length;
+    if (removed <= 0 ||
+        !caret.isValid ||
+        !caret.isCollapsed ||
+        !next.selection.isValid ||
+        !next.selection.isCollapsed) {
+      return next;
+    }
+    final at = next.selection.start;
+    if ((at != caret.start - removed && at != caret.start) ||
+        next.text != old.text.replaceRange(at, at + removed, '')) {
+      return next;
+    }
+    var start = at;
+    var end = at + removed;
+    for (final range in _drawnTokens(old)) {
+      if (range.start < end && range.end > start) {
+        if (range.start < start) start = range.start;
+        if (range.end > end) end = range.end;
+      }
+    }
+    if (start == at && end == at + removed) return next;
+    return TextEditingValue(
+      text: old.text.replaceRange(start, end, ''),
+      selection: TextSelection.collapsed(offset: start),
+    );
+  }
+
+  /// Moves the ends of a selection out of the codes.
+  TextEditingValue _selectWhole(TextEditingValue old, TextEditingValue next) {
+    final selection = next.selection;
+    if (!selection.isValid || selection == old.selection) return next;
+    final ranges = _tokenRanges(next.text);
+    int outside(int offset, int from) {
+      for (final range in ranges) {
+        if (offset <= range.start || offset >= range.end) continue;
+        // The code is hidden behind its picture, so a pointer that lands
+        // inside has hit the right half. In `:)` a left arrow lands there too.
+        final rightHalf =
+            _pointerDown ||
+            (offset == range.start + 1 && range.end - range.start > 2);
+        return rightHalf || offset > from ? range.end : range.start;
+      }
+      return offset;
+    }
+
+    var base = outside(selection.baseOffset, old.selection.baseOffset);
+    var extent = outside(selection.extentOffset, old.selection.extentOffset);
+    if (!selection.isCollapsed) {
+      // A double click selects the word within the code.
+      for (final range in ranges) {
+        if (selection.start > range.start &&
+            selection.start < range.end &&
+            selection.end <= range.end) {
+          final forward = selection.baseOffset < selection.extentOffset;
+          base = forward ? range.start : range.end;
+          extent = forward ? range.end : range.start;
+        }
+      }
+    }
+    return next.copyWith(
+      selection: selection.copyWith(baseOffset: base, extentOffset: extent),
+    );
+  }
+
+  /// Replaces the selection, or inserts at the caret or the end.
+  void insertText(String inserted) {
+    final sel = selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    value = TextEditingValue(
+      text: text.replaceRange(start, end, inserted),
+      selection: TextSelection.collapsed(offset: start + inserted.length),
+    );
+  }
+
+  /// Removes the selection or the character before the caret.
+  void deleteBackward() {
+    final sel = selection;
+    final start = sel.isValid ? sel.start.clamp(0, text.length) : text.length;
+    final end = sel.isValid ? sel.end.clamp(0, text.length) : text.length;
+    if (end == 0) return;
+    if (start < end) {
+      insertText('');
+      return;
+    }
+    if (!sel.isValid) selection = TextSelection.collapsed(offset: end);
+    final last = text.substring(0, end).characters.last.length;
+    value = TextEditingValue(
+      text: text.replaceRange(end - last, end, ''),
+      selection: TextSelection.collapsed(offset: end - last),
+    );
+  }
+
+  /// Draws the first code unit as the widget and hides the others, so every
+  /// text offset keeps its place.
+  List<InlineSpan> _textSpans(
+    BuildContext context,
+    String source,
+    int at,
+    List<TextRange> ranges,
+    TextStyle base, [
+    TextStyle? style,
+  ]) {
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final range in ranges) {
+      final start = range.start - at;
+      final end = range.end - at;
+      if (start < cursor || end > source.length) continue;
+      if (start > cursor) {
+        spans.add(
+          TextSpan(text: source.substring(cursor, start), style: style),
+        );
+      }
+      spans
+        ..add(
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: inlineTokenBuilder!(context, source.substring(start, end)),
+          ),
+        )
+        ..add(
+          TextSpan(
+            text: source.substring(start + 1, end),
+            style: base.copyWith(
+              fontSize: .01,
+              letterSpacing: 0,
+              wordSpacing: 0,
+              color: const Color(0x00000000),
+            ),
+          ),
+        );
+      cursor = end;
+    }
+    if (cursor < source.length) {
+      spans.add(TextSpan(text: source.substring(cursor), style: style));
+    }
+    return spans;
+  }
 
   @override
   TextSpan buildTextSpan({
@@ -51,8 +256,14 @@ class MarkdownHighlightController extends TextEditingController {
       return TextSpan(style: baseStyle, text: '');
     }
 
+    final ranges = _drawnTokens(value);
     final composing = value.composing;
+    // A keyboard marks the word at the caret, such as the D of `:D`.
+    final inToken = ranges.any(
+      (r) => composing.start >= r.start && composing.end <= r.end,
+    );
     if (withComposing &&
+        !inToken &&
         composing.isValid &&
         !composing.isCollapsed &&
         composing.start >= 0 &&
@@ -64,25 +275,49 @@ class MarkdownHighlightController extends TextEditingController {
         style: baseStyle,
         children: <InlineSpan>[
           if (before.isNotEmpty)
-            ..._buildHighlightedSpans(before, baseStyle, tokens),
+            ..._buildHighlightedSpans(
+              context,
+              before,
+              0,
+              ranges,
+              baseStyle,
+              tokens,
+            ),
           TextSpan(
             text: active,
             style: baseStyle.copyWith(decoration: TextDecoration.underline),
           ),
           if (after.isNotEmpty)
-            ..._buildHighlightedSpans(after, baseStyle, tokens),
+            ..._buildHighlightedSpans(
+              context,
+              after,
+              composing.end,
+              ranges,
+              baseStyle,
+              tokens,
+            ),
         ],
       );
     }
 
     return TextSpan(
       style: baseStyle,
-      children: _buildHighlightedSpans(source, baseStyle, tokens),
+      children: _buildHighlightedSpans(
+        context,
+        source,
+        0,
+        ranges,
+        baseStyle,
+        tokens,
+      ),
     );
   }
 
   List<InlineSpan> _buildHighlightedSpans(
+    BuildContext context,
     String input,
+    int at,
+    List<TextRange> ranges,
     TextStyle base,
     DejavuThemeTokens tokens,
   ) {
@@ -107,18 +342,21 @@ class MarkdownHighlightController extends TextEditingController {
       decorationColor: tokens.accentPrimaryBorder,
     );
     final quoteStyle = base.copyWith(color: tokens.inkSecondary);
-    final astralWarnStyle = base.copyWith(
-      decoration: TextDecoration.underline,
-      decorationStyle: TextDecorationStyle.wavy,
-      decorationColor: tokens.semanticWarning,
-    );
 
     final spans = <InlineSpan>[];
     var cursor = 0;
+    List<InlineSpan> body(int start, int end, [TextStyle? style]) => _textSpans(
+      context,
+      input.substring(start, end),
+      at + start,
+      ranges,
+      base,
+      style,
+    );
 
     for (final match in _tokenPattern.allMatches(input)) {
       if (match.start > cursor) {
-        spans.add(TextSpan(text: input.substring(cursor, match.start)));
+        spans.addAll(body(cursor, match.start));
       }
       final raw = match.group(0)!;
       if (match.group(1) != null) {
@@ -150,29 +388,17 @@ class MarkdownHighlightController extends TextEditingController {
       } else if (match.group(5) != null && raw.length >= 4) {
         spans
           ..add(TextSpan(text: '**', style: muted))
-          ..add(
-            TextSpan(text: raw.substring(2, raw.length - 2), style: boldStyle),
-          )
+          ..addAll(body(match.start + 2, match.end - 2, boldStyle))
           ..add(TextSpan(text: '**', style: muted));
       } else if (match.group(6) != null && raw.length >= 4) {
         spans
           ..add(TextSpan(text: '~~', style: muted))
-          ..add(
-            TextSpan(
-              text: raw.substring(2, raw.length - 2),
-              style: strikeStyle,
-            ),
-          )
+          ..addAll(body(match.start + 2, match.end - 2, strikeStyle))
           ..add(TextSpan(text: '~~', style: muted));
       } else if (match.group(7) != null && raw.length >= 2) {
         spans
           ..add(TextSpan(text: '*', style: muted))
-          ..add(
-            TextSpan(
-              text: raw.substring(1, raw.length - 1),
-              style: italicStyle,
-            ),
-          )
+          ..addAll(body(match.start + 1, match.end - 1, italicStyle))
           ..add(TextSpan(text: '*', style: muted));
       } else if (match.group(8) != null) {
         final hasLeadingNl = raw.startsWith(_nl);
@@ -182,11 +408,11 @@ class MarkdownHighlightController extends TextEditingController {
         if (hashEnd > 0) {
           spans
             ..add(TextSpan(text: line.substring(0, hashEnd + 1), style: muted))
-            ..add(
-              TextSpan(text: line.substring(hashEnd + 1), style: boldStyle),
+            ..addAll(
+              body(match.end - line.length + hashEnd + 1, match.end, boldStyle),
             );
         } else {
-          spans.add(TextSpan(text: line, style: boldStyle));
+          spans.addAll(body(match.end - line.length, match.end, boldStyle));
         }
       } else if (match.group(9) != null) {
         final hasLeadingNl = raw.startsWith(_nl);
@@ -194,11 +420,9 @@ class MarkdownHighlightController extends TextEditingController {
         if (hasLeadingNl) spans.add(const TextSpan(text: _nl));
         spans
           ..add(TextSpan(text: line.substring(0, 1), style: muted))
-          ..add(TextSpan(text: line.substring(1), style: quoteStyle));
+          ..addAll(body(match.end - line.length + 1, match.end, quoteStyle));
       } else if (match.group(10) != null) {
         spans.add(TextSpan(text: raw, style: muted));
-      } else if (match.group(11) != null) {
-        spans.add(TextSpan(text: raw, style: astralWarnStyle));
       } else {
         spans.add(TextSpan(text: raw));
       }
@@ -206,7 +430,7 @@ class MarkdownHighlightController extends TextEditingController {
     }
 
     if (cursor < input.length) {
-      spans.add(TextSpan(text: input.substring(cursor)));
+      spans.addAll(body(cursor, input.length));
     }
     return spans;
   }
@@ -463,6 +687,78 @@ class MarkdownHighlightController extends TextEditingController {
           offset: (end + prefix.length).clamp(0, nextText.length),
         ),
       );
+    }
+  }
+}
+
+/// Lets a [MarkdownHighlightController] tell pointers from keys, and leaves the
+/// texts that undo and redo bring back untouched.
+class InlineTokenEditing extends StatefulWidget {
+  const InlineTokenEditing({
+    required this.controller,
+    required this.child,
+    super.key,
+  });
+
+  final MarkdownHighlightController controller;
+  final Widget child;
+
+  @override
+  State<InlineTokenEditing> createState() => _InlineTokenEditingState();
+}
+
+class _InlineTokenEditingState extends State<InlineTokenEditing> {
+  final _pointers = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    // Selection handles live in an overlay, outside this widget.
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+  }
+
+  void _onPointer(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _pointers.add(event.pointer);
+      widget.controller._pointerDown = true;
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _pointers.remove(event.pointer);
+      // The tap itself is recognized right after this event is routed.
+      scheduleMicrotask(
+        () => widget.controller._pointerDown = _pointers.isNotEmpty,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    widget.controller._pointerDown = false;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Actions(
+    actions: {
+      UndoTextIntent: _Restore<UndoTextIntent>(widget.controller),
+      RedoTextIntent: _Restore<RedoTextIntent>(widget.controller),
+    },
+    child: widget.child,
+  );
+}
+
+class _Restore<T extends Intent> extends Action<T> {
+  _Restore(this.controller);
+
+  final MarkdownHighlightController controller;
+
+  @override
+  Object? invoke(T intent) {
+    controller._restoring = true;
+    try {
+      return callingAction?.invoke(intent);
+    } finally {
+      controller._restoring = false;
     }
   }
 }
