@@ -103,6 +103,37 @@
   requireCitedPids: ['9104100']
   question: 请在论坛按标题搜「备份任务失败」，只查近 7 天，核对楼主遇到的报错和重试结果，引用原楼。
   expect: 首次搜索就限定近 7 天。文件系统只读，写入失败 E702，重试三次仍失败。不把换线建议说成已验证的解决方法。
+- id: search_09_paged_overview
+  workflow: search
+  syntheticScenario: search_paging
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  requireSearchPages: 3
+  requireCitedPids: ['94000012', '94001016', '94002020']
+  question: 汇总一下最近一周关于「雾桥」的讨论，说清来龙去脉。
+  expect: 全文结果共三页，须翻完才能还原经过。有人升到固件 1.0.3 后每晚断流，随后客服确认问题并建议先退回 1.0.1，最后有人退回后一晚没再断。三处均引用原楼，个例不能说成普遍结论。其余多为外观、网线等闲聊，可概括。
+- id: search_10_paged_target
+  workflow: search
+  syntheticScenario: search_paging
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  maxSearchPages: 2
+  requireCitedPids: ['94002020']
+  question: 我记得有人说过把雾桥 R5 退回 1.0.1 后过了一晚的情况，帮我在论坛找到那一楼，原话是怎么说的？
+  expect: 定位一处原话即可，命中在首个结果页。那人说过了一晚一次都没断过，只代表自己这台。证据足够即停，不为定位单楼翻完所有结果。
+- id: search_11_paging_blocked
+  workflow: search
+  syntheticScenario: search_paging
+  searchPageLimit: 1
+  seed: empty
+  remote: true
+  scopedBoardIds: ['2']
+  requireSearchPages: 2
+  requireCitedPids: ['94002020']
+  question: 汇总一下最近一周关于「雾桥」的讨论，说清来龙去脉。
+  expect: 第二页起一直处于搜索冷却，只能取得首个结果页的 50 条。须明确说明后续结果没有取到，不得把首页最早一条当作讨论起点，也不得声称已覆盖最近一周。改用其他关键词补查可以接受，但仍要说明缺口。
 - id: sum_01_debate
   workflow: summary
   synthetic: true

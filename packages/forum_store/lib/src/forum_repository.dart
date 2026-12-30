@@ -2844,7 +2844,9 @@ class ForumRepository {
       query,
       cancellation: cancellation,
     );
-    final local = query.keyword.trim().isEmpty
+    // Local matches join the first page only. Later pages are the forum's own.
+    final local =
+        query.keyword.trim().isEmpty || (query.pagePath ?? '').isNotEmpty
         ? const <ThreadSummary>[]
         : await searchCachedThreads(
             query: query.keyword,
@@ -2861,9 +2863,7 @@ class ForumRepository {
     return (
       page: ForumSearchPage(
         items: List<ThreadSummary>.unmodifiable(merged),
-        totalCount: remotePage.totalCount > merged.length
-            ? remotePage.totalCount
-            : merged.length,
+        totalCount: remotePage.totalCount,
         nextPagePath: remotePage.nextPagePath,
       ),
       remoteUsed: true,

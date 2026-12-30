@@ -12,6 +12,7 @@ import '../apps/dejavu/tool/simulated_forum/simulated_forum.dart';
 import 'forum_fixture.dart';
 part 'eval_workflows.dart';
 part 'eval_checks.dart';
+part 'eval_search_forum.dart';
 
 typedef Json = Map<String, dynamic>;
 const site = '4d4y';
@@ -112,6 +113,7 @@ Future<Json> runTrial(
     'daily_contrast' => syntheticDailyForum(
       spec['syntheticScenario'] as String,
     ),
+    'search_paging' => syntheticSearchForum(),
     null when spec['snapshotPath'] != null => await ForumSnapshot.read(
       File(spec['snapshotPath'] as String),
     ),
@@ -143,6 +145,7 @@ Future<Json> runTrial(
   return SimulatedForum.run(
     (world) async {
       if (at != seedAt) world.advance(at.difference(seedAt));
+      world.remote.searchPageLimit = spec['searchPageLimit'] as int?;
       final trial = _Trial(
         world,
         spec,

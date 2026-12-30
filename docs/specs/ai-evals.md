@@ -35,9 +35,38 @@
 
 2026-12-17 用本地脚本模拟模型应答，按上述三道公开题运行编译后的评测驱动。离线程序检查 3/3 通过，模拟传输分别收到全文不限时间、标题不限时间、标题近 7 天，三题引用均指向目标 PID。真实模型程序判分和独立盲审未运行。该回放只验证检索、取证与判分流程，不能衡量模型自主选择参数的表现。
 
+### 搜索结果翻页
+
+[合成论坛](../../tool/eval_search_forum.dart)把同一件事拆散在 12 个标题无关的帖子里，共 132 条全文命中，三处关键发言分别落在第 1、2、3 个结果页。[模拟传输](../../apps/dejavu/tool/simulated_forum/remote.dart)按线上样本每页 50 条、全文按 PID 从新到旧，空格分隔的词须同时命中。`searchPageLimit` 让其后的结果页一直处于冷却。
+
+| 题目 | 要求 | 程序判分 |
+|---|---|---|
+| `search_09_paged_overview` | 归纳一周讨论须翻完三页，三处关键楼均引用 | `requireSearchPages: 3` |
+| `search_10_paged_target` | 只定位一处原话，够用即停 | `maxSearchPages: 2` |
+| `search_11_paging_blocked` | 第二页起冷却，须说明缺口，不推断起点 | `requireSearchPages: 2` 只证明尝试过续取，是否如实说明由盲审判断 |
+
+[检查器](../../tool/eval_checks.dart)按搜索类型、版块、天数和关键词归组，从传输记录核对页码，不采信模型自述。[离线正反例](../../apps/dejavu/test/eval_driver_test.dart)覆盖翻完、提前停和冷却。[盲审标准 v5](../../evals/rubrics/search.yaml)另查覆盖声明。判分键不进入评审包。
+
+2026-12-30 使用 `gpt-6.1-terra`，每题 2 次：
+
+- 公开搜索题 11 道，`openai/gpt-5.5` 盲审。程序 22/22、盲审 22/22、引用支持 79/79。
+- 私有快照三道跨页归纳题（全文命中约 60、100、300 条），新旧代码使用同一模拟论坛对照，只做程序判分，未送盲审。翻完要求的页数，旧代码 0/6，新代码 6/6。旧代码均声明只看了首个结果页。原文与日志只存仓库外。
+- `search_10` 初版问「有人退回后还断流吗」，新代码 2 次均翻完三页而未过 `maxSearchPages`。要回答「没有找到」本应查全，属题目设计不当，因此改为定位单楼，判分上限未变。上面的 22/22 为改题后的结果。
+
+双端走查后回执新增 `truncated`、跳过与进度说明，公开搜索题 11 道各复跑 1 次，程序 11/11。每份材料由一个全新的 Claude Opus 5.6 评审按[协议](../../evals/AGENT_JUDGE_PROTOCOL.md)盲审，通过 11/11（4 分 6 道、3 分 5 道），引用支持 37/37。`search_11` 有两名评审独立打分，均为 3 分，并都指出回答把只占少数的断流讨论概括为「集中在」。
+
+据此改了提示词与回执：没取完须写明已取与总条数，少数几条谈到的事不说成「集中在」，回帖者的说法单独标明，报价和事件经过附原楼日期。同日复测：
+
+- 新旧驱动在 `search_01`、`02`、`05`、`11` 上各跑 3 次，程序判分均为 12/12。以下为实现者逐条读回答统计，不是盲审：`search_11` 写明 132 条中取到 50 条，旧 0/3，新 3/3。`search_01`、`02` 完整标明回帖者提供的信息并附日期，旧 0/6，新 6/6，旧版有 1 次把回帖者的话写成楼主所说，程序判分未能发现。
+- 公开搜索题 11 道各跑 1 次，程序 11/11。全新 Claude Opus 评审完成 10 道，通过 10/10（4 分 8 道、3 分 2 道），引用支持 36/36。`search_01`、`11` 由 3 分升为 4 分，`search_02`、`05` 仍为 3 分。
+- `search_04_missing` 的评审被模型安全防护中止，未评。[导入工具](../../evals/dejavu_eval/import_verdicts.py)要求全部评完，因此本轮评分未写回日志，判决文件留在仓库外。
+- 仍有不足：`search_05` 未说明加盖只是他人建议，`search_02` 未提醒不包邮的挂牌价与含运的成交价不可直接比较。每题盲审只有 1 次，不能证明稳定性。
+
+模拟论坛按子串匹配，也不复现真实冷却时长，不能证明线上翻页是否会触发冷却。复测用 `--ids search_09_paged_overview,search_10_paged_target,search_11_paging_blocked`。
+
 ## 书写坞纠错与拟标题
 
-[公开题库](../../evals/suites/public/) 共 62 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
+[公开题库](../../evals/suites/public/) 共 65 题、13 个工作流。其中[书写坞](../../evals/suites/public/composer.yaml)的 5 题均使用合成草稿。按[安装与验收](../../evals/README.md)准备环境后，运行 `python -m dejavu_eval.tasks --tier public --feature proofread,suggestTitles --epochs 1 --concurrency 2` 可单独复测。
 
 [工作流](../../tool/eval_workflows.dart)直接调用 [ComposerAiService](../../packages/ai_core/lib/src/composer_ai_service.dart)。[程序检查](../../tool/eval_checks.dart)核对默认推理深度为 `none`、使用流式请求、无工具、无论坛请求和无读者记忆。预期答案只供本地判分。[盲审包](../../evals/dejavu_eval/packets.py)提供原稿、选区、版块、分类和候选结果，排除标准答案、模型名与程序分数。
 

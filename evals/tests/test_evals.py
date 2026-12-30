@@ -15,7 +15,7 @@ from dejavu_eval.packets import packet
 class Checks(unittest.TestCase):
     def test_dataset(self):
         suite = cases("public")
-        self.assertEqual(len(suite), 62)
+        self.assertEqual(len(suite), 65)
         self.assertEqual(len(Counter(t["workflow"] for t in suite)), 13)
         for c in suite:
             self.assertNotIn("snapshotPath", c)
@@ -34,6 +34,23 @@ class Checks(unittest.TestCase):
             task = packet(dict(case=case, bundle=bundle))["task"]
             self.assertNotIn("requireSearchDays", task)
             self.assertNotIn("requireFirstTitleKeyword", task)
+
+    def test_search_paging_limits_stay_out_of_the_judge_packet(self):
+        suite = cases(
+            "public",
+            ids="search_09_paged_overview,search_10_paged_target,search_11_paging_blocked",
+        )
+        for case in suite:
+            bundle = dict(
+                outcome=[], evidencePack=[], remoteCalls=[], transcript=[],
+                codeChecks={"1.searchPages": False},
+            )
+            data = json.dumps(packet(dict(case=case, bundle=bundle)))
+            for key in (
+                "requireSearchPages", "maxSearchPages", "searchPageLimit",
+                "requireCitedPids", "searchPages",
+            ):
+                self.assertNotIn(key, data)
 
     def test_composer_packets_keep_drafts_but_hide_answer_keys(self):
         suite = cases("public", feature="proofread,suggestTitles")

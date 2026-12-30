@@ -214,6 +214,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
   bool _remoteLoadingMore = false;
   String? _remoteError;
   Duration? _remoteCooldown;
+
+  /// The next page failed, so retrying must not start the search again.
+  bool _remotePagingFailed = false;
   String? _lastRemoteQuery;
   ForumSearchPage? _remotePage;
   final List<ThreadSummary> _remoteThreads = <ThreadSummary>[];
@@ -722,7 +725,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     bool loadMore = false,
     bool force = false,
   }) async {
-    final keyword = _queryCtrl.text.trim();
+    // The field may hold an unsent edit. Later pages belong to the old query.
+    final keyword =
+        (loadMore ? _lastRemoteQuery : null) ?? _queryCtrl.text.trim();
     if (keyword.isEmpty) return;
     final nextPath = loadMore ? _remotePage?.nextPagePath : null;
     if (loadMore && (nextPath == null || nextPath.isEmpty)) return;
@@ -732,12 +737,13 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
     _remoteCancel = cancel;
 
     setState(() {
+      _remoteError = null;
+      _remoteCooldown = null;
+      _remotePagingFailed = false;
       if (loadMore) {
         _remoteLoadingMore = true;
       } else {
         _remoteLoading = true;
-        _remoteError = null;
-        _remoteCooldown = null;
         _remoteThreads.clear();
         _remotePostHits.clear();
         _remotePage = null;
@@ -772,8 +778,11 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         _remotePage = page;
         if (page.searchType == ForumSearchType.fulltext ||
             page.postHits.isNotEmpty) {
+          final seen = _remotePostHits.map((h) => h.postId).toSet();
           _remotePostHits.addAll(
-            page.postHits.where((h) => remoteBoardAllowed(h.boardId)),
+            page.postHits.where(
+              (h) => remoteBoardAllowed(h.boardId) && seen.add(h.postId),
+            ),
           );
         } else {
           final seen = _remoteThreads.map((t) => t.id).toSet();
@@ -794,9 +803,10 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         _remoteLoadingMore = false;
         _remoteError = e.message;
         _remoteCooldown = e.retryAfter;
+        _remotePagingFailed = loadMore;
       });
       // Ensure local fallback results are populated.
-      if (_localResult?.query != keyword) {
+      if (!loadMore && _localResult?.query != keyword) {
         unawaited(_runLocalSearch(keyword));
       }
     } on ForumException catch (e) {
@@ -805,8 +815,9 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         _remoteLoading = false;
         _remoteLoadingMore = false;
         _remoteError = e.message;
+        _remotePagingFailed = loadMore;
       });
-      if (_localResult?.query != keyword) {
+      if (!loadMore && _localResult?.query != keyword) {
         unawaited(_runLocalSearch(keyword));
       }
     } catch (_) {
@@ -814,7 +825,8 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
       setState(() {
         _remoteLoading = false;
         _remoteLoadingMore = false;
-        _remoteError = '论坛搜索暂时不可用，已提供本地缓存命中';
+        _remoteError = loadMore ? '下一页暂时无法加载' : '论坛搜索暂时不可用，已提供本地缓存命中';
+        _remotePagingFailed = loadMore;
       });
     }
   }
@@ -1151,16 +1163,20 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           ),
         );
       } else {
-        setState(() => _remoteError = '无法定位该楼层（pid=${hit.postId}），原帖可能已删除');
+        _showJumpFailure('无法定位该楼层（pid=${hit.postId}），原帖可能已删除');
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _resolvingPid = null;
-        _remoteError = e is ForumException ? e.message : '楼层跳转失败，请稍后重试';
-      });
+      setState(() => _resolvingPid = null);
+      _showJumpFailure(e is ForumException ? e.message : '楼层跳转失败，请稍后重试');
     }
   }
+
+  void _showJumpFailure(String message) => setState(() {
+    _remoteError = message;
+    _remoteCooldown = null;
+    _remotePagingFailed = false;
+  });
 
   String _boardLabel(String boardId, String? boardName) {
     if (boardName != null && boardName.trim().isNotEmpty) return boardName;
@@ -3312,50 +3328,26 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
         : _remoteThreads.isNotEmpty;
     final fallbackHits = _localResult?.hits ?? const <UnifiedLocalHit>[];
 
+    // Once results are on screen, a failed next page or floor jump is only a
+    // notice below them. The list keeps its place and its scroll offset.
+    final failed = _remoteError != null && !hasRemoteResults;
     final isTitleResultList =
-        _remoteError == null &&
-        _remotePage != null &&
-        hasRemoteResults &&
-        !isFulltext;
-    return ListView(
+        _remotePage != null && hasRemoteResults && !isFulltext;
+    final list = ListView(
       key: const ValueKey<String>('unified_remote_results_list'),
       padding: isTitleResultList
           ? const EdgeInsets.only(bottom: 20)
           : const EdgeInsets.fromLTRB(12, 10, 12, 20),
       children: <Widget>[
-        if (_remoteError != null) ...<Widget>[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 10),
-            decoration: BoxDecoration(
-              color: tokens.semanticWarningSoft,
-              borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
-              border: Border.all(color: tokens.semanticWarningBorder),
-            ),
-            child: Row(
-              children: <Widget>[
-                Expanded(
-                  child: Text(
-                    _remoteCooldown != null
-                        ? '${_remoteError!}（冷却 ${_remoteCooldown!.inSeconds}s）'
-                        : _remoteError!,
-                    style: type.uiLabel.copyWith(
-                      fontSize: 12,
-                      color: tokens.semanticWarning,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                EditorialButton(
-                  label: '重试',
-                  compact: true,
-                  variant: EditorialButtonVariant.subtle,
-                  onPressed: () => unawaited(_runRemoteSearch()),
-                ),
-              ],
-            ),
+        if (failed) ...<Widget>[
+          _buildRemoteNotice(
+            tokens,
+            type,
+            label: '重试',
+            onPressed: () => unawaited(_runRemoteSearch()),
           ),
-          if (!hasRemoteResults && fallbackHits.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 10),
+          if (fallbackHits.isNotEmpty) ...<Widget>[
             _sectionHeader(
               tokens,
               type,
@@ -3516,6 +3508,65 @@ class _UnifiedSearchSurfaceState extends ConsumerState<UnifiedSearchSurface> {
           ),
         ],
       ],
+    );
+    return Column(
+      children: <Widget>[
+        Expanded(child: list),
+        if (_remoteError != null && !failed)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            child: _buildRemoteNotice(
+              tokens,
+              type,
+              label: _remotePagingFailed ? '重试' : '知道了',
+              onPressed: _remotePagingFailed
+                  ? () => unawaited(_runRemoteSearch(loadMore: true))
+                  : () => setState(() => _remoteError = null),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildRemoteNotice(
+    DejavuThemeTokens tokens,
+    DejavuTypography type, {
+    required String label,
+    required VoidCallback onPressed,
+  }) {
+    final message = _remoteError!;
+    final cooldown = _remoteCooldown;
+    return Container(
+      key: const Key('unified_search_remote_notice'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: tokens.semanticWarningSoft,
+        borderRadius: BorderRadius.circular(DejavuThemeTokens.rSm),
+        border: Border.all(color: tokens.semanticWarningBorder),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: Text(
+              // The forum's own message usually names the seconds already.
+              cooldown == null || message.contains('秒')
+                  ? message
+                  : '$message（冷却 ${cooldown.inSeconds}s）',
+              style: type.uiLabel.copyWith(
+                fontSize: 12,
+                color: tokens.semanticWarning,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          EditorialButton(
+            label: label,
+            compact: true,
+            variant: EditorialButtonVariant.subtle,
+            onPressed: onPressed,
+          ),
+        ],
+      ),
     );
   }
 

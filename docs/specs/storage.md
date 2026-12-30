@@ -77,7 +77,7 @@
 
 [StorageInspector](../../packages/forum_store/lib/src/storage_inspector.dart) 按固定白名单暴露表统计和分页内容。统计为列值逻辑字节估算，分页搜索按绑定参数匹配字面子串。仅六张缓存表可整表清理，其他名称一律拒绝。按帖清理以站点与主题为键，在同一事务删除正文和分页。重解析预览只读，写回时核对原 HTML；整帖写回共享事务。SWR 视图按本地列表和帖子页的抓取时间、页型与 TTL 计算剩余时间。[存储回归](../../packages/forum_store/test/storage_inspector_test.dart)
 
-[RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。
+[RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 提供即时 snapshot 与广播 snapshots，包括两级队列、并发、累计退避和最近发起时间。[Prefetcher](../../packages/forum_store/lib/src/prefetcher.dart) 暴露只读在途键。手动历史清理调用 [HistoryPruner](../../packages/forum_store/lib/src/cache_evictor.dart) 的保留账本选项，后台定期维护仍执行既有保留期限。冷却等待期间取消请求会立即让出并发名额，等待时长经 `ForumRequestContext.onRateLimited` 告知发起方。
 
 在途预取键于开始及结束时广播变化。调度器在排队时保留请求上下文，后台 SWR 刷新和预取在跨队列执行时仍保持各自的标识。[调度上下文](../../packages/forum_core/lib/src/request_context.dart) · [SWR 发起点](../../packages/forum_store/lib/src/forum_repository.dart)
 
@@ -108,7 +108,7 @@
 - [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 新增三大情报查询能力：
   - `loadBoardDelta({boardIds, since, unreadOnly, minVelocity = 1.5, prevMaxTid, previouslyReportedReplyCounts, limit = 250})`：直接过滤置顶帖；结合 `prevMaxTid`（日内增量）与发帖日（每日首刊）拆清真·新帖，排除“未读老帖被顶”混入；双快照（`spanHours >= 0.08`）无论 `delta == 0` 或 `> 0` 均置 `measured = true` 绝不跌落估算分支，无双快照时移除 168h 上限并采用重力衰减 + `replyCount >= 5` 门槛消除老高楼误报；结合当日已报回复数做跨期增量去重/降权，并返回真实总数（`totalScanned`/`totalNew`/`totalSurging`/`totalUpdatedRead`）与 `maxObservedTid`。[增量回归](../../packages/forum_store/test/intelligence_stores_test.dart)
   - `searchLocalMemory({query, scope, days, limit})`：零网络检索 `ai_summary`、`ai_living_artifact` 与 `daily_read_log`。
-  - `searchRemoteThreads(ForumSearchQuery, {cancellation})`：若 adapter 实现 `SearchForumAdapter` 则走远端搜索并与本地缓存合并去重，遇冷却或离线透明退化至本地 `searchCachedThreads` 并附带冷却秒数提示。
+  - `searchRemoteThreads(ForumSearchQuery, {cancellation})`：若 adapter 实现 `SearchForumAdapter` 则走远端搜索，首页与本地缓存合并去重，带 `pagePath` 的后续页只返回站方结果，远端成功时 `totalCount` 为站方总数，遇冷却或离线透明退化至本地 `searchCachedThreads` 并附带冷却秒数提示。
 
 ## Schema v12 与收藏 / 读书笔记（`CollectionsStore`）
 

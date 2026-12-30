@@ -39,6 +39,12 @@ final class SimulatedRemote
   final Map<String, UserProfile> profiles;
   final Duration latency;
   static const listSize = 75;
+
+  /// Rows on one page of the forum's search results.
+  static const searchSize = 50;
+
+  /// Results past this page stay behind the search cooldown.
+  int? searchPageLimit;
   DateTime _now;
   DateTime clock() => _now;
   late Map<String, SnapshotTopic> _topics = snapshot.at(_now);
@@ -115,8 +121,8 @@ final class SimulatedRemote
     );
   }
 
-  int _pageCount(int count) =>
-      count == 0 ? 1 : (count + listSize - 1) ~/ listSize;
+  int _pageCount(int count, [int size = listSize]) =>
+      count == 0 ? 1 : (count + size - 1) ~/ size;
   int? _postPage(SnapshotTopic topic, String postId) {
     for (final page in topic.pages.entries) {
       if (page.value.any((p) => p.id == postId)) return page.key;
@@ -124,18 +130,15 @@ final class SimulatedRemote
     return null;
   }
 
-  List<T> _slice<T>(List<T> rows, int page) {
-    if (page < 1 || page > _pageCount(rows.length)) {
+  List<T> _slice<T>(List<T> rows, int page, [int size = listSize]) {
+    if (page < 1 || page > _pageCount(rows.length, size)) {
       throw const ForbiddenException('模拟页不存在');
     }
-    return rows
-        .skip((page - 1) * listSize)
-        .take(listSize)
-        .toList(growable: false);
+    return rows.skip((page - 1) * size).take(size).toList(growable: false);
   }
 
-  String? _next(int page, int count) =>
-      page < _pageCount(count) ? 'page=${page + 1}' : null;
+  String? _next(int page, int count, [int size = listSize]) =>
+      page < _pageCount(count, size) ? 'page=${page + 1}' : null;
   int _page(String? path) {
     if (path == null || path.isEmpty) return 1;
     final match = RegExp(r'^page=(\d+)$').firstMatch(path);
@@ -224,7 +227,16 @@ final class SimulatedRemote
       '${query.searchType.name}/${query.boardId ?? "all"}/$page/days=${query.days}',
       cancellation,
     );
-    final pattern = query.keyword.trim().toLowerCase();
+    if (page > (searchPageLimit ?? page)) {
+      throw const RateLimitedException('模拟搜索冷却', Duration(seconds: 30));
+    }
+    // As on the forum, every word separated by a space has to match.
+    final words = query.keyword.trim().toLowerCase().split(RegExp(r'\s+'));
+    bool matches(String text) {
+      final lower = text.toLowerCase();
+      return words.every(lower.contains);
+    }
+
     final rows =
         _list(
           boardId: query.boardId,
@@ -245,7 +257,7 @@ final class SimulatedRemote
             continue;
           }
           final body = post.content.plainText();
-          if (!body.toLowerCase().contains(pattern)) continue;
+          if (!matches(body)) continue;
           hits.add(
             ForumSearchPostHit(
               postId: post.id,
@@ -262,23 +274,25 @@ final class SimulatedRemote
           );
         }
       }
+      // The live page lists newest posts first, across threads.
+      hits.sort((a, b) => int.parse(b.postId).compareTo(int.parse(a.postId)));
       return ForumSearchPage(
         searchType: query.searchType,
         items: const [],
-        postHits: _slice(hits, page),
+        postHits: _slice(hits, page, searchSize),
         totalCount: hits.length,
-        nextPagePath: _next(page, hits.length),
+        nextPagePath: _next(page, hits.length, searchSize),
       );
     }
     rows.removeWhere(
       (t) =>
-          !t.title.toLowerCase().contains(pattern) ||
+          !matches(t.title) ||
           (query.authorName != null && t.authorName != query.authorName),
     );
     return ForumSearchPage(
-      items: _slice(rows, page),
+      items: _slice(rows, page, searchSize),
       totalCount: rows.length,
-      nextPagePath: _next(page, rows.length),
+      nextPagePath: _next(page, rows.length, searchSize),
     );
   }
 

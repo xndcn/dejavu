@@ -108,6 +108,7 @@ class RequestScheduler {
       ),
       scope: scope,
       priority: effective,
+      onRateLimited: ForumRequestContext.onRateLimited,
     );
     final detach = cancellation?.addListener(() {
       task.cancel();
@@ -225,7 +226,8 @@ class RequestScheduler {
           attempt++;
           _backoffs++;
           _emit();
-          await Future<void>.delayed(delay);
+          task.onRateLimited?.call(delay);
+          await task.pause(delay);
         } catch (error, stackTrace) {
           if (!task.completer.isCompleted) {
             task.completer.completeError(error, stackTrace);
@@ -299,15 +301,31 @@ final class _ScheduledTask<T> {
     required this.action,
     required this.scope,
     required this.priority,
+    this.onRateLimited,
   });
 
   final Future<T> Function() action;
   final String? scope;
+  final void Function(Duration wait)? onRateLimited;
   RequestPriority priority;
   final Completer<T> completer = Completer<T>();
   bool cancelled = false;
+  void Function()? _wake;
 
   Future<T> run() => action();
+
+  /// Waits for [delay], or until [cancel] frees the slot.
+  Future<void> pause(Duration delay) async {
+    if (cancelled) return;
+    final done = Completer<void>();
+    final timer = Timer(delay, done.complete);
+    _wake = () {
+      timer.cancel();
+      if (!done.isCompleted) done.complete();
+    };
+    await done.future;
+    _wake = null;
+  }
 
   void completeValue(dynamic value) {
     if (!completer.isCompleted) {
@@ -317,6 +335,7 @@ final class _ScheduledTask<T> {
 
   void cancel() {
     cancelled = true;
+    _wake?.call();
     if (!completer.isCompleted) {
       completer.completeError(RequestCancelledException(scope));
     }

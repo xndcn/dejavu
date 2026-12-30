@@ -672,6 +672,13 @@ void main() {
       expect(remoteRes.remoteUsed, isTrue);
       expect(remoteRes.page.items.map((t) => t.id), contains('remote_1'));
       expect(remoteRes.page.items.map((t) => t.id), contains('t_new'));
+      // Local matches belong to the first page only, and never change the
+      // number reported by the forum.
+      expect(remoteRes.page.totalCount, 1);
+      final later = await repo.searchRemoteThreads(
+        const ForumSearchQuery(keyword: 'Mac Mini', pagePath: 'page=2'),
+      );
+      expect(later.page.items.map((t) => t.id), ['remote_1']);
 
       await reloadedStore.delete('4d4y', 'dossier:wl_w1');
       expect(await reloadedStore.load('4d4y', 'dossier:wl_w1'), isNull);

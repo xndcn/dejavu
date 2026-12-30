@@ -9,6 +9,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:forum_core/forum_core.dart';
 import 'package:genkit/lite.dart' as gk;
@@ -20,12 +21,14 @@ import '../editorial_request.dart';
 import '../citations.dart';
 import '../llm_provider.dart';
 import '../prompt_registry.dart';
+import '../tool_step_detail.dart';
 import '../web_search_policy.dart';
 import '../web_tools.dart';
 import 'forum_vfs.dart';
 import 'vfs_backend.dart';
 import 'virtual_shell.dart';
 
+part 'remote_search.dart';
 part 'view_image.dart';
 
 /// Builds the six-tool orthogonal VFS + Read-Only SQL + VirtualShell toolset for
@@ -134,20 +137,10 @@ class DejavuVfsToolset {
   // Search rows need not have been materialized in the repository yet.
   final _threadSummaries = <String, ThreadSummary>{};
   ThreadSummary? retrievedThread(String tid) => _threadSummaries[tid];
-  bool _searchedRemote = false;
-  bool get searchedRemote => _searchedRemote;
+  late final _remoteSearch = _RemoteSearchDelegation(this);
+  bool get searchedRemote => _remoteSearch.searchedRemote;
 
-  // Only a visible hit from this session may trigger a PID lookup.
-  final _postHits = <String, ForumSearchPostHit>{};
-  int _remoteSearchCalls = 0;
-  static const _searchDays = ForumSearchQuery.supportedDays;
-  final _remoteSearchCache =
-      <
-        (String, String?, ForumSearchType, int),
-        Future<gk.ToolResult<Map<String, dynamic>>>
-      >{};
   static const int _maxWebSearchCallsPerSession = 6;
-  static const int _maxRemoteSearchCallsPerSession = 6;
   static const int _maxConcurrentFetches = 2;
   static const int _inlineSqlRows = 40;
   static const int _inlineSqlMaxChars = 8000;
@@ -395,7 +388,7 @@ class DejavuVfsToolset {
           },
           'days': {
             'type': 'integer',
-            'enum': _searchDays,
+            'enum': ForumSearchQuery.supportedDays,
             'description': 'search_remote 近 N 天。省略或 0 不限时间，仅在明确要求近期时设置。',
           },
           'post_id': <String, Object?>{
@@ -421,7 +414,14 @@ class DejavuVfsToolset {
           'page': <String, Object?>{
             'type': 'integer',
             'minimum': 1,
-            'description': 'mode=page 时的 1-based 页码。',
+            'description':
+                'fetch_thread mode=page 时的帖内页码，或 search_remote 的结果页码（默认 1，按 next_page 续取）。',
+          },
+          'pages': <String, Object?>{
+            'type': 'integer',
+            'minimum': 1,
+            'maximum': _RemoteSearchDelegation.maxPagesPerCall,
+            'description': 'search_remote 从 page 起连续读取的结果页数，默认 1，每页约 50 条。',
           },
           'query': <String, Object?>{
             'type': 'string',
@@ -457,7 +457,8 @@ class DejavuVfsToolset {
         try {
           final result = await switch (input['action']?.toString().trim()) {
             'fetch_thread' => _handleFetchThread(input, child),
-            'search_remote' => _handleSearchRemote(input, child),
+            'search_remote' =>
+              _remoteSearch.run(input, child).then(gk.ToolResult.response),
             'fetch_author' => _handleFetchAuthor(input, child),
             'board_delta' => _handleBoardDelta(input, child),
             _ => Future.value(
@@ -475,7 +476,7 @@ class DejavuVfsToolset {
           if (!child.isCancelled) rethrow;
           return gk.ToolResult.response(<String, dynamic>{
             'skipped': true,
-            'reason': '已跳过本次同步，请使用其他证据继续。',
+            'reason': '已跳过本次同步，请使用其他证据继续。${_remoteSearch.savedNote}',
           });
         } finally {
           detach();
@@ -501,7 +502,7 @@ class DejavuVfsToolset {
     }
     final pid = input['post_id']?.toString().trim() ?? '';
     if (pid.isNotEmpty) {
-      final hit = _postHits[pid];
+      final hit = _remoteSearch.postHits[pid];
       if (hit == null || rawIds.isNotEmpty) {
         return gk.ToolResult.response(<String, dynamic>{
           'ok': false,
@@ -699,201 +700,6 @@ class DejavuVfsToolset {
       'path': path,
       'summary': '已定位《${page.title}》第 ${page.page} 页，请用 sh 读原文核实后引用。',
       'artifacts': <String>[path],
-    });
-  }
-
-  Future<gk.ToolResult<Map<String, dynamic>>> _handleSearchRemote(
-    Map<String, dynamic> input,
-    LlmCancelToken token,
-  ) async {
-    final query = input['query']?.toString().trim() ?? '';
-    if (query.isEmpty) {
-      return gk.ToolResult.response(<String, dynamic>{
-        'ok': false,
-        'error': 'search_remote 缺少 query 关键词。',
-      });
-    }
-    final rawBoard = input['board_id']?.toString().trim();
-    final boardId = (rawBoard == null || rawBoard.isEmpty || rawBoard == 'all')
-        ? null
-        : (forum.catalog.resolveBoardId(rawBoard) ?? rawBoard);
-
-    final type = switch (input['search_type']) {
-      null || 'title' => ForumSearchType.title,
-      'fulltext' => ForumSearchType.fulltext,
-      _ => null,
-    };
-    if (type == null ||
-        (type == ForumSearchType.fulltext && focus.postCutoffMs != null)) {
-      return gk.ToolResult.response(<String, dynamic>{
-        'ok': false,
-        'error': type == null
-            ? 'search_type 仅支持 title 或 fulltext。'
-            : '历史回顾不支持检索当前全文。',
-      });
-    }
-    final days = input.containsKey('days') ? input['days'] : 0;
-    if (days is! int || !_searchDays.contains(days)) {
-      return gk.ToolResult.response(<String, dynamic>{
-        'ok': false,
-        'error': 'days 仅支持整数 ${_searchDays.join('、')}，省略或 0 不限时间。',
-      });
-    }
-    final key = (query.toLowerCase(), boardId, type, days);
-    if (_remoteSearchCache[key] case final cached?) return cached;
-    // Each entry reserves exactly one slot, pending or successful.
-    if (_remoteSearchCache.length >= _maxRemoteSearchCallsPerSession) {
-      return gk.ToolResult.response(<String, dynamic>{
-        'ok': false,
-        'error':
-            '本轮会话远端 search_remote 已达上限（$_maxRemoteSearchCallsPerSession 次），请改用本地 sql 检索或复查 /tmp/ 中已有搜索结果。',
-      });
-    }
-    try {
-      final pending = _searchRemote(query, boardId, type, days, token);
-      _remoteSearchCache[key] = pending;
-      final result = await pending;
-      // Offline title fallback is readable, but it must not mask a later
-      // online retry or count towards the successful remote search limit.
-      if (result.output['remote_used'] != true) {
-        unawaited(_remoteSearchCache.remove(key));
-      }
-      return result;
-    } catch (_) {
-      unawaited(_remoteSearchCache.remove(key));
-      rethrow;
-    }
-  }
-
-  Future<gk.ToolResult<Map<String, dynamic>>> _searchRemote(
-    String query,
-    String? boardId,
-    ForumSearchType type,
-    int days,
-    LlmCancelToken token,
-  ) async {
-    final res = await forum.searchForumRemote(
-      searchType: type,
-      days: days,
-      query: query,
-      boardId: boardId,
-      cancelToken: token,
-    );
-    token.check();
-    _searchedRemote |= res.remoteUsed;
-    if (type == ForumSearchType.fulltext) {
-      return _fulltextResults(res, query, days, token);
-    }
-
-    final searchId = ++_remoteSearchCalls;
-    // Title results can include unfiltered cache entries, even when online.
-    final since = days == 0 ? null : _clock().subtract(Duration(days: days));
-    final visible = res.items
-        .where(
-          (t) =>
-              vfs.allowedBoardIds?.contains(t.boardId) != false &&
-              (since == null || !t.lastPostAt.isBefore(since)),
-        )
-        .toList();
-    final buf = StringBuffer()
-      ..writeln('cite\ttid\tfid\tdate\tlast_post\treplies\tauthor\ttitle');
-    for (final t in visible) {
-      _threadSummaries[t.id] = t;
-      final cite = citations.registerThread(
-        threadId: t.id,
-        title: t.title,
-        meta: forum.catalog.label(t.boardId),
-      );
-      vfs.markThreadActive(t.id, aliasKey: cite.key);
-      // Discuz creation dates are date-only markers, not instants.
-      final date = t.createdDate.toIso8601String().substring(0, 10);
-      final lastPost = t.lastPostAt
-          .toLocal()
-          .toIso8601String()
-          .split('T')
-          .first;
-      buf.writeln(
-        '[${cite.key}]\t${t.id}\t${t.boardId}\t$date\t$lastPost\t${t.replyCount}\t${_tsvCell(t.authorName)}\t${_tsvCell(t.title)}',
-      );
-    }
-    final outPath = '/tmp/remote_search_$searchId.tsv';
-    final tsv = buf.toString();
-    await vfs.writeFile(outPath, tsv);
-
-    final previewLines = tsv.split('\n').take(25).join('\n');
-    return gk.ToolResult.response(<String, dynamic>{
-      'ok': true,
-      'action': 'search_remote',
-      'query': query,
-      'search_type': type.name,
-      'days': days,
-      'remote_used': res.remoteUsed,
-      'cooldown_seconds': ?res.cooldownSeconds,
-      'total_count':
-          vfs.allowedBoardIds == null && visible.length == res.items.length
-          ? res.totalCount
-          : visible.length,
-      'returned': visible.length,
-      'saved_to': outPath,
-      'tsv_preview': previewLines,
-      'note':
-          '${res.note ?? '仅含站内首个结果页及本地匹配。'}date 为发帖日，last_post 为末回日。引用前核对原楼时间。',
-      'summary':
-          '标题搜索「$query」${days == 0 ? '不限时间' : '近 $days 天'}命中 ${visible.length} 帖${res.remoteUsed ? '' : '（本地退化）'} · 已写入 $outPath',
-      'artifacts': <String>['${visible.length} 帖', outPath],
-    });
-  }
-
-  Future<gk.ToolResult<Map<String, dynamic>>> _fulltextResults(
-    AgentRemoteSearchResult res,
-    String query,
-    int days,
-    LlmCancelToken token,
-  ) async {
-    if (!res.remoteUsed) {
-      return gk.ToolResult.response(<String, dynamic>{
-        'ok': false,
-        'action': 'search_remote',
-        'search_type': ForumSearchType.fulltext.name,
-        'days': days,
-        'remote_used': false,
-        'cooldown_seconds': ?res.cooldownSeconds,
-        'error': res.note ?? '未完成远端全文检索，请改查本地缓存。',
-      });
-    }
-    final allowed = vfs.allowedBoardIds;
-    final hits = res.postHits
-        .where((h) => allowed?.contains(h.boardId) != false)
-        .toList();
-    final buf = StringBuffer()..writeln('pid\tfid\tauthor\ttitle\tsnippet');
-    for (final h in hits) {
-      buf.writeln(
-        '${h.postId}\t${h.boardId}\t${_tsvCell(h.authorName)}\t${_clipRunes(h.title, 120)}\t${_clipRunes(h.snippet, 240)}',
-      );
-    }
-    final path = '/tmp/remote_search_${++_remoteSearchCalls}.tsv';
-    final tsv = buf.toString();
-    await vfs.writeFile(path, tsv);
-    token.check();
-    for (final hit in hits) {
-      _postHits[hit.postId] = hit;
-    }
-    return gk.ToolResult.response(<String, dynamic>{
-      'ok': true,
-      'action': 'search_remote',
-      'search_type': ForumSearchType.fulltext.name,
-      'days': days,
-      'query': query,
-      'remote_used': true,
-      'total_count': allowed == null ? res.totalCount : hits.length,
-      'returned': hits.length,
-      'saved_to': path,
-      'tsv_preview': tsv.split('\n').take(11).join('\n'),
-      'note':
-          '仅展示首个结果页。摘要是未核实的线索。用 fetch_thread(post_id="命中的pid") 定位，再用 sh 读返回路径。pid 不是 tid 或楼号。',
-      'summary':
-          '站内全文检索「$query」${days == 0 ? '不限时间' : '近 $days 天'}本页命中 ${hits.length} 条 · 已写入 $path',
-      'artifacts': <String>['${hits.length} 条', path],
     });
   }
 
