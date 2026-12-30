@@ -3739,6 +3739,7 @@ class _ThreadSummaryPanelState extends ConsumerState<ThreadSummaryPanel>
                             }
                           : null,
                       child: TextField(
+                        selectionControls: composerSelectionControls(),
                         key: const Key('ai_qa_input'),
                         focusNode: _qaInputFocusNode,
                         controller: _qaController,
