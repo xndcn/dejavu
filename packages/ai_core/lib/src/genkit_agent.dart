@@ -20,6 +20,7 @@ import 'prompt_registry.dart';
 import 'step_ledger.dart';
 import 'stores.dart';
 import 'token_estimator.dart';
+import 'tool_step_detail.dart';
 import 'web_search_policy.dart';
 
 /// Physical fuse for runaway recursion or slow drift, never a business quota.
@@ -595,7 +596,10 @@ class StepLedgerMiddleware extends gk_core.GenerateMiddleware {
                 ),
               },
             )
-          : await next(request, ctx);
+          : await ToolStepDetail.run((detail) {
+              // A cancelled request may still report after the step ends.
+              if (watch.isRunning) ledger.updateStep(stepId, detail: detail);
+            }, () => next(request, ctx));
       watch.stop();
       if (result is gk.ToolResponseResult) {
         final summary =
@@ -680,6 +684,7 @@ defaultToolStartMeta(String toolName, Object? input) {
         'board_delta' => '正在同步版块最新增量目录',
         _ => '正在拉取 4D4Y 帖子内容并物化至 VFS',
       },
+      // A search then reports each page as it is read.
       runningDetail: '4D4Y 礼貌限流远端同步',
       canSkip: true,
     ),

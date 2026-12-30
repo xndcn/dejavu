@@ -122,6 +122,26 @@ class _AgentTestAdapter implements ForumAdapter {
   Future<void> close() async {}
 }
 
+final class _SearchTestAdapter extends _AgentTestAdapter
+    implements SearchForumAdapter {
+  ForumException? failure;
+
+  @override
+  Future<ForumSearchPage> searchThreads(
+    ForumSearchQuery query, {
+    ForumCancellation? cancellation,
+  }) async {
+    if (failure case final error?) throw error;
+    return const ForumSearchPage(items: [], totalCount: 0);
+  }
+
+  @override
+  Future<({String threadId, int? page})?> resolvePostLocation(
+    String postId, {
+    ForumCancellation? cancellation,
+  }) async => null;
+}
+
 Post _post(
   int pid,
   String text, {
@@ -257,6 +277,46 @@ void main() {
           _post(n, '正文$n', postedAt: now),
       ],
     );
+
+    test('a failed later title page never returns local matches', () async {
+      await seedListing(3);
+      final search = _SearchTestAdapter();
+      // The scheduler otherwise waits out each cooldown before giving up.
+      final impatient = RequestScheduler(
+        minSpacing: Duration.zero,
+        maxSpacing: Duration.zero,
+        maxRateLimitRetries: 0,
+      );
+      addTearDown(impatient.close);
+      final searchRepo = ForumRepository(
+        adapter: search,
+        db: db,
+        scheduler: impatient,
+        clock: () => now,
+      );
+      final context = ForumAgentContext(
+        repository: searchRepo,
+        intelligenceSource: source,
+      );
+      for (final failure in <ForumException>[
+        const RateLimitedException('冷却', Duration(seconds: 18)),
+        const NetworkException('离线'),
+      ]) {
+        search.failure = failure;
+        final first = await context.searchForumRemote(query: '长帖');
+        expect(first.items.single.id, 'long');
+        final later = await context.searchForumRemote(
+          query: '长帖',
+          pagePath: 'page=2',
+        );
+        expect(later.items, isEmpty);
+        expect(later.remoteUsed, isFalse);
+        expect(
+          later.cooldownSeconds,
+          failure is RateLimitedException ? 18 : isNull,
+        );
+      }
+    });
 
     for (final snap in [true, false]) {
       test(

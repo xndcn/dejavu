@@ -377,6 +377,33 @@ void main() {
     );
   });
 
+  test('a rate-limit wait is announced and ends on cancellation', () async {
+    final scheduler = RequestScheduler(
+      maxConcurrent: 1,
+      minSpacing: Duration.zero,
+      maxSpacing: Duration.zero,
+    );
+    addTearDown(scheduler.close);
+    final waits = <Duration>[];
+    final cancel = _Cancel();
+    final limited = ForumRequestContext.run(
+      () => scheduler.schedule<int>(
+        () async =>
+            throw const RateLimitedException('slow', Duration(seconds: 30)),
+        cancellation: cancel,
+      ),
+      onRateLimited: (wait) {
+        waits.add(wait);
+        cancel.cancel();
+      },
+    );
+    final next = scheduler.schedule<int>(() async => 7);
+    await expectLater(limited, throwsA(isA<RequestCancelledException>()));
+    // The only slot must not stay occupied for the remaining 30 seconds.
+    expect(await next.timeout(const Duration(seconds: 2)), 7);
+    expect(waits, [const Duration(seconds: 30)]);
+  });
+
   group(
     'ForumRepository, Drift reactive streams, Reparser, CacheEvictor, HistoryPruner',
     () {
@@ -2858,4 +2885,22 @@ void main() {
       },
     );
   });
+}
+
+final class _Cancel implements ForumCancellation {
+  final _listeners = <void Function()>[];
+  @override
+  bool isCancelled = false;
+  void cancel() {
+    isCancelled = true;
+    for (final listener in List.of(_listeners)) {
+      listener();
+    }
+  }
+
+  @override
+  void Function() addListener(void Function() listener) {
+    _listeners.add(listener);
+    return () => _listeners.remove(listener);
+  }
 }

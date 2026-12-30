@@ -519,6 +519,9 @@ class ForumAgentContext extends AgentForumContext {
       sort: sort,
       pagePath: pagePath,
     );
+    // Local matches can stand in for a first title page, never a later one.
+    final remoteOnly =
+        searchType == ForumSearchType.fulltext || (pagePath ?? '').isNotEmpty;
     try {
       if (searchType == ForumSearchType.fulltext) {
         // The title path merges local thread summaries, losing PID-only hits.
@@ -551,7 +554,7 @@ class ForumAgentContext extends AgentForumContext {
     } on RateLimitedException catch (e) {
       cancelToken?.check();
       final secs = e.retryAfter?.inSeconds ?? 30;
-      if (searchType == ForumSearchType.fulltext) {
+      if (remoteOnly) {
         return AgentRemoteSearchResult(
           cooldownSeconds: secs,
           note: '论坛搜索冷却中，需等待 $secs 秒。请先查本地缓存。',
@@ -571,8 +574,8 @@ class ForumAgentContext extends AgentForumContext {
       );
     } on ForumException catch (e) {
       cancelToken?.check();
-      if (searchType == ForumSearchType.fulltext) {
-        return AgentRemoteSearchResult(note: '远端全文搜索受限（${e.message}），请改查本地缓存。');
+      if (remoteOnly) {
+        return AgentRemoteSearchResult(note: '远端搜索受限（${e.message}），请改查本地缓存。');
       }
       final local = await repository.searchCachedThreads(
         query: query,

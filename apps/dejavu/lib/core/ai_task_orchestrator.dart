@@ -1085,6 +1085,7 @@ class AiTaskOrchestrator extends Notifier<AiOrchestratorState> {
     if (runtime == null || task == null || !task.isRunning) return;
     runtime.skippedTools.add(toolName);
     if (toolName == 'view_image') runtime.cancelToken.skipImages();
+    if (toolName == 'forum_sync') runtime.cancelToken.skipForumSync();
     final next = Map<String, AiManagedTask>.of(state.tasks);
     next[taskId] = task.copyWith(
       skippedTools: Set<String>.unmodifiable(runtime.skippedTools),

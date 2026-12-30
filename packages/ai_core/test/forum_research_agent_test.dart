@@ -621,7 +621,7 @@ void main() {
   });
   group('Unified 5-tool DejavuVfsToolset & PromptRegistry cutover', () {
     test(
-      'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), caches searches and allows six successful remote calls, and resolves VFS paths',
+      'exposes 5 orthogonal tools (sql, sh, forum_sync, web_search, fetch_url), caches searches and allows twelve successful remote queries, and resolves VFS paths',
       () async {
         final forum = _RichAgentForumContext();
         final citations = AiCitationCollector();
@@ -680,16 +680,16 @@ void main() {
           (await search('Mac Mini', '2'))['saved_to'],
           '/tmp/remote_search_2.tsv',
         );
-        for (var i = 3; i <= 6; i++) {
+        for (var i = 3; i <= 12; i++) {
           final r = await search('Mac Mini $i');
           expect(r['ok'], isTrue);
           expect(r['remote_used'], isTrue);
         }
-        final capped = await search('Mac Mini 7');
+        final capped = await search('Mac Mini 13');
         expect(capped['ok'], isFalse);
-        expect(capped['error'], contains('6 次'));
+        expect(capped['error'], contains('12 次'));
         expect(await search('Mac Mini'), pair.first);
-        expect(forum.remoteSearchCalls, 7);
+        expect(forum.remoteSearchCalls, 13);
 
         // 3. forum_sync(fetch_thread, delta) -> materializes into /threads/t_other/
         final deltaFetch = (await syncTool(<String, dynamic>{

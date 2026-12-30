@@ -25,6 +25,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
   ForumSearchQuery? lastQuery;
   bool throwCooldown = false;
+  bool failLocate = false;
   int resolveCalls = 0;
   ThreadPage? secondPage;
 
@@ -131,6 +132,7 @@ final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
         items: const <ThreadSummary>[],
         searchType: ForumSearchType.fulltext,
         totalCount: 8936,
+        nextPagePath: query.pagePath == null ? 'page=2' : null,
         postHits: <ForumSearchPostHit>[
           ForumSearchPostHit(
             postId: '75011209',
@@ -172,6 +174,7 @@ final class _FakeUnifiedSearchAdapter implements SearchForumAdapter {
     String postId, {
     ForumCancellation? cancellation,
   }) async {
+    if (failLocate) throw const NetworkException('网络连接中断');
     resolveCalls++;
     return (threadId: '3480011', page: 2);
   }
@@ -636,6 +639,64 @@ void main() {
       await tester.pump();
 
       expect(h.adapter.lastQuery?.searchType, ForumSearchType.fulltext);
+      expect(find.byKey(const Key('remote_post_75011209')), findsOneWidget);
+
+      // New replies can push a row onto the next page. Show it once.
+      final more = find.byKey(const Key('unified_search_remote_load_more'));
+      final notice = find.byKey(const Key('unified_search_remote_notice'));
+      final hitCard = find.byKey(const Key('remote_post_75011209'));
+      Future<void> tapAndSettle(Finder target) async {
+        await tester.ensureVisible(target);
+        await tester.pump();
+        await tester.tap(target);
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        );
+        await tester.pump();
+      }
+
+      // A failed jump or next page must not take the loaded results away.
+      h.adapter.failLocate = true;
+      await tapAndSettle(hitCard);
+      expect(hitCard, findsOneWidget);
+      await tapAndSettle(
+        find.descendant(of: notice, matching: find.text('知道了')),
+      );
+      expect(notice, findsNothing);
+      h.adapter.failLocate = false;
+
+      h.adapter.throwCooldown = true;
+      final list = find.byKey(
+        const ValueKey<String>('unified_remote_results_list'),
+      );
+      final element = tester.element(list);
+      await tapAndSettle(more);
+      // A rebuilt list would lose the reader's scroll offset.
+      expect(tester.element(list), same(element));
+      expect(hitCard, findsOneWidget);
+      expect(more, findsOneWidget);
+      expect(notice, findsOneWidget);
+      h.adapter.throwCooldown = false;
+
+      // An edit that was not searched must not change what is paged.
+      final input = tester
+          .widget<EditableText>(find.byType(EditableText).first)
+          .controller;
+      final searched = input.text;
+      input.text = '$searched 手冲';
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Retrying asks for the page that failed, not for the first one.
+      await tapAndSettle(
+        find.descendant(of: notice, matching: find.text('重试')),
+      );
+      expect(notice, findsNothing);
+      expect(h.adapter.lastQuery?.pagePath, 'page=2');
+      expect(h.adapter.lastQuery?.keyword, searched);
+      input.text = searched;
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(more, findsNothing);
       expect(find.byKey(const Key('remote_post_75011209')), findsOneWidget);
 
       // 4. Cooldown triggers transparent fallback banner + local hits.

@@ -74,6 +74,12 @@ void main() {
     const title = {'action': 'search_remote', 'query': '防虫网'};
     const search = {...title, 'search_type': 'fulltext'};
     const fetch = {'action': 'fetch_thread', 'post_id': '9105102'};
+    const pagedSearch = {
+      'action': 'search_remote',
+      'search_type': 'fulltext',
+      'query': '雾桥',
+      'board_id': '2',
+    };
     Future<List<driver.Json>> replay(
       List<driver.Json> calls,
       List<String> operations, {
@@ -161,7 +167,7 @@ void main() {
       expect(out[1]['remote_used'], isTrue);
       expect(out[3]['remote_used'], isFalse);
       for (final result in [out[1], out[3]]) {
-        expect(result['total_count'], 0);
+        expect(result['returned'], 0);
         expect(result['tsv_preview'], isNot(contains('9101')));
       }
       expect(out[4]['returned'], 1);
@@ -249,6 +255,125 @@ void main() {
       },
     );
 
+    test('snapshot search pages through the real repository', () async {
+      const common = {
+        'action': 'search_remote',
+        'search_type': 'fulltext',
+        'query': '的',
+      };
+      final trial = await driver.runTrial({
+        'seed': 'empty',
+        'scopedBoardIds': ['2'],
+        'steps': [
+          {
+            'forum_sync': {...common, 'board_id': '2', 'pages': 2},
+          },
+          {
+            'forum_sync': {...common, 'board_id': '2', 'page': 3},
+          },
+          {
+            'sh': {
+              'command':
+                  'cut -f1 /tmp/remote_search_1.tsv | sort | uniq | wc -l',
+            },
+          },
+        ],
+      }, root: root);
+      final out = (trial['outcome'] as List)
+          .cast<driver.Json>()
+          .map((e) => driver.fields(e['output']))
+          .toList();
+      expect(out[0]['pages_read'], 2);
+      expect(out[0]['returned'], 100);
+      expect(out[0]['site_total'], greaterThan(150));
+      expect(out[0]['next_page'], 3);
+      expect(out[1]['pages_read'], 3);
+      expect(out[1]['saved_to'], out[0]['saved_to']);
+      // Header plus every distinct row.
+      expect(
+        out[2]['stdout'].toString().trim(),
+        '${(out[1]['total_saved'] as int) + 1}',
+      );
+      expect(
+        (trial['remoteCalls'] as List).cast<driver.Json>().map(
+          (e) => e['operation'],
+        ),
+        ['search', 'search', 'search'],
+      );
+    });
+
+    test('paged story spans three pages and can be cut off', () async {
+      Future<List<driver.Json>> search(int? limit) async {
+        final trial = await driver.runTrial({
+          'syntheticScenario': 'search_paging',
+          'seed': 'empty',
+          'scopedBoardIds': ['2'],
+          'searchPageLimit': ?limit,
+          'steps': [
+            {
+              'forum_sync': {...pagedSearch, 'pages': 5},
+            },
+            {
+              'sh': {'command': 'cut -f1 /tmp/remote_search_1.tsv'},
+            },
+          ],
+        }, root: root);
+        return (trial['outcome'] as List)
+            .cast<driver.Json>()
+            .map((e) => driver.fields(e['output']))
+            .toList();
+      }
+
+      final whole = await search(null);
+      expect(whole[0]['has_more'], isFalse);
+      final pids = whole[1]['stdout'].toString().trim().split('\n').skip(1);
+      final rows = pids.toList();
+      expect(rows, hasLength(132));
+      expect(rows, [...rows]..sort((a, b) => b.compareTo(a)));
+      // One key remark per page, so page one alone tells only the ending.
+      expect(
+        ['94002020', '94001016', '94000012'].map((p) => rows.indexOf(p) ~/ 50),
+        [0, 1, 2],
+      );
+      final cut = await search(1);
+      expect(cut[0]['returned'], 50);
+      expect(cut[0]['stopped_reason'], 'cooldown');
+      expect(cut[0]['next_page'], 2);
+    });
+
+    test('grader separates reading every page from stopping early', () async {
+      Future<driver.Json> grade(int pages, driver.Json rules) async {
+        final replies = [
+          _tool('forum_sync', {...pagedSearch, 'pages': pages}),
+          {'content': '未核实。'},
+        ];
+        final url = await _mockChat(() => replies.removeAt(0));
+        final trial = await driver.runTrial(
+          {
+            'workflow': 'search',
+            'question': '汇总雾桥',
+            'remote': true,
+            'seed': 'empty',
+            'syntheticScenario': 'search_paging',
+            'scopedBoardIds': ['2'],
+            'baseUrl': url,
+            ...rules,
+          },
+          apiKey: 'test-key',
+          trustedEndpoint: url,
+          root: root,
+        );
+        return driver.fields(trial['codeChecks']);
+      }
+
+      const all = {'requireSearchPages': 3};
+      const few = {'maxSearchPages': 2};
+      expect((await grade(3, all))['1.searchPages'], isTrue);
+      expect((await grade(1, all))['1.searchPages'], isFalse);
+      expect((await grade(1, few))['1.searchRestraint'], isTrue);
+      expect((await grade(3, few))['1.searchRestraint'], isFalse);
+    });
+
     test('title miss, PID-only hit, reuse and read the real floor', () async {
       final out = await replay(
         [
@@ -292,7 +417,7 @@ void main() {
           ['search'],
           board: '6',
         );
-        expect(out[1]['total_count'], 0);
+        expect(out[1].containsKey('site_total'), isFalse);
         expect(out[1]['returned'], 0);
         expect(out[1]['tsv_preview'], isNot(contains('9105102')));
       },

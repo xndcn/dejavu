@@ -58,5 +58,6 @@ export 'src/thread_gist_derivation.dart';
 export 'src/thread_qa_service.dart';
 export 'src/thread_summary_service.dart';
 export 'src/token_estimator.dart';
+export 'src/tool_step_detail.dart';
 
 String aiCorePackageVersion() => '0.1.0';

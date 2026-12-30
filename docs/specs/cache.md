@@ -21,7 +21,7 @@
 | 阅读器本地优先翻页、微图停留预窥 | [`thread_reader_pane.dart`](../../apps/dejavu/lib/features/reader/thread_reader_pane.dart) `_loadAdjacentPage` / `_handleMinimapDwellPrefetch` | [`reader_test.dart`](../../apps/dejavu/test/reader_test.dart)「boundary paging is local-first」 |
 | 应用层直连 `refreshThreadPage` 白名单、适配器读取必须经调度器 | [`network_access_rules_test.dart`](../../apps/dejavu/test/network_access_rules_test.dart) | 本身即守护测试 |
 | 远端收藏分页经调度器 | [`collections_store.dart`](../../packages/forum_store/lib/src/collections_store.dart) `syncRemoteFavorites` | `collections_store_test.dart` |
-| 统一搜索按钮强制取新，切换模式复用近期结果 | [`unified_search_sheet.dart`](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [`unified_search_test.dart`](../../apps/dejavu/test/unified_search_test.dart) |
+| 统一搜索按钮强制取新，切换模式复用近期结果。下一页或楼层定位失败时保留已载入的结果，重试只请求失败的那一页 | [`unified_search_sheet.dart`](../../apps/dejavu/lib/features/search/unified_search_sheet.dart) | [`unified_search_test.dart`](../../apps/dejavu/test/unified_search_test.dart) |
 
 ## 业界对照与选型
 
@@ -111,7 +111,7 @@
 
 ### AI 全文搜索取页
 
-[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 复用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的搜索、定位和正文单飞。全文请求走 `searchForumRemoteOnly`，与标题查询分键。两种模式均按 `days` 区分缓存，省略和 0 共享不限时间的结果与会话 TSV。会话内仅复用远端成功结果。离线或冷却时返回的本地标题匹配不消耗成功查询额度，网络恢复或冷却结束后可用相同条件重试。只有选中可见 PID 时才调用 `resolveRemotePostLocation`，再通过 `loadThreadPage` 读取返回页码，缺页码时用 `ContainingPost`。搜索、定位和取页沿用对应工具调用的取消令牌。[请求次数回归](../../apps/dejavu/test/eval_driver_test.dart) 覆盖同词切换模式、重复检索、定位重试、复读和隐藏版块。
+[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 复用 [ForumRepository](../../packages/forum_store/lib/src/forum_repository.dart) 的搜索、定位和正文单飞。全文请求走 `searchForumRemoteOnly`，与标题查询分键。每个结果页按下一页地址分键，会话内已读页不再请求。手动搜索加载下一页时，全文命中按 PID、标题结果按主题 ID 去重。两种模式均按 `days` 区分缓存，省略和 0 共享不限时间的结果与会话 TSV。会话内仅复用远端成功结果。离线或冷却时返回的本地标题匹配不消耗成功查询额度，网络恢复或冷却结束后可用相同条件重试。只有选中可见 PID 时才调用 `resolveRemotePostLocation`，再通过 `loadThreadPage` 读取返回页码，缺页码时用 `ContainingPost`。搜索、定位和取页沿用对应工具调用的取消令牌。[请求次数回归](../../apps/dejavu/test/eval_driver_test.dart) 覆盖同词切换模式、重复检索、定位重试、复读和隐藏版块。
 
 ## 新增取数入口检查清单
 

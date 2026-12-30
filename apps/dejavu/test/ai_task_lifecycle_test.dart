@@ -414,6 +414,23 @@ Future<String> _seedRecap(DejavuDatabase db, {String tid = '90'}) async {
   return day;
 }
 
+/// Stands in for a tool call that is still waiting for the forum.
+class _ForumCallProvider extends _ControlledLlmProvider {
+  _ForumCallProvider() : super(gate: Completer<void>());
+  final call = Completer<LlmCancelToken>();
+  @override
+  Stream<LlmChunk> stream(
+    List<LlmMessage> messages, {
+    LlmOptions? opts,
+    LlmCancelToken? cancelToken,
+  }) {
+    final child = LlmCancelToken();
+    cancelToken!.attachForumCall(child);
+    if (!call.isCompleted) call.complete(child);
+    return super.stream(messages, opts: opts, cancelToken: cancelToken);
+  }
+}
+
 class _DisconnectingProvider extends _ControlledLlmProvider {
   int attempts = 0;
   @override
@@ -800,6 +817,35 @@ void main() {
       expect(saved?.model, 'gpt-6.1-terra');
     },
   );
+
+  test('skipping forum sync ends the request but not the task', () async {
+    final env = await _createDeps();
+    final container = await _createContainer(env.deps, env.prefs);
+    addTearDown(() async {
+      container.dispose();
+      await env.deps.database.close();
+      env.deps.scheduler.close();
+      await env.tmp.delete(recursive: true);
+    });
+    final provider = _ForumCallProvider();
+    final orch = container.read(aiTaskOrchestratorProvider.notifier);
+    final day = await _seedRecap(env.deps.database);
+    orch.startDailyRun(
+      dateKey: day,
+      isToday: false,
+      boardId: '2',
+      providerBuilder: (_) => provider,
+    );
+    final call = await provider.call.future.timeout(const Duration(seconds: 5));
+    final id = AiTaskOrchestrator.dailyKey(day, boardId: '2');
+    orch.requestSkipTool(id, 'forum_sync');
+    expect(call.isCancelled, isTrue);
+    expect(
+      container.read(aiTaskOrchestratorProvider).tasks[id]!.isRunning,
+      isTrue,
+    );
+    orch.cancel(id);
+  });
 
   group('AiTaskOrchestrator unit tests', () {
     test(

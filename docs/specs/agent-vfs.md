@@ -33,7 +33,7 @@
 |---|---|---|
 | `sql(query, save_to?)` | **纯本地 · 零网络** | 面向 11 个只读语义视图（`v_*`）+ `post_cache_fts` 执行结构化筛选、时间窗、分组统计、跨表关联与全文召回；支持将完整 TSV 物化至 `/tmp/*.tsv` 供 `sh` 二次分析 |
 | `sh(command)` | **纯本地 · 零网络** | 纯 Dart 虚拟 Shell，操作只读投影目录与会话可写 `/tmp/`，支持管道组合、正文精读、正则检索、对比去重与中间笔记暂存 |
-| `forum_sync(action, ...)` | **4D4Y 站内远端 I/O** | 论坛页面的远端同步通道，支持 `fetch_thread`（支持批量 `thread_ids`、`mode: peek|page|tail|delta`）、`search_remote`（每会话最多 6 次成功查询）、`fetch_author`、`board_delta`；遵循礼貌并发限流与 `canSkip: true`，离线时可从工具集直接摘除 |
+| `forum_sync(action, ...)` | **4D4Y 站内远端 I/O** | 论坛页面的远端同步通道，支持 `fetch_thread`（支持批量 `thread_ids`、`mode: peek|page|tail|delta`）、`search_remote`（分页读取，每会话最多 12 个查询、30 页，单次最多 5 页）、`fetch_author`、`board_delta`；遵循礼貌并发限流与 `canSkip: true`，离线时可从工具集直接摘除 |
 | `view_image(images, question, detail?)` | 本地优先，按需取图和主模型视觉查验 | 核查尚未解决的图内事实 |
 | `web_search(query)` | **站外实时联网** | 复用既有 Tier 1 原生 / Tier 2 端侧免 Key 瀑布流 |
 | `fetch_url(url)` | **站外链接直读** | 复用既有 SSRF 防护与本地正文提取 |
@@ -143,7 +143,7 @@
 ## 5. 全站生产切流、提示词工坊与开发者调试工具集成
 
 - **会话护栏**。所有工具工作流及基准运行器显式使用 `kAgentSafetyMaxTurns = 30` 作为底层保险丝。可用输入达到 75% 后在工具返回值中提示收口，首轮之后达到 88% 自动无工具汇总。Doom-Loop 检查最近 8 次调用，拦截重复成功调用，失败可重试一次。累计两次拦截或连续三轮无进展即收尾。取消优先。见 [Agent 循环护栏](ai.md#agent-循环护栏方案-a)。
-- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。`search_remote` 和端侧 `web_search` 各限每会话 6 次成功返回，异常与跳过不扣次。站内按去首尾空白、转小写的查询词、解析后的版块 ID、搜索类型和 days 合并在途请求，复用成功结果和原 TSV 路径。失败即清除缓存。标题离线降级时仍可读取本地 TSV，释放该次额度，联网后可按原条件重试。同词换版块、类型或时间范围重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
+- **外部请求与缓存**。`fetch_thread` 每批最多 6 帖，双并发。端侧 `web_search` 限每会话 6 次成功返回。`search_remote` 限每会话 12 个查询、共 30 页，单次调用最多连续读取 5 页。未取到的页不扣页数，首页未取到时也不扣查询数，跳过前已取的页照常计入。站内按去首尾空白、转小写的查询词、解析后的版块 ID、搜索类型和 days 合并在途请求，复用成功结果和原 TSV 路径。首页失败即清除缓存，后续页失败则保留已取结果。标题离线降级时仍可读取本地 TSV，释放该次额度，联网后可按原条件重试。同词换版块、类型或时间范围重新查询。缓存命中优先于配额判断。VFS 协作提示允许同轮发出多个相互独立的工具调用，站方限流保持不变。
 - **全站生产服务统一接线**：
   - `ForumResearchAgent`（今日追平 Hybrid VFS Editor Agent、过去日终回顾 Hybrid VFS Recap Agent、日报追问、AI 搜索 `askForumGlobal` 纯本地/含全站双模式、人物画像与人物画像追问）：全部通过 `DejavuVfsToolset` 挂载焦点 `/current/`（今日追平与昨日回顾挂载 `/current/candidates.tsv`、今日已报台账与全量 `[T#]`/`[R#]`/`[M#]` 别名并由确定性外壳完成窗口/降噪/严格校验；成员画像挂载 `/current/member/`），并将动态生成的紧凑 `/VFS.md` 地图注入系统提示词；AI 搜索默认 `remoteForumEnabled: false` 物理屏蔽 `forum_sync`，已授权图仍可由图片缓存按需下载，勾选「含 4D4Y 全站搜索」时开放 `forum_sync`；
   - `ThreadQaService`（追问本帖）：挂载 `/current/thread/` 映射当前帖，同步维护 `onFloorSequencesUpdated`（`[n] -> postId`）；
@@ -162,10 +162,13 @@
 
 [工具定义](../../packages/ai_core/lib/src/prompt_registry.dart) 与 [DejavuVfsToolset](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 共用 `forum_sync`。纯本地模式不挂载该工具。[Schema 测试](../../packages/ai_core/test/prompt_preview_test.dart) 与[驱动自检](../../apps/dejavu/test/eval_driver_test.dart) 覆盖下列契约。
 
-- `action=search_remote` 的 `search_type` 默认 `title`，可选 `fulltext` 查正文和回复。两者都可省略 `days` 或传整数 0 搜全部时间，显式近期范围支持 1、2、7、30、90、180、365 天，与[站方表单](../../packages/discuz7_adapter/test/fixtures/d-search-form.html)一致。未知类型、非法天数或有历史截止时间的全文请求在占用额度和发出请求前拒绝。两种模式共用 6 次成功查询额度，省略和 0 复用同一结果。
-- 回执包含 `days`。标题结果取首个远端页并合并本地缓存，指定天数时按末回时间再次过滤，离线回退也遵循该范围。TSV 中 `date` 是发帖日，`last_post` 是末回日。全文搜索把时间范围交给站方，未配置、冷却或离线时明确失败，提示改查本地。两种模式均须读取原楼核实日期。
-- [Discourse](https://meta.discourse.org/t/searching-for-content-effectively/273328) 和 [GitHub](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests) 将标题范围与日期筛选分开。本站[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart)支持单个相对时间窗口。精确起止日期需在覆盖目标时间段的结果中核实，不能把首个结果页的过滤当作完整区间查询。
-- [AgentRemoteSearchResult.postHits](../../packages/ai_core/lib/src/agent_tools.dart) 只取首个结果页。先过滤可见版块，再将 PID、版块、作者、标题和摘要写到 `/tmp/remote_search_N.tsv`，内联前 10 条。限定版块时只报告本页可见数量。摘要不登记引用，也不自动逐条请求定位。
+- `action=search_remote` 的 `search_type` 默认 `title`，可选 `fulltext` 查正文和回复。两者都可省略 `days` 或传整数 0 搜全部时间，显式近期范围支持 1、2、7、30、90、180、365 天，与[站方表单](../../packages/discuz7_adapter/test/fixtures/d-search-form.html)一致。未知类型、非法天数或有历史截止时间的全文请求在占用额度和发出请求前拒绝。两种模式共用查询与页数额度，省略和 0 复用同一结果。
+- 回执包含 `days`。标题结果的首页合并本地缓存，后续页只含站方结果。指定天数时按末回时间再次过滤，离线回退也遵循该范围。TSV 中 `date` 是发帖日，`last_post` 是末回日。全文搜索把时间范围交给站方，未配置、冷却或离线时明确失败，提示改查本地。两种模式均须读取原楼核实日期。
+- [Discourse](https://meta.discourse.org/t/searching-for-content-effectively/273328) 和 [GitHub](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests) 将标题范围与日期筛选分开。本站[适配器](../../packages/discuz7_adapter/lib/src/discuz7_adapter.dart)支持单个相对时间窗口。精确起止日期需在覆盖目标时间段的结果中核实，`has_more=true` 时不能把已取页当作完整区间查询。
+- [AgentRemoteSearchResult.postHits](../../packages/ai_core/lib/src/agent_tools.dart) 保存全文命中。先过滤可见版块，再将 PID、版块、整帖末回日（`thread_last_post`，不是该楼发帖日）、作者、标题和摘要写到 `/tmp/remote_search_N.tsv`，内联本次所取页的前 10 条。站方总数 `site_total` 仅在不限版块或查询了可见版块时返回，避免带出隐藏版块的命中数。指定的版块不在检索范围内时直接拒绝，不发请求。摘要不登记引用，也不自动逐条请求定位。
+- **分页**由 [remote_search.dart](../../packages/ai_core/lib/src/vfs/remote_search.dart) 负责。`page` 是起始结果页，`pages` 是连续读取的页数（1 到 5，默认 1）。站方的下一页地址只留在会话内，页须依次读取，跳页返回应从哪页开始。同一查询的各页追加到同一个 TSV，已读页不再请求，并发调用按序执行。4D4Y 的翻页链接会重新提交搜索条件，期间的新回复会使结果错位，因此按 PID 或主题 ID 去重。整页重复即停止。`page` 与 `pages` 接受数字文本，其他值报错，不当作第 1 页。
+- 回执以 `pages_read`、`returned`（本次所取页）、`total_saved`（文件累计）、`has_more`、`next_page` 和 `stopped_reason`（`requested`、`end`、`truncated`、`repeated`、`quota`、`cooldown`、`error`）说明覆盖范围。没取完时 `note` 写明已取条数和站内总数，总数不可返回时写「站内总数未知」。标题搜索的已取条数含本地匹配。站方会限制可翻的条数，总数超过已收到的条数且不能由去重解释时返回 `truncated`，不写已取完，也不透露总数。[RequestScheduler](../../packages/forum_store/lib/src/request_scheduler.dart) 先按站方秒数等待并重试，仍受限才以 `cooldown` 返回。后续页失败时保留已取结果并写明原因，可从 `next_page` 续取，标题搜索也不以本地匹配冒充后续页。[分页回归](../../packages/ai_core/test/remote_search_paging_test.dart) · [仿真论坛回放](../../apps/dejavu/test/eval_driver_test.dart)
+- **进度与跳过**：[ToolStepDetail](../../packages/ai_core/lib/src/tool_step_detail.dart) 把正在读的页、已取条数和冷却等待写到该次调用自己的步骤上。等待时长由 `ForumRequestContext.onRateLimited` 从调度器传出。点「跳过」时 [AiTaskOrchestrator](../../apps/dejavu/lib/core/ai_task_orchestrator.dart) 调用 `skipForumSync()`，当前请求和冷却等待立即结束，回执指出已取结果所在的 TSV。[跳过回归](../../apps/dejavu/test/ai_task_lifecycle_test.dart)
 - `action=fetch_thread` 可单独传本轮可见的 `post_id`。按[缓存契约](cache.md#ai-全文搜索取页)读到目标页后再次核对 PID、删除状态、版块和已知 TID。成功才登记主题来源，返回原楼号、页码和 `/threads/<tid>/pages/pNN.md`，用 `sh` 核对原文。来源编号与其他检索路径共享，PID 不可充当楼号或主题 ID。
 
 ## 6. 真实论坛快照与离线回放
@@ -263,7 +266,7 @@ ref	tid	status	hydrated	cached	created	board	win_replies	total_replies	title	ima
 
 ## 书写坞站内判重
 
-[站内判重](../../packages/ai_core/lib/src/forum_research_agent.dart) 的工具集合为 `sql`、`sh` 和可关闭的 `forum_sync`，沿用 VFS 的搜索去重、六次会话额度与论坛冷却策略。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留本轮站内搜索是否实际到达远端及返回的主题元数据。[取消令牌](../../packages/ai_core/lib/src/llm_provider.dart) 为每个同步调用派生子令牌，停止整轮时同步取消，跳过时只结束当前在途同步并将跳过回执交给模型。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 在判重启用 `prePostCheck`，按需补齐首页，多页时检查末页。其他场景沿用原有预窥策略。[工具回归](../../packages/ai_core/test/forum_research_agent_test.dart) 和[真实 Drift 首末页回归](../../apps/dejavu/test/forum_agent_context_test.dart)
+[站内判重](../../packages/ai_core/lib/src/forum_research_agent.dart) 的工具集合为 `sql`、`sh` 和可关闭的 `forum_sync`，沿用 VFS 的搜索去重、分页额度与论坛冷却策略。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留本轮站内搜索是否实际到达远端及返回的主题元数据。[取消令牌](../../packages/ai_core/lib/src/llm_provider.dart) 为每个同步调用派生子令牌，停止整轮时同步取消，跳过时只结束当前在途同步并将跳过回执交给模型。[ForumAgentContext](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 在判重启用 `prePostCheck`，按需补齐首页，多页时检查末页。其他场景沿用原有预窥策略。[工具回归](../../packages/ai_core/test/forum_research_agent_test.dart) 和[真实 Drift 首末页回归](../../apps/dejavu/test/forum_agent_context_test.dart)
 
 [判重专用上下文](../../apps/dejavu/lib/features/ai_studio/forum_agent_context.dart) 将虚拟 Shell 中的版块目录和作者主题限制在本机缓存。显式 forum_sync 可用同一子令牌补查作者，回放适配器同样[响应取消](../../apps/dejavu/tool/simulated_forum/remote.dart)。[工具集](../../packages/ai_core/lib/src/vfs/vfs_toolset.dart) 保留搜索列表给出的回复数，预窥新帖时不让只有正文的临时零回复数覆盖已知值。[判重回归](../../packages/ai_core/test/forum_research_agent_test.dart)
 

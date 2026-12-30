@@ -603,6 +603,32 @@ extension _Checks on _Trial {
             searches.every((c) => c.detail.endsWith('/days=$days')),
       );
     }
+    // Pages asked for per distinct query, read from the simulated transport.
+    final searchPages = <String, Set<int>>{};
+    for (final c in searches) {
+      final parts = c.detail.split('/');
+      searchPages
+          .putIfAbsent(
+            '${parts[0]}/${parts[1]}/${parts[3]}/${c.target.toLowerCase()}',
+            () => {},
+          )
+          .add(int.parse(parts[2]));
+    }
+    if (args['requireSearchPages'] case final int pages) {
+      check(
+        'searchPages',
+        searchPages.values.any(
+          (read) => [for (var i = 1; i <= pages; i++) i].every(read.contains),
+        ),
+      );
+    }
+    if (args['maxSearchPages'] case final int pages) {
+      check(
+        'searchRestraint',
+        searches.isNotEmpty &&
+            searchPages.values.expand((read) => read).every((p) => p <= pages),
+      );
+    }
     if (args['requireFirstTitleKeyword'] case final String keyword) {
       final firstSearch = searches.firstOrNull;
       check(
