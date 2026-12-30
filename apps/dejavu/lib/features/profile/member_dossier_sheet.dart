@@ -1834,6 +1834,7 @@ class _MemberDossierViewState extends ConsumerState<MemberDossierView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
             TextField(
+              selectionControls: composerSelectionControls(),
               key: const Key('member_ai_qa_input'),
               controller: _qaCtrl,
               focusNode: _qaFocus,

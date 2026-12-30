@@ -488,6 +488,7 @@ class ComposerAiDrawerState extends State<ComposerAiDrawer> {
                   return KeyEventResult.ignored;
                 },
                 child: TextField(
+                  selectionControls: composerSelectionControls(),
                   key: const Key('composer_ai_instruction'),
                   controller: _instruction,
                   focusNode: _focus,

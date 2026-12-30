@@ -1629,6 +1629,7 @@ class _AiSearchTrackViewState extends ConsumerState<AiSearchTrackView> {
                     return KeyEventResult.ignored;
                   },
                   child: TextField(
+                    selectionControls: composerSelectionControls(),
                     key: const Key('ai_search_composer_input'),
                     controller: widget.draftController,
                     focusNode: widget.draftFocus,
